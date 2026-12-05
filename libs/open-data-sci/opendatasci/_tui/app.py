@@ -165,7 +165,7 @@ class OpenDataSciApp(App[None]):
         if "provider" in self._missing_selection:
             steps.append(("Provider", build_provider_leaf("provider", "model")))
         if "model" in self._missing_selection:
-            steps.append(("Model", build_model_leaf("model", "provider", "primary")))
+            steps.append(("Model", build_model_leaf("model", "provider")))
         if "secondary_provider" in self._missing_selection:
             steps.append(
                 ("Secondary provider", build_provider_leaf("secondary_provider", "secondary_model"))
@@ -174,7 +174,7 @@ class OpenDataSciApp(App[None]):
             steps.append(
                 (
                     "Secondary model",
-                    build_model_leaf("secondary_model", "secondary_provider", "secondary"),
+                    build_model_leaf("secondary_model", "secondary_provider"),
                 )
             )
         return steps

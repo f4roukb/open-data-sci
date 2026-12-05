@@ -16,12 +16,12 @@ from opendatasci.tools.mcp import MCPServerSpec
 
 DEFAULT_MODEL: MappingProxyType[Provider, str] = MappingProxyType(
     {
-        Provider.ANTHROPIC: "claude-sonnet-5",
-        Provider.OPENAI: "gpt-5.6-sol",
-        Provider.BEDROCK: "us.anthropic.claude-sonnet-5",
-        Provider.GEMINI: "gemini-3.5-flash",
-        Provider.VERTEXAI: "gemini-3.5-flash",
-        Provider.AZURE: "gpt-5.6-sol",
+        Provider.ANTHROPIC: "claude-sonnet-5-5",
+        Provider.OPENAI: "gpt-6.2-sol",
+        Provider.BEDROCK: "us.anthropic.claude-sonnet-5-5",
+        Provider.GEMINI: "gemini-4-hydrogen",
+        Provider.VERTEXAI: "gemini-4-hydrogen",
+        Provider.AZURE: "gpt-6.2-sol",
         Provider.OLLAMA: "qwen3.5:9b",
         Provider.OPENAI_COMPATIBLE_SERVER: "Qwen/Qwen3.5-4B",
     }
@@ -29,26 +29,14 @@ DEFAULT_MODEL: MappingProxyType[Provider, str] = MappingProxyType(
 
 DEFAULT_SECONDARY_MODEL: MappingProxyType[Provider, str] = MappingProxyType(
     {
-        Provider.ANTHROPIC: "claude-haiku-4-5",
-        Provider.OPENAI: "gpt-5.6-luna",
-        Provider.BEDROCK: "us.anthropic.claude-haiku-4-5-20251001-v1:0",
-        Provider.GEMINI: "gemini-3.1-flash-lite",
-        Provider.VERTEXAI: "gemini-3.1-flash-lite",
-        Provider.AZURE: "gpt-5.6-luna",
+        Provider.ANTHROPIC: "claude-haiku-5-5",
+        Provider.OPENAI: "gpt-6-luna",
+        Provider.BEDROCK: "us.anthropic.claude-haiku-5-5",
+        Provider.GEMINI: "gemini-3.5-flash-lite",
+        Provider.VERTEXAI: "gemini-3.5-flash-lite",
+        Provider.AZURE: "gpt-6-luna",
         Provider.OLLAMA: "qwen3.5:9b",
         Provider.OPENAI_COMPATIBLE_SERVER: "Qwen/Qwen3.5-4B",
-    }
-)
-
-# Models that are the secondary default for their provider but are not
-# offered as a *primary* model choice in the TUI's model picker — currently
-# Claude Haiku on Anthropic and Bedrock, which is incompatible with the
-# current primary-model configuration (adaptive-thinking agent loop).  Still
-# fully supported as a secondary model.
-PRIMARY_INCOMPATIBLE_MODELS: MappingProxyType[Provider, frozenset[str]] = MappingProxyType(
-    {
-        Provider.ANTHROPIC: frozenset({DEFAULT_SECONDARY_MODEL[Provider.ANTHROPIC]}),
-        Provider.BEDROCK: frozenset({DEFAULT_SECONDARY_MODEL[Provider.BEDROCK]}),
     }
 )
 
@@ -116,9 +104,8 @@ class OpenDataSciConfig(BaseSettings):
                            ``http://localhost:8000/v1`` respectively when
                            not set.
         primary_temperature: LLM sampling temperature for the primary model.
-                         Not sent to Anthropic and Bedrock models that use
-                         adaptive thinking (Claude 4.6+), which reject
-                         explicit sampling parameters.
+                         Not sent to Anthropic and Bedrock (Claude) models,
+                         which reject explicit sampling parameters.
         name:            Display name of the agent.  Defaults to ``"Sai"``.
         mcp_servers: MCP servers the agent may connect to (``MCP_SERVERS``).
                          Only the ``http`` and ``sse`` transports are

@@ -66,7 +66,7 @@ class TestMainArgparse:
         assert self._agent_config(["data.csv"]).provider == "anthropic"
 
     def test_default_model_anthropic_is_claude_sonnet(self) -> None:
-        assert self._agent_config(["data.csv"]).model == "claude-sonnet-5"
+        assert self._agent_config(["data.csv"]).model == "claude-sonnet-5-5"
 
     def test_region_flag_is_removed(self) -> None:
         """--region is no longer a valid flag; aws_region defaults via OpenDataSciConfig."""
