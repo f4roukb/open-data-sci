@@ -84,7 +84,7 @@ def create_vertexai_secondary_model(config: OpenDataSciConfig) -> BaseChatModel:
 def cached_system_prompt(prompt: str) -> str:
     """Return the system prompt unchanged.
 
-    Gemini 2.5+ models perform implicit context caching automatically for
+    Gemini models perform implicit context caching automatically for
     prompts above the per-model minimum (>= 1024 tokens for Flash, >= 4096 for
     Pro), keying off the request's leading prefix. No client-side cache
     markers are required, and explicit `cached_content` setup is intentionally

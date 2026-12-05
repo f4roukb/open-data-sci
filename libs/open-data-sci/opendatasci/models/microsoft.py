@@ -2,9 +2,9 @@ from langchain_core.language_models import BaseChatModel
 
 from opendatasci.configs import OpenDataSciConfig
 
-# Stable routing hint for Azure OpenAI's prompt cache.  Automatic prefix
-# caching is available on gpt-4o and newer deployments; this key keeps
-# repeated requests from the same session routed consistently.
+# Stable routing hint for Azure OpenAI's prompt cache.  Prefix caching is
+# automatic; this key keeps repeated requests from the same session routed
+# consistently.
 _PROMPT_CACHE_KEY = "open-data-sci-system-v1"
 
 

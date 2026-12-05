@@ -42,8 +42,7 @@ def cached_system_prompt(prompt: str) -> str:
     """Return the system prompt unchanged.
 
     OpenAI performs automatic prompt caching for any prompt prefix >= 1024
-    tokens on `gpt-4o` and newer models, so no client-side cache markers are
-    needed. The model is constructed with a stable `prompt_cache_key` to keep
+    tokens, so no client-side cache markers are needed. The model is constructed with a stable `prompt_cache_key` to keep
     routing consistent and maximise cache hit rates.
     """
     return prompt
