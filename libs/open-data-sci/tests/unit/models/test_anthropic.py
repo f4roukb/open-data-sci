@@ -39,23 +39,15 @@ class TestCreateAnthropicPrimaryModel:
         create_anthropic_model(config)
         assert fake_chat_anthropic["model"] == config.model
 
-    def test_non_adaptive_models_run_without_thinking(self, fake_chat_anthropic) -> None:
-        # Models without adaptive thinking (e.g. haiku-4-5) run without a
-        # thinking config and receive the configured temperature.
-        config = OpenDataSciConfig(
-            provider="anthropic", model="claude-haiku-4-5", primary_temperature=0.3
-        )  # type: ignore[arg-type]
-        create_anthropic_model(config)
-        assert "thinking" not in fake_chat_anthropic
-        assert fake_chat_anthropic["temperature"] == 0.3
-
     @pytest.mark.parametrize(
         "model_id",
-        ["claude-sonnet-5", "claude-sonnet-4-6", "claude-opus-4-8"],
+        ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-fable-5-2"],
     )
-    def test_modern_models_use_adaptive_thinking(self, fake_chat_anthropic, model_id) -> None:
-        # Claude 4.6+ / Sonnet 5: adaptive thinking, no sampling params.
-        config = OpenDataSciConfig(provider="anthropic", model=model_id)  # type: ignore[arg-type]
+    def test_uses_adaptive_thinking_without_sampling_params(
+        self, fake_chat_anthropic, model_id
+    ) -> None:
+        # Current Claude models reject sampling params and only support adaptive thinking.
+        config = OpenDataSciConfig(provider="anthropic", model=model_id, primary_temperature=0.3)  # type: ignore[arg-type]
         create_anthropic_model(config)
         assert fake_chat_anthropic["thinking"] == {"type": "adaptive"}
         assert "temperature" not in fake_chat_anthropic
@@ -91,18 +83,19 @@ class TestCreateAnthropicSecondaryModel:
         create_anthropic_secondary_model(config)
         assert fake_chat_anthropic["model"] == "haiku-test"
 
-    def test_temperature_is_zero(self, fake_chat_anthropic) -> None:
+    def test_no_sampling_params(self, fake_chat_anthropic) -> None:
         create_anthropic_secondary_model(OpenDataSciConfig(provider="anthropic"))  # type: ignore[arg-type]
-        assert fake_chat_anthropic["temperature"] == 0
+        assert "temperature" not in fake_chat_anthropic
 
-    def test_no_thinking_block(self, fake_chat_anthropic) -> None:
-        # Secondary model is for auxiliary tasks; extended thinking must be disabled.
+    def test_adaptive_thinking_at_low_effort(self, fake_chat_anthropic) -> None:
+        # Thinking can't be disabled on current Claude models; low effort keeps it cheap.
         create_anthropic_secondary_model(OpenDataSciConfig(provider="anthropic"))  # type: ignore[arg-type]
-        assert "thinking" not in fake_chat_anthropic
+        assert fake_chat_anthropic["thinking"] == {"type": "adaptive"}
+        assert fake_chat_anthropic["effort"] == "low"
 
-    def test_max_tokens_is_capped_low(self, fake_chat_anthropic) -> None:
+    def test_max_tokens_leaves_room_for_thinking(self, fake_chat_anthropic) -> None:
         create_anthropic_secondary_model(OpenDataSciConfig(provider="anthropic"))  # type: ignore[arg-type]
-        assert fake_chat_anthropic["max_tokens"] == 1000
+        assert fake_chat_anthropic["max_tokens"] == 4000
 
     def test_missing_package_raises_llm_provider_error(self, monkeypatch) -> None:
         monkeypatch.delitem(sys.modules, "langchain_anthropic", raising=False)

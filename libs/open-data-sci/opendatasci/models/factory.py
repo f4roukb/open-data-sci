@@ -80,22 +80,31 @@ def _supported_providers() -> str:
 def bind_structured_output(llm: BaseChatModel, schema: type[Any], **kwargs: Any) -> Any:
     """Bind *schema* as *llm*'s structured-output parser.
 
-    Bedrock models use ``method="json_schema"`` to get Bedrock's native
-    constrained-decoding structured output (``outputConfig.textFormat``),
-    which guarantees schema-conformant JSON, instead of the forced-tool-call
-    method every other provider (and Bedrock's own default) uses.
+    Claude models (Anthropic and Bedrock) use ``method="json_schema"`` to get
+    native constrained-decoding structured output (``output_config.format`` /
+    Bedrock's ``outputConfig.textFormat``), which guarantees schema-conformant
+    JSON.  The forced-tool-call method every other provider uses is not an
+    option there: current Claude models reject forced ``tool_choice``.
     """
     from opendatasci.models.aws import is_bedrock_model
 
-    if is_bedrock_model(llm):
+    if is_bedrock_model(llm) or _is_anthropic_model(llm):
         return llm.with_structured_output(schema, method="json_schema", **kwargs)
     return llm.with_structured_output(schema, **kwargs)
+
+
+def _is_anthropic_model(llm: Any) -> bool:
+    try:
+        from langchain_anthropic import ChatAnthropic
+    except ImportError:
+        return False
+    return isinstance(llm, ChatAnthropic)
 
 
 def create_model(config: OpenDataSciConfig) -> BaseChatModel:
     """Instantiate the primary LLM for the agent and workers.
 
-    Thinking is enabled by default for providers that support it (Anthropic, Bedrock).
+    Adaptive thinking is enabled for Claude providers (Anthropic, Bedrock).
     Falls back to the provider's default primary model when none is specified.
     """
     match config.provider:
@@ -140,8 +149,8 @@ def create_model(config: OpenDataSciConfig) -> BaseChatModel:
 def create_secondary_model(config: OpenDataSciConfig) -> BaseChatModel:
     """Instantiate the secondary (auxiliary) LLM for lightweight tasks such as summarization.
 
-    Thinking is disabled. Falls back to the provider's default secondary model when none is
-    specified.
+    Runs at the provider's lowest-cost reasoning setting. Falls back to the provider's default
+    secondary model when none is specified.
 
     When ``config.secondary_provider`` differs from ``config.provider``, a
     lightweight config copy is used so the secondary model's factory resolves its

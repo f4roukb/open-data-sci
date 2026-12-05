@@ -66,17 +66,26 @@ class TestCreateBedrockSecondaryModel:
         model = aws_module.create_bedrock_secondary_model(config)
         assert model.region_name == "us-east-1"
 
-    def test_temperature_is_zero(self) -> None:
+    def test_no_sampling_params(self) -> None:
         model = aws_module.create_bedrock_secondary_model(
             OpenDataSciConfig(provider="bedrock")  # type: ignore[arg-type]
         )
-        assert model.temperature == 0
+        assert model.temperature is None
 
-    def test_max_tokens_is_capped_low(self) -> None:
+    def test_adaptive_thinking_at_low_effort(self) -> None:
         model = aws_module.create_bedrock_secondary_model(
             OpenDataSciConfig(provider="bedrock")  # type: ignore[arg-type]
         )
-        assert model.max_tokens == 1000
+        assert model.additional_model_request_fields == {
+            "thinking": {"type": "adaptive"},
+            "output_config": {"effort": "low"},
+        }
+
+    def test_max_tokens_leaves_room_for_thinking(self) -> None:
+        model = aws_module.create_bedrock_secondary_model(
+            OpenDataSciConfig(provider="bedrock")  # type: ignore[arg-type]
+        )
+        assert model.max_tokens == 4000
 
 
 class TestMissingLangchainAws:
@@ -140,7 +149,7 @@ class TestCustomBedrockConverseStream:
 
 class TestBedrockStreamingEnabled:
     """disable_streaming=False must be passed explicitly to ChatBedrockConverse
-    so that Claude 4 (and any future) model IDs get streaming, regardless of
+    so that current Claude model IDs get streaming, regardless of
     what the library's auto-detection decides."""
 
     def test_disable_streaming_is_false_for_default_model(self) -> None:
@@ -148,37 +157,37 @@ class TestBedrockStreamingEnabled:
         model = create_bedrock_model(config)
         assert model.disable_streaming is False, (
             "disable_streaming must be explicitly False; without it the library "
-            "validator defaults to True for Claude 4 model IDs, silently "
+            "validator defaults to True for current Claude model IDs, silently "
             "disabling streaming and making every response arrive as one chunk."
         )
 
     @pytest.mark.parametrize(
         "model_id",
         [
-            # Cross-region inference prefixed IDs (us., eu., ap.)
-            "us.anthropic.claude-sonnet-4-6",
-            "eu.anthropic.claude-sonnet-4-6",
-            # Direct Bedrock model IDs for Claude 4
-            "anthropic.claude-sonnet-4-6-20250514-v1:0",
-            "us.anthropic.claude-haiku-4-5",
-            "us.anthropic.claude-haiku-4-5-20251001-v1:0",
-            "us.anthropic.claude-opus-4-7",
+            # Cross-region inference profile IDs (us., eu., global.)
+            "us.anthropic.claude-sonnet-5-5",
+            "eu.anthropic.claude-sonnet-5-5",
+            "global.anthropic.claude-fable-5-2",
+            "us.anthropic.claude-haiku-5-5",
+            "us.anthropic.claude-opus-5-5",
+            # Direct Bedrock model ID
+            "anthropic.claude-sonnet-5-5",
         ],
     )
-    def test_disable_streaming_false_for_claude4_ids(self, model_id: str) -> None:
-        """None of these Claude 4 model IDs contain 'claude-3', so without the
-        explicit override they would all get disable_streaming=True."""
+    def test_disable_streaming_false_for_current_claude_ids(self, model_id: str) -> None:
+        """None of these model IDs contain 'claude-3', so without the explicit
+        override they would all get disable_streaming=True."""
         model = _create_model(model_id)
         assert model.disable_streaming is False
 
     def test_model_id_is_forwarded_to_constructor(self) -> None:
-        model_id = "us.anthropic.claude-sonnet-4-6"
+        model_id = "us.anthropic.claude-sonnet-5-5"
         model = _create_model(model_id)
         assert model.model_id == model_id
 
     def test_thinking_fields_are_present(self) -> None:
         """Adaptive thinking configuration must still be forwarded."""
-        model = _create_model("us.anthropic.claude-sonnet-4-6")
+        model = _create_model("us.anthropic.claude-sonnet-5-5")
         amrf = model.additional_model_request_fields or {}
         assert "thinking" in amrf
 

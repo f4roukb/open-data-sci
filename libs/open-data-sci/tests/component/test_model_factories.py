@@ -332,9 +332,9 @@ class TestVertexAIFactory:
 def bedrock_config() -> OpenDataSciConfig:
     return OpenDataSciConfig(
         provider="bedrock",
-        model="anthropic.claude-sonnet-4-6",
+        model="us.anthropic.claude-sonnet-5-5",
         secondary_provider="bedrock",
-        secondary_model="anthropic.claude-haiku",
+        secondary_model="us.anthropic.claude-haiku-5-5",
         aws_region="eu-west-1",
     )
 
@@ -373,9 +373,9 @@ def aws_with_fake_sdk():
 class TestBedrockFactory:
     def test_primary_model_kwargs(self, aws_with_fake_sdk, bedrock_config) -> None:
         model = aws_with_fake_sdk.create_bedrock_model(bedrock_config)
-        assert model.kwargs["model"] == "anthropic.claude-sonnet-4-6"
+        assert model.kwargs["model"] == "us.anthropic.claude-sonnet-5-5"
         assert model.kwargs["region_name"] == "eu-west-1"
-        # No explicit temperature: Opus 4.7+/Sonnet 5 reject sampling params.
+        # No temperature: current Claude models reject sampling params.
         assert "temperature" not in model.kwargs
         assert model.kwargs["max_tokens"] == 16000
         assert model.kwargs["additional_model_request_fields"] == {
@@ -386,9 +386,13 @@ class TestBedrockFactory:
 
     def test_secondary_model_kwargs(self, aws_with_fake_sdk, bedrock_config) -> None:
         model = aws_with_fake_sdk.create_bedrock_secondary_model(bedrock_config)
-        assert model.kwargs["model"] == "anthropic.claude-haiku"
-        assert model.kwargs["temperature"] == 0
-        assert model.kwargs["max_tokens"] == 1000
+        assert model.kwargs["model"] == "us.anthropic.claude-haiku-5-5"
+        assert "temperature" not in model.kwargs
+        assert model.kwargs["max_tokens"] == 4000
+        assert model.kwargs["additional_model_request_fields"] == {
+            "thinking": {"type": "adaptive"},
+            "output_config": {"effort": "low"},
+        }
 
     def test_stream_strips_list_valued_usage_fields(
         self, aws_with_fake_sdk, bedrock_config

@@ -110,10 +110,8 @@ class HumanApprovalManager(HumanApprovalBaseManager):
 
     The secondary model generates a :class:`CommandImpactAssessment` for the
     command, then the graph is paused with an interrupt payload carrying the
-    assessment; the caller resumes it with the user's answer.  The secondary
-    model is used because it has extended thinking disabled: structured output
-    forces ``tool_choice``, which providers such as Anthropic reject when
-    thinking is enabled (as it is on the primary model).
+    assessment; the caller resumes it with the user's answer.  The cheaper
+    secondary model is used because the assessment is a short, auxiliary task.
 
     If the assessment call fails, approval is still requested — the prompt
     falls back to showing the raw command with a warning instead of silently

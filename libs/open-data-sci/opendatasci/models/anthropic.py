@@ -1,77 +1,52 @@
-import re
 from typing import Any
 
 from langchain_core.language_models import BaseChatModel
 
 from opendatasci.configs import OpenDataSciConfig
 
-# Matches modern Claude IDs, including provider-prefixed Bedrock IDs
-# (us.anthropic.claude-sonnet-5) and IDs without a minor version
-# (claude-sonnet-5).
-_CLAUDE_ID = re.compile(r"claude-(opus|sonnet|haiku)-(\d+)(?:-(\d+))?")
-
-
-def supports_adaptive_thinking(model_id: str) -> bool:
-    """Return True for Claude models that use adaptive thinking.
-
-    Claude 4.6+ (Opus 4.6/4.7/4.8, Sonnet 4.6, Sonnet 5) uses
-    ``thinking: {"type": "adaptive"}``.  On Opus 4.7+ and Sonnet 5 the legacy
-    ``budget_tokens`` config and explicit sampling parameters
-    (``temperature``/``top_p``/``top_k``) are rejected with a 400.
-    """
-    m = _CLAUDE_ID.search(model_id)
-    if m is None:
-        # Legacy Claude 3.x IDs place the version before the variant
-        # (claude-3-5-haiku-...) and never support adaptive thinking.
-        return False
-    variant, major, minor = m.group(1), int(m.group(2)), int(m.group(3) or 0)
-    if variant == "haiku":
-        return False  # haiku-4-5 still uses budget_tokens-style thinking
-    return (major, minor) >= (4, 6)
+# Only Claude 5.5-generation models (Opus / Sonnet / Haiku 5.5, Fable 5.2) are
+# supported.  All of them share the same request surface:
+#   * adaptive thinking is the only thinking mode (budget_tokens -> 400, and
+#     ``{"type": "disabled"}`` -> 400 on Opus / Sonnet 5.5);
+#   * sampling parameters (temperature / top_p / top_k) are rejected -> 400;
+#   * forced ``tool_choice`` (``any`` / ``tool``) is rejected -> 400, so
+#     structured output uses native JSON-schema output (see
+#     ``factory.bind_structured_output``).
+_ADAPTIVE_THINKING = {"type": "adaptive"}
 
 
 def create_anthropic_model(config: OpenDataSciConfig) -> BaseChatModel:
-    """Instantiate a ``ChatAnthropic`` model with adaptive thinking where supported."""
+    """Instantiate a ``ChatAnthropic`` model with adaptive thinking."""
     try:
         from langchain_anthropic import ChatAnthropic
     except ImportError as exc:
         raise ValueError("langchain-anthropic is not installed.") from exc
-    if supports_adaptive_thinking(config.model):
-        # Claude 4.6+ / Sonnet 5: adaptive thinking; explicit sampling
-        # parameters are rejected.
-        return ChatAnthropic(
-            model=config.model,
-            api_key=config.anthropic_api_key,
-            max_tokens=16000,
-            thinking={"type": "adaptive"},
-        )
-    # Models without adaptive thinking (e.g. haiku-4-5) run without thinking.
     return ChatAnthropic(
         model=config.model,
         api_key=config.anthropic_api_key,
-        temperature=config.primary_temperature,
         max_tokens=16000,
+        thinking=_ADAPTIVE_THINKING,
     )
 
 
 def create_anthropic_secondary_model(config: OpenDataSciConfig) -> BaseChatModel:
-    """Instantiate a cheap ``ChatAnthropic`` model for auxiliary tasks (thinking disabled)."""
+    """Instantiate a cheap ``ChatAnthropic`` model for auxiliary tasks.
+
+    Thinking cannot be turned off on current Claude models, so the secondary
+    model runs adaptive thinking at ``low`` effort: the model skips thinking on
+    most simple requests and keeps it short otherwise.  ``max_tokens`` leaves
+    headroom for that thinking on top of the short auxiliary answer.
+    """
     try:
         from langchain_anthropic import ChatAnthropic
     except ImportError as exc:
         raise ValueError("langchain-anthropic is not installed.") from exc
-    if supports_adaptive_thinking(config.secondary_model):
-        # Explicit temperature is rejected on Opus 4.7+ and Sonnet 5.
-        return ChatAnthropic(
-            model=config.secondary_model,
-            api_key=config.anthropic_api_key,
-            max_tokens=1000,
-        )
     return ChatAnthropic(
         model=config.secondary_model,
         api_key=config.anthropic_api_key,
-        temperature=0,
-        max_tokens=1000,
+        max_tokens=4000,
+        thinking=_ADAPTIVE_THINKING,
+        effort="low",
     )
 
 
