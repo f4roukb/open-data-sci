@@ -5,6 +5,7 @@ from pathlib import Path
 
 from langchain_core.tools import BaseTool
 
+from opendatasci.communication.base import BaseCrossSessionCommunicationManager
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.context.base import BaseContextStore
 from opendatasci.human_inputs.human_approval import (
@@ -22,7 +23,9 @@ from opendatasci.tools.coding import (
     create_coding_tools,
 )
 from opendatasci.tools.dataset_info import create_data_context_tools
+from opendatasci.tools.files import create_file_tools
 from opendatasci.tools.media import create_media_tools
+from opendatasci.tools.messaging import create_messaging_tools
 from opendatasci.tools.modes import create_mode_tools
 from opendatasci.tools.skills import create_skill_tools
 from opendatasci.tools.tasks import create_task_management_tools, create_task_tools
@@ -58,6 +61,11 @@ class ToolName(StrEnum):
     FETCH_URL = auto()
     ASK_USER_MCQ = auto()
     VERIFY_PYTHON_CODE = auto()
+    READ_FILE = auto()
+    EDIT_FILE = auto()
+    WRITE_FILE = auto()
+    LIST_AGENTS = auto()
+    MESSAGE_AGENT = auto()
 
 
 def _base_tools(
@@ -69,12 +77,14 @@ def _base_tools(
     approval_manager: HumanApprovalBaseManager | None = None,
     background_task_manager: BackgroundTaskManagerBase | None = None,
     enable_image_rendering: bool = False,
+    agent_messaging: bool = False,
 ) -> list[BaseTool]:
     tools: list[BaseTool] = [
         *create_coding_tools(sandbox, background_task_manager=background_task_manager),
         *create_cli_tools(sandbox, approval_manager=approval_manager),
         *create_data_context_tools(context_store, sandbox, persist=persist),
         *create_skill_tools(skill_store),
+        *create_file_tools(workspace, agent_messaging=agent_messaging),
     ]
     if isinstance(workspace, LocalWorkspace):
         workspace_path = Path(workspace.get_reference())
@@ -103,13 +113,7 @@ def create_worker_agent_tools(
         sandbox = SRTSandbox(workspace_path=Path(workspace.get_reference()))
     if skill_store is None:
         user_skills_dir = Path(context_store.root) / "skills" if context_store is not None else None
-        user_domains_dir = (
-            Path(context_store.root) / "skill_domains" if context_store is not None else None
-        )
-        skill_store = LocalSkillStore(
-            [user_skills_dir] if user_skills_dir is not None else None,
-            [user_domains_dir] if user_domains_dir is not None else None,
-        )
+        skill_store = LocalSkillStore([user_skills_dir] if user_skills_dir is not None else None)
     return _base_tools(
         workspace,
         sandbox,
@@ -129,6 +133,7 @@ def create_execution_mode_tools(
     skill_store: BaseSkillStore | None = None,
     datasci_config: OpenDataSciConfig | None = None,
     background_task_manager: BackgroundTaskManagerBase | None = None,
+    cross_session_manager: BaseCrossSessionCommunicationManager | None = None,
 ) -> list[BaseTool]:
     """Return the main agent's full tool set — the default, execution-mode list.
 
@@ -141,6 +146,9 @@ def create_execution_mode_tools(
     run whichever tool the model actually called (e.g. ``exit_plan_mode``,
     which never appears in the execution-mode list itself).
 
+    With a *cross_session_manager* (OpenDataSci running locally), the agent
+    can also list and message the other agents in its workspace.
+
     *skill_store*, *datasci_config*, and *background_task_manager* are provided by
     the caller when it already has an instance to share (e.g. across agent
     turns); otherwise a default is created here. Every tool downstream of this
@@ -150,13 +158,7 @@ def create_execution_mode_tools(
     datasci_config = datasci_config or OpenDataSciConfig()
     if skill_store is None:
         user_skills_dir = Path(context_store.root) / "skills" if context_store is not None else None
-        user_domains_dir = (
-            Path(context_store.root) / "skill_domains" if context_store is not None else None
-        )
-        skill_store = LocalSkillStore(
-            [user_skills_dir] if user_skills_dir is not None else None,
-            [user_domains_dir] if user_domains_dir is not None else None,
-        )
+        skill_store = LocalSkillStore([user_skills_dir] if user_skills_dir is not None else None)
     if background_task_manager is None:
         output_root = (
             Path(context_store.root) / "workers" / "outputs" if context_store is not None else None
@@ -172,7 +174,10 @@ def create_execution_mode_tools(
         approval_manager=approval_manager,
         background_task_manager=background_task_manager,
         enable_image_rendering=datasci_config.enable_image_rendering,
+        agent_messaging=cross_session_manager is not None,
     )
+    if cross_session_manager is not None:
+        tools.extend(create_messaging_tools(cross_session_manager))
     tools.extend(create_code_verification_tools(datasci_config))
     tools.extend(create_mode_tools(skill_store, context_store, session_id))
     tools.extend(

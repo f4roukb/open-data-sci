@@ -38,7 +38,7 @@ from opendatasci import (
 | [TUI Service](session_manager.md) | `OpenDataSciTuiService` — service layer used by the terminal UI |
 | [Memory](memory.md) | `ChatTurnContext`, `ChatTurnSummary`, `ChatHistoryCompaction`, message provenance tagging |
 | [Workspace](workbench.md) | `BaseWorkspace`, `LocalWorkspace` |
-| [Skills](skills.md) | `Skill`, `SkillDomain`, `BaseSkillStore`, `LocalSkillStore` |
+| [Skills](skills.md) | `Skill`, `SkillFile`, `BaseSkillStore`, `LocalSkillStore` |
 | [Sandbox & Execution](session.md) | `BaseSandbox`, `SandboxExecResult`, TUI command allowlist |
 | [Background Tasks](tasks.md) | `BackgroundTaskManagerBase`, `BackgroundTaskManager`, `BackgroundTaskRecord`, `BackgroundTaskStatus` — the data model behind background-scheduled worker subtasks |
 | [Events & Types](types.md) | `AgentStreamEvent` — all event types explained |

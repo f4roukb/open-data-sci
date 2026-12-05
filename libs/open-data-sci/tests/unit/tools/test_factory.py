@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from opendatasci.communication import BaseCrossSessionCommunicationManager
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.context.base import BaseContextStore
 from opendatasci.human_inputs.human_approval import HumanApprovalBaseManager
@@ -58,6 +59,11 @@ class TestToolName:
             "fetch_url",
             "ask_user_mcq",
             "verify_python_code",
+            "read_file",
+            "edit_file",
+            "write_file",
+            "list_agents",
+            "message_agent",
         }
         actual = {member.value for member in ToolName}
         assert expected == actual
@@ -197,6 +203,9 @@ class TestWorkerToolSetExact:
             "profile_dataset",
             "load_skill",
             "list_skills",
+            "read_file",
+            "edit_file",
+            "write_file",
         }
     )
 
@@ -366,6 +375,28 @@ class TestCreateMainAgentTools:
         names = {t.name for t in tools}
         assert "switch_agentic_mode" in names
         assert "exit_plan_mode" not in names
+
+    def test_excludes_agent_messaging_without_a_manager(self) -> None:
+        tools = create_execution_mode_tools(
+            _make_workspace(), _make_sandbox(), None, sandbox_factory=_make_sandbox_factory()
+        )
+        names = {t.name for t in tools}
+        assert not names & {"list_agents", "message_agent"}
+        edit = next(t for t in tools if t.name == "edit_file")
+        assert edit.agent_messaging is False  # type: ignore[attr-defined]
+
+    def test_includes_agent_messaging_with_a_manager(self) -> None:
+        tools = create_execution_mode_tools(
+            _make_workspace(),
+            _make_sandbox(),
+            None,
+            sandbox_factory=_make_sandbox_factory(),
+            cross_session_manager=MagicMock(spec=BaseCrossSessionCommunicationManager),
+        )
+        names = {t.name for t in tools}
+        assert {"list_agents", "message_agent"} <= names
+        edit = next(t for t in tools if t.name == "edit_file")
+        assert edit.agent_messaging is True  # type: ignore[attr-defined]
 
     def test_includes_ask_user_mcq(self) -> None:
         tools = create_execution_mode_tools(

@@ -21,11 +21,6 @@ model: claude-sonnet-5-5
 secondary_provider: openai
 secondary_model: gpt-6-luna
 
-# ── Sampling ──────────────────────────────────────────────────────────────────
-# primary_temperature: not sent to Claude models (they use
-# adaptive thinking and reject explicit sampling parameters); applies to other models.
-primary_temperature: 0.1
-
 # ── Agent identity ────────────────────────────────────────────────────────────
 name: Sai
 
@@ -56,10 +51,6 @@ autocompaction_threshold: 80000
 # azure_endpoint: Azure OpenAI resource endpoint URL. Required for "azure".
 #   Falls back to AZURE_OPENAI_ENDPOINT env var.
 # azure_endpoint: https://my-resource.openai.azure.com
-
-# azure_api_version: Azure OpenAI API version.
-#   Falls back to AZURE_OPENAI_API_VERSION env var, then "2025-01-01-preview".
-# azure_api_version: 2025-01-01-preview
 
 # google_cloud_project: GCP project ID for Vertex AI.
 #   Falls back to GOOGLE_CLOUD_PROJECT env var.

@@ -1,31 +1,44 @@
 # Skills
 
-A **skill** is a named block of domain know-how that is injected into the agent's system prompt when it becomes active. Skills are organised into **skill domains** — maps of a broader task area that tell the agent which skills exist and when each applies.
+Skills use the open [Agent Skills](https://agentskills.io/specification) format, so a skill written for any compatible agent plugs in unchanged. A **skill** is a folder holding a `SKILL.md` — YAML frontmatter with a `name` and a `description` of what it does and when to use it, followed by Markdown instructions — plus any files bundled with it that the instructions point to:
 
-The agent resolves skills at runtime via a `BaseSkillStore`. The default implementation, `LocalSkillStore`, loads skills from local filesystem directories.
+```
+kaggle-com/
+├── SKILL.md            # name + description, then the instructions
+└── references/
+    ├── competitions.md
+    └── datasets.md
+```
+
+The agent sees every skill's name and description (`list_skills`), loads a skill's instructions into its system prompt when relevant (`load_skill(skill_name=...)`), and loads a bundled file when the instructions point to it (`load_skill(file="references/competitions.md")`). One skill and one of its files are active at a time.
+
+The agent resolves skills at runtime via a `BaseSkillStore`. The default implementation, `LocalSkillStore`, loads skill folders from local directories.
 
 ## Built-in skills
 
-The library ships with built-in skills and skill domains covering data science, machine learning, deep learning, competitive data science, quantitative analysis, data science education, and curated entry points into specific external sites (`kaggle.com`, `arxiv.org`, `huggingface.co`, `github.com`, `paperswithcode.com`, `finance.yahoo.com`). They are loaded automatically; no configuration is needed.
+The library ships with built-in skills covering data science, machine learning, deep learning, competitive data science, quantitative analysis, data science education, and curated entry points into specific external sites (`kaggle-com`, `arxiv-org`, `huggingface-co`, `github-com`, `paperswithcode-com`, `finance-yahoo-com`). They are loaded automatically; no configuration is needed.
 
 ## Custom skills
 
 `create_agent()` scans skills in three layers, in increasing order of precedence: the
-bundled built-ins, then the current workspace's own `.opendatasci/skills/` directory
-(`.opendatasci/skill_domains/` for skill domains), then an explicit
-`OpenDataSciConfig.skills_directory` (or the `SKILLS_DIRECTORY` env var) override if set.
-A name that clashes across layers resolves to the higher-precedence one.
+bundled built-ins, then the current workspace's own `.opendatasci/skills/` directory, then an
+explicit `OpenDataSciConfig.skills_directory` (or the `SKILLS_DIRECTORY` env var) override if
+set. A name that exists at more than one layer resolves to the highest-precedence one.
 
-The simplest way to add skills to a single workspace is to drop `.md` files straight into
-its `.opendatasci/skills/` directory — no configuration needed. To share a skills directory
-across workspaces, point `skills_directory` at it instead:
+The simplest way to add a skill to a single workspace is to drop its folder into the
+workspace's `.opendatasci/skills/` directory — no configuration needed. To share skills
+across workspaces, point `skills_directory` at a directory of skill folders instead:
 
 ```
 my_skills/
-    finance.md          # standalone skill, keyed "finance"
     trading/
-        execution.md    # domain skill, keyed "trading::execution"
-        risk.md         # domain skill, keyed "trading::risk"
+        SKILL.md
+        references/
+            execution.md
+            risk.md
+    pdf/                # e.g. a skill published for another agent
+        SKILL.md
+        reference.md
 ```
 
 ```python
@@ -37,29 +50,23 @@ async with create_agent("data.csv", config=config) as agent:
     ...
 ```
 
-Custom skills are merged with the built-in set and the workspace's own skills; a name that
-exists at more than one layer resolves to the highest-precedence one (`skills_directory` >
-workspace `.opendatasci/skills/` > built-in). `LocalSkillStore.load_user_defined()` returns
-just the non-built-in skills — everything from the workspace directory and the explicit
-`skills_directory` override, with the bundled built-ins excluded.
+Only text files bundled with a skill can be loaded, and only from inside the skill's folder.
+Scripts bundled with a skill are not executed for you: the agent can read them, but runs code
+in its own sandbox.
 
 ## Custom skill store
 
-Subclass `BaseSkillStore` to load skills from any source (a database, remote store, etc.) and pass the instance to `Agent`:
+Subclass `BaseSkillStore` to load skills from any source (a database, remote store, etc.) and pass the instance to `Agent`. `parse_skill_md()` splits a `SKILL.md` into its frontmatter and body:
 
 ```python
-from opendatasci.skills.base import BaseSkillStore, Skill, SkillDomain
+from opendatasci.skills.base import BaseSkillStore, Skill, SkillFile, parse_skill_md
 from opendatasci.agents.agents import Agent
 from opendatasci import LocalWorkspace, OpenDataSciConfig
 
 class RemoteSkillStore(BaseSkillStore):
-    def load(self, name: str) -> Skill | None:
-        # fetch from a remote store …
-        ...
-
-    def load_domain(self, name: str) -> SkillDomain | None: ...
-    def list_skills(self) -> dict[str, Skill]: ...
-    def list_domains(self) -> dict[str, SkillDomain]: ...
+    async def list_skills(self) -> dict[str, Skill]: ...
+    async def load(self, name: str) -> Skill | None: ...
+    async def load_file(self, skill: str, path: str) -> SkillFile | None: ...
 
 async with Agent(
     workspace=LocalWorkspace("data.csv"),
@@ -78,7 +85,14 @@ async with Agent(
 
 ---
 
-::: opendatasci.skills.base.SkillDomain
+::: opendatasci.skills.base.SkillFile
+    options:
+      show_root_heading: true
+      show_source: false
+
+---
+
+::: opendatasci.skills.base.parse_skill_md
     options:
       show_root_heading: true
       show_source: false

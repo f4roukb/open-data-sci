@@ -109,7 +109,6 @@ async def main() -> None:
     config = OpenDataSciConfig(
         provider="openai_compatible_server",
         model="Qwen/Qwen3.5-4B",
-        primary_temperature=0.1,
     )
 
     csv_files = sorted(data_dir.glob("*.csv"))

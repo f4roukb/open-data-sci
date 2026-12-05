@@ -504,7 +504,6 @@ Examples:
     overrides, coerce_error = _coerce_config_values(cast("dict[str, str]", overrides))
     if coerce_error is not None:
         logger.warning("Dropping invalid persisted config value: %s", coerce_error)
-        overrides.pop("worker_timeout_seconds", None)
     overrides["enable_image_rendering"] = terminal_is_interactive()
     datasci_config = datasci_config.model_copy(update=overrides)
 

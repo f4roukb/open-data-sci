@@ -15,12 +15,11 @@ from opendatasci import OpenDataSciConfig
 # Defaults — uses Anthropic with claude-sonnet-5-5
 config = OpenDataSciConfig()
 
-# OpenAI with custom temperature
+# OpenAI
 config = OpenDataSciConfig(
     provider="openai",
     model="gpt-6.2-sol",
     openai_api_key="sk-...",
-    primary_temperature=0.2,
 )
 
 # Mixed providers — Anthropic for the primary model, OpenAI for summarisation
@@ -62,15 +61,8 @@ config = OpenDataSciConfig.from_yaml("opendatasci_config.yaml")
 | `aws_region` | `REGION` | AWS region for Bedrock |
 | `google_cloud_project` | `GOOGLE_CLOUD_PROJECT` | GCP project ID for Vertex AI |
 | `google_cloud_location` | `GOOGLE_CLOUD_LOCATION` | Vertex AI region |
-| `azure_endpoint` | `AZURE_OPENAI_ENDPOINT` | Azure OpenAI resource endpoint URL |
-| `azure_api_version` | `AZURE_OPENAI_API_VERSION` | Azure API version (default: `2025-01-01-preview`) |
+| `azure_endpoint` | `AZURE_OPENAI_ENDPOINT` | Azure OpenAI resource endpoint URL. Requests use the v1 GA API (`{endpoint}/openai/v1/`), which takes no dated api-version |
 | `llm_server_base_url` | `LLM_SERVER_BASE_URL` | Custom endpoint for Ollama / OpenAI-compatible server. Field default is `None`; if unset, falls back at runtime to `http://localhost:11434` for `ollama` and `http://localhost:8000/v1` for `openai_compatible_server` |
-
-### Sampling & reasoning
-
-| Field | Env var | Default | Description |
-|-------|---------|---------|-------------|
-| `primary_temperature` | `PRIMARY_TEMPERATURE` | `0.0` | LLM sampling temperature for the primary model (not sent to Claude models, which reject sampling parameters) |
 
 ### Agent behaviour
 
@@ -84,10 +76,8 @@ config = OpenDataSciConfig.from_yaml("opendatasci_config.yaml")
 
 | Field | Env var | Default | Description |
 |-------|---------|---------|-------------|
-| `skills_directory` | `SKILLS_DIRECTORY` | `None` | Path to a directory of custom skill files, loaded in addition to built-ins |
+| `skills_directory` | `SKILLS_DIRECTORY` | `None` | Path to a directory of custom skill folders (Agent Skills format), loaded in addition to built-ins |
 | `builtin_skills_directory` | `BUILTIN_SKILLS_DIRECTORY` | *(bundled)* | Path to the built-in skills directory — override only to replace defaults entirely |
-| `skill_domains_directory` | `SKILL_DOMAINS_DIRECTORY` | `None` | Path to a directory of custom skill domains, loaded in addition to built-ins |
-| `builtin_skill_domains_directory` | `BUILTIN_SKILL_DOMAINS_DIRECTORY` | *(bundled)* | Path to the built-in skill domains directory — override only to replace defaults entirely |
 
 ### Sandbox
 
@@ -95,6 +85,7 @@ config = OpenDataSciConfig.from_yaml("opendatasci_config.yaml")
 |-------|---------|---------|-------------|
 | `local_code_exec_timeout` | `CODE_EXEC_TIMEOUT` | `1800` | Max seconds for a single local sandbox execution |
 | `enable_image_rendering` | `ENABLE_IMAGE_RENDERING` | `False` | Whether the `render_image` tool is offered to the agent. Set internally by the TUI based on terminal graphics-protocol support — not typically set by hand |
+| `runs_locally` | `RUNS_LOCALLY` | `True` | Whether OpenDataSci runs on the user's machine (TUI, script, notebook). When `True`, `create_agent()` lets agents in the same workspace list and message each other (`list_agents`, `message_agent`). Set `False` when serving agents as a service |
 
 ### MCP
 
@@ -129,7 +120,6 @@ model: claude-sonnet-5-5
 secondary_provider: openai
 secondary_model: gpt-6-luna
 
-primary_temperature: 0.1
 
 name: Sai
 

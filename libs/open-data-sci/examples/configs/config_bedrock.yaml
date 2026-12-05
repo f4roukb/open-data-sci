@@ -23,11 +23,6 @@ model: us.anthropic.claude-sonnet-5-5
 secondary_provider: bedrock
 secondary_model: us.anthropic.claude-haiku-5-5
 
-# ── Sampling ──────────────────────────────────────────────────────────────────
-# primary_temperature: not sent to Claude models (they use
-# adaptive thinking and reject explicit sampling parameters); applies to other models.
-primary_temperature: 0.1
-
 # ── Region ────────────────────────────────────────────────────────────────────
 # Falls back to REGION env var, then us-east-1.
 # The cross-region inference model prefix (us./eu./ap.) must match this region.

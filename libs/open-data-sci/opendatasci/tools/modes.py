@@ -71,7 +71,7 @@ Args:
     communication: Brief message to the user about what you're doing
                    (e.g. "This task has several interdependent steps — let me plan it first.").
     skill:         Optional skill profile to load before reviewing, only used
-                   when mode is "self_review" (e.g. "data_science"). Omit to
+                   when mode is "self_review" (e.g. "data-science"). Omit to
                    keep the current skill.\
 """
     args_schema: type[BaseModel] = CallArgs
@@ -111,7 +111,7 @@ Args:
 
         if mode is AgentMode.PLAN:
             return self._enter_plan_mode(tool_call_id)
-        return self._enter_self_review_mode(skill, tool_call_id)
+        return await self._enter_self_review_mode(skill, tool_call_id)
 
     def _enter_plan_mode(self, tool_call_id: str) -> Command[AgentState]:
         if self.context_store is None or self.session_id is None:
@@ -143,12 +143,14 @@ Args:
             }
         )
 
-    def _enter_self_review_mode(self, skill: str | None, tool_call_id: str) -> Command[AgentState]:
+    async def _enter_self_review_mode(
+        self, skill: str | None, tool_call_id: str
+    ) -> Command[AgentState]:
         state_update: dict[str, Any] = {"is_self_review_mode": True}
         if skill is not None:
-            loaded = self.skill_store.load(skill)
+            loaded = await self.skill_store.load(skill)
             if loaded is None:
-                available = ", ".join(sorted(self.skill_store.list_skills()))
+                available = ", ".join(sorted(await self.skill_store.list_skills()))
                 return Command(
                     update={
                         "messages": [
@@ -160,6 +162,7 @@ Args:
                     }
                 )
             state_update["active_skills"] = [loaded]
+            state_update["active_skill_files"] = []
 
         state_update["messages"] = [
             ToolMessage(

@@ -9,10 +9,15 @@ can supply a :class:`BaseSessionManager` backed by shared storage and run the
 agent in a stateless microservice.
 """
 
+import fcntl
 import json
 import logging
+import os
+import tempfile
 import uuid
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -63,8 +68,10 @@ class LocalSessionManager(BaseSessionManager):
     ``created_at`` is stamped when the session entry is first written and
     ``last_updated_at`` on every write.  The file is read on every lookup and
     rewritten on every thread creation, so no thread state is held in memory.
-    Not safe for concurrent writers; the TUI runs it on a single event loop
-    in a single process.
+    Several processes (e.g. two TUIs in one workspace) may share the file:
+    each update holds an exclusive lock on ``session.json.lock`` and replaces
+    the file atomically, so no update is lost and readers never see a
+    partial write.
 
     Args:
         workspace_path: Root directory of the active workspace.
@@ -84,12 +91,13 @@ class LocalSessionManager(BaseSessionManager):
     def create_thread(self) -> uuid.UUID:
         now = datetime.now(timezone.utc)
         thread = SessionThread(thread_id=uuid.uuid4(), created_at=now)
-        sessions = self._load()
-        session = sessions.setdefault(self._session_id, {})
-        session.setdefault("created_at", now.isoformat())
-        session["last_updated_at"] = now.isoformat()
-        session.setdefault("threads", []).append(thread.model_dump(mode="json"))
-        self._save(sessions)
+        with self._locked():
+            sessions = self._load()
+            session = sessions.setdefault(self._session_id, {})
+            session.setdefault("created_at", now.isoformat())
+            session["last_updated_at"] = now.isoformat()
+            session.setdefault("threads", []).append(thread.model_dump(mode="json"))
+            self._save(sessions)
         return thread.thread_id
 
     def get_current_thread(self) -> uuid.UUID:
@@ -108,6 +116,25 @@ class LocalSessionManager(BaseSessionManager):
             return {}
         return data if isinstance(data, dict) else {}
 
-    def _save(self, sessions: dict[str, Any]) -> None:
+    @contextmanager
+    def _locked(self) -> Iterator[None]:
+        """Hold an exclusive, cross-process lock for a read-modify-write."""
         self._session_file.parent.mkdir(parents=True, exist_ok=True)
-        self._session_file.write_text(json.dumps(sessions, indent=2), encoding="utf-8")
+        lock_file = self._session_file.with_name(_SESSION_FILE + ".lock")
+        with open(lock_file, "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+
+    def _save(self, sessions: dict[str, Any]) -> None:
+        directory = self._session_file.parent
+        fd, tmp = tempfile.mkstemp(dir=directory, prefix=".session-", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(sessions, f, indent=2)
+            os.replace(tmp, self._session_file)
+        except BaseException:
+            os.unlink(tmp)
+            raise

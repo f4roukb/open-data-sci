@@ -99,6 +99,11 @@ register(
     "profile_dataset",
     ToolDisplay(label="Profiling dataset", summary_arg="summary"),
 )
+register("read_file", ToolDisplay(label="Reading file", summary_arg="summary"))
+register("edit_file", ToolDisplay(label="Editing file", summary_arg="summary"))
+register("write_file", ToolDisplay(label="Writing file", summary_arg="summary"))
+register("list_agents", ToolDisplay(label="Listing agents", summary_arg="summary"))
+register("message_agent", ToolDisplay(label="Messaging agent", summary_arg="summary"))
 register(
     "list_workspace_files",
     ToolDisplay(label="Listing workspace files", summary_arg="summary"),

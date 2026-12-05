@@ -1,0 +1,274 @@
+"""File tools: read_file, edit_file and write_file.
+
+An agent may only change an existing file it has read with ``read_file``
+since the file last changed. Each agent's tools remember the version of every
+file they read or wrote; ``edit_file`` and ``write_file`` refuse when the file
+no longer matches it — another agent or the user changed it in between. The
+check and the write happen atomically in the workspace
+(:meth:`~opendatasci.workspace.base.BaseWorkspace.write_file`), so two agents
+can never both overwrite the same version.
+"""
+
+import os
+from typing import Any, override
+
+from langchain_core.tools import BaseTool
+from pydantic import BaseModel
+
+from opendatasci.tools.base import OpenDataSciBaseTool
+from opendatasci.workspace.base import BaseWorkspace, WorkspaceConflictError
+
+_MAX_READ_BYTES = 10 * 1024 * 1024
+_DEFAULT_LINE_LIMIT = 2000
+
+
+class _ReadVersions:
+    """The version of each file as one agent last read or wrote it."""
+
+    def __init__(self) -> None:
+        self._by_path: dict[str, str] = {}
+
+    def get(self, path: str) -> str | None:
+        return self._by_path.get(os.path.normpath(path))
+
+    def set(self, path: str, version: str) -> None:
+        self._by_path[os.path.normpath(path)] = version
+
+
+class _FileTool(OpenDataSciBaseTool):
+    workspace: BaseWorkspace
+    read_versions: _ReadVersions
+    agent_messaging: bool = False
+
+    def _stale(self, path: str) -> str:
+        message = (
+            f"'{path}' has changed since you last read it — another agent or the user may "
+            "be modifying it. Read it again with read_file before changing it."
+        )
+        if self.agent_messaging:
+            message += (
+                " If this keeps happening, call list_agents and use message_agent to "
+                "coordinate with the agent working on it — e.g. ask it to message you "
+                "when it is done with the file."
+            )
+        return message
+
+    @staticmethod
+    def _not_read(path: str) -> str:
+        return f"Read '{path}' with read_file before changing it."
+
+    @staticmethod
+    def _error(path: str, exc: Exception) -> str:
+        if isinstance(exc, FileNotFoundError):
+            return f"File '{path}' not found."
+        if isinstance(exc, IsADirectoryError):
+            return f"'{path}' is a directory."
+        if isinstance(exc, PermissionError):
+            return str(exc)
+        raise exc
+
+
+class ReadFileTool(_FileTool):
+    """Read a text file from the workspace."""
+
+    class CallArgs(BaseModel):
+        path: str
+        summary: str
+        communication: str
+        offset: int = 1
+        limit: int = _DEFAULT_LINE_LIMIT
+
+    name: str = "read_file"
+    description: str = f"""\
+Read a text file from the workspace, with line numbers.
+
+Read a file before changing it with edit_file or write_file: they refuse to
+change a file you have not read since it last changed. Line numbers are for
+reference only — they are not part of the file.
+
+For data files (CSV, Parquet, Excel, ...) and anything large or binary, use
+execute_python_code instead.
+
+Args:
+    path:          File path, relative to the workspace root.
+    offset:        First line to return (1-based). Defaults to 1.
+    limit:         Maximum number of lines to return. Defaults to {_DEFAULT_LINE_LIMIT}.
+    summary:       3-4 word status label (e.g. "Reading train script").
+    communication: Brief message to the user about what you're doing
+                   (e.g. "Let me look at the training script.").\
+"""
+    args_schema: type[BaseModel] = CallArgs
+
+    @override
+    async def _arun(
+        self,
+        path: str,
+        summary: str,
+        communication: str,
+        offset: int = 1,
+        limit: int = _DEFAULT_LINE_LIMIT,
+        **kwargs: Any,
+    ) -> str:
+        try:
+            file = await self.workspace.read_file(path)
+        except OSError as exc:
+            return self._error(path, exc)
+        if len(file.content) > _MAX_READ_BYTES:
+            return f"'{path}' is too large for read_file; use execute_python_code."
+        try:
+            text = file.content.decode("utf-8")
+        except UnicodeDecodeError:
+            return f"'{path}' is not a text file; use execute_python_code to inspect it."
+        self.read_versions.set(path, file.version)
+
+        lines = text.splitlines()
+        if not lines:
+            return f"'{path}' is empty."
+        start = max(offset, 1)
+        shown = lines[start - 1 : start - 1 + max(limit, 0)]
+        body = "\n".join(f"{n:>6}\t{line}" for n, line in enumerate(shown, start))
+        if len(shown) == len(lines):
+            return body
+        end = start + len(shown) - 1
+        return f"{body}\n\n(lines {start}-{end} of {len(lines)}; pass offset to read more)"
+
+
+class EditFileTool(_FileTool):
+    """Replace exact text in a workspace file you have read."""
+
+    class CallArgs(BaseModel):
+        path: str
+        old_text: str
+        new_text: str
+        summary: str
+        communication: str
+        replace_all: bool = False
+
+    name: str = "edit_file"
+    description: str = """\
+Replace exact text in a text file of the workspace.
+
+You must have read the file with read_file since it last changed; otherwise
+the edit is refused and you must read it again. A refusal means another agent
+or the user changed the file after you read it.
+
+Args:
+    path:          File path, relative to the workspace root.
+    old_text:      Exact text to replace (without read_file's line numbers).
+                   Must occur exactly once unless replace_all is true; include
+                   surrounding lines to make it unique.
+    new_text:      Replacement text.
+    replace_all:   Replace every occurrence of old_text. Defaults to false.
+    summary:       3-4 word status label (e.g. "Fixing loader path").
+    communication: Brief message to the user about what you're doing
+                   (e.g. "Let me fix the data path in the loader.").\
+"""
+    args_schema: type[BaseModel] = CallArgs
+
+    @override
+    async def _arun(
+        self,
+        path: str,
+        old_text: str,
+        new_text: str,
+        summary: str,
+        communication: str,
+        replace_all: bool = False,
+        **kwargs: Any,
+    ) -> str:
+        known = self.read_versions.get(path)
+        if known is None:
+            return self._not_read(path)
+        try:
+            file = await self.workspace.read_file(path)
+        except OSError as exc:
+            return self._error(path, exc)
+        if file.version != known:
+            return self._stale(path)
+
+        text = file.content.decode("utf-8")
+        count = text.count(old_text) if old_text else 0
+        if count == 0:
+            return f"old_text not found in '{path}'. Nothing was changed."
+        if count > 1 and not replace_all:
+            return (
+                f"old_text occurs {count} times in '{path}'. Include more surrounding text "
+                "to make it unique, or set replace_all. Nothing was changed."
+            )
+        updated = text.replace(old_text, new_text)
+        try:
+            version = await self.workspace.write_file(
+                path, updated.encode("utf-8"), expected_version=known
+            )
+        except WorkspaceConflictError:
+            return self._stale(path)
+        self.read_versions.set(path, version)
+        return f"Edited '{path}'."
+
+
+class WriteFileTool(_FileTool):
+    """Create a workspace file, or overwrite one you have read."""
+
+    class CallArgs(BaseModel):
+        path: str
+        content: str
+        summary: str
+        communication: str
+
+    name: str = "write_file"
+    description: str = """\
+Create a text file in the workspace, or overwrite one you have read.
+
+Overwriting requires having read the file with read_file since it last
+changed, as for edit_file. Prefer edit_file for changes to an existing file.
+
+Args:
+    path:          File path, relative to the workspace root. Missing parent
+                   directories are created.
+    content:       The full file content.
+    summary:       3-4 word status label (e.g. "Writing report").
+    communication: Brief message to the user about what you're doing
+                   (e.g. "Let me write up the findings.").\
+"""
+    args_schema: type[BaseModel] = CallArgs
+
+    @override
+    async def _arun(
+        self, path: str, content: str, summary: str, communication: str, **kwargs: Any
+    ) -> str:
+        try:
+            current = (await self.workspace.read_file(path)).version
+        except FileNotFoundError:
+            current = None
+        except OSError as exc:
+            return self._error(path, exc)
+        if current is not None:
+            known = self.read_versions.get(path)
+            if known is None:
+                return self._not_read(path)
+            if known != current:
+                return self._stale(path)
+        try:
+            version = await self.workspace.write_file(
+                path, content.encode("utf-8"), expected_version=current
+            )
+        except WorkspaceConflictError:
+            return self._stale(path)
+        self.read_versions.set(path, version)
+        return f"Wrote '{path}'."
+
+
+def create_file_tools(workspace: BaseWorkspace, *, agent_messaging: bool) -> list[BaseTool]:
+    """Return one agent's ``read_file``, ``edit_file`` and ``write_file`` tools.
+
+    The tools share what this agent has read, so each agent — the main agent
+    and every worker — needs its own set. *agent_messaging* adds guidance to
+    coordinate through ``list_agents`` / ``message_agent`` when a file keeps
+    changing under the agent.
+    """
+    shared: dict[str, Any] = {
+        "workspace": workspace,
+        "read_versions": _ReadVersions(),
+        "agent_messaging": agent_messaging,
+    }
+    return [ReadFileTool(**shared), EditFileTool(**shared), WriteFileTool(**shared)]

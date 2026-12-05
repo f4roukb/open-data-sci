@@ -29,7 +29,7 @@ sudo dnf install -y bubblewrap socat ripgrep
 sudo pacman -S --noconfirm bubblewrap socat ripgrep
 ```
 
-Additionally, install the [GitHub CLI](https://cli.github.com) (`gh`) to use the built-in **`github.com`** skill (`execute_cli_command` shells out to it for read-oriented GitHub lookups):
+Additionally, install the [GitHub CLI](https://cli.github.com) (`gh`) to use the built-in **`github-com`** skill (`execute_cli_command` shells out to it for read-oriented GitHub lookups):
 
 ```bash
 # macOS
@@ -70,7 +70,7 @@ pip install "open-data-sci[deep-learning]" # Deep learning on the host — PyTor
 pip install "open-data-sci[finance]" # Finance data — yfinance
 ```
 
-The `[deep-learning]` extra — deep learning directly on the host, for machines with a GPU or NPU — is required for the built-in **Deep Learning** skill; `[finance]` for the built-in **`finance.yahoo.com`** skill. Combine extras freely:
+The `[deep-learning]` extra — deep learning directly on the host, for machines with a GPU or NPU — is required for the built-in **Deep Learning** skill; `[finance]` for the built-in **`finance-yahoo-com`** skill. Combine extras freely:
 
 > **GPU access inside the sandbox is opt-in, and it's a real host-kernel exposure.** When a `[deep-learning]` package (`torch`, `jax`, `transformers`, `sentence-transformers`) is installed, the sandbox bind-mounts the host's accelerator device nodes (`/dev/nvidia*`, `/dev/dri/renderD*`, `/dev/dxg` for WSL2, and `/dev/accel/*` for NPUs on Linux) so those frameworks can actually use the hardware — otherwise sandboxed code has no path to accelerator hardware at all. This is a materially different risk than the sandbox's filesystem/network isolation: it hands sandboxed code direct `ioctl` access to the host kernel's GPU driver (GPU driver ioctl surfaces have a real CVE history), and there's no GPU-equivalent of the CPU/memory resource limits the sandbox otherwise enforces. A warning is logged whenever this activates. See the module docstring in `opendatasci/sandbox/srt.py` for the full detail — deep learning on macOS runs on CPU only, with no accelerator passthrough. Uninstall the `[deep-learning]` packages to disable this entirely.
 
@@ -98,6 +98,8 @@ on first launch.
 | Azure OpenAI | `azure` | `gpt-6.2-sol` | `AZURE_OPENAI_API_KEY` or service principal |
 | Ollama | `ollama` | `qwen3.5:9b` | none (local server) |
 | OpenAI-compatible server (e.g. vLLM) | `openai_compatible_server` | `Qwen/Qwen3.5-4B` | none (self-hosted) |
+
+Local providers (`ollama`, `openai_compatible_server`) support **Qwen 3.5 up to Qwen 4** (e.g. `qwen3.5:9b`, `qwen3.5:27b`, `qwen3.8:27b` on Ollama; `Qwen/Qwen3.5-4B` on vLLM). Serve them with tool calling enabled.
 
 ### Authentication
 
@@ -252,7 +254,6 @@ config = OpenDataSciConfig(
     provider="openai",
     model="gpt-6.2-sol",
     openai_api_key="sk-...",
-    primary_temperature=0.2,
 )
 
 async with create_agent("data.parquet", config=config) as agent:
@@ -312,7 +313,6 @@ model: claude-sonnet-5-5
 secondary_provider: openai
 secondary_model: gpt-6-luna
 
-primary_temperature: 0.1
 
 worker_timeout_seconds: 600
 autocompaction_threshold: 80000
@@ -337,10 +337,8 @@ my-project/
 └── .opendatasci/            # managed by OpenDataSci
     ├── session.json         # session-to-thread mapping (auto-managed)
     ├── plans/                # persisted agent plans (auto-managed)
-    ├── dataset_notes/        # persisted dataset notes (auto-managed)
-    ├── dataset_profiling/    # persisted dataset profile cards (auto-managed)
-    ├── skills/               # optional — custom skill files (see below)
-    └── skill_domains/        # optional — custom skill-domain manifests
+    ├── knowledge/            # dataset profiles and notes, as an OKF bundle (auto-managed)
+    └── skills/               # optional — custom skill folders (see below)
 ```
 
 ### MCP tool servers
@@ -367,7 +365,7 @@ Only the `http` and `sse` transports are supported.
 
 ### Skills
 
-Create `.opendatasci/skills/` in your workspace and add Markdown files describing domain-specific methodology. The agent loads these automatically and applies them as additional expertise.
+Create `.opendatasci/skills/` in your workspace and add skill folders in the open [Agent Skills](https://agentskills.io/specification) format (`<name>/SKILL.md`). The agent sees each skill's description and loads the ones it needs as additional expertise. See [Skills](api/skills.md).
 
 ---
 
@@ -383,19 +381,15 @@ Create `.opendatasci/skills/` in your workspace and add Markdown files describin
 | `OPENAI_API_KEY` | OpenAI / OpenAI-compatible server API key |
 | `GOOGLE_API_KEY` | Google Gemini API key |
 | `AZURE_OPENAI_API_KEY` | Azure OpenAI API key |
-| `AZURE_OPENAI_ENDPOINT` | Azure OpenAI resource URL |
-| `AZURE_OPENAI_API_VERSION` | Azure OpenAI API version (default: `2025-01-01-preview`) |
+| `AZURE_OPENAI_ENDPOINT` | Azure OpenAI resource URL (requests use the v1 GA API, `{endpoint}/openai/v1/`) |
 | `REGION` | Cloud region (Bedrock, default: `us-east-1`) |
 | `GOOGLE_CLOUD_PROJECT` | GCP project ID (Vertex AI) |
 | `GOOGLE_CLOUD_LOCATION` | Vertex AI region |
 | `LLM_SERVER_BASE_URL` | Custom endpoint (Ollama / OpenAI-compatible server) |
-| `PRIMARY_TEMPERATURE` | Sampling temperature for the primary model (default: `0.0`) |
 | `NAME` | Display name for the agent (default: `Sai`) |
 | `MCP_SERVERS` | MCP servers the agent may connect to |
-| `SKILLS_DIRECTORY` | Path to a directory of custom skill files, loaded in addition to built-ins |
+| `SKILLS_DIRECTORY` | Path to a directory of custom skill folders, loaded in addition to built-ins |
 | `BUILTIN_SKILLS_DIRECTORY` | Override the bundled built-in skills directory |
-| `SKILL_DOMAINS_DIRECTORY` | Path to a directory of custom skill domains, loaded in addition to built-ins |
-| `BUILTIN_SKILL_DOMAINS_DIRECTORY` | Override the bundled built-in skill domains directory |
 | `WORKER_TIMEOUT_SECONDS` | Max seconds to wait for spawned workers to finish (default: `300`) |
 | `AUTOCOMPACTION_THRESHOLD` | Token count at which context is compacted mid-turn (default: `96000`) |
 | `CODE_EXEC_TIMEOUT` | Max seconds for one sandbox execution (default: `1800`) |

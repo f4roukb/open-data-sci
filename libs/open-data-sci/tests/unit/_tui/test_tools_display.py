@@ -175,6 +175,11 @@ class TestRegistryContents:
 
     # ── Workspace ─────────────────────────────────────────────────────────────
 
+    def test_file_tool_labels(self) -> None:
+        assert REGISTRY["read_file"].label == "Reading file"
+        assert REGISTRY["edit_file"].label == "Editing file"
+        assert REGISTRY["write_file"].label == "Writing file"
+
     def test_list_workspace_files_label(self) -> None:
         assert REGISTRY["list_workspace_files"].label == "Listing workspace files"
 

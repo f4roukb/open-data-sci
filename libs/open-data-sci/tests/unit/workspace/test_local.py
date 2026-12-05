@@ -1,0 +1,173 @@
+"""Unit tests for opendatasci.workspace (LocalWorkspace file access)."""
+
+import asyncio
+import multiprocessing
+import os
+from pathlib import Path
+
+import pytest
+
+from opendatasci.workspace import LocalWorkspace, WorkspaceConflictError
+
+
+@pytest.fixture
+def workspace(tmp_path: Path) -> LocalWorkspace:
+    return LocalWorkspace(tmp_path)
+
+
+class TestConstruction:
+    def test_directory_is_the_workspace(self, tmp_path: Path) -> None:
+        assert LocalWorkspace(tmp_path).get_reference() == str(tmp_path.resolve())
+
+    def test_file_selects_its_parent(self, tmp_path: Path) -> None:
+        (tmp_path / "data.csv").write_text("a\n")
+        assert LocalWorkspace(tmp_path / "data.csv").get_reference() == str(tmp_path.resolve())
+
+    def test_missing_path_raises(self, tmp_path: Path) -> None:
+        with pytest.raises(FileNotFoundError):
+            LocalWorkspace(tmp_path / "missing")
+
+
+class TestReadFile:
+    async def test_returns_content_and_version(
+        self, workspace: LocalWorkspace, tmp_path: Path
+    ) -> None:
+        (tmp_path / "a.txt").write_bytes(b"hello")
+        file = await workspace.read_file("a.txt")
+        assert file.content == b"hello"
+        assert file.version
+
+    async def test_version_tracks_content(self, workspace: LocalWorkspace, tmp_path: Path) -> None:
+        (tmp_path / "a.txt").write_bytes(b"one")
+        first = (await workspace.read_file("a.txt")).version
+        assert (await workspace.read_file("a.txt")).version == first
+        (tmp_path / "a.txt").write_bytes(b"two")
+        assert (await workspace.read_file("a.txt")).version != first
+
+    async def test_absolute_path_inside_workspace(
+        self, workspace: LocalWorkspace, tmp_path: Path
+    ) -> None:
+        (tmp_path / "a.txt").write_bytes(b"x")
+        assert (await workspace.read_file(str(tmp_path / "a.txt"))).content == b"x"
+
+    async def test_missing_file_raises(self, workspace: LocalWorkspace) -> None:
+        with pytest.raises(FileNotFoundError):
+            await workspace.read_file("missing.txt")
+
+    async def test_directory_raises(self, workspace: LocalWorkspace, tmp_path: Path) -> None:
+        (tmp_path / "sub").mkdir()
+        with pytest.raises(IsADirectoryError):
+            await workspace.read_file("sub")
+
+    @pytest.mark.parametrize("path", ["../outside.txt", "/etc/hostname", "sub/../../x"])
+    async def test_paths_outside_the_workspace_are_refused(
+        self, workspace: LocalWorkspace, path: str
+    ) -> None:
+        with pytest.raises(PermissionError):
+            await workspace.read_file(path)
+
+    async def test_internal_state_directory_is_refused(
+        self, workspace: LocalWorkspace, tmp_path: Path
+    ) -> None:
+        (tmp_path / ".opendatasci").mkdir()
+        (tmp_path / ".opendatasci" / "session.json").write_text("{}")
+        with pytest.raises(PermissionError):
+            await workspace.read_file(".opendatasci/session.json")
+
+
+class TestWriteFile:
+    async def test_creates_a_new_file(self, workspace: LocalWorkspace, tmp_path: Path) -> None:
+        version = await workspace.write_file("new.txt", b"data", expected_version=None)
+        assert (tmp_path / "new.txt").read_bytes() == b"data"
+        assert version == (await workspace.read_file("new.txt")).version
+
+    async def test_creates_parent_directories(
+        self, workspace: LocalWorkspace, tmp_path: Path
+    ) -> None:
+        await workspace.write_file("a/b/c.txt", b"x", expected_version=None)
+        assert (tmp_path / "a" / "b" / "c.txt").read_bytes() == b"x"
+
+    async def test_create_refuses_an_existing_file(
+        self, workspace: LocalWorkspace, tmp_path: Path
+    ) -> None:
+        (tmp_path / "a.txt").write_bytes(b"old")
+        with pytest.raises(WorkspaceConflictError):
+            await workspace.write_file("a.txt", b"new", expected_version=None)
+        assert (tmp_path / "a.txt").read_bytes() == b"old"
+
+    async def test_overwrites_at_the_expected_version(
+        self, workspace: LocalWorkspace, tmp_path: Path
+    ) -> None:
+        (tmp_path / "a.txt").write_bytes(b"old")
+        version = (await workspace.read_file("a.txt")).version
+        await workspace.write_file("a.txt", b"new", expected_version=version)
+        assert (tmp_path / "a.txt").read_bytes() == b"new"
+
+    async def test_refuses_a_stale_version(self, workspace: LocalWorkspace, tmp_path: Path) -> None:
+        (tmp_path / "a.txt").write_bytes(b"old")
+        version = (await workspace.read_file("a.txt")).version
+        (tmp_path / "a.txt").write_bytes(b"changed by someone else")
+        with pytest.raises(WorkspaceConflictError):
+            await workspace.write_file("a.txt", b"new", expected_version=version)
+        assert (tmp_path / "a.txt").read_bytes() == b"changed by someone else"
+
+    async def test_refuses_an_expected_version_for_a_deleted_file(
+        self, workspace: LocalWorkspace, tmp_path: Path
+    ) -> None:
+        (tmp_path / "a.txt").write_bytes(b"old")
+        version = (await workspace.read_file("a.txt")).version
+        (tmp_path / "a.txt").unlink()
+        with pytest.raises(WorkspaceConflictError):
+            await workspace.write_file("a.txt", b"new", expected_version=version)
+
+    async def test_keeps_the_file_mode(self, workspace: LocalWorkspace, tmp_path: Path) -> None:
+        (tmp_path / "run.sh").write_bytes(b"echo hi")
+        (tmp_path / "run.sh").chmod(0o755)
+        version = (await workspace.read_file("run.sh")).version
+        await workspace.write_file("run.sh", b"echo bye", expected_version=version)
+        assert (tmp_path / "run.sh").stat().st_mode & 0o777 == 0o755
+
+    async def test_leaves_no_temporary_files(
+        self, workspace: LocalWorkspace, tmp_path: Path
+    ) -> None:
+        await workspace.write_file("a.txt", b"x", expected_version=None)
+        assert sorted(p.name for p in tmp_path.iterdir() if p.name != ".opendatasci") == ["a.txt"]
+
+    @pytest.mark.parametrize("path", ["../outside.txt", ".opendatasci/session.json"])
+    async def test_refuses_paths_it_cannot_read(self, workspace: LocalWorkspace, path: str) -> None:
+        with pytest.raises(PermissionError):
+            await workspace.write_file(path, b"x", expected_version=None)
+
+
+def _increment(workspace_dir: str, times: int) -> None:
+    """Read-modify-write a counter, retrying on conflicts like an agent would."""
+
+    async def run() -> None:
+        workspace = LocalWorkspace(workspace_dir)
+        for _ in range(times):
+            while True:
+                file = await workspace.read_file("counter.txt")
+                value = int(file.content) + 1
+                try:
+                    await workspace.write_file(
+                        "counter.txt", str(value).encode(), expected_version=file.version
+                    )
+                    break
+                except WorkspaceConflictError:
+                    continue
+
+    asyncio.run(run())
+
+
+class TestConcurrentWriters:
+    def test_conditional_writes_lose_no_update_across_processes(self, tmp_path: Path) -> None:
+        (tmp_path / "counter.txt").write_text("0")
+        context = multiprocessing.get_context("spawn")
+        workers = [context.Process(target=_increment, args=(str(tmp_path), 25)) for _ in range(4)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(timeout=60)
+            assert worker.exitcode == 0
+        assert (tmp_path / "counter.txt").read_text() == "100"
+        assert sorted(os.listdir(tmp_path)) == [".opendatasci", "counter.txt"]

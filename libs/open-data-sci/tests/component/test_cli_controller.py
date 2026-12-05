@@ -288,6 +288,7 @@ def _make_service_stub(
     svc.is_user_input_required = MagicMock(side_effect=lambda: state["input_required"])
     svc.task_manager = MagicMock()
     svc.task_manager.has_task_updates = MagicMock(return_value=False)
+    svc.cross_session_manager = None
     return svc
 
 

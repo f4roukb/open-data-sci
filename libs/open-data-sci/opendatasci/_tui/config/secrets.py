@@ -23,4 +23,11 @@ def save_secret_value(field: str, value: Any) -> None:
     """Persist a single ``field: value`` pair, preserving any existing entries."""
     data = load_secrets()
     data[field] = value
-    _save_yaml_dict(SECRETS_PATH, data)
+    _save_yaml_dict(SECRETS_PATH, data, private=True)
+
+
+def save_secret_values(values: dict[str, Any]) -> None:
+    """Persist several ``field: value`` pairs, preserving any existing entries."""
+    data = load_secrets()
+    data.update(values)
+    _save_yaml_dict(SECRETS_PATH, data, private=True)

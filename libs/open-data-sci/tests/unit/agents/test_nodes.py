@@ -1,6 +1,7 @@
 """Unit tests for opendatasci.agents.nodes."""
 
 import uuid
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 from langchain_core.messages import AIMessage, SystemMessage
@@ -379,3 +380,26 @@ class TestSynchronizationNode:
 
         assert len(result["messages"]) == 1
         assert isinstance(result["messages"][0], TaskMessage)
+
+
+class TestSynchronizationNodeAgentMessages:
+    async def test_delivers_messages_from_other_agents(self, tmp_path: Path) -> None:
+        from opendatasci.communication import LocalCrossSessionCommunicationManager
+        from opendatasci.memory.messages import AgentToAgentMessage
+
+        def manager(agent_id: str) -> LocalCrossSessionCommunicationManager:
+            return LocalCrossSessionCommunicationManager(workspace_path=tmp_path, agent_id=agent_id)
+
+        async with manager("me") as me, manager("other") as other:
+            await other.send("done with notes.md", agent_id="me")
+            node = SynchronizationNode(
+                background_task_manager=BackgroundTaskManager(), cross_session_manager=me
+            )
+            result = await node.ainvoke(_make_state())
+
+        (message,) = result["messages"]
+        assert isinstance(message, AgentToAgentMessage)
+        text = message.content[0]["text"]
+        assert "other" in text
+        assert "done with notes.md" in text
+        assert await node.ainvoke(_make_state()) == {}

@@ -30,13 +30,10 @@ model: gpt-6.2-sol
 secondary_provider: azure
 secondary_model: gpt-6-luna
 
-# ── Sampling ──────────────────────────────────────────────────────────────────
-primary_temperature: 0.1
-
-# ── Azure endpoint & API version ─────────────────────────────────────────────
-# Falls back to AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_API_VERSION env vars.
+# ── Azure endpoint ────────────────────────────────────────────────────────────
+# Falls back to AZURE_OPENAI_ENDPOINT env var.  Requests go to the v1 GA API
+# ({endpoint}/openai/v1/), which takes no dated api-version.
 # azure_endpoint: https://my-resource.openai.azure.com
-# azure_api_version: 2025-01-01-preview
 
 # ── Agent identity ────────────────────────────────────────────────────────────
 name: Sai

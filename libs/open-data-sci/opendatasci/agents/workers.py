@@ -20,7 +20,7 @@ from opendatasci.configs import OpenDataSciConfig
 from opendatasci.memory.messages import AgentToAgentMessage, MessageOrigin
 from opendatasci.models.factory import create_model, with_retry
 from opendatasci.prompts.caching import cached_system_prompt
-from opendatasci.skills.base import Skill, SkillDomain
+from opendatasci.skills.base import Skill
 
 logger = logging.getLogger(__name__)
 
@@ -59,18 +59,13 @@ class WorkerAgent:
                 content=cached_system_prompt(self._current_system_prompt, self._config.provider)  # type: ignore[arg-type]
             )
         ]
-        if state.active_skill_domains:
+        for content in [
+            *(skill.content for skill in state.active_skills),
+            *(file.content for file in state.active_skill_files),
+        ]:
             messages.append(
                 SystemMessage(
-                    content=cached_system_prompt(
-                        state.active_skill_domains[0].content, self._config.provider
-                    )  # type: ignore[arg-type]
-                )
-            )
-        for skill in state.active_skills:
-            messages.append(
-                SystemMessage(
-                    content=cached_system_prompt(skill.content, self._config.provider)  # type: ignore[arg-type]
+                    content=cached_system_prompt(content, self._config.provider)  # type: ignore[arg-type]
                 )
             )
         return messages
@@ -82,7 +77,6 @@ class WorkerAgent:
         on_event: OnEventCallback | None = None,
         messages_out: "list[Any] | None" = None,
         initial_active_skills: "list[Skill] | None" = None,
-        initial_active_skill_domains: "list[SkillDomain] | None" = None,
     ) -> str:
         """Execute *task* to completion and return the final text response."""
         self._current_system_prompt = system_prompt
@@ -93,7 +87,6 @@ class WorkerAgent:
                 )
             ],
             active_skills=list(initial_active_skills or []),
-            active_skill_domains=list(initial_active_skill_domains or []),
         )
         invoke_config: RunnableConfig = {
             "tags": [SUBAGENT_TAG],
@@ -137,14 +130,10 @@ class WorkerAgent:
 
         if messages_out is not None and final_state is not None:
             final_messages = final_state.get("messages", [])
-            final_active_skills: list[Skill] = final_state.get("active_skills", [])
-            final_active_skill_domains: list[SkillDomain] = final_state.get(
-                "active_skill_domains", []
-            )
             dummy_state = AgentState(
                 messages=[],
-                active_skills=final_active_skills,
-                active_skill_domains=final_active_skill_domains,
+                active_skills=final_state.get("active_skills", []),
+                active_skill_files=final_state.get("active_skill_files", []),
             )
             sys_messages = self._build_system_context(dummy_state)
             messages_out.extend([*sys_messages, *final_messages])

@@ -87,6 +87,7 @@ def mock_service() -> MagicMock:
     svc.is_user_input_required = MagicMock(return_value=False)
     svc.task_manager = MagicMock()
     svc.task_manager.has_task_updates = MagicMock(return_value=False)
+    svc.cross_session_manager = None
     return svc
 
 

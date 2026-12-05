@@ -358,7 +358,7 @@ def _make_sandbox_factory() -> MagicMock:
 
 def _make_store() -> MagicMock:
     store = MagicMock(spec=BaseSkillStore)
-    store.load = MagicMock(return_value=None)
+    store.load = AsyncMock(return_value=None)
     return store
 
 
@@ -371,9 +371,9 @@ class TestTaskDetails:
 
     def test_skill_field_set(self) -> None:
         task = TaskTool.TaskDetails(
-            subtask="Analyse data.", summary="Analyse", skill="data_science"
+            subtask="Analyse data.", summary="Analyse", skill="data-science"
         )
-        assert task.skill == "data_science"
+        assert task.skill == "data-science"
 
     def test_skill_defaults_to_none(self) -> None:
         task = TaskTool.TaskDetails(subtask="x", summary="y")
@@ -455,24 +455,24 @@ class TestRunOne:
     @pytest.mark.asyncio
     async def test_skill_resolved_from_store(self) -> None:
         store = _make_store()
-        store.load = MagicMock(return_value="skill_obj")
+        store.load = AsyncMock(return_value="skill_obj")
         tool = _make_tool(skill_store=store)
         with patch(_AGENT_PATCH) as mock_agent_cls:
             mock_agent_cls.return_value.ainvoke = AsyncMock(return_value="ok")
             await tool._arun_one(
                 0,
-                TaskTool.TaskDetails(subtask="T.", summary="s", skill="data_science"),
+                TaskTool.TaskDetails(subtask="T.", summary="s", skill="data-science"),
                 None,
                 MagicMock(),
             )
-        store.load.assert_called_once_with("data_science")
+        store.load.assert_awaited_once_with("data-science")
 
     @pytest.mark.asyncio
     async def test_unknown_skill_logs_warning_without_raising(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
         store = _make_store()
-        store.load = MagicMock(return_value=None)
+        store.load = AsyncMock(return_value=None)
         tool = _make_tool(skill_store=store)
         with patch(_AGENT_PATCH) as mock_agent_cls:
             mock_agent_cls.return_value.ainvoke = AsyncMock(return_value="ok")
@@ -696,7 +696,7 @@ class TestTaskTool:
     @pytest.mark.asyncio
     async def test_preloaded_skill_applied_to_worker_session(self) -> None:
         mock_store = MagicMock(spec=BaseSkillStore)
-        mock_store.load = MagicMock(return_value=None)
+        mock_store.load = AsyncMock(return_value=None)
         tools = create_task_tools(
             _make_workspace(),
             datasci_config=OpenDataSciConfig(),
@@ -710,13 +710,13 @@ class TestTaskTool:
             await tool.ainvoke(
                 {
                     "subtasks": [
-                        TaskTool.TaskDetails(subtask="T.", summary="s", skill="data_science")
+                        TaskTool.TaskDetails(subtask="T.", summary="s", skill="data-science")
                     ],
                     "summary": "s",
                     "communication": "go",
                 }
             )
-        mock_store.load.assert_called_once_with("data_science")
+        mock_store.load.assert_awaited_once_with("data-science")
 
     @pytest.mark.asyncio
     async def test_timeout_uses_agent_config_value(self) -> None:

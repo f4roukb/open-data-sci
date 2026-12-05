@@ -2025,3 +2025,189 @@ class TestApplyConfigChangesModelProvider:
         assert "boom" in error
         assert controller._service is old_service
         old_service.close.assert_not_awaited()
+
+
+class TestApplyConfigChangesExtendedFields:
+    """Credentials, limits, and folders set through /config."""
+
+    @pytest.fixture
+    def rebuild_ok(self, controller: CLIController):
+        fake_agent = MagicMock()
+        fake_agent._workspace.get_reference.return_value = "/fake/data.csv"
+        fake_agent._sandbox = MagicMock()
+        created: list[OpenDataSciConfig] = []
+
+        @asynccontextmanager
+        async def _fake_create_agent(*args, config, **kwargs):
+            created.append(config)
+            yield fake_agent
+
+        with (
+            patch("pathlib.Path.is_file", return_value=True),
+            patch("pathlib.Path.is_dir", return_value=False),
+            patch("opendatasci._tui.controller.create_agent", side_effect=_fake_create_agent),
+            patch("opendatasci._tui.controller.load_global_mcp_servers", return_value=[]),
+            patch("pathlib.Path.resolve", return_value=Path("/fake/data.csv")),
+            patch("opendatasci._tui.controller.OpenDataSciTuiService"),
+            patch("opendatasci._tui.controller.save_settings_values") as save_settings,
+            patch("opendatasci._tui.controller.save_secret_values") as save_secrets,
+        ):
+            yield created, save_settings, save_secrets
+
+    async def test_credentials_go_to_the_secrets_store(
+        self, controller: CLIController, rebuild_ok
+    ) -> None:
+        created, save_settings, save_secrets = rebuild_ok
+        error = await controller._apply_config_changes(
+            {"anthropic_api_key": "sk-new", "azure_endpoint": "https://r.openai.azure.com"}
+        )
+        assert error is None
+        assert created[-1].anthropic_api_key == "sk-new"
+        save_secrets.assert_called_once_with(
+            {"anthropic_api_key": "sk-new", "azure_endpoint": "https://r.openai.azure.com"}
+        )
+        save_settings.assert_not_called()
+
+    async def test_key_staged_with_provider_switch_is_accepted(
+        self, controller: CLIController, rebuild_ok
+    ) -> None:
+        created, _, save_secrets = rebuild_ok
+        error = await controller._apply_config_changes(
+            {"provider": "openai", "model": "gpt-6.2-sol", "openai_api_key": "sk-openai"}
+        )
+        assert error is None
+        assert created[-1].provider == "openai"
+        save_secrets.assert_called_once_with({"openai_api_key": "sk-openai"})
+
+    async def test_limits_are_coerced_and_persisted_as_settings(
+        self, controller: CLIController, rebuild_ok
+    ) -> None:
+        created, save_settings, save_secrets = rebuild_ok
+        error = await controller._apply_config_changes(
+            {"autocompaction_threshold": "64000", "local_code_exec_timeout": "600"}
+        )
+        assert error is None
+        assert created[-1].autocompaction_threshold == 64000
+        assert created[-1].local_code_exec_timeout == 600
+        save_settings.assert_called_once_with(
+            {"autocompaction_threshold": "64000", "local_code_exec_timeout": "600"}
+        )
+        save_secrets.assert_not_called()
+
+    async def test_cleared_optional_value_becomes_none(
+        self, controller: CLIController, rebuild_ok
+    ) -> None:
+        created, _, _ = rebuild_ok
+        assert await controller._apply_config_changes({"llm_server_base_url": ""}) is None
+        assert created[-1].llm_server_base_url is None
+
+    async def test_skill_folders_apply_to_the_session_only(
+        self, controller: CLIController, rebuild_ok
+    ) -> None:
+        created, save_settings, save_secrets = rebuild_ok
+        error = await controller._apply_config_changes({"skills_directory": "/s"})
+        assert error is None
+        assert created[-1].skills_directory == Path("/s")
+        save_settings.assert_not_called()
+        save_secrets.assert_not_called()
+
+    async def test_invalid_number_is_rejected_without_rebuilding(
+        self, controller: CLIController
+    ) -> None:
+        error = await controller._apply_config_changes({"autocompaction_threshold": "lots"})
+        assert error is not None
+        assert "autocompaction_threshold" in error
+        assert controller._service is None
+
+
+class TestCoerceConfigValues:
+    def test_invalid_values_are_dropped_and_valid_ones_kept(self) -> None:
+        from opendatasci._tui.controller import _coerce_config_values
+
+        changes, error = _coerce_config_values(
+            {"worker_timeout_seconds": "soon", "name": "Ada", "local_code_exec_timeout": "60"}
+        )
+        assert changes == {"name": "Ada", "local_code_exec_timeout": 60}
+        assert error is not None and "worker_timeout_seconds" in error
+
+
+class TestAgentMessageDelivery:
+    """Messages from other agents in the workspace start a turn when idle."""
+
+    @staticmethod
+    def _manager_with(*contents: str) -> MagicMock:
+        from datetime import datetime, timezone
+
+        from opendatasci.communication import InterAgentMessage
+
+        messages = [
+            InterAgentMessage(
+                sender_id="other", content=c, sent_at=datetime(2026, 1, 1, tzinfo=timezone.utc)
+            )
+            for c in contents
+        ]
+        manager = MagicMock()
+        manager.has_messages = MagicMock(side_effect=lambda: bool(messages))
+
+        async def receive() -> list[InterAgentMessage]:
+            drained = list(messages)
+            messages.clear()
+            return drained
+
+        manager.receive = AsyncMock(side_effect=receive)
+        return manager
+
+    async def test_idle_agent_gets_a_turn(
+        self, loaded_controller: CLIController, mock_service: MagicMock
+    ) -> None:
+        mock_service.cross_session_manager = self._manager_with("done with notes.md")
+        mock_service.astream.return_value = _aiter()
+        loaded_controller._agent_running = False
+
+        await loaded_controller._deliver_agent_messages_if_idle()
+
+        batch = mock_service.astream.call_args[0][0]
+        assert [item.origin for item in batch] == [MessageOrigin.AGENT]
+        assert "done with notes.md" in batch[0].content[0]["text"]
+        assert "other" in batch[0].content[0]["text"]
+
+    async def test_running_agent_picks_messages_up_itself(
+        self, loaded_controller: CLIController, mock_service: MagicMock
+    ) -> None:
+        manager = self._manager_with("hi")
+        mock_service.cross_session_manager = manager
+        loaded_controller._agent_running = True
+
+        await loaded_controller._deliver_agent_messages_if_idle()
+
+        assert not mock_service.astream.called
+        manager.receive.assert_not_called()
+
+    async def test_waits_while_the_user_must_answer(
+        self, loaded_controller: CLIController, mock_service: MagicMock
+    ) -> None:
+        mock_service.cross_session_manager = self._manager_with("hi")
+        mock_service.is_user_input_required.return_value = True
+        loaded_controller._agent_running = False
+
+        await loaded_controller._deliver_agent_messages_if_idle()
+
+        assert not mock_service.astream.called
+
+    async def test_nothing_without_messaging(
+        self, loaded_controller: CLIController, mock_service: MagicMock
+    ) -> None:
+        loaded_controller._agent_running = False
+        await loaded_controller._deliver_agent_messages_if_idle()
+        assert not mock_service.astream.called
+
+    async def test_messages_arriving_during_a_turn_get_the_next_turn(
+        self, loaded_controller: CLIController, mock_service: MagicMock
+    ) -> None:
+        mock_service.cross_session_manager = self._manager_with("late")
+        mock_service.astream.return_value = _aiter()
+
+        await loaded_controller._drain_loop()
+
+        batch = mock_service.astream.call_args[0][0]
+        assert [item.origin for item in batch] == [MessageOrigin.AGENT]

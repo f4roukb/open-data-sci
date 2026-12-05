@@ -12,7 +12,10 @@ from opendatasci.configs import OpenDataSciConfig
 #   * forced ``tool_choice`` (``any`` / ``tool``) is rejected -> 400, so
 #     structured output uses native JSON-schema output (see
 #     ``factory.bind_structured_output``).
-_ADAPTIVE_THINKING = {"type": "adaptive"}
+# Reasoning text is not needed downstream, so the API is asked to omit it:
+# thinking blocks come back with an empty ``thinking`` field (plus the
+# signature that must be passed back), and no summary is generated.
+ADAPTIVE_THINKING_NO_DISPLAY = {"type": "adaptive", "display": "omitted"}
 
 
 def create_anthropic_model(config: OpenDataSciConfig) -> BaseChatModel:
@@ -25,7 +28,7 @@ def create_anthropic_model(config: OpenDataSciConfig) -> BaseChatModel:
         model=config.model,
         api_key=config.anthropic_api_key,
         max_tokens=16000,
-        thinking=_ADAPTIVE_THINKING,
+        thinking=ADAPTIVE_THINKING_NO_DISPLAY,
     )
 
 
@@ -45,7 +48,7 @@ def create_anthropic_secondary_model(config: OpenDataSciConfig) -> BaseChatModel
         model=config.secondary_model,
         api_key=config.anthropic_api_key,
         max_tokens=4000,
-        thinking=_ADAPTIVE_THINKING,
+        thinking=ADAPTIVE_THINKING_NO_DISPLAY,
         effort="low",
     )
 

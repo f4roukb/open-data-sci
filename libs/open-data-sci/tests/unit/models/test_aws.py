@@ -77,7 +77,7 @@ class TestCreateBedrockSecondaryModel:
             OpenDataSciConfig(provider="bedrock")  # type: ignore[arg-type]
         )
         assert model.additional_model_request_fields == {
-            "thinking": {"type": "adaptive"},
+            "thinking": {"type": "adaptive", "display": "omitted"},
             "output_config": {"effort": "low"},
         }
 

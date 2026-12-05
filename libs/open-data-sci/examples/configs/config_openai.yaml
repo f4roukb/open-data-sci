@@ -15,9 +15,6 @@ model: gpt-6.2-sol
 secondary_provider: openai
 secondary_model: gpt-6-luna
 
-# ── Sampling ──────────────────────────────────────────────────────────────────
-primary_temperature: 0.1
-
 # ── Agent identity ────────────────────────────────────────────────────────────
 name: Sai
 

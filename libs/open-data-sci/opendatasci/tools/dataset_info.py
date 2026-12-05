@@ -262,6 +262,10 @@ Returns a Markdown string with two sections:
 - ``# DATASET NOTES`` — cumulative agent notes from all prior sessions. Primary source
   of institutional knowledge; read carefully before exploring.
 
+A ``> **Status:**`` line under a heading flags content that is deprecated, stale,
+or reviewed by a person — trust human-reviewed content over your own guesses, and
+re-check stale or deprecated content before relying on it.
+
 # When to use this tool
 - Always, before writing any code that reads or processes a dataset.
 - Even if you profiled the dataset earlier in the session — notes may have been
@@ -348,7 +352,7 @@ Args:
                 return content[len("__PROFILE_SKIP__") :]
 
             if self.persist:
-                self.context_store.save_dataset_profile(hash_hex, content)
+                self.context_store.save_dataset_profile(resolved, hash_hex, content)
             return content
 
         except FileNotFoundError as exc:

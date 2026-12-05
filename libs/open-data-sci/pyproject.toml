@@ -26,105 +26,107 @@ classifiers = [
 
 dependencies = [
     # DataFrame libraries
-    "polars[calamine]>=1.0.0,<2.0.0",
-    "pandas[excel,parquet,feather]>=3.0.0,<4.0.0",
-    "duckdb>=1.0.0,<2.0.0",
+    "polars[calamine]>=2.2.0,<3.0.0",
+    "pandas[excel,parquet,feather]>=3.1.2,<4.0.0",
+    "duckdb>=2.0.1,<3.0.0",
     # XML
-    "lxml>=6.1.0,<7.0.0",
+    "lxml>=6.2.1,<7.0.0",
     # LLM / agent stack (only the sub-packages we actually import)
-    "langchain-core>=1.0.0,<2.0.0",
-    "langchain-openai>=1.0.0,<2.0.0",
-    "langchain-anthropic>=1.0.0,<2.0.0",
-    "langgraph>=1.0.0,<2.0.0",
+    "langchain-core>=1.9.1,<2.0.0",
+    "langchain-openai>=1.8.7,<2.0.0",
+    "langchain-anthropic>=1.9.0,<2.0.0",
+    "langgraph>=1.2.25,<2.0.0",
     # Numerics
-    "numpy>=2.0.0,<2.5.0",
+    "numpy>=2.5.5,<3.0.0",
     # Data science
-    "scikit-learn>=1.5.0,<2.0.0",
-    "scipy>=1.14.0,<2.0.0",
-    "statsmodels>=0.14.0,<1.0.0",
-    "shap>=0.46.0,<1.0.0",
+    "scikit-learn>=1.9.1,<2.0.0",
+    "scipy>=1.18.1,<2.0.0",
+    "statsmodels>=0.15.0,<1.0.0",
+    "shap>=0.54.1,<1.0.0",
     "catboost>=1.2.0,<2.0.0",
     "lightgbm>=4.0.0,<5.0.0",
-    "xgboost>=3.0.0,<4.0.0",
-    "optuna>=4.0.0,<5.0.0",
-    "prophet>=1.1.0,<2.0.0",
-    "umap-learn>=0.5.0,<1.0.0",
+    "xgboost>=3.4.1,<4.0.0",
+    "optuna>=5.1.0,<6.0.0",
+    "prophet>=1.5.0,<2.0.0",
+    "umap-learn>=0.6.0,<1.0.0",
     "imbalanced-learn>=0.12.0,<1.0.0",
-    "networkx>=3.0.0,<4.0.0",
-    "pyod>=3.0.0,<4.0.0",
-    "category-encoders>=2.6.0,<3.0.0",
+    "networkx>=3.7,<4.0.0",
+    "pyod>=3.6.9,<4.0.0",
+    "category-encoders>=2.11.2,<3.0.0",
     # Visualisation
-    "matplotlib>=3.7.0,<4.0.0",
+    "matplotlib>=3.11.2,<4.0.0",
     "seaborn>=0.12.0,<1.0.0",
-    "plotly>=6.0.0,<7.0.0",
-    "pillow>=11.0.0,<13.0.0",
+    "plotly>=7.2.0,<8.0.0",
+    "pillow>=13.0.0,<14.0.0",
     # Config / settings
-    "python-dotenv>=1.0.0,<2.0.0",
-    "pydantic>=2.0.0,<3.0.0",
-    "pydantic-settings>=2.0.0,<3.0.0",
-    "pyyaml>=6.0,<7.0",
+    "python-dotenv>=1.2.4,<2.0.0",
+    "pydantic>=2.14.4,<3.0.0",
+    "pydantic-settings>=2.16.4,<3.0.0",
+    "pyyaml>=6.0.4,<7.0.0",
     # TUI / TUI
     "rich>=15.0.0,<16.0.0",
     "textual>=8.0.0,<9.0.0",
-    "textual-image>=0.13.0,<1.0.0",
+    "textual-image>=0.14.4,<1.0.0",
     # Fast hashing
-    "xxhash>=3.5.0,<4.0.0",
+    "xxhash>=4.1.0,<5.0.0",
     # Web search & fetching
     "duckduckgo-search>=8.0.0,<9.0.0",
-    "httpx>=0.27.0,<1.0.0",
+    "httpx>=0.29.0,<1.0.0",
     # MCP client
-    "mcp>=2.0.0,<3.0.0",
-    "httpx2>=2.5.0,<3.0.0",
+    "mcp>=2.3.0,<3.0.0",
+    "httpx2>=2.18.0,<3.0.0",
     # Sandbox runtime
     "sandbox-runtime>=0.2.0,<1.0.0",
 ]
 
 [project.optional-dependencies]
 aws = [
-    "boto3>=1.34.0,<2.0.0",
-    "langchain-aws>=1.4.0,<2.0.0",
+    "boto3>=1.43.0,<2.0.0",
+    "langchain-aws>=1.10.0,<2.0.0",
+    "langgraph-checkpoint-aws>=1.3.0,<2.0.0",
 ]
 gemini = [
-    "langchain-google-genai>=4.0.0,<5.0.0",
+    "langchain-google-genai>=4.2.7,<5.0.0",
 ]
 gcp = [
-    "langchain-google-vertexai>=3.0.0,<4.0.0",
+    "langchain-google-vertexai>=3.3.0,<4.0.0",
 ]
 azure = [
-    "azure-identity>=1.15.0,<2.0.0",
+    "azure-identity>=1.27.1,<2.0.0",
 ]
 ollama = [
-    "langchain-ollama>=1.0.0,<2.0.0",
+    "langchain-ollama>=1.2.0,<2.0.0",
 ]
 deep-learning = [
-    "torch>=2.0.0,<3.0.0",
-    "jax>=0.4.0,<1.0.0",
-    "flax>=0.8.0,<1.0.0",
-    "optax>=0.2.0,<1.0.0",
-    "transformers>=4.0.0,<5.0.0",
-    "sentence-transformers>=3.0.0,<4.0.0",
+    "torch>=2.15.0,<3.0.0",
+    "jax>=0.12.1,<1.0.0",
+    "flax>=0.12.12,<1.0.0",
+    "optax>=0.2.9,<1.0.0",
+    "transformers>=5.26.0,<6.0.0",
+    "sentence-transformers>=6.3.0,<7.0.0",
 ]
 finance = [
-    "yfinance>=0.2.0,<1.0.0",
+    "yfinance>=1.8.0,<2.0.0",
 ]
 dev = [
-    "pytest>=9.0.0,<10.0.0",
-    "pytest-cov>=4.0.0,<5.0.0",
-    "pytest-asyncio>=0.23.0,<2.0.0",
+    "pytest>=9.2.0,<10.0.0",
+    "pytest-cov>=7.1.0,<8.0.0",
+    "pytest-asyncio>=1.5.0,<2.0.0",
     "pytest-xdist>=3.0.0,<4.0.0",
-    "ruff>=0.8.0,<1.0.0",
-    "mypy>=2.0.0,<3.0.0",
-    "pyright>=1.1.390,<2.0.0",
-    "pandas-stubs>=3.0.0,<4.0.0",
-    "types-openpyxl>=3.1.0,<4.0.0",
-    "types-PyYAML>=6.0.0,<7.0.0",
+    "ruff>=0.17.6,<1.0.0",
+    "mypy>=2.4.1,<3.0.0",
+    "pyright>=1.1.414,<2.0.0",
+    "pandas-stubs>=3.1.2.261202,<4.0.0",
+    "types-openpyxl>=3.1.5.20261204,<4.0.0",
+    "types-PyYAML>=6.0.12.20261122,<7.0.0",
     "vulture>=2.0.0,<3.0.0",
-    "kaggle>=2.0.0,<3.0.0",
+    "kaggle>=2.2.5,<3.0.0",
+    "moto[dynamodb,s3]>=5.0.0,<6.0.0",
 ]
 docs = [
     "mkdocs>=1.6.0,<2.0.0",
-    "mkdocs-material>=9.5.0,<10.0.0",
-    "mkdocstrings[python]>=1.0.0,<2.0.0",
+    "mkdocs-material>=9.8.2,<10.0.0",
+    "mkdocstrings[python]>=1.0.8,<2.0.0",
 ]
 
 [project.scripts]
@@ -186,6 +188,7 @@ ignore = ["E501"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 
 [tool.mypy]
@@ -210,7 +213,7 @@ module = [
     "langchain.*", "langchain_core.*",
     "langchain_openai.*", "langchain_anthropic.*", "langchain_aws.*",
     "langchain_google_genai.*", "langchain_google_vertexai.*", "langchain_ollama.*",
-    "langgraph.*",
+    "langgraph.*", "langgraph_checkpoint_aws.*", "azure.identity", "moto",
     "openpyxl.*", "fastexcel.*",
     "pyarrow.*", "tables.*", "lxml.*",
     "scipy.*", "statsmodels.*",

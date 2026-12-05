@@ -34,7 +34,6 @@ def openai_config() -> OpenDataSciConfig:
         secondary_provider="openai",
         secondary_model="gpt-6-luna",
         openai_api_key="sk-test",
-        primary_temperature=0.3,
     )
 
 
@@ -61,15 +60,15 @@ class TestOpenAIFactory:
     def test_primary_model_parameters(self, openai_config) -> None:
         model = openai.create_openai_model(openai_config)
         assert model.model_name == "gpt-6.2-sol"
-        assert model.temperature == 0.3
+        assert model.temperature is None
         assert model.openai_api_key.get_secret_value() == "sk-test"
         assert model.reasoning_effort == "medium"
         assert model.model_kwargs["prompt_cache_key"] == "open-data-sci-system-v1"
 
-    def test_secondary_model_is_cheap_and_deterministic(self, openai_config) -> None:
+    def test_secondary_model_is_cheap(self, openai_config) -> None:
         model = openai.create_openai_secondary_model(openai_config)
         assert model.model_name == "gpt-6-luna"
-        assert model.temperature == 0
+        assert model.temperature is None
         assert model.max_tokens == 1000
         assert model.model_kwargs["prompt_cache_key"] == "open-data-sci-system-v1"
 
@@ -99,22 +98,23 @@ def azure_config() -> OpenDataSciConfig:
         secondary_model="my-mini-deployment",
         azure_api_key="azure-key",
         azure_endpoint="https://example.openai.azure.com",
-        primary_temperature=0.4,
     )
 
 
 class TestAzureFactory:
     def test_primary_model_parameters(self, azure_config) -> None:
         model = microsoft.create_azure_model(azure_config)
-        assert model.deployment_name == "my-deployment"
-        assert model.azure_endpoint == "https://example.openai.azure.com"
-        assert model.temperature == 0.4
+        assert model.model_name == "my-deployment"
+        # v1 GA API: the standard OpenAI client against {endpoint}/openai/v1/.
+        assert model.openai_api_base == "https://example.openai.azure.com/openai/v1/"
+        assert model.openai_api_key.get_secret_value() == "azure-key"
+        assert model.temperature is None
         assert model.model_kwargs["prompt_cache_key"] == "open-data-sci-system-v1"
 
-    def test_secondary_model_is_cheap_and_deterministic(self, azure_config) -> None:
+    def test_secondary_model_is_cheap(self, azure_config) -> None:
         model = microsoft.create_azure_secondary_model(azure_config)
-        assert model.deployment_name == "my-mini-deployment"
-        assert model.temperature == 0
+        assert model.model_name == "my-mini-deployment"
+        assert model.temperature is None
         assert model.max_tokens == 1000
 
     @pytest.mark.parametrize(
@@ -151,7 +151,6 @@ def compat_config() -> OpenDataSciConfig:
         secondary_model="llama3-small",
         openai_api_key=None,
         llm_server_base_url=None,
-        primary_temperature=0.2,
     )
 
 
@@ -161,7 +160,7 @@ class TestOpenAICompatibleFactory:
         assert model.model_name == "llama3"
         assert model.openai_api_base == "http://localhost:8000/v1"
         assert model.openai_api_key.get_secret_value() == "EMPTY"
-        assert model.temperature == 0.2
+        assert model.temperature is None
 
     def test_primary_uses_configured_base_url_and_key(self, compat_config) -> None:
         config = compat_config.model_copy(
@@ -171,10 +170,10 @@ class TestOpenAICompatibleFactory:
         assert model.openai_api_base == "http://gpu-box:9000/v1"
         assert model.openai_api_key.get_secret_value() == "k"
 
-    def test_secondary_model_is_cheap_and_deterministic(self, compat_config) -> None:
+    def test_secondary_model_is_cheap(self, compat_config) -> None:
         model = local_models.create_openai_compatible_secondary_model(compat_config)
         assert model.model_name == "llama3-small"
-        assert model.temperature == 0
+        assert model.temperature is None
         assert model.max_tokens == 1000
         assert model.openai_api_base == "http://localhost:8000/v1"
 
@@ -202,7 +201,6 @@ def ollama_config() -> OpenDataSciConfig:
         secondary_provider="ollama",
         secondary_model="llama3-small",
         llm_server_base_url=None,
-        primary_temperature=0.2,
     )
 
 
@@ -221,7 +219,7 @@ class TestOllamaFactory:
         with patch.dict(sys.modules, {"langchain_ollama": fake}):
             model = local_models.create_ollama_model(ollama_config)
         assert model.kwargs["model"] == "llama3"
-        assert model.kwargs["temperature"] == 0.2
+        assert "temperature" not in model.kwargs
         assert model.kwargs["base_url"] == "http://localhost:11434"
 
     def test_primary_model_uses_configured_base_url(self, ollama_config) -> None:
@@ -236,7 +234,7 @@ class TestOllamaFactory:
         with patch.dict(sys.modules, {"langchain_ollama": fake}):
             model = local_models.create_ollama_secondary_model(ollama_config)
         assert model.kwargs["model"] == "llama3-small"
-        assert model.kwargs["temperature"] == 0
+        assert "temperature" not in model.kwargs
         assert model.kwargs["num_predict"] == 1000
         assert model.kwargs["base_url"] == "http://localhost:11434"
 
@@ -256,7 +254,6 @@ def gemini_config() -> OpenDataSciConfig:
         google_api_key="g-key",
         google_cloud_project="my-project",
         google_cloud_location="europe-west1",
-        primary_temperature=0.5,
     )
 
 
@@ -276,7 +273,6 @@ class TestGeminiFactory:
         assert model.kwargs == {
             "model": "gemini-4-neon",
             "google_api_key": "g-key",
-            "temperature": 0.5,
         }
 
     def test_secondary_model_kwargs(self, gemini_config) -> None:
@@ -286,7 +282,6 @@ class TestGeminiFactory:
         assert model.kwargs == {
             "model": "gemini-3.5-flash-lite",
             "google_api_key": "g-key",
-            "temperature": 0,
             "max_output_tokens": 1000,
         }
 
@@ -311,7 +306,6 @@ class TestVertexAIFactory:
             "model": "gemini-4-neon",
             "project": "my-project",
             "location": "europe-west1",
-            "temperature": 0.5,
         }
 
     def test_secondary_model_kwargs(self, gemini_config) -> None:
@@ -319,7 +313,7 @@ class TestVertexAIFactory:
         with patch.dict(sys.modules, {"langchain_google_vertexai": fake}):
             model = google.create_vertexai_secondary_model(gemini_config)
         assert model.kwargs["model"] == "gemini-3.5-flash-lite"
-        assert model.kwargs["temperature"] == 0
+        assert "temperature" not in model.kwargs
         assert model.kwargs["max_output_tokens"] == 1000
 
 
@@ -379,7 +373,7 @@ class TestBedrockFactory:
         assert "temperature" not in model.kwargs
         assert model.kwargs["max_tokens"] == 16000
         assert model.kwargs["additional_model_request_fields"] == {
-            "thinking": {"type": "adaptive"},
+            "thinking": {"type": "adaptive", "display": "omitted"},
             "output_config": {"effort": "medium"},
         }
         assert model.kwargs["disable_streaming"] is False
@@ -390,7 +384,7 @@ class TestBedrockFactory:
         assert "temperature" not in model.kwargs
         assert model.kwargs["max_tokens"] == 4000
         assert model.kwargs["additional_model_request_fields"] == {
-            "thinking": {"type": "adaptive"},
+            "thinking": {"type": "adaptive", "display": "omitted"},
             "output_config": {"effort": "low"},
         }
 

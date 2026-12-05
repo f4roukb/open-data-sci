@@ -23,7 +23,13 @@ from opendatasci.configs import OpenDataSciConfig
 from opendatasci.context.base import BaseContextStore
 from opendatasci.context.local import LocalContextStore
 from opendatasci.memory.chat_memory import ChatTurnSummary
-from opendatasci.memory.messages import AgentMessage, MessageOrigin, TaskMessage, UserMessage
+from opendatasci.memory.messages import (
+    AgentMessage,
+    AgentToAgentMessage,
+    MessageOrigin,
+    TaskMessage,
+    UserMessage,
+)
 from opendatasci.sandbox.base import BaseSandboxFactory
 from opendatasci.session import BaseSessionManager
 from opendatasci.skills import BaseSkillStore
@@ -280,14 +286,14 @@ class TestAgentConversation:
                     "is_plan_mode": True,
                     "is_self_review_mode": True,
                     "active_skills": [],
-                    "active_skill_domains": [],
+                    "active_skill_files": [],
                 },
             )
             await agent.clear_chat_history()
             assert _get_state_value(agent, "is_plan_mode", False) is False
             assert _get_state_value(agent, "is_self_review_mode", False) is False
             assert _get_state_value(agent, "active_skills", []) == []
-            assert _get_state_value(agent, "active_skill_domains", []) == []
+            assert _get_state_value(agent, "active_skill_files", []) == []
 
     async def test_clear_chat_history_clears_session_plan(self) -> None:
         context_store = MagicMock(spec=BaseContextStore)
@@ -799,8 +805,13 @@ class TestPrepareBatchMessages:
     def test_empty_list_yields_no_messages(self) -> None:
         assert Agent._prepare_batch_messages([]) == []
 
+    def test_agent_origin_item_renders_as_agent_to_agent_message(self) -> None:
+        item = Invocation.from_text("from another agent", origin=MessageOrigin.AGENT)
+        (message,) = Agent._prepare_batch_messages([item])
+        assert isinstance(message, AgentToAgentMessage)
+
     def test_unrecognized_origin_raises(self) -> None:
-        item = Invocation.from_text("x", origin=MessageOrigin.AGENT)
+        item = Invocation.from_text("x", origin=MessageOrigin.HARNESS)
         with pytest.raises(ValueError):
             Agent._prepare_batch_messages([item])
 

@@ -12,7 +12,9 @@ class BaseContextStore(ABC):
     """Context store for dataset notes, profile cards, and session plans.
 
     Dataset notes and profile cards persist across agent sessions and are keyed
-    by dataset path.  Plans are scoped to a session and keyed by ``session_id``.
+    by the dataset's content hash; stores keep them as Open Knowledge Format
+    concepts (:mod:`opendatasci.context.okf`).  Plans are scoped to a session
+    and keyed by ``session_id``.
     """
 
     @abstractmethod
@@ -47,8 +49,12 @@ class BaseContextStore(ABC):
         ...
 
     @abstractmethod
-    def save_dataset_profile(self, hash_hex: str, content: str) -> None:
-        """Persist a completed profile card for *hash_hex*."""
+    def save_dataset_profile(self, dataset_path: str, hash_hex: str, content: str) -> None:
+        """Persist a completed profile card for the dataset at *dataset_path*.
+
+        *dataset_path* and *hash_hex* are the resolved path and content hash
+        returned by :meth:`get_profile_info`.
+        """
         ...
 
     @abstractmethod

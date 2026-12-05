@@ -16,15 +16,14 @@
 # No API key required for most local servers.
 
 # ── Primary model ─────────────────────────────────────────────────────────────
+# Supported local models: Qwen 3.5 up to Qwen 4 (e.g. Qwen/Qwen3.5-4B,
+# Qwen/Qwen3.5-27B).  Serve them with tool calling enabled.
 provider: openai_compatible_server
 model: Qwen/Qwen3.5-4B
 
 # ── Secondary (auxiliary) model ───────────────────────────────────────────────
 secondary_provider: openai_compatible_server
 secondary_model: Qwen/Qwen3.5-4B
-
-# ── Sampling ──────────────────────────────────────────────────────────────────
-primary_temperature: 0.1
 
 # ── Server URL ────────────────────────────────────────────────────────────────
 # Falls back to LLM_SERVER_BASE_URL env var, then http://localhost:8000/v1.

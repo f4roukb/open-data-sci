@@ -11,6 +11,7 @@ from langchain_core.language_models import BaseChatModel
 
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.models.providers import Provider
+from opendatasci.models.rejections import API_REJECTION_LOGGER
 
 _LOG = logging.getLogger(__name__)
 
@@ -37,7 +38,8 @@ _MAX_RETRY_WAIT = 60.0
 _DEFAULT_MAX_ATTEMPTS = 5
 
 
-def _is_transient(exc: Exception) -> bool:
+def is_transient_error(exc: Exception) -> bool:
+    """Return True for errors worth retrying (rate limits, overload, connection failures)."""
     text = (type(exc).__name__ + " " + str(exc)).lower()
     return any(kw in text for kw in _TRANSIENT_KEYWORDS)
 
@@ -54,7 +56,7 @@ class _RetryRunnable:
             try:
                 return await self._runnable.ainvoke(*args, **kwargs)
             except Exception as exc:
-                if _is_transient(exc) and attempt < self._max_attempts - 1:
+                if is_transient_error(exc) and attempt < self._max_attempts - 1:
                     wait = min(_MAX_RETRY_WAIT, (2**attempt) + random.random())
                     _LOG.warning(
                         "LLM transient error (attempt %d/%d), retrying in %.1fs: %s",
@@ -101,12 +103,23 @@ def _is_anthropic_model(llm: Any) -> bool:
     return isinstance(llm, ChatAnthropic)
 
 
+def _with_rejection_logging(llm: BaseChatModel) -> BaseChatModel:
+    """Attach the handler that logs refusals and rejected API requests as errors."""
+    llm.callbacks = [*(llm.callbacks or []), API_REJECTION_LOGGER]  # type: ignore[misc]
+    return llm
+
+
 def create_model(config: OpenDataSciConfig) -> BaseChatModel:
     """Instantiate the primary LLM for the agent and workers.
 
     Adaptive thinking is enabled for Claude providers (Anthropic, Bedrock).
     Falls back to the provider's default primary model when none is specified.
+    Refusals and rejected API requests are logged as errors.
     """
+    return _with_rejection_logging(_create_primary(config))
+
+
+def _create_primary(config: OpenDataSciConfig) -> BaseChatModel:
     match config.provider:
         case Provider.ANTHROPIC:
             from opendatasci.models.anthropic import create_anthropic_model as _create
@@ -150,12 +163,17 @@ def create_secondary_model(config: OpenDataSciConfig) -> BaseChatModel:
     """Instantiate the secondary (auxiliary) LLM for lightweight tasks such as summarization.
 
     Runs at the provider's lowest-cost reasoning setting. Falls back to the provider's default
-    secondary model when none is specified.
+    secondary model when none is specified. Refusals and rejected API requests are logged as
+    errors.
 
     When ``config.secondary_provider`` differs from ``config.provider``, a
     lightweight config copy is used so the secondary model's factory resolves its
     API key from its own environment variable rather than the primary provider's.
     """
+    return _with_rejection_logging(_create_secondary(config))
+
+
+def _create_secondary(config: OpenDataSciConfig) -> BaseChatModel:
     secondary_provider = config.secondary_provider
 
     # When the secondary model uses a different provider, switch the provider

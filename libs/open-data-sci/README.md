@@ -114,7 +114,6 @@ provider: anthropic
 model: claude-sonnet-5-5
 secondary_provider: openai
 secondary_model: gpt-6-luna
-primary_temperature: 0.1
 ```
 
 ```bash
@@ -209,7 +208,7 @@ Type `/` in the input box to trigger autocomplete. All commands are available at
 | `/config` (alias `/settings`) | Open the [configuration panel](#the-config-panel) — theme, models, providers, MCP servers, and more |
 | `/help` | Show all available commands |
 | `/ls-workspace` | List all files currently in the workspace |
-| `/models` | Jump straight into `/config`'s Models section (primary/secondary provider and model, primary temperature) |
+| `/models` | Jump straight into `/config`'s Models section (primary/secondary provider and model) |
 | `/reset` | Reset the agent session and reload data from disk |
 | `/exit` | Quit OpenDataSci |
 
@@ -227,11 +226,14 @@ Run `/config` (or `/settings` — same command, either name works) to open a nav
 
 | Section | What's in it |
 |---------|--------------|
+| **Context** | Autocompaction threshold (tokens after which the context is compacted mid-turn) |
 | **Display** | Theme; Tips (toggle the rotating footer hints) |
-| **Integrations** | **MCP Servers** — add, verify, or remove [MCP servers](#mcp-servers) the agent can call, either by loading candidates from an `mcp.json` file or entering one manually (name, URL, transport, headers); **Custom skills** — point at a folder of [custom skills](#custom-skills) |
-| **Models** | Grouped under **Primary Model** (provider, model, sampling temperature) and **Secondary Model** (provider, model) — picking a new provider resets its paired model to that provider's default, and the model choices offered depend on whichever provider is currently selected |
+| **Integrations** | **MCP Servers** — add, verify, or remove [MCP servers](#mcp-servers) the agent can call, either by loading candidates from an `mcp.json` file or entering one manually (name, URL, transport, headers); **Custom skills** — point at a folder of [custom skills](#custom-skills) (applies to the current session only) |
+| **Models** | Grouped under **Primary Model** (provider, model) and **Secondary Model** (provider, model) — picking a new provider resets its paired model to that provider's default, and the model choices offered depend on whichever provider is currently selected |
 | **Personalization** | Agent display name |
-| **Subagents** | Worker timeout (max seconds a spawned worker may run) |
+| **Providers** | Credentials and endpoints per provider: Anthropic / OpenAI / Google API keys, Azure OpenAI API key and endpoint, Bedrock region, Vertex AI project and location, and the server URL for Ollama / OpenAI-compatible servers. API keys are masked, and credentials are saved to `~/.opendatasci/secrets/api.yaml` (owner-only) |
+| **Sandbox** | Code execution timeout (max seconds for one local code run) |
+| **Subagents** | Worker timeout (max seconds a spawned worker may run; empty for no limit) |
 
 Navigate with arrow keys and Enter, back out a level with Escape. Changing a model or provider applies immediately in the background — a failed switch (bad key, unreachable server) leaves your current session running untouched and reports the error instead.
 
@@ -272,7 +274,6 @@ config = OpenDataSciConfig(
     provider="openai",
     model="gpt-6.2-sol",
     openai_api_key="sk-...",
-    primary_temperature=0.2,
 )
 
 async with create_agent("data.parquet", config=config) as agent:
@@ -304,6 +305,8 @@ OpenDataSci supports every major LLM provider. Pass `provider`/`model` in your `
 | Google Vertex AI | `vertexai` | `open-data-sci[gcp]` | `gemini-4-hydrogen` |
 | Azure OpenAI | `azure` | `open-data-sci[azure]` | `gpt-6.2-sol` |
 | Ollama | `ollama` | `open-data-sci[ollama]` | `qwen3.5:9b` |
+
+Local providers (`ollama`, `openai_compatible_server`) support **Qwen 3.5 up to Qwen 4** (e.g. `qwen3.5:9b`, `qwen3.5:27b`, `qwen3.8:27b` on Ollama; `Qwen/Qwen3.5-4B` on vLLM). Serve them with tool calling enabled.
 
 ---
 
@@ -337,33 +340,34 @@ async with create_agent("data.csv", config=config) as agent:
 
 ## Custom Skills
 
-Skills are Markdown files that give the agent a specialised persona and instruction set. OpenDataSci ships several built-in skills; you can add your own at the workspace level or point the agent at any directory you choose.
+Skills use the open [Agent Skills](https://agentskills.io/specification) format, so skills written for other compatible agents plug in unchanged. OpenDataSci ships several built-in skills; you can add your own at the workspace level or point the agent at any directory you choose.
 
 ### Workspace skills (recommended)
 
-Place skill files inside `.opendatasci/skills/` in your workspace directory — they are picked up automatically, no configuration needed:
+Place skill folders inside `.opendatasci/skills/` in your workspace directory — they are picked up automatically, no configuration needed:
 
 ```
 <workspace>/
 └── .opendatasci/
-    ├── skills/
-    │   ├── my_skill.md              # standalone skill named "my_skill"
-    │   └── my_domain/
-    │       └── specialist.md        # domain-scoped skill: "my_domain::specialist"
-    └── skill_domains/
-        └── my_domain/
-            └── manifest.md          # optional domain manifest
+    └── skills/
+        └── forecasting/
+            ├── SKILL.md             # skill named "forecasting"
+            └── references/
+                └── seasonality.md   # detail the instructions point to
 ```
-
-Subdirectories create *domain-scoped* skills. The agent refers to them with the `domain::skill` naming convention (e.g. `my_domain::specialist`).
 
 ### File format
 
-Skill files must be `.md`. The filename stem becomes the skill name and the file body is the prompt content. Files with any other extension are silently ignored.
+Each skill is a folder named after the skill, holding a `SKILL.md`: YAML frontmatter with a `name` (lowercase letters, digits and hyphens, matching the folder) and a `description` of what the skill does and when to use it, followed by the instructions. The agent sees every skill's description and loads the instructions when relevant; files the instructions point to (e.g. `references/seasonality.md`) are loaded on demand.
 
 ```markdown
-<!-- .opendatasci/skills/forecasting.md -->
-You are a time-series forecasting specialist. When analysing data, always...
+---
+name: forecasting
+description: Time-series forecasting methodology. Use when predicting future values of a series.
+---
+# Forecasting
+
+When forecasting, always... For seasonal data, load `references/seasonality.md`.
 ```
 
 ### Global skills directory
@@ -374,7 +378,7 @@ To share skills across workspaces, set `SKILLS_DIRECTORY` in your environment or
 SKILLS_DIRECTORY=/home/user/my-skills
 ```
 
-This directory is scanned *in addition to* the workspace `.opendatasci/skills/` directory and the built-in skills. When two sources define a skill with the same name, the later source wins (built-ins → workspace → `SKILLS_DIRECTORY`). Skill *domains* have the equivalent `SKILL_DOMAINS_DIRECTORY`.
+This directory is scanned *in addition to* the workspace `.opendatasci/skills/` directory and the built-in skills. When two sources define a skill with the same name, the later source wins (built-ins → workspace → `SKILLS_DIRECTORY`).
 
 You can also pass `skills_directory` directly when using the Python SDK:
 
@@ -407,15 +411,11 @@ Each variable below is also settable as a field on `OpenDataSciConfig` directly 
 | `REGION` | AWS region for Bedrock |
 | `GOOGLE_CLOUD_PROJECT` | GCP project ID for Vertex AI |
 | `GOOGLE_CLOUD_LOCATION` | Vertex AI region / location |
-| `AZURE_OPENAI_ENDPOINT` | Azure OpenAI resource endpoint URL |
-| `AZURE_OPENAI_API_VERSION` | Azure OpenAI API version (default: `2025-01-01-preview`) |
+| `AZURE_OPENAI_ENDPOINT` | Azure OpenAI resource endpoint URL (requests use the v1 GA API, `{endpoint}/openai/v1/`) |
 | `LLM_SERVER_BASE_URL` | Custom API base URL — used by `ollama` and `openai_compatible_server` providers |
-| `PRIMARY_TEMPERATURE` | LLM sampling temperature for the primary model |
 | `MCP_SERVERS` | MCP server definitions — see [MCP Servers](#mcp-servers) |
-| `SKILLS_DIRECTORY` | Path to a directory of user-defined skill files |
+| `SKILLS_DIRECTORY` | Path to a directory of user-defined skill folders |
 | `BUILTIN_SKILLS_DIRECTORY` | Path to the built-in skills directory (defaults to the bundled skills) |
-| `SKILL_DOMAINS_DIRECTORY` | Path to a directory of user-defined skill domains |
-| `BUILTIN_SKILL_DOMAINS_DIRECTORY` | Path to the built-in skill domains directory (defaults to the bundled domains) |
 | `WORKER_TIMEOUT_SECONDS` | Max seconds to wait for spawned workers (default: `300`) |
 | `AUTOCOMPACTION_THRESHOLD` | Token count at which context is compacted mid-turn (default: `96000`) |
 | `CODE_EXEC_TIMEOUT` | Max seconds for a single sandboxed code execution (default: `1800`) |

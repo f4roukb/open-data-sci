@@ -120,3 +120,42 @@ class TestLocalSessionManager:
             manager.get_current_thread()
         thread_id = manager.create_thread()  # recovers by rewriting the file
         assert manager.get_current_thread() == thread_id
+
+
+def _create_threads(workspace: str, session_id: str, count: int) -> None:
+    manager = LocalSessionManager(workspace_path=Path(workspace), session_id=session_id)
+    for _ in range(count):
+        manager.create_thread()
+
+
+class TestLocalSessionManagerConcurrency:
+    """Several processes (e.g. two TUIs) may share one workspace's session file."""
+
+    def test_concurrent_processes_lose_no_threads(self, tmp_path: Path) -> None:
+        import multiprocessing
+
+        context = multiprocessing.get_context("spawn")
+        workers = [
+            context.Process(target=_create_threads, args=(str(tmp_path), f"s{i}", 20))
+            for i in range(4)
+        ]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(timeout=60)
+            assert worker.exitcode == 0
+
+        sessions = json.loads(_session_file(tmp_path).read_text())
+        assert {sid: len(s["threads"]) for sid, s in sessions.items()} == {
+            f"s{i}": 20 for i in range(4)
+        }
+
+    def test_no_temporary_files_are_left_behind(
+        self, manager: LocalSessionManager, tmp_path: Path
+    ) -> None:
+        manager.create_thread()
+        leftovers = {p.name for p in (tmp_path / OPENDATASCI_DIRNAME).iterdir()} - {
+            "session.json",
+            "session.json.lock",
+        }
+        assert leftovers == set()

@@ -7,8 +7,10 @@ from unittest.mock import patch
 
 import pytest
 
+from opendatasci._utils.frontmatter import join_frontmatter, split_frontmatter
+from opendatasci.context import okf
 from opendatasci.context.local import (
-    _NOTES_DIR,
+    _KNOWLEDGE_DIR,
     OPENDATASCI_DIRNAME,
     LocalContextStore,
 )
@@ -19,134 +21,203 @@ from opendatasci.context.local import (
 
 
 @pytest.fixture
-def store(tmp_path: Path) -> LocalContextStore:
-    return LocalContextStore(tmp_path)
+def workspace(tmp_path: Path) -> Path:
+    return tmp_path
 
 
-HASH = "abc123def456"
+@pytest.fixture
+def store(workspace: Path) -> LocalContextStore:
+    return LocalContextStore(workspace)
+
+
+@pytest.fixture
+def dataset(workspace: Path) -> Path:
+    p = workspace / "data" / "train.csv"
+    p.parent.mkdir()
+    p.write_text("a,b\n1,2\n", encoding="utf-8")
+    return p
+
+
+def _meta(path: Path) -> dict:
+    return split_frontmatter(path.read_text(encoding="utf-8"))[0]
+
+
+def _knowledge(workspace: Path) -> Path:
+    return workspace / OPENDATASCI_DIRNAME / _KNOWLEDGE_DIR
 
 
 # ---------------------------------------------------------------------------
-# _load_notes
+# OKF bundle layout
 # ---------------------------------------------------------------------------
 
 
-class TestLoadNotes:
-    def test_returns_none_when_notes_root_absent(self, store: LocalContextStore) -> None:
-        assert store._load_notes(HASH) is None
-
-    def test_returns_none_for_unknown_hash(self, store: LocalContextStore) -> None:
-        store._notes_root.mkdir(parents=True, exist_ok=True)
-        assert store._load_notes("nonexistent") is None
-
-    def test_returns_saved_content(self, store: LocalContextStore) -> None:
-        store._save_notes(HASH, "hello notes")
-        assert store._load_notes(HASH) == "hello notes"
-
-    def test_returns_exact_bytes(self, store: LocalContextStore) -> None:
-        content = "line1\nline2\n\n## Section\n"
-        store._save_notes(HASH, content)
-        assert store._load_notes(HASH) == content
-
-    def test_finds_note_across_date_subdirectories(
-        self, store: LocalContextStore, tmp_path: Path
+class TestOkfLayout:
+    async def test_notes_and_profile_live_in_a_folder_per_content_hash(
+        self, store: LocalContextStore, dataset: Path, workspace: Path
     ) -> None:
-        nested = tmp_path / OPENDATASCI_DIRNAME / _NOTES_DIR / "2020" / "01" / "15"
-        nested.mkdir(parents=True)
-        (nested / f"{HASH}.md").write_text("planted", encoding="utf-8")
-        assert store._load_notes(HASH) == "planted"
+        _, hash_hex, _ = await store.get_profile_info(str(dataset))
+        notes_path = await store.update_dataset_info(str(dataset), "note")
+        store.save_dataset_profile(str(dataset), hash_hex, "# Profile\n")
+        folder = _knowledge(workspace) / "datasets" / hash_hex
+        assert Path(notes_path) == folder / "notes.md"
+        assert (folder / "profile.md").exists()
 
-
-# ---------------------------------------------------------------------------
-# _save_notes
-# ---------------------------------------------------------------------------
-
-
-class TestSaveNotes:
-    def test_creates_notes_root_on_first_save(
-        self, store: LocalContextStore, tmp_path: Path
+    async def test_notes_frontmatter(
+        self, store: LocalContextStore, dataset: Path, workspace: Path
     ) -> None:
-        store._save_notes(HASH, "content")
-        assert store._notes_root.exists()
+        notes_path = Path(await store.update_dataset_info(str(dataset), "note"))
+        meta, body = split_frontmatter(notes_path.read_text(encoding="utf-8"))
+        assert meta["type"] == okf.NOTES_TYPE
+        assert meta["title"] == "Notes on train.csv"
+        assert meta["resource"] == "data/train.csv"
+        assert meta["generated"]["by"].startswith("opendatasci/")
+        datetime.datetime.fromisoformat(meta["generated"]["at"])
+        assert meta[okf.CONTENT_HASH_KEY] == notes_path.parent.name
+        assert body == "note\n"
 
-    def test_file_is_placed_under_date_keyed_path(self, store: LocalContextStore) -> None:
-        today = datetime.date.today()
-        store._save_notes(HASH, "x")
-        expected_dir = (
-            store._notes_root / str(today.year) / f"{today.month:02d}" / f"{today.day:02d}"
+    async def test_profile_frontmatter(
+        self, store: LocalContextStore, dataset: Path, workspace: Path
+    ) -> None:
+        _, hash_hex, _ = await store.get_profile_info(str(dataset))
+        store.save_dataset_profile(str(dataset), hash_hex, "# Profile\n")
+        path = _knowledge(workspace) / "datasets" / hash_hex / "profile.md"
+        meta, body = split_frontmatter(path.read_text(encoding="utf-8"))
+        assert meta["type"] == okf.PROFILE_TYPE
+        assert meta["title"] == "Profile of train.csv"
+        assert meta["resource"] == "data/train.csv"
+        assert meta[okf.CONTENT_HASH_KEY] == hash_hex
+        assert body == "# Profile\n"
+
+    async def test_dataset_outside_the_workspace_keeps_its_absolute_path(
+        self, tmp_path: Path
+    ) -> None:
+        workspace = tmp_path / "ws"
+        workspace.mkdir()
+        outside = tmp_path / "elsewhere.csv"
+        outside.write_text("x\n1\n", encoding="utf-8")
+        notes_path = await LocalContextStore(workspace).update_dataset_info(str(outside), "n")
+        assert _meta(Path(notes_path))["resource"] == str(outside.resolve())
+
+    async def test_profile_and_notes_are_stored_independently(
+        self, store: LocalContextStore, dataset: Path
+    ) -> None:
+        _, hash_hex, _ = await store.get_profile_info(str(dataset))
+        await store.update_dataset_info(str(dataset), "note")
+        store.save_dataset_profile(str(dataset), hash_hex, "profile")
+        assert store._load_notes(hash_hex) == "note\n"
+        assert store._load_profile(hash_hex) == "profile"
+
+    async def test_bodies_are_returned_without_frontmatter(
+        self, store: LocalContextStore, dataset: Path
+    ) -> None:
+        await store.update_dataset_info(str(dataset), "note")
+        info = await store.read_dataset_info(str(dataset))
+        assert "x-opendatasci" not in info
+        assert "generated:" not in info
+
+
+# ---------------------------------------------------------------------------
+# Notes kept by people
+# ---------------------------------------------------------------------------
+
+
+class TestEditedByPeople:
+    async def test_update_keeps_fields_people_added(
+        self, store: LocalContextStore, dataset: Path
+    ) -> None:
+        notes_path = Path(await store.update_dataset_info(str(dataset), "first"))
+        meta, body = split_frontmatter(notes_path.read_text(encoding="utf-8"))
+        meta["tags"] = ["sales"]
+        meta["verified"] = [{"by": "human:ana", "at": "2020-01-01T00:00:00+00:00"}]
+        notes_path.write_text(join_frontmatter(meta, body), encoding="utf-8")
+
+        await store.update_dataset_info(str(dataset), "second", merge=True)
+
+        updated = _meta(notes_path)
+        assert updated["tags"] == ["sales"]
+        assert updated["verified"] == meta["verified"]
+        assert updated["generated"]["at"] >= meta["generated"]["at"]
+
+    async def test_notes_file_without_frontmatter_is_read_whole(
+        self, store: LocalContextStore, dataset: Path
+    ) -> None:
+        notes_path = Path(await store.update_dataset_info(str(dataset), "x"))
+        notes_path.write_text("Hand-written notes\n", encoding="utf-8")
+        assert "Hand-written notes" in await store.read_dataset_info(str(dataset))
+
+    async def test_notes_without_frontmatter_gain_one_on_update(
+        self, store: LocalContextStore, dataset: Path
+    ) -> None:
+        notes_path = Path(await store.update_dataset_info(str(dataset), "x"))
+        notes_path.write_text("Moved notes\n", encoding="utf-8")
+        await store.update_dataset_info(str(dataset), "new", merge=True)
+        meta, body = split_frontmatter(notes_path.read_text(encoding="utf-8"))
+        assert meta["type"] == okf.NOTES_TYPE
+        assert body == "Moved notes\n\nnew\n"
+
+    async def test_read_reports_stale_notes(self, store: LocalContextStore, dataset: Path) -> None:
+        notes_path = Path(await store.update_dataset_info(str(dataset), "note"))
+        meta, body = split_frontmatter(notes_path.read_text(encoding="utf-8"))
+        meta["stale_after"] = "2000-01-01T00:00:00Z"
+        notes_path.write_text(join_frontmatter(meta, body), encoding="utf-8")
+        assert "stale since 2000-01-01" in await store.read_dataset_info(str(dataset))
+
+    async def test_read_reports_a_current_human_review(
+        self, store: LocalContextStore, dataset: Path
+    ) -> None:
+        notes_path = Path(await store.update_dataset_info(str(dataset), "note"))
+        meta, body = split_frontmatter(notes_path.read_text(encoding="utf-8"))
+        meta["verified"] = [{"by": "human:ana", "at": "2999-01-01T00:00:00Z"}]
+        notes_path.write_text(join_frontmatter(meta, body), encoding="utf-8")
+        assert "human-reviewed by human:ana" in await store.read_dataset_info(str(dataset))
+
+    async def test_read_reports_a_deprecated_profile(
+        self, store: LocalContextStore, dataset: Path, workspace: Path
+    ) -> None:
+        _, hash_hex, _ = await store.get_profile_info(str(dataset))
+        store.save_dataset_profile(str(dataset), hash_hex, "# Profile\n")
+        path = _knowledge(workspace) / "datasets" / hash_hex / "profile.md"
+        meta, body = split_frontmatter(path.read_text(encoding="utf-8"))
+        meta["status"] = "deprecated"
+        path.write_text(join_frontmatter(meta, body), encoding="utf-8")
+        info = await store.read_dataset_info(str(dataset))
+        assert info.index("deprecated") < info.index("# DATASET NOTES")
+
+
+# ---------------------------------------------------------------------------
+# Bundle index
+# ---------------------------------------------------------------------------
+
+
+class TestIndex:
+    def test_no_index_before_anything_is_stored(
+        self, store: LocalContextStore, workspace: Path
+    ) -> None:
+        assert not (_knowledge(workspace) / "index.md").exists()
+
+    async def test_index_lists_stored_concepts(
+        self, store: LocalContextStore, dataset: Path, workspace: Path
+    ) -> None:
+        _, hash_hex, _ = await store.get_profile_info(str(dataset))
+        await store.update_dataset_info(str(dataset), "note")
+        store.save_dataset_profile(str(dataset), hash_hex, "# Profile\n")
+
+        meta, body = split_frontmatter(
+            (_knowledge(workspace) / "index.md").read_text(encoding="utf-8")
         )
-        assert (expected_dir / f"{HASH}.md").exists()
+        assert meta["okf_version"] == okf.OKF_VERSION
+        assert f"[Notes on train.csv](datasets/{hash_hex}/notes.md)" in body
+        assert f"[Profile of train.csv](datasets/{hash_hex}/profile.md)" in body
 
-    def test_overwrites_existing_content(self, store: LocalContextStore) -> None:
-        store._save_notes(HASH, "first")
-        store._save_notes(HASH, "second")
-        assert store._load_notes(HASH) == "second"
-
-    def test_second_save_reuses_same_file_path(self, store: LocalContextStore) -> None:
-        store._save_notes(HASH, "v1")
-        path_after_first = store._find(HASH)
-        store._save_notes(HASH, "v2")
-        path_after_second = store._find(HASH)
-        assert path_after_first == path_after_second
-
-    def test_different_hashes_produce_different_files(self, store: LocalContextStore) -> None:
-        store._save_notes("aaa", "a-content")
-        store._save_notes("bbb", "b-content")
-        assert store._load_notes("aaa") == "a-content"
-        assert store._load_notes("bbb") == "b-content"
-
-    def test_frozen_date_used_for_new_file(self, store: LocalContextStore) -> None:
-        frozen = datetime.date(2000, 6, 15)
-        with patch("opendatasci.context.local.datetime") as mock_dt:
-            mock_dt.date.today.return_value = frozen
-            store._save_notes(HASH, "dated")
-        expected_dir = store._notes_root / "2000" / "06" / "15"
-        assert (expected_dir / f"{HASH}.md").exists()
-
-
-# ---------------------------------------------------------------------------
-# _load_profile
-# ---------------------------------------------------------------------------
-
-
-class TestLoadProfile:
-    def test_returns_none_when_absent(self, store: LocalContextStore) -> None:
-        assert store._load_profile(HASH) is None
-
-    def test_returns_saved_profile(self, store: LocalContextStore) -> None:
-        store.save_dataset_profile(HASH, "# My Profile\n")
-        assert store._load_profile(HASH) == "# My Profile\n"
-
-    def test_returns_exact_content(self, store: LocalContextStore) -> None:
-        content = "col|type\n---|---\nid|int\n"
-        store.save_dataset_profile(HASH, content)
-        assert store._load_profile(HASH) == content
-
-
-# ---------------------------------------------------------------------------
-# save_dataset_profile
-# ---------------------------------------------------------------------------
-
-
-class TestSaveDatasetProfile:
-    def test_creates_profiles_root(self, store: LocalContextStore, tmp_path: Path) -> None:
-        store.save_dataset_profile(HASH, "content")
-        assert store._profiles_root.exists()
-
-    def test_file_is_flat_under_profiles_root(self, store: LocalContextStore) -> None:
-        store.save_dataset_profile(HASH, "content")
-        assert (store._profiles_root / f"{HASH}.md").exists()
-
-    def test_overwrites_existing_profile(self, store: LocalContextStore) -> None:
-        store.save_dataset_profile(HASH, "v1")
-        store.save_dataset_profile(HASH, "v2")
-        assert store._load_profile(HASH) == "v2"
-
-    def test_different_hashes_stored_independently(self, store: LocalContextStore) -> None:
-        store.save_dataset_profile("h1", "first")
-        store.save_dataset_profile("h2", "second")
-        assert store._load_profile("h1") == "first"
-        assert store._load_profile("h2") == "second"
+    async def test_index_skips_markdown_without_a_type(
+        self, store: LocalContextStore, dataset: Path, workspace: Path
+    ) -> None:
+        stray = _knowledge(workspace) / "README.md"
+        stray.parent.mkdir(parents=True)
+        stray.write_text("# Read me\n", encoding="utf-8")
+        await store.update_dataset_info(str(dataset), "note")
+        body = split_frontmatter((_knowledge(workspace) / "index.md").read_text())[1]
+        assert "README" not in body
 
 
 # ---------------------------------------------------------------------------

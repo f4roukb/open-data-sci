@@ -5,6 +5,7 @@ from langchain_core.messages import AIMessageChunk
 from langchain_core.outputs import ChatGenerationChunk
 
 from opendatasci.configs import OpenDataSciConfig
+from opendatasci.models.anthropic import ADAPTIVE_THINKING_NO_DISPLAY
 
 _BedrockBase: type[BaseChatModel] | None
 try:
@@ -55,10 +56,9 @@ def create_bedrock_model(config: OpenDataSciConfig) -> BaseChatModel:
     return _CustomBedrockConverse(
         model=config.model,
         region_name=config.aws_region,
-        # No temperature: current Claude models reject sampling parameters.
         max_tokens=16000,
         additional_model_request_fields={
-            "thinking": {"type": "adaptive"},
+            "thinking": ADAPTIVE_THINKING_NO_DISPLAY,
             "output_config": {"effort": "medium"},
         },
         # langchain-aws's set_disable_streaming validator only recognises
@@ -88,8 +88,11 @@ def create_bedrock_secondary_model(config: OpenDataSciConfig) -> BaseChatModel:
         model=config.secondary_model,
         region_name=config.aws_region,
         max_tokens=4000,
+        # langchain-aws only streams model IDs it recognises; Claude 5.5
+        # supports streaming, so opt in explicitly (as the primary does).
+        disable_streaming=False,
         additional_model_request_fields={
-            "thinking": {"type": "adaptive"},
+            "thinking": ADAPTIVE_THINKING_NO_DISPLAY,
             "output_config": {"effort": "low"},
         },
     )

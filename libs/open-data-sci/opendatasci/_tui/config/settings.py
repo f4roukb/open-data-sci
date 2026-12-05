@@ -1,7 +1,7 @@
 """Persisted user settings collected through the startup wizard and ``/config``.
 
 Stores plain field->value pairs (theme, tips, provider/model selections,
-temperature, agent name, worker timeout, ...) so that once a user sets a value
+agent name, worker timeout, ...) so that once a user sets a value
 through the wizard or the ``/config`` panel, subsequent launches reuse it
 instead of asking or falling back to defaults.
 """

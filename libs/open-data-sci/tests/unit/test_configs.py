@@ -51,7 +51,7 @@ class TestResolvedSecondaryModelProvider:
 
     def test_resolved_secondary_model_uses_config_default(self) -> None:
         cfg = OpenDataSciConfig(provider="anthropic", secondary_provider="openai")
-        assert cfg.secondary_model == DEFAULT_SECONDARY_MODEL["anthropic"]
+        assert cfg.secondary_model == DEFAULT_SECONDARY_MODEL["openai"]
 
     def test_resolved_secondary_model_uses_explicit_secondary_model(self) -> None:
         cfg = OpenDataSciConfig(
@@ -80,7 +80,18 @@ class TestResolvedSecondaryModelProvider:
     def test_cross_provider_pairs(self, main_provider: str, secondary_provider: str) -> None:
         cfg = OpenDataSciConfig(provider=main_provider, secondary_provider=secondary_provider)  # type: ignore[arg-type]
         assert cfg.secondary_provider == secondary_provider
-        assert cfg.secondary_model == DEFAULT_SECONDARY_MODEL["anthropic"]
+        assert cfg.model == DEFAULT_MODEL[main_provider]
+        assert cfg.secondary_model == DEFAULT_SECONDARY_MODEL[secondary_provider]
+
+    def test_explicit_model_is_kept_for_any_provider(self) -> None:
+        cfg = OpenDataSciConfig(provider="bedrock", model="custom-model-id")
+        assert cfg.model == "custom-model-id"
+
+    def test_env_model_is_kept(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("PROVIDER", "gemini")
+        monkeypatch.setenv("MODEL", "gemini-custom")
+        cfg = OpenDataSciConfig()
+        assert (cfg.provider, cfg.model) == ("gemini", "gemini-custom")
 
 
 # ---------------------------------------------------------------------------
@@ -130,11 +141,18 @@ class TestAgentConfigFromYaml:
 
     def test_loads_scalar_fields(self, tmp_path: Path) -> None:
         f = tmp_path / "cfg.yaml"
-        f.write_text("primary_temperature: 0.5\nworker_timeout_seconds: 120\nname: TestBot\n")
+        f.write_text("worker_timeout_seconds: 120\nname: TestBot\n")
         cfg = OpenDataSciConfig.from_yaml(f)
-        assert cfg.primary_temperature == 0.5
         assert cfg.worker_timeout_seconds == 120
         assert cfg.name == "TestBot"
+
+    def test_removed_temperature_key_is_ignored(self, tmp_path: Path) -> None:
+        # Older config files may still carry primary_temperature; it must not break loading.
+        f = tmp_path / "cfg.yaml"
+        f.write_text("primary_temperature: 0.5\nname: TestBot\n")
+        cfg = OpenDataSciConfig.from_yaml(f)
+        assert cfg.name == "TestBot"
+        assert not hasattr(cfg, "primary_temperature")
 
     def test_loads_list_fields(self, tmp_path: Path) -> None:
         f = tmp_path / "cfg.yaml"

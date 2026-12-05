@@ -4,6 +4,7 @@ from pathlib import Path
 from langgraph.checkpoint.memory import MemorySaver
 
 from opendatasci.agents.agents import Agent
+from opendatasci.communication.local import LocalCrossSessionCommunicationManager
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.context.local import LocalContextStore
 from opendatasci.sandbox.srt import SRTSandboxFactory
@@ -47,27 +48,23 @@ def create_agent(
 
     session_id = session_id or uuid.uuid4().hex
 
-    # Skills and skill domains are loaded in increasing order of precedence:
-    # the bundled built-ins, then the workspace's own ``.opendatasci/skills/``
-    # (resp. ``.opendatasci/skill_domains/``) directory, then an explicit
-    # ``SKILLS_DIRECTORY`` (resp. ``SKILL_DOMAINS_DIRECTORY``) override.
-    # Missing directories are skipped.
-    workspace_skills_directory = context_store.root / "skills"
-    paths: list[Path] = [config.builtin_skills_directory, workspace_skills_directory]
+    # Skills are loaded in increasing order of precedence: the bundled
+    # built-ins, then the workspace's own ``.opendatasci/skills/`` directory,
+    # then an explicit ``SKILLS_DIRECTORY`` override. Missing directories are
+    # skipped.
+    paths: list[Path] = [config.builtin_skills_directory, context_store.root / "skills"]
     if config.skills_directory is not None:
         paths.append(config.skills_directory)
-
-    workspace_domains_directory = context_store.root / "skill_domains"
-    domain_paths: list[Path] = [
-        config.builtin_skill_domains_directory,
-        workspace_domains_directory,
-    ]
-    if config.skill_domains_directory is not None:
-        domain_paths.append(config.skill_domains_directory)
-
-    skill_store = LocalSkillStore(paths, domain_paths)
+    skill_store = LocalSkillStore(paths)
 
     checkpointer = MemorySaver()
+
+    # Agents can only reach each other when they share this machine.
+    cross_session_manager = (
+        LocalCrossSessionCommunicationManager(Path(workspace_path), agent_id=session_id)
+        if config.runs_locally
+        else None
+    )
 
     return Agent(
         workspace=workspace,
@@ -77,4 +74,5 @@ def create_agent(
         context_store=context_store,
         config=config,
         checkpointer=checkpointer,
+        cross_session_manager=cross_session_manager,
     )

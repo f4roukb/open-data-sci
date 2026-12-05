@@ -18,9 +18,6 @@ model: gemini-4-hydrogen
 secondary_provider: gemini
 secondary_model: gemini-3.5-flash-lite
 
-# ── Sampling ──────────────────────────────────────────────────────────────────
-primary_temperature: 0.1
-
 # ── Agent identity ────────────────────────────────────────────────────────────
 name: Sai
 

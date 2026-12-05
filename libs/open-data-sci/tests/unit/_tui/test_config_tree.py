@@ -1,9 +1,19 @@
-"""Unit tests for the TUI config tree's model picker."""
+"""Unit tests for the TUI config tree (model picker and config coverage)."""
+
+from pathlib import Path
 
 import pytest
 
-from opendatasci._tui.config.config_tree import build_model_leaf
-from opendatasci.configs import DEFAULT_MODEL, DEFAULT_SECONDARY_MODEL
+from opendatasci._tui.config.config_tree import (
+    CREDENTIAL_FIELDS,
+    FIELD_KINDS,
+    ConfigNode,
+    build_config_tree,
+    build_model_leaf,
+    coerce_value,
+    initial_values,
+)
+from opendatasci.configs import DEFAULT_MODEL, DEFAULT_SECONDARY_MODEL, OpenDataSciConfig
 from opendatasci.models.providers import Provider
 
 
@@ -24,3 +34,117 @@ class TestModelPicker:
         leaf = build_model_leaf("model", "provider")
         assert leaf.options_provider is not None
         assert leaf.options_provider({"provider": "nope"}) == []
+
+
+# ---------------------------------------------------------------------------
+# OpenDataSciConfig fields exposed through /config
+# ---------------------------------------------------------------------------
+
+
+# Config fields deliberately kept out of /config.
+_NOT_IN_PANEL = {
+    "mcp_servers",  # has its own editor leaf, driven separately
+    "enable_image_rendering",  # detected from the terminal at startup
+    "runs_locally",  # the TUI always runs locally
+    "builtin_skills_directory",  # internal: the bundled skills
+}
+
+
+def _leaves(node: ConfigNode) -> dict[str, ConfigNode]:
+    found = {node.leaf.field: node} if node.leaf is not None else {}
+    for child in node.children:
+        found.update(_leaves(child))
+    return found
+
+
+class TestConfigCoverage:
+    def test_every_user_facing_config_field_is_in_the_panel(self) -> None:
+        in_panel = set(_leaves(build_config_tree())) | {"mcp_servers"}
+        expected = set(OpenDataSciConfig.model_fields) - _NOT_IN_PANEL | {"mcp_servers"}
+        assert expected - in_panel == set()
+
+    def test_api_keys_are_masked(self) -> None:
+        leaves = _leaves(build_config_tree())
+        for field_name in (
+            "anthropic_api_key",
+            "openai_api_key",
+            "google_api_key",
+            "azure_api_key",
+        ):
+            assert leaves[field_name].leaf.secret  # type: ignore[union-attr]
+        assert not leaves["azure_endpoint"].leaf.secret  # type: ignore[union-attr]
+
+    def test_credentials_are_all_config_fields(self) -> None:
+        assert CREDENTIAL_FIELDS <= set(OpenDataSciConfig.model_fields)
+
+    def test_initial_values_round_trip_through_coercion(self) -> None:
+        cfg = OpenDataSciConfig(
+            provider="azure",  # type: ignore[arg-type]
+            azure_api_key="k",
+            azure_endpoint="https://r.openai.azure.com",
+            worker_timeout_seconds=None,
+            autocompaction_threshold=50000,
+            skills_directory=Path("/tmp/skills"),
+        )
+        values = initial_values(cfg, "dark")
+        for field_name in FIELD_KINDS:
+            assert coerce_value(field_name, values[field_name]) == getattr(cfg, field_name)
+        assert values["worker_timeout_seconds"] == ""
+        assert values["autocompaction_threshold"] == "50000"
+
+
+class TestCoerceValue:
+    @pytest.mark.parametrize(
+        ("field_name", "raw", "expected"),
+        [
+            ("openai_api_key", " sk-x ", "sk-x"),
+            ("openai_api_key", "", None),
+            ("llm_server_base_url", "", None),
+            ("skills_directory", "/a/b", Path("/a/b")),
+            ("skills_directory", "", None),
+            ("worker_timeout_seconds", "90", 90.0),
+            ("worker_timeout_seconds", "", None),
+            ("autocompaction_threshold", "64000", 64000),
+            ("local_code_exec_timeout", "600", 600),
+            ("aws_region", "eu-west-1", "eu-west-1"),
+            ("name", "Ada", "Ada"),
+        ],
+    )
+    def test_valid(self, field_name: str, raw: str, expected: object) -> None:
+        assert coerce_value(field_name, raw) == expected
+
+    @pytest.mark.parametrize(
+        ("field_name", "raw"),
+        [
+            ("autocompaction_threshold", ""),
+            ("autocompaction_threshold", "0"),
+            ("autocompaction_threshold", "1.5"),
+            ("local_code_exec_timeout", "abc"),
+            ("worker_timeout_seconds", "-1"),
+            ("worker_timeout_seconds", "soon"),
+        ],
+    )
+    def test_invalid(self, field_name: str, raw: str) -> None:
+        with pytest.raises(ValueError):
+            coerce_value(field_name, raw)
+
+
+class TestValidators:
+    def _leaf(self, field_name: str):
+        leaf = _leaves(build_config_tree())[field_name].leaf
+        assert leaf is not None and leaf.validate is not None
+        return leaf
+
+    @pytest.mark.parametrize("field_name", ["azure_endpoint", "llm_server_base_url"])
+    def test_urls_need_a_scheme(self, field_name: str) -> None:
+        leaf = self._leaf(field_name)
+        assert leaf.validate("my-resource.openai.azure.com") is not None  # type: ignore[misc]
+        assert leaf.validate("https://my-resource.openai.azure.com") is None  # type: ignore[misc]
+        assert leaf.allow_empty
+
+    @pytest.mark.parametrize("field_name", ["autocompaction_threshold", "local_code_exec_timeout"])
+    def test_positive_ints_are_required(self, field_name: str) -> None:
+        leaf = self._leaf(field_name)
+        assert leaf.validate("0") is not None  # type: ignore[misc]
+        assert leaf.validate("120") is None  # type: ignore[misc]
+        assert not leaf.allow_empty

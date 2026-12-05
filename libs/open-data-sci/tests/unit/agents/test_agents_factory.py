@@ -53,3 +53,21 @@ class TestCreateAgent:
                 assert agent._sandbox is sandbox_stub
                 assert agent._context_store is context_store_stub
                 assert agent._skill_store is skill_store_stub
+
+
+class TestCreateAgentCrossSessionCommunication:
+    def test_local_by_default(self, tmp_path: Path) -> None:
+        from opendatasci.agents.agents_factory import create_agent
+        from opendatasci.communication import LocalCrossSessionCommunicationManager
+
+        agent = create_agent(str(tmp_path), session_id="s1")
+        manager = agent._cross_session_manager
+        assert isinstance(manager, LocalCrossSessionCommunicationManager)
+        assert manager.agent_id == "s1"
+
+    def test_disabled_when_not_running_locally(self, tmp_path: Path) -> None:
+        from opendatasci.agents.agents_factory import create_agent
+        from opendatasci.configs import OpenDataSciConfig
+
+        agent = create_agent(str(tmp_path), config=OpenDataSciConfig(runs_locally=False))
+        assert agent._cross_session_manager is None

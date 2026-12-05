@@ -1,9 +1,12 @@
 """Unit tests for opendatasci.models.anthropic factory functions."""
 
 import sys
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from anthropic.types import RefusalStopDetails
+from langchain_anthropic import ChatAnthropic
 
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.models.anthropic import (
@@ -11,6 +14,8 @@ from opendatasci.models.anthropic import (
     create_anthropic_model,
     create_anthropic_secondary_model,
 )
+
+_NO_DISPLAY_THINKING = {"type": "adaptive", "display": "omitted"}
 
 
 @pytest.fixture
@@ -43,13 +48,14 @@ class TestCreateAnthropicPrimaryModel:
         "model_id",
         ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-fable-5-2"],
     )
-    def test_uses_adaptive_thinking_without_sampling_params(
+    def test_uses_adaptive_thinking_without_display_or_sampling_params(
         self, fake_chat_anthropic, model_id
     ) -> None:
-        # Current Claude models reject sampling params and only support adaptive thinking.
-        config = OpenDataSciConfig(provider="anthropic", model=model_id, primary_temperature=0.3)  # type: ignore[arg-type]
+        # Current Claude models reject sampling params and only support adaptive
+        # thinking; reasoning text is not needed, so its display is omitted.
+        config = OpenDataSciConfig(provider="anthropic", model=model_id)  # type: ignore[arg-type]
         create_anthropic_model(config)
-        assert fake_chat_anthropic["thinking"] == {"type": "adaptive"}
+        assert fake_chat_anthropic["thinking"] == _NO_DISPLAY_THINKING
         assert "temperature" not in fake_chat_anthropic
 
     def test_api_key_from_config_preferred_over_env(self, fake_chat_anthropic, monkeypatch) -> None:
@@ -70,8 +76,6 @@ class TestCreateAnthropicPrimaryModel:
         assert fake_chat_anthropic["max_tokens"] == 16000
 
     def test_missing_package_raises_llm_provider_error(self, monkeypatch) -> None:
-        # ``None`` in sys.modules forces ``import`` to raise ImportError.
-        monkeypatch.delitem(sys.modules, "langchain_anthropic", raising=False)
         with patch.dict(sys.modules, {"langchain_anthropic": None}):
             with pytest.raises(ValueError, match="langchain-anthropic"):
                 create_anthropic_model(OpenDataSciConfig(provider="anthropic"))  # type: ignore[arg-type]
@@ -90,7 +94,7 @@ class TestCreateAnthropicSecondaryModel:
     def test_adaptive_thinking_at_low_effort(self, fake_chat_anthropic) -> None:
         # Thinking can't be disabled on current Claude models; low effort keeps it cheap.
         create_anthropic_secondary_model(OpenDataSciConfig(provider="anthropic"))  # type: ignore[arg-type]
-        assert fake_chat_anthropic["thinking"] == {"type": "adaptive"}
+        assert fake_chat_anthropic["thinking"] == _NO_DISPLAY_THINKING
         assert fake_chat_anthropic["effort"] == "low"
 
     def test_max_tokens_leaves_room_for_thinking(self, fake_chat_anthropic) -> None:
@@ -98,7 +102,6 @@ class TestCreateAnthropicSecondaryModel:
         assert fake_chat_anthropic["max_tokens"] == 4000
 
     def test_missing_package_raises_llm_provider_error(self, monkeypatch) -> None:
-        monkeypatch.delitem(sys.modules, "langchain_anthropic", raising=False)
         with patch.dict(sys.modules, {"langchain_anthropic": None}):
             with pytest.raises(ValueError, match="langchain-anthropic"):
                 create_anthropic_secondary_model(OpenDataSciConfig(provider="anthropic"))  # type: ignore[arg-type]
@@ -110,3 +113,34 @@ class TestCachedSystemPrompt:
         assert cached_system_prompt("hello") == [
             {"type": "text", "text": "hello", "cache_control": {"type": "ephemeral"}}
         ]
+
+
+class TestStreamedStopDetails:
+    """Refusal logging (``models.rejections``) reads ``stop_details`` from the
+    response metadata.  langchain-anthropic keeps it on streamed responses
+    since 1.9; this runs the real library so an upgrade that drops it fails
+    here instead of silently losing refusal categories."""
+
+    def _chunk_for(self, delta: SimpleNamespace):
+        model = ChatAnthropic(model="claude-sonnet-5-5", api_key="k")  # type: ignore[call-arg]
+        event = SimpleNamespace(type="message_delta", delta=delta, usage=None)
+        with patch("langchain_anthropic.chat_models._create_usage_metadata", return_value=None):
+            chunk, _ = model._make_message_chunk_from_anthropic_event(
+                event, stream_usage=False, coerce_content_to_string=False
+            )
+        return chunk
+
+    def test_refusal_stop_details_kept(self) -> None:
+        details = RefusalStopDetails(type="refusal", category="cyber", explanation="Declined.")
+        delta = MagicMock(stop_reason="refusal", stop_sequence=None)
+        delta.model_dump.return_value = {
+            "stop_reason": "refusal",
+            "stop_details": details.model_dump(),
+        }
+        chunk = self._chunk_for(delta)
+        assert chunk.response_metadata["stop_reason"] == "refusal"
+        assert chunk.response_metadata["stop_details"] == {
+            "type": "refusal",
+            "category": "cyber",
+            "explanation": "Declined.",
+        }

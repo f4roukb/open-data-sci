@@ -274,7 +274,7 @@ Useful for inspecting the workspace without Python: listing files,
 searching for patterns, counting lines, or diffing outputs. ``gh`` is also
 available for read-oriented GitHub lookups (``gh repo view``, ``gh issue
 list``, ``gh pr diff``, ``gh search ...``, ``gh api``) — see the
-``github.com`` skill domain; it is the only command with network access,
+``github-com`` skill; it is the only command with network access,
 and that access is scoped to GitHub's own hosts.
 
 # Permitted commands
@@ -328,7 +328,7 @@ Useful for inspecting the workspace without Python: listing files,
 searching for patterns, counting lines, or diffing outputs. ``gh`` is also
 available for read-oriented GitHub lookups (``gh repo view``, ``gh issue
 list``, ``gh pr diff``, ``gh search ...``, ``gh api``) — see the
-``github.com`` skill domain; it is the only command with network access,
+``github-com`` skill; it is the only command with network access,
 and that access is scoped to GitHub's own hosts.
 
 # Permitted commands

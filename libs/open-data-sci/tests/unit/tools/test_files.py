@@ -1,0 +1,192 @@
+"""Unit tests for opendatasci.tools.files (read_file / edit_file / write_file)."""
+
+from pathlib import Path
+
+import pytest
+from langchain_core.tools import BaseTool
+
+from opendatasci.tools.files import create_file_tools
+from opendatasci.workspace import LocalWorkspace
+
+
+class Agent:
+    """One agent's file tools; separate instances model separate agents."""
+
+    def __init__(self, root: Path, *, agent_messaging: bool = False) -> None:
+        tools = create_file_tools(LocalWorkspace(root), agent_messaging=agent_messaging)
+        self._tools: dict[str, BaseTool] = {tool.name: tool for tool in tools}
+
+    async def call(self, name: str, **args: object) -> str:
+        return await self._tools[name].ainvoke({"summary": "s", "communication": "c", **args})
+
+    async def read(self, path: str, **args: object) -> str:
+        return await self.call("read_file", path=path, **args)
+
+    async def edit(self, path: str, old_text: str, new_text: str, **args: object) -> str:
+        return await self.call("edit_file", path=path, old_text=old_text, new_text=new_text, **args)
+
+    async def write(self, path: str, content: str) -> str:
+        return await self.call("write_file", path=path, content=content)
+
+
+@pytest.fixture
+def agent(tmp_path: Path) -> Agent:
+    return Agent(tmp_path)
+
+
+def test_tool_names(tmp_path: Path) -> None:
+    tools = create_file_tools(LocalWorkspace(tmp_path), agent_messaging=False)
+    assert [tool.name for tool in tools] == ["read_file", "edit_file", "write_file"]
+
+
+class TestReadFile:
+    async def test_returns_numbered_lines(self, agent: Agent, tmp_path: Path) -> None:
+        (tmp_path / "a.py").write_text("x = 1\ny = 2\n")
+        assert await agent.read("a.py") == "     1\tx = 1\n     2\ty = 2"
+
+    async def test_offset_and_limit_select_lines(self, agent: Agent, tmp_path: Path) -> None:
+        (tmp_path / "a.txt").write_text("".join(f"line {i}\n" for i in range(1, 11)))
+        result = await agent.read("a.txt", offset=4, limit=2)
+        assert result.startswith("     4\tline 4\n     5\tline 5")
+        assert "lines 4-5 of 10" in result
+
+    async def test_empty_file(self, agent: Agent, tmp_path: Path) -> None:
+        (tmp_path / "empty.txt").write_text("")
+        assert "empty" in (await agent.read("empty.txt")).lower()
+
+    async def test_missing_file(self, agent: Agent) -> None:
+        assert "not found" in (await agent.read("missing.txt")).lower()
+
+    async def test_binary_file_points_to_python(self, agent: Agent, tmp_path: Path) -> None:
+        (tmp_path / "data.parquet").write_bytes(b"PAR1\xff\xfe\x00")
+        assert "execute_python_code" in await agent.read("data.parquet")
+
+    async def test_path_outside_workspace_is_refused(self, agent: Agent) -> None:
+        assert "outside the workspace" in await agent.read("../x.txt")
+
+
+class TestEditFile:
+    async def test_requires_a_prior_read(self, agent: Agent, tmp_path: Path) -> None:
+        (tmp_path / "a.txt").write_text("hello world")
+        result = await agent.edit("a.txt", "world", "there")
+        assert "read_file" in result
+        assert (tmp_path / "a.txt").read_text() == "hello world"
+
+    async def test_replaces_a_unique_occurrence(self, agent: Agent, tmp_path: Path) -> None:
+        (tmp_path / "a.txt").write_text("hello world")
+        await agent.read("a.txt")
+        await agent.edit("a.txt", "world", "there")
+        assert (tmp_path / "a.txt").read_text() == "hello there"
+
+    async def test_consecutive_edits_need_no_re_read(self, agent: Agent, tmp_path: Path) -> None:
+        (tmp_path / "a.txt").write_text("a b")
+        await agent.read("a.txt")
+        await agent.edit("a.txt", "a", "x")
+        await agent.edit("a.txt", "b", "y")
+        assert (tmp_path / "a.txt").read_text() == "x y"
+
+    async def test_missing_old_text_changes_nothing(self, agent: Agent, tmp_path: Path) -> None:
+        (tmp_path / "a.txt").write_text("hello")
+        await agent.read("a.txt")
+        assert "not found" in (await agent.edit("a.txt", "absent", "x")).lower()
+        assert (tmp_path / "a.txt").read_text() == "hello"
+
+    async def test_ambiguous_old_text_is_refused(self, agent: Agent, tmp_path: Path) -> None:
+        (tmp_path / "a.txt").write_text("x x")
+        await agent.read("a.txt")
+        assert "2 times" in await agent.edit("a.txt", "x", "y")
+        assert (tmp_path / "a.txt").read_text() == "x x"
+
+    async def test_replace_all(self, agent: Agent, tmp_path: Path) -> None:
+        (tmp_path / "a.txt").write_text("x x")
+        await agent.read("a.txt")
+        await agent.edit("a.txt", "x", "y", replace_all=True)
+        assert (tmp_path / "a.txt").read_text() == "y y"
+
+    async def test_refuses_a_file_modified_since_it_was_read(
+        self, agent: Agent, tmp_path: Path
+    ) -> None:
+        (tmp_path / "a.txt").write_text("v1")
+        await agent.read("a.txt")
+        (tmp_path / "a.txt").write_text("v2 by someone else")
+        result = await agent.edit("a.txt", "v2", "v3")
+        assert "changed since you last read it" in result
+        assert (tmp_path / "a.txt").read_text() == "v2 by someone else"
+
+    async def test_re_reading_allows_the_edit_again(self, agent: Agent, tmp_path: Path) -> None:
+        (tmp_path / "a.txt").write_text("v1")
+        await agent.read("a.txt")
+        (tmp_path / "a.txt").write_text("v2")
+        await agent.read("a.txt")
+        await agent.edit("a.txt", "v2", "v3")
+        assert (tmp_path / "a.txt").read_text() == "v3"
+
+    async def test_partial_read_counts_as_a_read(self, agent: Agent, tmp_path: Path) -> None:
+        (tmp_path / "a.txt").write_text("one\ntwo\nthree\n")
+        await agent.read("a.txt", offset=3, limit=1)
+        await agent.edit("a.txt", "one", "1")
+        assert (tmp_path / "a.txt").read_text() == "1\ntwo\nthree\n"
+
+    async def test_deleted_file_is_reported(self, agent: Agent, tmp_path: Path) -> None:
+        (tmp_path / "a.txt").write_text("x")
+        await agent.read("a.txt")
+        (tmp_path / "a.txt").unlink()
+        assert "not found" in (await agent.edit("a.txt", "x", "y")).lower()
+
+
+class TestWriteFile:
+    async def test_creates_a_new_file(self, agent: Agent, tmp_path: Path) -> None:
+        await agent.write("reports/summary.md", "# Summary\n")
+        assert (tmp_path / "reports" / "summary.md").read_text() == "# Summary\n"
+
+    async def test_overwriting_requires_a_prior_read(self, agent: Agent, tmp_path: Path) -> None:
+        (tmp_path / "a.txt").write_text("old")
+        assert "read_file" in await agent.write("a.txt", "new")
+        assert (tmp_path / "a.txt").read_text() == "old"
+
+    async def test_overwrites_a_read_file(self, agent: Agent, tmp_path: Path) -> None:
+        (tmp_path / "a.txt").write_text("old")
+        await agent.read("a.txt")
+        await agent.write("a.txt", "new")
+        assert (tmp_path / "a.txt").read_text() == "new"
+
+    async def test_a_written_file_can_be_edited(self, agent: Agent, tmp_path: Path) -> None:
+        await agent.write("a.txt", "draft")
+        await agent.edit("a.txt", "draft", "final")
+        assert (tmp_path / "a.txt").read_text() == "final"
+
+    async def test_refuses_a_file_modified_since_it_was_read(
+        self, agent: Agent, tmp_path: Path
+    ) -> None:
+        (tmp_path / "a.txt").write_text("v1")
+        await agent.read("a.txt")
+        (tmp_path / "a.txt").write_text("v2")
+        assert "changed since you last read it" in await agent.write("a.txt", "v3")
+        assert (tmp_path / "a.txt").read_text() == "v2"
+
+    async def test_refuses_internal_state(self, agent: Agent) -> None:
+        assert "internal" in await agent.write(".opendatasci/x.json", "{}")
+
+
+class TestTwoAgents:
+    async def test_second_writer_must_re_read(self, tmp_path: Path) -> None:
+        (tmp_path / "notes.md").write_text("start\n")
+        first, second = Agent(tmp_path), Agent(tmp_path)
+        await first.read("notes.md")
+        await second.read("notes.md")
+
+        await first.edit("notes.md", "start", "first")
+        refused = await second.edit("notes.md", "start", "second")
+
+        assert "changed since you last read it" in refused
+        assert (tmp_path / "notes.md").read_text() == "first\n"
+
+    async def test_coordination_hint_only_with_agent_messaging(self, tmp_path: Path) -> None:
+        for messaging in (False, True):
+            (tmp_path / "a.txt").write_text("v1")
+            agent = Agent(tmp_path, agent_messaging=messaging)
+            await agent.read("a.txt")
+            (tmp_path / "a.txt").write_text("v2")
+            result = await agent.edit("a.txt", "v2", "v3")
+            assert ("list_agents" in result) is messaging
+            assert ("message_agent" in result) is messaging

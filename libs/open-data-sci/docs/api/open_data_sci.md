@@ -58,7 +58,7 @@ async def analyse(csv_path: Path, config: OpenDataSciConfig) -> str:
 async def main() -> None:
     # No terminal, no prompts — every value the provider needs must be
     # supplied here or via the environment before this runs.
-    config = OpenDataSciConfig(provider="anthropic", primary_temperature=0.1)
+    config = OpenDataSciConfig(provider="anthropic")
     for path in Path("data").glob("*.csv"):
         report = await analyse(path, config)
         Path("reports", path.with_suffix(".report.txt").name).write_text(report)

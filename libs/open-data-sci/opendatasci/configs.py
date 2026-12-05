@@ -8,9 +8,6 @@ from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from opendatasci.models.providers import Provider
-from opendatasci.skills.local import (
-    _BUILTIN_DOMAINS_DIRECTORY as _DEFAULT_BUILTIN_DOMAINS_DIRECTORY,
-)
 from opendatasci.skills.local import _BUILTIN_SKILLS_DIRECTORY as _DEFAULT_BUILTIN_SKILLS_DIRECTORY
 from opendatasci.tools.mcp import MCPServerSpec
 
@@ -94,37 +91,24 @@ class OpenDataSciConfig(BaseSettings):
         azure_endpoint:    Azure OpenAI resource endpoint URL
                            (``AZURE_OPENAI_ENDPOINT``).  Required when
                            ``provider`` is ``"azure"``.
-        azure_api_version: Azure OpenAI API version
-                           (``AZURE_OPENAI_API_VERSION``).  Defaults to
-                           ``"2025-01-01-preview"``.
         llm_server_base_url: Base URL for self-hosted providers
                            (``LLM_SERVER_BASE_URL``).  Required for
                            ``"ollama"`` and ``"openai_compatible_server"``;
                            falls back to ``http://localhost:11434`` and
                            ``http://localhost:8000/v1`` respectively when
                            not set.
-        primary_temperature: LLM sampling temperature for the primary model.
-                         Not sent to Anthropic and Bedrock (Claude) models,
-                         which reject explicit sampling parameters.
         name:            Display name of the agent.  Defaults to ``"Sai"``.
         mcp_servers: MCP servers the agent may connect to (``MCP_SERVERS``).
                          Only the ``http`` and ``sse`` transports are
                          supported; each server's tools are (re)discovered
                          regularly rather than once at startup.
-        skills_directory: Path to a directory of custom skill files
-                         (``SKILLS_DIRECTORY``).  Loaded in addition to the
-                         built-in skills; custom skills override built-ins of
-                         the same name.
+        skills_directory: Path to a directory of custom skills in the
+                         Agent Skills format, one ``<name>/SKILL.md`` folder
+                         per skill (``SKILLS_DIRECTORY``).  Loaded in addition
+                         to the built-in skills; custom skills override
+                         built-ins of the same name.
         builtin_skills_directory: Path to the built-in skills bundled with
                          the package (``BUILTIN_SKILLS_DIRECTORY``).  Override
-                         only if you need to replace the defaults entirely.
-        skill_domains_directory: Path to a directory of custom skill
-                         domains (``SKILL_DOMAINS_DIRECTORY``).  Loaded in
-                         addition to the built-in skill domains; custom
-                         domains override built-ins of the same name.
-        builtin_skill_domains_directory: Path to the built-in skill
-                         domains bundled with the package
-                         (``BUILTIN_SKILL_DOMAINS_DIRECTORY``).  Override
                          only if you need to replace the defaults entirely.
         worker_timeout_seconds: Maximum seconds to wait for all spawned
                          workers to finish.  ``None`` disables the timeout.
@@ -191,15 +175,9 @@ class OpenDataSciConfig(BaseSettings):
 
     # ── Azure-specific ────────────────────────────────────────────────────────
     azure_endpoint: str | None = Field(default=None, alias="AZURE_OPENAI_ENDPOINT")
-    azure_api_version: str = Field(default="2025-01-01-preview", alias="AZURE_OPENAI_API_VERSION")
 
     # ── Self-hosted endpoint (Ollama / OpenAI-compatible server) ──────────────
     llm_server_base_url: str | None = Field(default=None, alias="LLM_SERVER_BASE_URL")
-
-    # ── Sampling & reasoning ──────────────────────────────────────────────────
-    # Named "primary" (rather than just "temperature") to leave room for a
-    # future secondary_temperature without an ambiguous bare name.
-    primary_temperature: float = Field(default=0.0, alias="PRIMARY_TEMPERATURE")
 
     # ── Agent Customization ───────────────────────────────────────────────────────
     name: str = Field(default="Sai", alias="NAME")
@@ -214,6 +192,11 @@ class OpenDataSciConfig(BaseSettings):
     # inline pixel rendering vs. a clickable link is then chosen per-image by
     # ImageBlock, based on the terminal's actual graphics-protocol support.
     enable_image_rendering: bool = Field(default=False, alias="ENABLE_IMAGE_RENDERING")
+    # Whether OpenDataSci runs on the user's machine (the TUI, a script, a
+    # notebook) rather than as a hosted service. Local-only features depend on
+    # it: agents in the same workspace can list and message each other
+    # (list_agents / message_agent). Set False when serving agents to others.
+    runs_locally: bool = Field(default=True, alias="RUNS_LOCALLY")
 
     # ── Context management ───────────────────────────────────────────────────────
     autocompaction_threshold: int = Field(
@@ -231,14 +214,6 @@ class OpenDataSciConfig(BaseSettings):
     builtin_skills_directory: Path = Field(
         default=_DEFAULT_BUILTIN_SKILLS_DIRECTORY,
         alias="BUILTIN_SKILLS_DIRECTORY",
-    )
-    skill_domains_directory: Path | None = Field(
-        default=None,
-        alias="SKILL_DOMAINS_DIRECTORY",
-    )
-    builtin_skill_domains_directory: Path = Field(
-        default=_DEFAULT_BUILTIN_DOMAINS_DIRECTORY,
-        alias="BUILTIN_SKILL_DOMAINS_DIRECTORY",
     )
 
     # ── Worker configuration ───────────────────────────────────────────────────────
@@ -267,6 +242,15 @@ class OpenDataSciConfig(BaseSettings):
             raise ValueError(
                 f"Unknown secondary model provider '{self.secondary_provider}'. "
                 f"Supported providers: {supported}."
+            )
+        # A model not given explicitly (constructor, YAML or env) falls back to
+        # its provider's default: the field defaults are the Anthropic IDs,
+        # which other providers reject.
+        if "model" not in self.model_fields_set:
+            object.__setattr__(self, "model", DEFAULT_MODEL[self.provider])
+        if "secondary_model" not in self.model_fields_set:
+            object.__setattr__(
+                self, "secondary_model", DEFAULT_SECONDARY_MODEL[self.secondary_provider]
             )
         return self
 

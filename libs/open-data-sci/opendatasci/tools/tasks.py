@@ -48,7 +48,7 @@ class TaskTool(OpenDataSciBaseTool):
         """3-4 word status label (e.g. ``'Shapiro-Wilk on age'``)."""
         skill: str | None = None
         """Optional skill profile to preload before the subtask runs
-        (e.g. ``'data_science'``, ``'ml_engineering'``). ``None`` = no skill."""
+        (e.g. ``'data-science'``, ``'machine-learning'``). ``None`` = no skill."""
 
     class CallArgs(BaseModel):
         subtasks: Annotated[list["TaskTool.TaskDetails"], MinLen(1), MaxLen(3)]
@@ -126,7 +126,7 @@ Args:
         """
         initial_skill = None
         if subtask.skill is not None:
-            initial_skill = self.skill_store.load(subtask.skill)
+            initial_skill = await self.skill_store.load(subtask.skill)
             if initial_skill is None:
                 logger.warning("Subtask %d: skill %r not found", idx, subtask.skill)
 

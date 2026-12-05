@@ -32,11 +32,17 @@ from opendatasci.agents.graphs import AgentCompiledGraph, AgentGraphFactory
 from opendatasci.agents.interrupts import InterruptKind
 from opendatasci.agents.nodes import SynchronizationNode
 from opendatasci.agents.states import AgentState
+from opendatasci.communication.base import BaseCrossSessionCommunicationManager
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.context.base import BaseContextStore
 from opendatasci.context.local import LocalContextStore
 from opendatasci.memory.chat_memory import ChatHistoryCompactor
-from opendatasci.memory.messages import MessageOrigin, TaskMessage, UserMessage
+from opendatasci.memory.messages import (
+    AgentToAgentMessage,
+    MessageOrigin,
+    TaskMessage,
+    UserMessage,
+)
 from opendatasci.memory.turn_memory import TurnRewinder
 from opendatasci.models.factory import (
     _RetryRunnable,
@@ -77,9 +83,10 @@ class Invocation(FrozenStrictBaseModel):
     """One message to fold into a single turn, alongside others.
 
     ``origin`` marks whether this is a background task's output
-    (:attr:`MessageOrigin.TASK`) or user-typed text (:attr:`MessageOrigin.USER`);
-    the two are rendered as different message types so the model can tell
-    them apart. ``content`` follows the same content-block shape as
+    (:attr:`MessageOrigin.TASK`), a message from another agent in the
+    workspace (:attr:`MessageOrigin.AGENT`), or user-typed text
+    (:attr:`MessageOrigin.USER`); each is rendered as a different message
+    type so the model can tell them apart. ``content`` follows the same content-block shape as
     :attr:`~langchain_core.messages.BaseMessage.content` (a list of
     ``{"type": ..., ...}`` blocks), not a plain string.
     """
@@ -184,6 +191,7 @@ class Agent(BaseOpenDataSciAgent):
         session_id: str | None = None,
         session_manager: BaseSessionManager | None = None,
         config: OpenDataSciConfig | None = None,
+        cross_session_manager: BaseCrossSessionCommunicationManager | None = None,
     ) -> None:
         self._workspace = workspace
         self._session_id = session_id or uuid.uuid4().hex
@@ -199,6 +207,7 @@ class Agent(BaseOpenDataSciAgent):
         self._context_store = context_store
         self._session_manager = session_manager
         self._checkpointer = checkpointer
+        self._cross_session_manager = cross_session_manager
 
     async def __aenter__(self) -> "Agent":
         self._exit_stack = AsyncExitStack()
@@ -222,6 +231,8 @@ class Agent(BaseOpenDataSciAgent):
             )
         checkpointer = self._checkpointer or MemorySaver()
         self._checkpointer_instance = checkpointer
+        if self._cross_session_manager is not None:
+            await self._exit_stack.enter_async_context(self._cross_session_manager)
 
         self._llm: BaseChatModel = create_model(self._config)
         self._summarizer_llm: BaseChatModel = create_secondary_model(self._config)
@@ -240,6 +251,7 @@ class Agent(BaseOpenDataSciAgent):
                 skill_store=self._skill_store,
                 datasci_config=self._config,
                 background_task_manager=self._background_task_manager,
+                cross_session_manager=self._cross_session_manager,
             )
             mcp_tools = (
                 await discover_mcp_tools(self._config.mcp_servers)
@@ -259,7 +271,9 @@ class Agent(BaseOpenDataSciAgent):
             self._llm.bind_tools(self._tools_in_self_review_mode)
         )
 
-        self._system_context_builder = SystemContextBuilder(config=self._config)
+        self._system_context_builder = SystemContextBuilder(
+            config=self._config, agent_messaging=self._cross_session_manager is not None
+        )
         self._chat_history_builder = ChatHistoryBuilder(
             summarizer_llm=self._summarizer_llm,
             loop_compactor_llm=self._llm,
@@ -269,6 +283,7 @@ class Agent(BaseOpenDataSciAgent):
         )
         self._synchronization_node = SynchronizationNode(
             background_task_manager=self._background_task_manager,
+            cross_session_manager=self._cross_session_manager,
         )
 
         self._graph: AgentCompiledGraph = self._build_graph(checkpointer)
@@ -286,6 +301,16 @@ class Agent(BaseOpenDataSciAgent):
         :meth:`BackgroundTaskManagerBase.listen_task_updates`.
         """
         return self._background_task_manager  # type: ignore[return-value]
+
+    @property
+    def cross_session_manager(self) -> BaseCrossSessionCommunicationManager | None:
+        """How this agent reaches the other agents in its workspace, if it can.
+
+        Exposed so a caller driving this agent (the TUI) can start a turn when
+        another agent's message arrives while this one is idle; mid-turn,
+        the agent picks messages up on its own.
+        """
+        return self._cross_session_manager
 
     @property
     def _graph_config(self) -> RunnableConfig:
@@ -306,9 +331,7 @@ class Agent(BaseOpenDataSciAgent):
     def _build_system_context(self, state: AgentState) -> list[SystemMessage]:
         return self._system_context_builder.build(
             active_skills=state.active_skills,
-            active_skill_domain=(
-                state.active_skill_domains[0] if state.active_skill_domains else None
-            ),
+            active_skill_files=state.active_skill_files,
             is_plan_mode=state.is_plan_mode,
             is_self_review_mode=state.is_self_review_mode,
         )
@@ -364,6 +387,10 @@ class Agent(BaseOpenDataSciAgent):
                 return UserMessage(content=item.content, created_at=item.created_at)
             case MessageOrigin.TASK:
                 return TaskMessage(content=item.content, created_at=item.created_at)
+            case MessageOrigin.AGENT:
+                return AgentToAgentMessage(
+                    content=item.content, origin=MessageOrigin.AGENT, created_at=item.created_at
+                )
             case _:
                 raise ValueError(f"Invocation.origin={item.origin!r} is not valid for astream()")
 
@@ -446,7 +473,7 @@ class Agent(BaseOpenDataSciAgent):
         graph_input: Any = {
             "messages": type(self)._prepare_batch_messages(items),
             "active_skills": [],
-            "active_skill_domains": [],
+            "active_skill_files": [],
             "is_plan_mode": False,
             "is_self_review_mode": False,
         }
