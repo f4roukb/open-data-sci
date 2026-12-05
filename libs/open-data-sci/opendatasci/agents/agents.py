@@ -35,7 +35,7 @@ from opendatasci.agents.states import AgentState
 from opendatasci.communication.base import BaseCrossSessionCommunicationManager
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.context.base import BaseContextStore
-from opendatasci.context.local import LocalContextStore
+from opendatasci.context.local import OPENDATASCI_DIRNAME, LocalContextStore
 from opendatasci.memory.chat_memory import ChatHistoryCompactor
 from opendatasci.memory.messages import (
     AgentToAgentMessage,
@@ -222,13 +222,16 @@ class Agent(BaseOpenDataSciAgent):
             workspace_path = Path(self._workspace.get_reference())
             self._context_store = LocalContextStore(workspace_path=workspace_path)
         if self._background_task_manager is None:
-            output_root = Path(self._context_store.root) / "workers" / "outputs"
+            output_root = (
+                Path(self._workspace.get_reference()) / OPENDATASCI_DIRNAME / "workers" / "outputs"
+            )
             self._background_task_manager = BackgroundTaskManager(output_root=output_root)
         if self._session_manager is None:
             self._session_manager = LocalSessionManager(
                 workspace_path=Path(self._workspace.get_reference()),
                 session_id=self._session_id,
             )
+        self._thread_id = await self._session_manager.get_or_create_thread()
         checkpointer = self._checkpointer or MemorySaver()
         self._checkpointer_instance = checkpointer
         if self._cross_session_manager is not None:
@@ -314,8 +317,12 @@ class Agent(BaseOpenDataSciAgent):
 
     @property
     def _graph_config(self) -> RunnableConfig:
-        thread_id = self._session_manager.get_or_create_thread()  # type: ignore[union-attr]
-        return {"configurable": {"thread_id": str(thread_id)}}
+        return self._thread_config(self._thread_id)
+
+    async def _refresh_thread(self) -> uuid.UUID:
+        """Re-read the session's current thread, which another process may have changed."""
+        self._thread_id = await self._session_manager.get_or_create_thread()  # type: ignore[union-attr]
+        return self._thread_id
 
     @property
     def graph(self) -> AgentCompiledGraph:
@@ -465,11 +472,10 @@ class Agent(BaseOpenDataSciAgent):
                 "request; call resume_with_input() or resume_with_approval() instead"
             )
         await self._discover_mcp_tools()
-        thread_id = self._session_manager.get_or_create_thread()  # type: ignore[union-attr]
+        thread_id = await self._refresh_thread()
         config = self._thread_config(thread_id)
         items = invocation if isinstance(invocation, list) else [invocation]
 
-        self._context_store.prune()  # type: ignore[union-attr]
         graph_input: Any = {
             "messages": type(self)._prepare_batch_messages(items),
             "active_skills": [],
@@ -489,7 +495,7 @@ class Agent(BaseOpenDataSciAgent):
         free-text/choice question.
         """
         self._require_pending_interrupt(approval=False)
-        thread_id = self._session_manager.get_or_create_thread()  # type: ignore[union-attr]
+        thread_id = await self._refresh_thread()
         config = self._thread_config(thread_id)
         async for event in self._stream_turn(Command(resume=answer), thread_id, config):
             yield event
@@ -502,7 +508,7 @@ class Agent(BaseOpenDataSciAgent):
         command-approval request.
         """
         self._require_pending_interrupt(approval=True)
-        thread_id = self._session_manager.get_or_create_thread()  # type: ignore[union-attr]
+        thread_id = await self._refresh_thread()
         config = self._thread_config(thread_id)
         async for event in self._stream_turn(Command(resume=approved), thread_id, config):
             yield event
@@ -548,7 +554,7 @@ class Agent(BaseOpenDataSciAgent):
 
         # A clear_chat_history() issued while this turn was streaming created
         # a new thread; summarizing the cleared turn would leak it back in.
-        if thread_id == self._session_manager.get_current_thread():  # type: ignore[union-attr]
+        if thread_id == await self._session_manager.get_current_thread():  # type: ignore[union-attr]
             self._chat_history_builder.schedule_turn_summarization(completed_turn_messages)
 
         yield ResponseEvent(content=final_response)
@@ -580,9 +586,9 @@ class Agent(BaseOpenDataSciAgent):
         deletes the session's persisted plan so it is no longer recalled.
         """
         self._chat_history_builder.cancel_pending_tasks()
-        self._session_manager.create_thread()  # type: ignore[union-attr]
+        self._thread_id = await self._session_manager.create_thread()  # type: ignore[union-attr]
         if self._context_store is not None:
-            self._context_store.clear_plans(self._session_id)
+            await self._context_store.clear_plans(self._session_id)
 
     @override
     async def compact_chat_history(self) -> str:

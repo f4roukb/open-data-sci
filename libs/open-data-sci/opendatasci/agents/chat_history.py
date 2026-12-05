@@ -189,7 +189,7 @@ class ChatHistoryBuilder(BaseChatHistoryBuilder):
 
         plan_messages: list[PlanMessage] = []
         if self._context_store is not None and self._session_id is not None:
-            plan = self._context_store.get_current_plan(self._session_id)
+            plan = await self._context_store.get_current_plan(self._session_id)
             if plan is not None:
                 plan_messages = [self._build_plan_message(plan)]
 

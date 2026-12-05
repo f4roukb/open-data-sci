@@ -2,7 +2,6 @@
 
 from abc import ABC, abstractmethod
 from contextlib import AbstractAsyncContextManager
-from pathlib import Path
 from typing import Self
 
 from opendatasci.context.plans import Plan
@@ -20,12 +19,6 @@ class BaseContextStore(ABC):
     @abstractmethod
     def session(self) -> AbstractAsyncContextManager[Self]:
         """Return an async context manager that manages this store's lifecycle."""
-        ...
-
-    @property
-    @abstractmethod
-    def root(self) -> Path:
-        """Return the root path of the context store (e.g. the ``.opendatasci`` directory)."""
         ...
 
     @abstractmethod
@@ -49,7 +42,7 @@ class BaseContextStore(ABC):
         ...
 
     @abstractmethod
-    def save_dataset_profile(self, dataset_path: str, hash_hex: str, content: str) -> None:
+    async def save_dataset_profile(self, dataset_path: str, hash_hex: str, content: str) -> None:
         """Persist a completed profile card for the dataset at *dataset_path*.
 
         *dataset_path* and *hash_hex* are the resolved path and content hash
@@ -58,16 +51,16 @@ class BaseContextStore(ABC):
         ...
 
     @abstractmethod
-    def get_current_plan(self, session_id: str) -> Plan | None:
+    async def get_current_plan(self, session_id: str) -> Plan | None:
         """Return the most recent plan for *session_id*, or ``None``."""
         ...
 
     @abstractmethod
-    def save_plan(self, session_id: str, content: str) -> None:
+    async def save_plan(self, session_id: str, content: str) -> None:
         """Persist a new plan with *content* for *session_id*."""
         ...
 
     @abstractmethod
-    def clear_plans(self, session_id: str) -> None:
+    async def clear_plans(self, session_id: str) -> None:
         """Delete every persisted plan for *session_id*."""
         ...

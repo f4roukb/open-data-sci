@@ -210,7 +210,7 @@ Args:
     async def _arun(
         self, final_plan: str, summary: str, communication: str, tool_call_id: str, **kwargs: Any
     ) -> Command[AgentState]:
-        self.context_store.save_plan(self.session_id, final_plan)
+        await self.context_store.save_plan(self.session_id, final_plan)
         return Command(
             update={
                 "is_plan_mode": False,

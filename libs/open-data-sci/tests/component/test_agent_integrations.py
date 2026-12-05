@@ -146,7 +146,7 @@ class TestPlanModeFlow:
         await asyncio.sleep(0)
 
         # The plan was persisted into the LocalContextStore.
-        plan = agent._context_store.get_current_plan(agent._session_id)
+        plan = await agent._context_store.get_current_plan(agent._session_id)
         assert plan is not None
         assert plan.content == "1. Profile the data\n2. Compute revenue"
 
@@ -172,23 +172,23 @@ class TestPlanModeFlow:
             is agent._llm_with_tools_self_review
         )
 
-    def test_context_store_plan_persists_to_disk(self, tmp_path):
+    async def test_context_store_plan_persists_to_disk(self, tmp_path):
         from opendatasci.context.local import LocalContextStore
 
         store = LocalContextStore(tmp_path)
-        assert store.get_current_plan("abc12345") is None
+        assert await store.get_current_plan("abc12345") is None
 
-        store.save_plan("abc12345", "Step 1\nStep 2")
+        await store.save_plan("abc12345", "Step 1\nStep 2")
         # Plan is read back fresh from disk — no in-memory caching.
-        plan = store.get_current_plan("abc12345")
+        plan = await store.get_current_plan("abc12345")
         assert plan is not None
         assert plan.content == "Step 1\nStep 2"
 
         # Save a newer plan — older one is pruned.
-        store.save_plan("abc12345", "Step 1\nStep 2\nStep 3")
+        await store.save_plan("abc12345", "Step 1\nStep 2\nStep 3")
         plan_files = list(store._plans_root.glob("abc12345_*.json"))
         assert len(plan_files) == 1
-        plan = store.get_current_plan("abc12345")
+        plan = await store.get_current_plan("abc12345")
         assert plan is not None
         assert plan.content == "Step 1\nStep 2\nStep 3"
 

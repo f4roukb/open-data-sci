@@ -99,6 +99,16 @@ def _make_sandbox_factory() -> MagicMock:
 
 
 class TestCreateWorkerAgentTools:
+    async def test_default_skill_store_keeps_builtin_skills(self, tmp_path) -> None:
+        user_skill = tmp_path / ".opendatasci" / "skills" / "mine"
+        user_skill.mkdir(parents=True)
+        (user_skill / "SKILL.md").write_text("---\nname: mine\ndescription: d\n---\nBody")
+        tools = create_worker_agent_tools(LocalWorkspace(tmp_path), None, sandbox=_make_sandbox())
+        store = next(t for t in tools if hasattr(t, "skill_store")).skill_store
+        names = await store.list_skills()
+        assert "mine" in names
+        assert "data-science" in names
+
     def test_cli_tool_has_no_request_approval_arg(self) -> None:
         # Worker graphs have no checkpointer, so approval interrupts are
         # impossible there; workers must get the plain CLI tool.

@@ -175,7 +175,7 @@ class LocalContextStore(BaseContextStore):
         hash_hex = await hash_path(path)
         return str(path), hash_hex, self._load_profile(hash_hex)
 
-    def save_dataset_profile(self, dataset_path: str, hash_hex: str, content: str) -> None:
+    async def save_dataset_profile(self, dataset_path: str, hash_hex: str, content: str) -> None:
         """Persist a completed profile card for the dataset at *dataset_path*."""
         dataset = Path(dataset_path)
         self._save_concept(
@@ -206,7 +206,7 @@ class LocalContextStore(BaseContextStore):
 
     # ── BaseContextStore: plans ───────────────────────────────────────────────
 
-    def get_current_plan(self, session_id: str) -> Plan | None:
+    async def get_current_plan(self, session_id: str) -> Plan | None:
         """Return the most recent plan for this session if it exists, and otherwise None."""
         if self._plans_root.exists():
             files = sorted(self._plans_root.glob(f"{session_id}_*.json"))
@@ -218,7 +218,7 @@ class LocalContextStore(BaseContextStore):
                     logger.warning("Could not read plan file: %s", files[-1], exc_info=True)
         return None
 
-    def save_plan(self, session_id: str, content: str) -> None:
+    async def save_plan(self, session_id: str, content: str) -> None:
         """Persist a new plan for *session_id*."""
         self._plans_root.mkdir(parents=True, exist_ok=True)
         now = _datetime.now(timezone.utc)
@@ -235,7 +235,7 @@ class LocalContextStore(BaseContextStore):
             return
         self.prune()
 
-    def clear_plans(self, session_id: str) -> None:
+    async def clear_plans(self, session_id: str) -> None:
         """Delete every persisted plan for *session_id*."""
         if not self._plans_root.exists():
             return

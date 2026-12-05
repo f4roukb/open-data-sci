@@ -352,7 +352,7 @@ Args:
                 return content[len("__PROFILE_SKIP__") :]
 
             if self.persist:
-                self.context_store.save_dataset_profile(resolved, hash_hex, content)
+                await self.context_store.save_dataset_profile(resolved, hash_hex, content)
             return content
 
         except FileNotFoundError as exc:

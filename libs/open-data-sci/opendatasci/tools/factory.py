@@ -8,6 +8,7 @@ from langchain_core.tools import BaseTool
 from opendatasci.communication.base import BaseCrossSessionCommunicationManager
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.context.base import BaseContextStore
+from opendatasci.context.local import OPENDATASCI_DIRNAME
 from opendatasci.human_inputs.human_approval import (
     HumanApprovalBaseManager,
     HumanApprovalManager,
@@ -94,6 +95,13 @@ def _base_tools(
     return tools
 
 
+def _local_state_dir(workspace: BaseWorkspace) -> Path | None:
+    """A local workspace's ``.opendatasci`` folder, where local defaults keep their state."""
+    if isinstance(workspace, LocalWorkspace):
+        return Path(workspace.get_reference()) / OPENDATASCI_DIRNAME
+    return None
+
+
 def create_worker_agent_tools(
     workspace: BaseWorkspace,
     context_store: BaseContextStore | None,
@@ -112,8 +120,11 @@ def create_worker_agent_tools(
 
         sandbox = SRTSandbox(workspace_path=Path(workspace.get_reference()))
     if skill_store is None:
-        user_skills_dir = Path(context_store.root) / "skills" if context_store is not None else None
-        skill_store = LocalSkillStore([user_skills_dir] if user_skills_dir is not None else None)
+        state_dir = _local_state_dir(workspace)
+        skill_dirs = [datasci_config.builtin_skills_directory]
+        skill_store = LocalSkillStore(
+            skill_dirs if state_dir is None else [*skill_dirs, state_dir / "skills"]
+        )
     return _base_tools(
         workspace,
         sandbox,
@@ -157,13 +168,16 @@ def create_execution_mode_tools(
     """
     datasci_config = datasci_config or OpenDataSciConfig()
     if skill_store is None:
-        user_skills_dir = Path(context_store.root) / "skills" if context_store is not None else None
-        skill_store = LocalSkillStore([user_skills_dir] if user_skills_dir is not None else None)
-    if background_task_manager is None:
-        output_root = (
-            Path(context_store.root) / "workers" / "outputs" if context_store is not None else None
+        state_dir = _local_state_dir(workspace)
+        skill_dirs = [datasci_config.builtin_skills_directory]
+        skill_store = LocalSkillStore(
+            skill_dirs if state_dir is None else [*skill_dirs, state_dir / "skills"]
         )
-        background_task_manager = BackgroundTaskManager(output_root=output_root)
+    if background_task_manager is None:
+        state_dir = _local_state_dir(workspace)
+        background_task_manager = BackgroundTaskManager(
+            output_root=None if state_dir is None else state_dir / "workers" / "outputs"
+        )
     # A single manager instance is shared by every tool that supports human approval.
     approval_manager: HumanApprovalBaseManager = HumanApprovalManager(datasci_config)
     tools = _base_tools(

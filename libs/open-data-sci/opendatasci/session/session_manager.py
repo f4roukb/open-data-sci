@@ -34,17 +34,17 @@ class BaseSessionManager(ABC):
     """Tracks the conversation threads of a single session."""
 
     @abstractmethod
-    def get_or_create_thread(self) -> uuid.UUID:
+    async def get_or_create_thread(self) -> uuid.UUID:
         """Return the session's current thread, creating the first one if needed."""
         ...
 
     @abstractmethod
-    def create_thread(self) -> uuid.UUID:
+    async def create_thread(self) -> uuid.UUID:
         """Create a new thread for the session and make it current."""
         ...
 
     @abstractmethod
-    def get_current_thread(self) -> uuid.UUID:
+    async def get_current_thread(self) -> uuid.UUID:
         """Return the session's current thread.
 
         Raises:
@@ -82,13 +82,13 @@ class LocalSessionManager(BaseSessionManager):
         self._session_id = session_id
         self._session_file = workspace_path / OPENDATASCI_DIRNAME / _SESSION_FILE
 
-    def get_or_create_thread(self) -> uuid.UUID:
+    async def get_or_create_thread(self) -> uuid.UUID:
         try:
-            return self.get_current_thread()
+            return await self.get_current_thread()
         except LookupError:
-            return self.create_thread()
+            return await self.create_thread()
 
-    def create_thread(self) -> uuid.UUID:
+    async def create_thread(self) -> uuid.UUID:
         now = datetime.now(timezone.utc)
         thread = SessionThread(thread_id=uuid.uuid4(), created_at=now)
         with self._locked():
@@ -100,7 +100,7 @@ class LocalSessionManager(BaseSessionManager):
             self._save(sessions)
         return thread.thread_id
 
-    def get_current_thread(self) -> uuid.UUID:
+    async def get_current_thread(self) -> uuid.UUID:
         threads = self._load().get(self._session_id, {}).get("threads", [])
         if not threads:
             raise LookupError(f"Session {self._session_id!r} has no threads yet")

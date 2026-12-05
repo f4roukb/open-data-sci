@@ -77,14 +77,14 @@ class _InMemorySessionManager(BaseSessionManager):
     def __init__(self) -> None:
         self._threads: list[uuid.UUID] = []
 
-    def get_or_create_thread(self) -> uuid.UUID:
-        return self._threads[-1] if self._threads else self.create_thread()
+    async def get_or_create_thread(self) -> uuid.UUID:
+        return self._threads[-1] if self._threads else await self.create_thread()
 
-    def create_thread(self) -> uuid.UUID:
+    async def create_thread(self) -> uuid.UUID:
         self._threads.append(uuid.uuid4())
         return self._threads[-1]
 
-    def get_current_thread(self) -> uuid.UUID:
+    async def get_current_thread(self) -> uuid.UUID:
         if not self._threads:
             raise LookupError("no threads yet")
         return self._threads[-1]
@@ -269,13 +269,13 @@ class TestAgentConversation:
         """Clearing must abandon the old thread so no checkpointed state survives."""
         async with _make_agent_ctx() as agent:
             assert agent._session_manager is not None
-            old_thread_id = agent._session_manager.get_or_create_thread()
+            old_thread_id = await agent._session_manager.get_or_create_thread()
             _seed_messages(
                 agent,
                 [UserMessage(content=to_text_content_blocks("hello")), AgentMessage(content="hi")],
             )
             await agent.clear_chat_history()
-            assert agent._session_manager.get_current_thread() != old_thread_id
+            assert await agent._session_manager.get_current_thread() != old_thread_id
             assert _get_messages(agent) == []
 
     async def test_clear_chat_history_resets_mode_flags_and_skills(self) -> None:
@@ -633,7 +633,7 @@ class TestAgentAstream:
             with self._wire_astream_mocks(agent, upstream):
                 [ev async for ev in agent.astream(Invocation.from_text("q"))]
             assert agent._session_manager is not None
-            thread_id = agent._session_manager.get_current_thread()
+            thread_id = await agent._session_manager.get_current_thread()
 
         config = agent._astream_captured[0]["config"]
         assert config["configurable"]["thread_id"] == str(thread_id)

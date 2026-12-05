@@ -133,7 +133,7 @@ class TestReadDatasetInfo:
         p = _write_dataset(workspace)
         hash_hex = await hash_path(p)
         await ctx.update_dataset_info(str(p), "notes text", merge=False)
-        ctx.save_dataset_profile(str(p), hash_hex, "profile content")
+        await ctx.save_dataset_profile(str(p), hash_hex, "profile content")
         result = await ctx.read_dataset_info(str(p))
         assert result.index("# DATASET PROFILING") < result.index("# DATASET NOTES")
         assert "profile content" in result
@@ -145,7 +145,7 @@ class TestReadDatasetInfo:
         p = _write_dataset(workspace)
         hash_hex = await hash_path(p)
         await ctx.update_dataset_info(str(p), "notes", merge=False)
-        ctx.save_dataset_profile(str(p), hash_hex, "profile")
+        await ctx.save_dataset_profile(str(p), hash_hex, "profile")
         result = await ctx.read_dataset_info(str(p))
         assert "# DATASET PROFILING" in result
 
@@ -155,7 +155,7 @@ class TestReadDatasetInfo:
         p = _write_dataset(workspace)
         hash_hex = await hash_path(p)
         await ctx.update_dataset_info(str(p), "notes", merge=False)
-        ctx.save_dataset_profile(str(p), hash_hex, "profile")
+        await ctx.save_dataset_profile(str(p), hash_hex, "profile")
         result = await ctx.read_dataset_info(str(p))
         assert "---" in result
 
@@ -309,7 +309,7 @@ class TestGetProfileInfo:
     ) -> None:
         p = _write_dataset(workspace)
         hash_hex = await hash_path(p)
-        ctx.save_dataset_profile(str(p), hash_hex, "# Cached")
+        await ctx.save_dataset_profile(str(p), hash_hex, "# Cached")
         _, _, existing = await ctx.get_profile_info(str(p))
         assert existing == "# Cached"
 
@@ -337,26 +337,30 @@ class TestGetProfileInfo:
 
 
 class TestSaveDatasetProfile:
-    def test_profile_is_retrievable_after_save(
+    async def test_profile_is_retrievable_after_save(
         self, ctx: LocalContextStore, workspace: Path
     ) -> None:
-        ctx.save_dataset_profile(str(workspace / "data.csv"), "abc", "content")
+        await ctx.save_dataset_profile(str(workspace / "data.csv"), "abc", "content")
         assert ctx._load_profile("abc") == "content"
 
-    def test_save_profile_persists_to_disk(self, ctx: LocalContextStore, workspace: Path) -> None:
-        ctx.save_dataset_profile(str(workspace / "data.csv"), "myhash", "# Card")
+    async def test_save_profile_persists_to_disk(
+        self, ctx: LocalContextStore, workspace: Path
+    ) -> None:
+        await ctx.save_dataset_profile(str(workspace / "data.csv"), "myhash", "# Card")
         expected = workspace / OPENDATASCI_DIRNAME / _KNOWLEDGE_DIR / "datasets" / "myhash"
         assert (expected / "profile.md").read_text(encoding="utf-8").endswith("---\n# Card")
 
-    def test_overwrites_existing_profile(self, ctx: LocalContextStore, workspace: Path) -> None:
-        ctx.save_dataset_profile(str(workspace / "data.csv"), "h", "v1")
-        ctx.save_dataset_profile(str(workspace / "data.csv"), "h", "v2")
-        assert ctx._load_profile("h") == "v2"
-
-    def test_different_hashes_stored_independently(
+    async def test_overwrites_existing_profile(
         self, ctx: LocalContextStore, workspace: Path
     ) -> None:
-        ctx.save_dataset_profile(str(workspace / "a.csv"), "h1", "first")
-        ctx.save_dataset_profile(str(workspace / "b.csv"), "h2", "second")
+        await ctx.save_dataset_profile(str(workspace / "data.csv"), "h", "v1")
+        await ctx.save_dataset_profile(str(workspace / "data.csv"), "h", "v2")
+        assert ctx._load_profile("h") == "v2"
+
+    async def test_different_hashes_stored_independently(
+        self, ctx: LocalContextStore, workspace: Path
+    ) -> None:
+        await ctx.save_dataset_profile(str(workspace / "a.csv"), "h1", "first")
+        await ctx.save_dataset_profile(str(workspace / "b.csv"), "h2", "second")
         assert ctx._load_profile("h1") == "first"
         assert ctx._load_profile("h2") == "second"
