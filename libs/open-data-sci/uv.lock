@@ -8,6 +8,31 @@ resolution-markers = [
 ]
 
 [[package]]
+name = "a2a-sdk"
+version = "1.4.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "culsans" },
+    { name = "google-api-core" },
+    { name = "googleapis-common-protos" },
+    { name = "httpx" },
+    { name = "json-rpc" },
+    { name = "packaging" },
+    { name = "protobuf" },
+    { name = "pydantic" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/01/3d/215dbe548f197c3d87dcb334569c5e0c16219e546e767966e234e7f5d377/a2a_sdk-1.4.0.tar.gz", hash = "sha256:14f642a58374badc9054b668fd9bc0915eb4a60454a35854de7712f852e45770", size = 466558, upload-time = "2026-11-30T11:00:58.135Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/6a/d3/e5b1e3ccd8e1ed8a6ac4be5ae585ce16df4b5a77cccc5955f04539e2f839/a2a_sdk-1.4.0-py3-none-any.whl", hash = "sha256:9b814f6bc62b62de044f4c38342b2ed024fa2eac288bf2f1006194657ebcce3e", size = 310052, upload-time = "2026-11-30T11:00:56.647Z" },
+]
+
+[package.optional-dependencies]
+http-server = [
+    { name = "sse-starlette" },
+    { name = "starlette" },
+]
+
+[[package]]
 name = "absl-py"
 version = "2.5.1"
 source = { registry = "https://pypi.org/simple" }
@@ -69,6 +94,20 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/ae/ce/1f08114679d49655b30a6e0a29858375c94b82c1de1a0bd0a20c2fee8b02/aiohttp-3.14.5-cp312-cp312-win_amd64.whl", hash = "sha256:2cc38a4f2b516bef1714e690df87a0e043faf1a7693c82d860091684453d5111", size = 506141, upload-time = "2026-10-11T01:00:50.272Z" },
     { url = "https://files.pythonhosted.org/packages/79/d4/c7b4f60b16a1b7e43249fa9031ae05e7e8c341ba4b7d1866f914dafeaa0e/aiohttp-3.14.5-cp312-cp312-win_arm64.whl", hash = "sha256:a63afd1f757de949028387e65a7127b61ad0f775432dbb0e62816ae619fe69ac", size = 488108, upload-time = "2026-10-11T01:00:52.321Z" },
     { url = "https://files.pythonhosted.org/packages/68/30/173960c42b05a6c59f7558e4b12a4b0d9ba376cf6aa9bde7f9e08a30ca8d/aiohttp-3.14.5-py3-none-any.whl", hash = "sha256:efc21a454892828368b11c2c780de0ff8bc991f73f6b99c6b66e56205470929b", size = 279517, upload-time = "2026-10-11T01:05:08.523Z" },
+]
+
+[[package]]
+name = "aiologic"
+version = "0.17.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "sniffio" },
+    { name = "typing-extensions" },
+    { name = "wrapt" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/f1/7a/d51f2fde1e8ae8a83431f8e97b7a71e9358cdb1d4d2ce6be387fa44d68de/aiologic-0.17.1.tar.gz", hash = "sha256:2e1b93b9e88ced318c2a63ad7b382688f40cbfe40e3d42258d49dc9c5aea179d", size = 252354, upload-time = "2026-06-27T20:41:33.25Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/5b/d3/2d310b1b839014034dba0cba685e492df8a5c7ad32c19cab7e979eed6554/aiologic-0.17.1-py3-none-any.whl", hash = "sha256:c66b319830fedb7ca3d2b2125fa6f5b653f89418c2a27ea76f259ec5f00943c0", size = 161331, upload-time = "2026-06-27T20:41:31.877Z" },
 ]
 
 [[package]]
@@ -645,6 +684,19 @@ nvrtc = [
 ]
 nvtx = [
     { name = "nvidia-nvtx", marker = "platform_machine == 'aarch64' or platform_machine == 'x86_64'" },
+]
+
+[[package]]
+name = "culsans"
+version = "0.11.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "aiologic" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/d9/e3/49afa1bc180e0d28008ec6bcdf82a4072d1c7a41032b5b759b60814ca4b0/culsans-0.11.0.tar.gz", hash = "sha256:0b43d0d05dce6106293d114c86e3fb4bfc63088cfe8ff08ed3fe36891447fe33", size = 107546, upload-time = "2025-12-31T23:15:38.196Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e0/5d/9fb19fb38f6d6120422064279ea5532e22b84aa2be8831d49607194feda3/culsans-0.11.0-py3-none-any.whl", hash = "sha256:278d118f63fc75b9db11b664b436a1b83cc30d9577127848ba41420e66eb5a47", size = 21811, upload-time = "2025-12-31T23:15:37.189Z" },
 ]
 
 [[package]]
@@ -1558,6 +1610,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/d5/1d/537ab090f302b838943a1b56497dd53059b9a9b46a074936470173a2e207/joblib-1.6.0.tar.gz", hash = "sha256:2ccc96785b12046c08fd6d55839c12857831b54a3c1673ffadd2f04bfc4eda03", size = 327903, upload-time = "2026-08-31T09:39:04.122Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/18/53/84099323c2ec4be98d935f63c033ac4151ee83836ca1050ede3b3aadf155/joblib-1.6.0-py3-none-any.whl", hash = "sha256:3dbbf9f6e4b592a2357b854608e980fe6390d131d7a82f011a377ef2ebef7aba", size = 306115, upload-time = "2026-08-31T09:39:02.298Z" },
+]
+
+[[package]]
+name = "json-rpc"
+version = "1.15.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/74/2d/3942cd7052da88f0ef3eacdc185b8fdc82becdb81768dea5249ea878740e/json_rpc-1.15.2.tar.gz", hash = "sha256:e0e12cd1327d9c743eacc21aeedf432ba31b25792d46a749d850c76dc99c97d4", size = 37294, upload-time = "2026-11-29T23:57:15.795Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/3b/36/ddf8b0662258925505bf4c0645af62628a8ca0f3b28063bc852ab844a70c/json_rpc-1.15.2-py2.py3-none-any.whl", hash = "sha256:01c1246f66542b70a8aa1979ddf45b6ded94fc1949ecb53b9f027fcf2bdf712f", size = 49559, upload-time = "2026-11-29T23:57:14.375Z" },
 ]
 
 [[package]]
@@ -2835,6 +2896,9 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+a2a = [
+    { name = "a2a-sdk", extra = ["http-server"] },
+]
 aws = [
     { name = "boto3" },
     { name = "langchain-aws" },
@@ -2852,6 +2916,8 @@ deep-learning = [
     { name = "transformers" },
 ]
 dev = [
+    { name = "a2a-sdk", extra = ["http-server"] },
+    { name = "httpx" },
     { name = "kaggle" },
     { name = "moto", extra = ["dynamodb", "s3"] },
     { name = "mypy" },
@@ -2893,6 +2959,8 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "a2a-sdk", extras = ["http-server"], marker = "extra == 'a2a'", specifier = ">=1.4.0,<2.0.0" },
+    { name = "a2a-sdk", extras = ["http-server"], marker = "extra == 'dev'", specifier = ">=1.4.0,<2.0.0" },
     { name = "azure-identity", marker = "extra == 'azure'", specifier = ">=1.27.1,<2.0.0" },
     { name = "boto3", marker = "extra == 'aws'", specifier = ">=1.43.0,<2.0.0" },
     { name = "catboost", specifier = ">=1.2.0,<2.0.0" },
@@ -2901,6 +2969,7 @@ requires-dist = [
     { name = "duckduckgo-search", specifier = ">=8.0.0,<9.0.0" },
     { name = "flax", marker = "extra == 'deep-learning'", specifier = ">=0.12.12,<1.0.0" },
     { name = "httpx", specifier = ">=0.29.0,<1.0.0" },
+    { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.28.0,<1.0.0" },
     { name = "httpx2", specifier = ">=2.18.0,<3.0.0" },
     { name = "imbalanced-learn", specifier = ">=0.12.0,<1.0.0" },
     { name = "jax", marker = "extra == 'deep-learning'", specifier = ">=0.12.1,<1.0.0" },
@@ -2964,7 +3033,7 @@ requires-dist = [
     { name = "xxhash", specifier = ">=4.1.0,<5.0.0" },
     { name = "yfinance", marker = "extra == 'finance'", specifier = ">=1.8.0,<2.0.0" },
 ]
-provides-extras = ["aws", "gemini", "gcp", "azure", "ollama", "deep-learning", "finance", "dev", "docs"]
+provides-extras = ["aws", "gemini", "gcp", "a2a", "azure", "ollama", "deep-learning", "finance", "dev", "docs"]
 
 [package.metadata.requires-dev]
 dev = [

@@ -10,6 +10,7 @@ This section documents the full public Python API for `opendatasci`.
 - **Point it at your data** — `LocalWorkspace` (or your own `BaseWorkspace` backend) tells the agent where to find files.
 - **Inspect and manage memory** — `ChatTurnContext` and friends let you reason about what the agent remembers.
 - **Bring your own execution backend** — implement `BaseSandbox` / `BaseSandboxFactory` to run agent code somewhere other than the bundled local sandbox.
+- **Serve it to other agents** — mount A2A protocol routes in your own ASGI app with `opendatasci.a2a` ([Serving over A2A](a2a.md)).
 - **Embed the terminal experience** — `OpenDataSciTuiService` is the layer the TUI is built on, for embedding it elsewhere.
 
 ## Public API summary
