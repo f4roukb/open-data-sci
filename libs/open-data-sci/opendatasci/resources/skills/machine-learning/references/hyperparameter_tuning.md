@@ -5,3 +5,4 @@
 - The same cross-validation strategy used for model evaluation should be used during tuning to keep estimates consistent
 - Reporting the distribution of CV scores across configurations, not just the best, gives a clearer picture of sensitivity to hyperparameter choices
 - All stochastic components should have fixed random seeds to ensure results are stable across runs
+- Record every tuning trial as an MLflow run (parameters, per-fold CV scores, seed) so the spread across configurations and the winning configuration are reproducible; install and set up MLflow as described in the `python-environment` skill

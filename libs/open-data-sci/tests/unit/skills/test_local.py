@@ -36,6 +36,7 @@ _BUILTIN_REFERENCES: dict[str, set[str]] = {
         "model_selection_complexity", "hyperparameter_tuning", "overfitting_regularisation",
         "evaluation_diagnostics", "class_imbalance", "interpretability",
     },
+    "python-environment": {"environment_workflow", "mlflow", "library_directory"},
     "quantitative-analysis": {
         "problem_formulation", "mathematical_statistical_foundations",
         "time_series_signal_analysis", "risk_uncertainty_quantification", "optimisation",
@@ -214,6 +215,35 @@ class TestBuiltinSkills:
     async def test_no_legacy_qualified_names_remain(self) -> None:
         for path in _BUILTIN_SKILLS_DIRECTORY.rglob("*.md"):
             assert "::" not in path.read_text(), path
+
+
+class TestExperimentTrackingGuidance:
+    """Modelling skills point the agent at MLflow tracking, set up via python-environment."""
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "machine-learning/references/hyperparameter_tuning.md",
+            "machine-learning/references/model_selection_complexity.md",
+            "deep-learning/references/training_loop.md",
+            "deep-learning/references/hyperparameter_tuning.md",
+            "competitive-data-science/references/reconnaissance.md",
+            "competitive-data-science/references/baseline.md",
+        ],
+    )
+    def test_reference_covers_experiment_tracking(self, path: str) -> None:
+        text = (_BUILTIN_SKILLS_DIRECTORY / path).read_text()
+        assert "mlflow" in text.lower()
+        assert "python-environment" in text
+
+    def test_every_trusted_package_is_documented(self) -> None:
+        from opendatasci.environment.requirements import TRUSTED_PACKAGES
+
+        docs = "\n".join(
+            p.read_text().lower()
+            for p in (_BUILTIN_SKILLS_DIRECTORY / "python-environment").rglob("*.md")
+        )
+        assert [name for name in sorted(TRUSTED_PACKAGES) if name not in docs] == []
 
 
 class TestBuiltinSpecConformance:

@@ -71,3 +71,23 @@ class TestCreateAgentCrossSessionCommunication:
 
         agent = create_agent(str(tmp_path), config=OpenDataSciConfig(runs_locally=False))
         assert agent._cross_session_manager is None
+
+
+class TestCreateAgentEnvironment:
+    def test_local_agents_get_a_local_environment(self, tmp_path: Path) -> None:
+        from opendatasci.agents.agents_factory import create_agent
+        from opendatasci.environment.local import LocalEnvironment
+
+        agent = create_agent(str(tmp_path))
+
+        assert isinstance(agent._environment, LocalEnvironment)
+        assert agent._sandbox_factory._environment is agent._environment
+
+    def test_no_environment_when_not_running_locally(self, tmp_path: Path) -> None:
+        from opendatasci.agents.agents_factory import create_agent
+        from opendatasci.configs import OpenDataSciConfig
+
+        agent = create_agent(str(tmp_path), config=OpenDataSciConfig(runs_locally=False))
+
+        assert agent._environment is None
+        assert agent._sandbox_factory._environment is None

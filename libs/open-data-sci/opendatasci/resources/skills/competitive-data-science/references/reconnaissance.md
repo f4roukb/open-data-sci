@@ -20,3 +20,4 @@
 - A versioned experiment log capturing CV score, public LB score, brief change description, feature set, and model class is the difference between knowing what worked and guessing — its value compounds with every submission
 - Pre-committing to file naming conventions for predictions, OOF arrays, and submission files (e.g. `oof_<model>_<seed>.npy`, `sub_<model>_<date>.csv`) removes friction when many experiments coexist
 - Fixing random seeds for every stochastic component from the start ensures later comparisons reflect genuine improvements rather than variance
+- MLflow is a ready-made form of the experiment log: one run per experiment, with CV score, public LB score (as a metric logged after submission), change description, feature set, model class and seed, searchable afterwards with `mlflow.search_runs`; install and configure it as described in the `python-environment` skill

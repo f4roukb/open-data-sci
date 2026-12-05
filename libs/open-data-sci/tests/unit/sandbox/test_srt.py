@@ -2,12 +2,16 @@
 and its wiring into SRTSandboxFactory.create()."""
 
 import asyncio
+import json
 import shutil
+import sys
+from collections.abc import Sequence
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from opendatasci.environment.base import BaseEnvironment
 from opendatasci.sandbox.base import PAYLOAD_SENTINEL, parse_runner_payload
 from opendatasci.sandbox.srt import SRTSandbox, SRTSandboxFactory, check_sandbox_dependencies
 
@@ -105,6 +109,81 @@ class TestSRTSandboxFactoryCreate:
 
             async with factory.create(workspace_path=None) as sandbox:
                 assert sandbox is sandbox_instance
+
+
+class _FakeEnvironment(BaseEnvironment):
+    def __init__(self) -> None:
+        self.ensure_calls = 0
+
+    @property
+    def python_executable(self) -> Path:
+        return Path("/envs/default/bin/python")
+
+    async def ensure(self) -> None:
+        self.ensure_calls += 1
+
+    async def install(self, requirements: Sequence[str]) -> str:
+        return ""
+
+
+class TestPythonExecutable:
+    async def test_runs_code_with_the_given_interpreter(self) -> None:
+        sandbox = SRTSandbox(workspace_path=None, python_executable=Path("/envs/x/bin/python"))
+        payload = json.dumps({"success": True, "stdout": "", "result": None})
+        try:
+            with (
+                patch.object(sandbox, "_ensure_initialized", AsyncMock()),
+                patch.object(
+                    sandbox,
+                    "_run_subprocess",
+                    AsyncMock(return_value=(PAYLOAD_SENTINEL + payload, "", 0)),
+                ),
+                patch(
+                    "opendatasci.sandbox.srt.SandboxManager.wrap_with_sandbox",
+                    AsyncMock(return_value="wrapped"),
+                ) as wrap,
+            ):
+                result = await sandbox.execute("pass")
+
+            assert result.success
+            assert wrap.await_args.args[0].startswith("/envs/x/bin/python ")
+        finally:
+            shutil.rmtree(sandbox._session_dir, ignore_errors=True)
+
+    def test_defaults_to_the_host_interpreter(self) -> None:
+        sandbox = SRTSandbox(workspace_path=None)
+        try:
+            assert sandbox._python_executable == Path(sys.executable)
+        finally:
+            shutil.rmtree(sandbox._session_dir, ignore_errors=True)
+
+    async def test_factory_prepares_the_environment_and_uses_its_interpreter(self) -> None:
+        environment = _FakeEnvironment()
+        factory = SRTSandboxFactory(environment=environment)
+        with (
+            patch("opendatasci.sandbox.srt.check_sandbox_dependencies"),
+            patch("opendatasci.sandbox.srt.SRTSandbox") as sandbox_cls,
+        ):
+            sandbox_cls.return_value.close = AsyncMock()
+
+            async with factory.create(workspace_path=None):
+                pass
+
+        assert environment.ensure_calls == 1
+        assert sandbox_cls.call_args.kwargs["python_executable"] == environment.python_executable
+
+    async def test_factory_without_an_environment_uses_the_host_interpreter(self) -> None:
+        factory = SRTSandboxFactory()
+        with (
+            patch("opendatasci.sandbox.srt.check_sandbox_dependencies"),
+            patch("opendatasci.sandbox.srt.SRTSandbox") as sandbox_cls,
+        ):
+            sandbox_cls.return_value.close = AsyncMock()
+
+            async with factory.create(workspace_path=None):
+                pass
+
+        assert sandbox_cls.call_args.kwargs["python_executable"] is None
 
 
 # ---------------------------------------------------------------------------

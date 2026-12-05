@@ -3,10 +3,12 @@ from pathlib import Path
 
 from langgraph.checkpoint.memory import MemorySaver
 
+from opendatasci._utils.package_extras_utils import is_deep_learning_extra_active
 from opendatasci.agents.agents import Agent
 from opendatasci.communication.local import LocalCrossSessionCommunicationManager
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.context.local import LocalContextStore
+from opendatasci.environment.local import create_local_environment
 from opendatasci.sandbox.srt import SRTSandboxFactory
 from opendatasci.skills.local import LocalSkillStore
 from opendatasci.workspace.local import LocalWorkspace
@@ -41,9 +43,15 @@ def create_agent(
     """
     workspace = LocalWorkspace(path)
 
-    config = config or OpenDataSciConfig()
     workspace_path = workspace.get_reference()
-    sandbox_factory = SRTSandboxFactory()
+    config = config or OpenDataSciConfig()
+    # Like agent messaging, a managed Python environment only makes sense on the user's own machine.
+    environment = (
+        create_local_environment(deep_learning=is_deep_learning_extra_active())
+        if config.runs_locally
+        else None
+    )
+    sandbox_factory = SRTSandboxFactory(environment=environment)
     context_store = LocalContextStore(Path(workspace_path))
 
     session_id = session_id or uuid.uuid4().hex
@@ -75,4 +83,5 @@ def create_agent(
         config=config,
         checkpointer=checkpointer,
         cross_session_manager=cross_session_manager,
+        environment=environment,
     )

@@ -36,6 +36,7 @@ from opendatasci.communication.base import BaseCrossSessionCommunicationManager
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.context.base import BaseContextStore
 from opendatasci.context.local import OPENDATASCI_DIRNAME, LocalContextStore
+from opendatasci.environment.base import BaseEnvironment
 from opendatasci.memory.chat_memory import ChatHistoryCompactor
 from opendatasci.memory.messages import (
     AgentToAgentMessage,
@@ -167,6 +168,9 @@ class Agent(BaseOpenDataSciAgent):
         session_manager: Tracks the session's conversation threads in the
             graph checkpointer; clearing the conversation creates a new
             thread.  Defaults to a file-backed :class:`LocalSessionManager`.
+        environment: Local Python environment that code runs in and the agent can
+            install packages into.  ``None`` (e.g. when serving agents remotely)
+            disables package installation.
         sandbox_factory: Factory used to create the execution sandbox.
             The sandbox lifetime is tied to the agent's context manager scope.
             Defaults to :class:`SRTSandboxFactory`.
@@ -192,6 +196,7 @@ class Agent(BaseOpenDataSciAgent):
         session_manager: BaseSessionManager | None = None,
         config: OpenDataSciConfig | None = None,
         cross_session_manager: BaseCrossSessionCommunicationManager | None = None,
+        environment: BaseEnvironment | None = None,
     ) -> None:
         self._workspace = workspace
         self._session_id = session_id or uuid.uuid4().hex
@@ -208,13 +213,15 @@ class Agent(BaseOpenDataSciAgent):
         self._session_manager = session_manager
         self._checkpointer = checkpointer
         self._cross_session_manager = cross_session_manager
+        self._environment = environment
 
     async def __aenter__(self) -> "Agent":
         self._exit_stack = AsyncExitStack()
 
         if self._sandbox_factory is None:
             self._sandbox_factory = SRTSandboxFactory(
-                command_timeout=self._config.local_code_exec_timeout
+                command_timeout=self._config.local_code_exec_timeout,
+                environment=self._environment,
             )
         if self._skill_store is None:
             self._skill_store = LocalSkillStore()
@@ -255,6 +262,7 @@ class Agent(BaseOpenDataSciAgent):
                 datasci_config=self._config,
                 background_task_manager=self._background_task_manager,
                 cross_session_manager=self._cross_session_manager,
+                environment=self._environment,
             )
             mcp_tools = (
                 await discover_mcp_tools(self._config.mcp_servers)

@@ -7,6 +7,7 @@ import pytest
 from opendatasci.communication import BaseCrossSessionCommunicationManager
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.context.base import BaseContextStore
+from opendatasci.environment.base import BaseEnvironment
 from opendatasci.human_inputs.human_approval import HumanApprovalBaseManager
 from opendatasci.sandbox.base import BaseSandbox, BaseSandboxFactory
 from opendatasci.skills.base import BaseSkillStore
@@ -55,6 +56,7 @@ class TestToolName:
             "list_workspace_files",
             "render_image",
             "list_python_libs",
+            "install_python_packages",
             "web_search",
             "fetch_url",
             "ask_user_mcq",
@@ -407,6 +409,22 @@ class TestCreateMainAgentTools:
         assert {"list_agents", "message_agent"} <= names
         edit = next(t for t in tools if t.name == "edit_file")
         assert edit.agent_messaging is True  # type: ignore[attr-defined]
+
+    def test_includes_package_installation_with_an_environment(self) -> None:
+        tools = create_execution_mode_tools(
+            _make_workspace(),
+            _make_sandbox(),
+            None,
+            sandbox_factory=_make_sandbox_factory(),
+            environment=MagicMock(spec=BaseEnvironment),
+        )
+        assert "install_python_packages" in {t.name for t in tools}
+
+    def test_excludes_package_installation_without_an_environment(self) -> None:
+        tools = create_execution_mode_tools(
+            _make_workspace(), _make_sandbox(), None, sandbox_factory=_make_sandbox_factory()
+        )
+        assert "install_python_packages" not in {t.name for t in tools}
 
     def test_includes_ask_user_mcq(self) -> None:
         tools = create_execution_mode_tools(

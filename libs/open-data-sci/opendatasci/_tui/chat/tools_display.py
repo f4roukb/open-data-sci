@@ -61,6 +61,10 @@ register(
     ToolDisplay(label="Checking available libraries", summary_arg="summary"),
 )
 register(
+    "install_python_packages",
+    ToolDisplay(label="Installing packages", summary_arg="summary"),
+)
+register(
     "switch_agentic_mode",
     ToolDisplay(label="Switching mode", summary_arg="summary"),
 )

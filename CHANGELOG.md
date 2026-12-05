@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **A managed Python environment for local runs.** Code now runs in a `uv` virtual environment at `~/.opendatasci/envs/default`, created on first use with the core data science stack (plus the deep-learning frameworks when the `[deep-learning]` extra is in use). It lives outside the workspace, so executed code can use it but not alter it. Code execution itself stays offline.
+- **`install_python_packages` tool** for adding packages to that environment. Only an allowlist of trusted packages can be installed, as plain PyPI requirements (no URLs, paths, git references or installer flags), as prebuilt wheels only, one install at a time, and with the host's API keys and credentials withheld from the installer. The deep-learning frameworks can only be installed with the `[deep-learning]` extra.
+- **`python-environment` skill** covering how the environment works, MLflow experiment tracking, and a directory of the other installable libraries with install names, import names and documentation links. The machine-learning, deep-learning and competitive-data-science references now point to MLflow for tracking runs and tuning trials.
+- `SRTSandboxFactory(environment=...)` and `Agent(environment=...)` accept a `BaseEnvironment`. With `runs_locally=False` no environment is created and the install tool is not offered.
+- New dependencies: `uv` and `packaging`.
+
 ### Changed
 
 - **Default models moved to the latest generation** — Anthropic `claude-sonnet-5-5` / `claude-haiku-5-5`; Bedrock `us.anthropic.claude-sonnet-5-5` / `us.anthropic.claude-haiku-5-5`; OpenAI and Azure `gpt-6.2-sol` / `gpt-6-luna`; Gemini and Vertex AI `gemini-4-hydrogen` / `gemini-3.5-flash-lite` (primary / secondary).

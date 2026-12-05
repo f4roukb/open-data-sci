@@ -13,6 +13,7 @@ SKILL_LABELS: dict[str, str] = {
     "quantitative-analysis": "Quantitative Analyst",
     "data-science-education": "Data Science Educator",
     "deep-learning": "Deep Learning Eng.",
+    "python-environment": "Python Environment",
     "kaggle-com": "Kaggle",
     "arxiv-org": "arXiv",
     "huggingface-co": "Hugging Face",

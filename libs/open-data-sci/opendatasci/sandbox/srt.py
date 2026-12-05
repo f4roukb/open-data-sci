@@ -40,6 +40,7 @@ from opendatasci._utils.system_dependency_utils import (
     build_macos_brew_install_command,
 )
 from opendatasci.context.local import OPENDATASCI_DIRNAME
+from opendatasci.environment.base import BaseEnvironment
 from opendatasci.sandbox.base import (
     PAYLOAD_SENTINEL,
     BaseSandbox,
@@ -317,8 +318,10 @@ class SRTSandbox(BaseSandbox):
         workspace_path: Path | None = None,
         *,
         command_timeout: int | None = None,
+        python_executable: Path | None = None,
     ) -> None:
         self._workspace_path = workspace_path
+        self._python_executable = python_executable or Path(sys.executable)
         self._command_timeout = (
             command_timeout if command_timeout is not None else _DEFAULT_COMMAND_TIMEOUT
         )
@@ -351,7 +354,9 @@ class SRTSandbox(BaseSandbox):
                 "OPENDATASCI_WORKSPACE": workspace,
             }
 
-            command = f"{shlex.quote(sys.executable)} {shlex.quote(str(self._runner_path))}"
+            command = (
+                f"{shlex.quote(str(self._python_executable))} {shlex.quote(str(self._runner_path))}"
+            )
             wrapped = await SandboxManager.wrap_with_sandbox(
                 command, custom_config=self._make_config()
             )
@@ -670,6 +675,9 @@ class SRTSandboxFactory(BaseSandboxFactory):
         command_timeout: Maximum seconds a single sandbox command may run
             before being killed.  Forwarded verbatim to every
             :class:`SRTSandbox` created by :meth:`create`.
+        environment: Local Python environment to run code in. It is created
+            on first use if missing. ``None`` runs code with the host's own
+            interpreter.
 
     Raises:
         RuntimeError: From :meth:`create`, if the host is missing a required
@@ -677,15 +685,26 @@ class SRTSandboxFactory(BaseSandboxFactory):
             ripgrep on macOS) or the platform is unsupported (e.g. Windows).
     """
 
-    def __init__(self, *, command_timeout: int | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        command_timeout: int | None = None,
+        environment: BaseEnvironment | None = None,
+    ) -> None:
         self._command_timeout = command_timeout
+        self._environment = environment
 
     @asynccontextmanager
     async def create(self, workspace_path: Path | None = None) -> AsyncIterator[SRTSandbox]:
         check_sandbox_dependencies()
+        python_executable = None
+        if self._environment is not None:
+            await self._environment.ensure()
+            python_executable = self._environment.python_executable
         sandbox = SRTSandbox(
             workspace_path=workspace_path,
             command_timeout=self._command_timeout,
+            python_executable=python_executable,
         )
         try:
             yield sandbox

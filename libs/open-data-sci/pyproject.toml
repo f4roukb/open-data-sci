@@ -77,6 +77,9 @@ dependencies = [
     "httpx2>=2.18.0,<3.0.0",
     # Sandbox runtime
     "sandbox-runtime>=0.2.0,<1.0.0",
+    # Creates and extends the Python environment the agent's code runs in
+    "uv>=0.13.13,<1.0.0",
+    "packaging>=26.0,<27.0",
 ]
 
 [project.optional-dependencies]

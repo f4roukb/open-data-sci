@@ -9,6 +9,7 @@ from opendatasci.communication.base import BaseCrossSessionCommunicationManager
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.context.base import BaseContextStore
 from opendatasci.context.local import OPENDATASCI_DIRNAME
+from opendatasci.environment.base import BaseEnvironment
 from opendatasci.human_inputs.human_approval import (
     HumanApprovalBaseManager,
     HumanApprovalManager,
@@ -24,6 +25,7 @@ from opendatasci.tools.coding import (
     create_coding_tools,
 )
 from opendatasci.tools.dataset_info import create_data_context_tools
+from opendatasci.tools.environment import create_environment_tools
 from opendatasci.tools.files import create_file_tools
 from opendatasci.tools.media import create_media_tools
 from opendatasci.tools.messaging import create_messaging_tools
@@ -43,6 +45,7 @@ class ToolName(StrEnum):
     EXECUTE_PYTHON_CODE = auto()
     EXECUTE_CLI_COMMAND = auto()
     LIST_PYTHON_LIBS = auto()
+    INSTALL_PYTHON_PACKAGES = auto()
     LOAD_SKILL = auto()
     LIST_SKILLS = auto()
     SWITCH_AGENTIC_MODE = auto()
@@ -145,6 +148,7 @@ def create_execution_mode_tools(
     datasci_config: OpenDataSciConfig | None = None,
     background_task_manager: BackgroundTaskManagerBase | None = None,
     cross_session_manager: BaseCrossSessionCommunicationManager | None = None,
+    environment: BaseEnvironment | None = None,
 ) -> list[BaseTool]:
     """Return the main agent's full tool set — the default, execution-mode list.
 
@@ -158,7 +162,8 @@ def create_execution_mode_tools(
     which never appears in the execution-mode list itself).
 
     With a *cross_session_manager* (OpenDataSci running locally), the agent
-    can also list and message the other agents in its workspace.
+    can also list and message the other agents in its workspace. With an
+    *environment* (also local-only), it can install packages into it.
 
     *skill_store*, *datasci_config*, and *background_task_manager* are provided by
     the caller when it already has an instance to share (e.g. across agent
@@ -192,6 +197,8 @@ def create_execution_mode_tools(
     )
     if cross_session_manager is not None:
         tools.extend(create_messaging_tools(cross_session_manager))
+    if environment is not None:
+        tools.extend(create_environment_tools(environment))
     tools.extend(create_code_verification_tools(datasci_config))
     tools.extend(create_mode_tools(skill_store, context_store, session_id))
     tools.extend(

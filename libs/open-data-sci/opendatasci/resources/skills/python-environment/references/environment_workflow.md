@@ -1,0 +1,12 @@
+# Python Environment — Workflow
+
+- Code from `execute_python_code` runs in one shared virtual environment with no network access, so a package that is not installed cannot be fetched from inside the code; install it first with `install_python_packages`, then import it in a later execution
+- The environment starts with the core stack — numpy, pandas, polars, duckdb, scipy, scikit-learn, statsmodels, matplotlib, seaborn, plotly, lxml — and, when the deep-learning extra is in use, torch, jax, flax, optax, transformers and sentence-transformers; other trusted packages are installed on demand; the deep-learning frameworks cannot be installed on demand
+- Check what is installed from code rather than guessing: `importlib.metadata.version("mlflow")` raises `PackageNotFoundError` when absent, and `importlib.metadata.distributions()` lists everything
+- Install what the whole task needs in one call before starting, rather than discovering gaps one failed import at a time; each install changes the shared environment for every later execution and for any worker agents
+- Use the single shared environment for everything; do not create virtual environments of your own, and do not add several libraries that do the same job (one gradient-boosting library to start, a second only when diversity is the point)
+- Only trusted packages can be installed, as plain PyPI requirements — a name, optional extras and optional version specifiers such as `"mlflow>=3"`; URLs, paths, git references and installer flags are refused, and only prebuilt wheels are installed, so a package that ships no wheel for this platform fails to install
+- When a request is refused, the message names the offending requirement: pick an installed or trusted alternative from the library directory rather than retrying the same requirement
+- When an install fails, read the installer output: a version conflict means relaxing or dropping a specifier, and a missing wheel means choosing a different version or library; do not loop on the identical call
+- The environment is read-only to executed code, so installs only happen through the tool; reproducibility is the agent's job — record the exact versions used for a result (for example `importlib.metadata.version` for each library, or as MLflow run tags) alongside the result itself
+- Packages named in the library directory also list the documentation to consult (via web search or fetch) when the API details matter more than the summary here

@@ -23,3 +23,6 @@ The training loop ties JAX, Flax, and Optax together. Getting the structure righ
 - Fix all random seeds: Python's `random.seed`, NumPy's `np.random.seed`, and the initial JAX PRNG key (`jax.random.key(seed)`)
 - Deterministic data shuffling (seeded permutation of indices) ensures the same batch order across runs
 - JAX's XLA compilation is deterministic given the same inputs and platform, but results may differ across hardware (CPU vs GPU) due to floating-point non-associativity in parallel reductions
+
+**Experiment tracking**
+- Log each training run to MLflow: hyperparameters and seed as parameters, training loss, validation loss and the primary metric per epoch as stepped metrics, and the learning-rate schedule and best checkpoint's epoch as parameters or tags; log at the epoch (or fixed-interval) cadence rather than every step, and call `mlflow.log_metric` only from host code, never inside a jitted function; install and configure MLflow as described in the `python-environment` skill
