@@ -52,6 +52,20 @@ class BaseWorkspace(ABC):
         ...
 
     @abstractmethod
+    async def get_version(self, path: str) -> str:
+        """Return the current version of the file or directory at *path*.
+
+        For a file this equals ``read_file(path).version``; for a directory it
+        changes whenever any file within changes. Stores use it to key what
+        they know about a dataset to the dataset's content.
+
+        Raises:
+            FileNotFoundError: if nothing exists at *path*.
+            PermissionError: if *path* is outside what the agent may access.
+        """
+        ...
+
+    @abstractmethod
     async def write_file(self, path: str, content: bytes, *, expected_version: str | None) -> str:
         """Write *content* to *path* only if the file is in the expected state.
 

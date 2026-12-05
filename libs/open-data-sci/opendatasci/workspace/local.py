@@ -9,6 +9,7 @@ from typing import override
 
 import xxhash
 
+from opendatasci._utils.hash_utils import hash_path
 from opendatasci.context.local import OPENDATASCI_DIRNAME
 from opendatasci.workspace.base import BaseWorkspace, WorkspaceConflictError, WorkspaceFile
 
@@ -21,7 +22,8 @@ os.umask(_UMASK)
 
 
 def _version(content: bytes) -> str:
-    return xxhash.xxh3_64_hexdigest(content)
+    # Same digest as hash_file(), which get_version() streams large files through.
+    return xxhash.xxh3_128_hexdigest(content)
 
 
 class LocalWorkspace(BaseWorkspace):
@@ -54,6 +56,13 @@ class LocalWorkspace(BaseWorkspace):
         file = self._resolve(path)
         content = await asyncio.to_thread(file.read_bytes)
         return WorkspaceFile(content=content, version=_version(content))
+
+    @override
+    async def get_version(self, path: str) -> str:
+        target = self._resolve(path)
+        if not target.exists():
+            raise FileNotFoundError(f"'{path}' not found.")
+        return await hash_path(target)
 
     @override
     async def write_file(self, path: str, content: bytes, *, expected_version: str | None) -> str:

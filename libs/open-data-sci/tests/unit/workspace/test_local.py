@@ -75,6 +75,40 @@ class TestReadFile:
             await workspace.read_file(".opendatasci/session.json")
 
 
+class TestGetVersion:
+    async def test_file_version_matches_read_file(
+        self, workspace: LocalWorkspace, tmp_path: Path
+    ) -> None:
+        (tmp_path / "a.csv").write_text("x\n1\n")
+        assert await workspace.get_version("a.csv") == (await workspace.read_file("a.csv")).version
+
+    async def test_directory_version_tracks_its_files(
+        self, workspace: LocalWorkspace, tmp_path: Path
+    ) -> None:
+        (tmp_path / "parts").mkdir()
+        (tmp_path / "parts" / "1.csv").write_text("a")
+        first = await workspace.get_version("parts")
+        assert await workspace.get_version("parts") == first
+        (tmp_path / "parts" / "2.csv").write_text("b")
+        assert await workspace.get_version("parts") != first
+
+    async def test_directory_and_file_versions_differ(
+        self, workspace: LocalWorkspace, tmp_path: Path
+    ) -> None:
+        (tmp_path / "d").mkdir()
+        (tmp_path / "d" / "f").write_text("same")
+        (tmp_path / "f").write_text("same")
+        assert await workspace.get_version("d") != await workspace.get_version("f")
+
+    async def test_missing_path(self, workspace: LocalWorkspace) -> None:
+        with pytest.raises(FileNotFoundError):
+            await workspace.get_version("missing.csv")
+
+    async def test_refuses_paths_outside_the_workspace(self, workspace: LocalWorkspace) -> None:
+        with pytest.raises(PermissionError):
+            await workspace.get_version("../x")
+
+
 class TestWriteFile:
     async def test_creates_a_new_file(self, workspace: LocalWorkspace, tmp_path: Path) -> None:
         version = await workspace.write_file("new.txt", b"data", expected_version=None)
