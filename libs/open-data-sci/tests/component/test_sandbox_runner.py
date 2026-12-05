@@ -78,11 +78,15 @@ class TestSuccessPayload:
         assert payload["success"] is True
         assert payload["result"] is None
 
-    def test_workspace_scaffolding_created_and_exposed(self, runner_env) -> None:
-        payload = runner_env("in_ws = str(workspacedir)\nods = opendatasci_directory.name\n")
+    def test_workspace_and_artifacts_directory_exposed(self, runner_env) -> None:
+        payload = runner_env("in_ws = str(workspacedir)\nart = str(artifacts_directory)\n")
         assert payload["success"] is True
-        assert (runner_env.workspace / ".opendatasci").is_dir()
-        assert payload["var_info"] == {"in_ws": "str", "ods": "str"}
+        assert payload["var_info"] == {"in_ws": "str", "art": "str"}
+
+    def test_runner_creates_nothing_in_the_workspace(self, runner_env) -> None:
+        assert runner_env("x = 1\n")["success"] is True
+        assert not (runner_env.workspace / ".opendatasci").exists()
+        assert not (runner_env.workspace / "artifacts").exists()
 
     def test_code_runs_with_workspace_as_cwd(self, runner_env) -> None:
         payload = runner_env("import os\nprint(os.path.basename(os.getcwd()))\n")

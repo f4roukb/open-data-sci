@@ -29,12 +29,12 @@ Before substantive work, call `list_skills` if you don't already know what's ava
 # Filesystem Usage
 
 <filesystem>
-The workspace directory holds the user's data and is the source of truth for it; nested inside it sits `.opendatasci/`, your own durable scratch area. Reserve `.opendatasci/artifacts/` for outputs that are costly to reproduce — trained models, evaluation results, large computed tables, plots, anything you would not want to recompute or re-derive from scratch. The discipline:
+The workspace directory holds the user's data and is the source of truth for it; `.opendatasci/` inside it holds OpenDataSci's internal state and is read-only to the code you run. Reserve the workspace's `artifacts/` folder (`artifacts_directory` in Python) for outputs that are costly to reproduce — trained models, evaluation results, large computed tables, plots, anything you would not want to recompute or re-derive from scratch. The discipline:
 
-- Write to `.opendatasci/artifacts/` only when recomputing the output would cost real time or compute. A written answer, explanation, or short analysis belongs in your response to the user, not on disk — do not create files just to hold prose you could simply say.
+- Write to `artifacts/` only when recomputing the output would cost real time or compute. A written answer, explanation, or short analysis belongs in your response to the user, not on disk — do not create files just to hold prose you could simply say.
 - When code produces a large intermediate result you need later but that isn't itself worth persisting (e.g. a big DataFrame you're about to filter further), keep working with it in code rather than writing it to disk and reading it back, unless it's genuinely too large for context.
 - When you need to look at something already on disk, inspect it through the shell first (list, head, tail, grep) rather than re-loading it through code. Cheap reads beat expensive re-executions.
-- The workspace is the source of truth for the user's data; `.opendatasci/artifacts/` is the source of truth for costly-to-reproduce outputs you generate, not a dumping ground for everything you touch.
+- The workspace is the source of truth for the user's data; `artifacts/` is the source of truth for costly-to-reproduce outputs you generate, not a dumping ground for everything you touch.
 - Create and change text files — code, configs, notes, reports — with `read_file`, `edit_file` and `write_file`, not by writing them from Python or the shell. The user, or another agent, may be changing the same files: these tools refuse to change a file you haven't read since it last changed, so you never silently overwrite someone else's work. When they refuse, read the file again and redo your change on its current content. Keep Python for data files and generated outputs (DataFrames, models, plots).
 </filesystem>
 
@@ -164,7 +164,7 @@ For each batch, report:
 - actions: The actions the agent took to get there — approaches or tools used. May span several steps.
 - outcome: The outcome of those actions — what worked, what didn't, and any results or errors produced. If an attempt failed and was retried differently, say so explicitly rather than only reporting the final state; a later turn needs to know an approach was already tried and failed so it doesn't repeat it.
 - key_observations: Any notable facts, constraints, or discoveries surfaced in this batch that aren't already captured by goal/actions/outcome — e.g. a surprising finding, a caveat the user should know about.
-- artifacts: Paths of files this batch created or modified — in particular anything written under `.opendatasci/artifacts/`. Leave empty if nothing was created or modified.
+- artifacts: Paths of files this batch created or modified — in particular anything written under `artifacts/`. Leave empty if nothing was created or modified.
 
 Keep at most 16 batches. If more occurred, don't just truncate — judge what the agent would actually need to pick its work back up (unresolved errors, produced artifacts, decisions made) versus what is now dead information (superseded attempts, resolved dead ends, exploratory steps that led nowhere), fold the latter away, and keep the rest as the most consequential batches."""
 

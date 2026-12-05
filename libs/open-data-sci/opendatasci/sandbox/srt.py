@@ -40,6 +40,7 @@ from opendatasci._utils.system_dependency_utils import (
     build_linux_install_command,
     build_macos_brew_install_command,
 )
+from opendatasci.context.local import OPENDATASCI_DIRNAME
 from opendatasci.sandbox.base import (
     PAYLOAD_SENTINEL,
     BaseSandbox,
@@ -460,14 +461,9 @@ class SRTSandbox(BaseSandbox):
 
     def _make_config(self) -> SandboxRuntimeConfig:
         if self._sandbox_config is None:
-            workspace = str(self._workspace_path or self._session_dir)
             self._sandbox_config = SandboxRuntimeConfig(
                 network={"allowed_domains": [], "denied_domains": []},
-                filesystem={
-                    "deny_read": find_maybe_sensitive_paths(),
-                    "allow_write": [workspace, str(self._session_dir)],
-                    "deny_write": [],
-                },
+                filesystem=self._filesystem_rules(),
             )
         return self._sandbox_config
 
@@ -481,19 +477,34 @@ class SRTSandbox(BaseSandbox):
         network exception.
         """
         if self._cli_sandbox_config is None:
-            workspace = str(self._workspace_path or self._session_dir)
             self._cli_sandbox_config = SandboxRuntimeConfig(
                 network={
                     "allowed_domains": list(_CLI_ALLOWED_NETWORK_DOMAINS),
                     "denied_domains": [],
                 },
-                filesystem={
-                    "deny_read": find_maybe_sensitive_paths(),
-                    "allow_write": [workspace, str(self._session_dir)],
-                    "deny_write": [],
-                },
+                filesystem=self._filesystem_rules(),
             )
         return self._cli_sandbox_config
+
+    def _filesystem_rules(self) -> dict[str, list[str]]:
+        """Writable: the workspace and this sandbox's session dir, except ``.opendatasci/``.
+
+        The host keeps its internal state there (sessions, agent messages,
+        plans, dataset knowledge), so sandboxed code must not change it — e.g.
+        to fake a message from another agent. The folder is created first
+        because the runtime ignores deny rules for paths that don't exist.
+        """
+        workspace = self._workspace_path or self._session_dir
+        deny_write = []
+        if self._workspace_path is not None:
+            internal = self._workspace_path / OPENDATASCI_DIRNAME
+            internal.mkdir(parents=True, exist_ok=True)
+            deny_write.append(str(internal))
+        return {
+            "deny_read": find_maybe_sensitive_paths(),
+            "allow_write": [str(workspace), str(self._session_dir)],
+            "deny_write": deny_write,
+        }
 
     async def _run_subprocess(
         self,

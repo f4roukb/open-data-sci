@@ -64,8 +64,7 @@ class _TeeStdout(io.TextIOBase):
 namespace: dict[str, object] = {}
 
 workspacedir = Path(WORKSPACE)
-opendatasci_directory = workspacedir / ".opendatasci"
-opendatasci_directory.mkdir(parents=True, exist_ok=True)
+artifacts_directory = workspacedir / "artifacts"
 os.chdir(str(workspacedir))
 
 saved_results: dict[str, object] = {}
@@ -78,12 +77,12 @@ def save_result(name: str, value: object) -> None:
 namespace.update(
     {
         "workspacedir": workspacedir,
-        "opendatasci_directory": opendatasci_directory,
+        "artifacts_directory": artifacts_directory,
         "save_result": save_result,
     }
 )
 
-skip_keys = {"workspacedir", "opendatasci_directory", "save_result", "__builtins__"}
+skip_keys = {"workspacedir", "artifacts_directory", "save_result", "__builtins__"}
 
 original_stdout = sys.stdout
 tee = _TeeStdout(original_stdout)

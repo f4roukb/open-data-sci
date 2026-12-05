@@ -46,6 +46,7 @@ def _run(code: str, workspace: str) -> dict:
 
 @pytest.fixture()
 def workspace(tmp_path):
+    (tmp_path / "workspace").mkdir()
     return str(tmp_path / "workspace")
 
 

@@ -3,6 +3,7 @@ and its wiring into SRTSandboxFactory.create()."""
 
 import asyncio
 import shutil
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -376,5 +377,45 @@ class TestParseRunnerPayload:
         try:
             with pytest.raises(ValueError, match="not a JSON object"):
                 sandbox._parse_runner_payload(f"{PAYLOAD_SENTINEL}[1, 2, 3]")
+        finally:
+            shutil.rmtree(sandbox._session_dir, ignore_errors=True)
+
+
+# ---------------------------------------------------------------------------
+# Internal state: sandboxed code may not write to .opendatasci/
+# ---------------------------------------------------------------------------
+
+
+class TestInternalStateIsReadOnly:
+    """``sandbox_runtime`` is stubbed in unit tests, so read the config's arguments."""
+
+    @staticmethod
+    def _filesystem(sandbox: SRTSandbox, make_config: str = "_make_config") -> dict:
+        with patch("opendatasci.sandbox.srt.SandboxRuntimeConfig", side_effect=dict):
+            return getattr(sandbox, make_config)()["filesystem"]
+
+    @pytest.mark.parametrize("make_config", ["_make_config", "_make_cli_config"])
+    def test_config_denies_writes_to_opendatasci(self, tmp_path: Path, make_config: str) -> None:
+        sandbox = SRTSandbox(workspace_path=tmp_path)
+        try:
+            filesystem = self._filesystem(sandbox, make_config)
+            assert filesystem["deny_write"] == [str(tmp_path / ".opendatasci")]
+            assert str(tmp_path) in filesystem["allow_write"]
+        finally:
+            shutil.rmtree(sandbox._session_dir, ignore_errors=True)
+
+    def test_opendatasci_exists_so_the_deny_rule_applies(self, tmp_path: Path) -> None:
+        # The sandbox runtime skips deny rules for paths that don't exist yet.
+        sandbox = SRTSandbox(workspace_path=tmp_path)
+        try:
+            self._filesystem(sandbox)
+            assert (tmp_path / ".opendatasci").is_dir()
+        finally:
+            shutil.rmtree(sandbox._session_dir, ignore_errors=True)
+
+    def test_no_workspace_denies_nothing(self) -> None:
+        sandbox = SRTSandbox(workspace_path=None)
+        try:
+            assert self._filesystem(sandbox)["deny_write"] == []
         finally:
             shutil.rmtree(sandbox._session_dir, ignore_errors=True)

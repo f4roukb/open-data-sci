@@ -137,7 +137,8 @@ Execute Python code in the active workspace environment.
 - ``wb``: workspace data files.
 - ``sheets``: ``{"sheet_name": DataFrame, ...}``
 - ``text_files``: ``{"filename": content, ...}``
-- ``opendatasci_directory``: ``Path`` for saving output files to the workspace.
+- ``artifacts_directory``: ``Path`` of the workspace's ``artifacts/`` folder, for
+  outputs worth keeping (create it before writing). ``.opendatasci/`` is read-only.
 - ``save_result(name, value)``: record an additional named result from this run
   (alongside, or instead of, ``result``); scoped to this single execution.
 
@@ -183,7 +184,8 @@ Execute Python code in the active workspace environment.
 - ``wb``: workspace data files.
 - ``sheets``: ``{"sheet_name": DataFrame, ...}``
 - ``text_files``: ``{"filename": content, ...}``
-- ``opendatasci_directory``: ``Path`` for saving output files to the workspace.
+- ``artifacts_directory``: ``Path`` of the workspace's ``artifacts/`` folder, for
+  outputs worth keeping (create it before writing). ``.opendatasci/`` is read-only.
 - ``save_result(name, value)``: record an additional named result from this run
   (alongside, or instead of, ``result``); scoped to this single execution.
 
