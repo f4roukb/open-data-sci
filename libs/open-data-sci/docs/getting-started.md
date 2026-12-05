@@ -90,12 +90,12 @@ on first launch.
 
 | Provider | `provider` value | Default model | Auth |
 |----------|-------------------|---------------|------|
-| Anthropic *(default)* | `anthropic` | `claude-sonnet-5` | `ANTHROPIC_API_KEY` |
-| OpenAI | `openai` | `gpt-5.6-sol` | `OPENAI_API_KEY` |
-| AWS Bedrock | `bedrock` | `us.anthropic.claude-sonnet-5` | boto3 credential chain |
-| Google Gemini | `gemini` | `gemini-3.5-flash` | `GOOGLE_API_KEY` |
-| Google Vertex AI | `vertexai` | `gemini-3.5-flash` | Application Default Credentials |
-| Azure OpenAI | `azure` | `gpt-5.6-sol` | `AZURE_OPENAI_API_KEY` or service principal |
+| Anthropic *(default)* | `anthropic` | `claude-sonnet-5-5` | `ANTHROPIC_API_KEY` |
+| OpenAI | `openai` | `gpt-6.2-sol` | `OPENAI_API_KEY` |
+| AWS Bedrock | `bedrock` | `us.anthropic.claude-sonnet-5-5` | boto3 credential chain |
+| Google Gemini | `gemini` | `gemini-4-hydrogen` | `GOOGLE_API_KEY` |
+| Google Vertex AI | `vertexai` | `gemini-4-hydrogen` | Application Default Credentials |
+| Azure OpenAI | `azure` | `gpt-6.2-sol` | `AZURE_OPENAI_API_KEY` or service principal |
 | Ollama | `ollama` | `qwen3.5:9b` | none (local server) |
 | OpenAI-compatible server (e.g. vLLM) | `openai_compatible_server` | `Qwen/Qwen3.5-4B` | none (self-hosted) |
 
@@ -250,7 +250,7 @@ from opendatasci import create_agent, Invocation, OpenDataSciConfig
 
 config = OpenDataSciConfig(
     provider="openai",
-    model="gpt-5.6-sol",
+    model="gpt-6.2-sol",
     openai_api_key="sk-...",
     primary_temperature=0.2,
 )
@@ -307,10 +307,10 @@ Pass `--config path/to/file.yaml` to the TUI or use `OpenDataSciConfig.from_yaml
 ```yaml
 # opendatasci_config.yaml
 provider: anthropic
-model: claude-sonnet-5
+model: claude-sonnet-5-5
 
 secondary_provider: openai
-secondary_model: gpt-5.6-luna
+secondary_model: gpt-6-luna
 
 primary_temperature: 0.1
 

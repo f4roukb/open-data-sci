@@ -8,12 +8,12 @@
 
 # ── Primary model ─────────────────────────────────────────────────────────────
 provider: openai
-model: gpt-5.6-sol
+model: gpt-6.2-sol
 
 # ── Secondary (auxiliary) model ───────────────────────────────────────────────
 # Used for lightweight tasks: memory summarisation, dataset card updates, etc.
 secondary_provider: openai
-secondary_model: gpt-5.6-luna
+secondary_model: gpt-6-luna
 
 # ── Sampling ──────────────────────────────────────────────────────────────────
 primary_temperature: 0.1

@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- **Default models moved to the latest generation** — Anthropic `claude-sonnet-5-5` / `claude-haiku-5-5`; Bedrock `us.anthropic.claude-sonnet-5-5` / `us.anthropic.claude-haiku-5-5`; OpenAI and Azure `gpt-6.2-sol` / `gpt-6-luna`; Gemini and Vertex AI `gemini-4-hydrogen` / `gemini-3.5-flash-lite` (primary / secondary).
+- **Claude models now always run adaptive thinking and never receive sampling parameters.** The secondary Claude model (Anthropic and Bedrock) runs adaptive thinking at `low` effort with `max_tokens` raised from 1000 to 4000 to leave room for it.
+- **Structured output on Anthropic uses native JSON-schema output** (`method="json_schema"`), as Bedrock already did, because current Claude models reject forced `tool_choice`.
+- **Claude Haiku is now offered as a primary model in the TUI model picker.**
+
+### Removed
+
+- **Support for pre-5.5 Claude models.** `opendatasci.models.anthropic.supports_adaptive_thinking` is gone along with its legacy code path (no thinking + `temperature` for older Claude IDs), as is `opendatasci.configs.PRIMARY_INCOMPATIBLE_MODELS`. Older Claude models, which need `budget_tokens` thinking or accept sampling parameters, are no longer configured correctly.
+
 ## [0.3.0] - 2026-09-08
 
 ### Added

@@ -22,7 +22,7 @@ from opendatasci import create_agent, Invocation, OpenDataSciConfig
 
 config = OpenDataSciConfig(
     provider="openai",
-    model="gpt-5.6-sol",
+    model="gpt-6.2-sol",
     openai_api_key="sk-...",
 )
 

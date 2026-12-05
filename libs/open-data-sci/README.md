@@ -111,9 +111,9 @@ For a reusable configuration across projects, create a YAML file and pass it wit
 ```yaml
 # datasci.yaml
 provider: anthropic
-model: claude-sonnet-5
+model: claude-sonnet-5-5
 secondary_provider: openai
-secondary_model: gpt-5.6-luna
+secondary_model: gpt-6-luna
 primary_temperature: 0.1
 ```
 
@@ -270,7 +270,7 @@ from opendatasci import Invocation, OpenDataSciConfig, create_agent
 
 config = OpenDataSciConfig(
     provider="openai",
-    model="gpt-5.6-sol",
+    model="gpt-6.2-sol",
     openai_api_key="sk-...",
     primary_temperature=0.2,
 )
@@ -296,13 +296,13 @@ OpenDataSci supports every major LLM provider. Pass `provider`/`model` in your `
 
 | Provider | Value | Extra required | Default model |
 |----------|-------|-----------------|---------------|
-| Anthropic | `anthropic` | *(none — default)* | `claude-sonnet-5` |
-| OpenAI | `openai` | *(none)* | `gpt-5.6-sol` |
+| Anthropic | `anthropic` | *(none — default)* | `claude-sonnet-5-5` |
+| OpenAI | `openai` | *(none)* | `gpt-6.2-sol` |
 | OpenAI-compatible server (e.g. vLLM) | `openai_compatible_server` | *(none)* | `Qwen/Qwen3.5-4B` |
-| AWS Bedrock | `bedrock` | `open-data-sci[aws]` | `us.anthropic.claude-sonnet-5` |
-| Google Gemini | `gemini` | `open-data-sci[gemini]` | `gemini-3.5-flash` |
-| Google Vertex AI | `vertexai` | `open-data-sci[gcp]` | `gemini-3.5-flash` |
-| Azure OpenAI | `azure` | `open-data-sci[azure]` | `gpt-5.6-sol` |
+| AWS Bedrock | `bedrock` | `open-data-sci[aws]` | `us.anthropic.claude-sonnet-5-5` |
+| Google Gemini | `gemini` | `open-data-sci[gemini]` | `gemini-4-hydrogen` |
+| Google Vertex AI | `vertexai` | `open-data-sci[gcp]` | `gemini-4-hydrogen` |
+| Azure OpenAI | `azure` | `open-data-sci[azure]` | `gpt-6.2-sol` |
 | Ollama | `ollama` | `open-data-sci[ollama]` | `qwen3.5:9b` |
 
 ---

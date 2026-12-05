@@ -12,17 +12,17 @@
 # ── Primary model ─────────────────────────────────────────────────────────────
 # Best reasoning for complex analysis and competition tasks.
 provider: anthropic
-model: claude-sonnet-5
+model: claude-sonnet-5-5
 
 # ── Secondary (auxiliary) model ───────────────────────────────────────────────
 # Used for lightweight tasks: memory summarisation, dataset card updates, etc.
 # Mixing providers lets you choose the best cost/quality trade-off per task.
 # Requires OPENAI_API_KEY in the environment (independent of ANTHROPIC_API_KEY).
 secondary_provider: openai
-secondary_model: gpt-5.6-luna
+secondary_model: gpt-6-luna
 
 # ── Sampling ──────────────────────────────────────────────────────────────────
-# primary_temperature: not sent to Claude 4.6+ / Sonnet 5 models (they use
+# primary_temperature: not sent to Claude models (they use
 # adaptive thinking and reject explicit sampling parameters); applies to other models.
 primary_temperature: 0.1
 

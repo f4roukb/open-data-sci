@@ -12,13 +12,13 @@
 ```python
 from opendatasci import OpenDataSciConfig
 
-# Defaults — uses Anthropic with claude-sonnet-5
+# Defaults — uses Anthropic with claude-sonnet-5-5
 config = OpenDataSciConfig()
 
 # OpenAI with custom temperature
 config = OpenDataSciConfig(
     provider="openai",
-    model="gpt-5.6-sol",
+    model="gpt-6.2-sol",
     openai_api_key="sk-...",
     primary_temperature=0.2,
 )
@@ -27,7 +27,7 @@ config = OpenDataSciConfig(
 config = OpenDataSciConfig(
     provider="anthropic",
     secondary_provider="openai",
-    secondary_model="gpt-5.6-luna",
+    secondary_model="gpt-6-luna",
     openai_api_key="sk-...",
 )
 
@@ -70,7 +70,7 @@ config = OpenDataSciConfig.from_yaml("opendatasci_config.yaml")
 
 | Field | Env var | Default | Description |
 |-------|---------|---------|-------------|
-| `primary_temperature` | `PRIMARY_TEMPERATURE` | `0.0` | LLM sampling temperature for the primary model (not sent to Claude 4.6+ / Sonnet 5 models) |
+| `primary_temperature` | `PRIMARY_TEMPERATURE` | `0.0` | LLM sampling temperature for the primary model (not sent to Claude models, which reject sampling parameters) |
 
 ### Agent behaviour
 
@@ -108,12 +108,12 @@ config = OpenDataSciConfig.from_yaml("opendatasci_config.yaml")
 
 | Provider | Primary model | Secondary model |
 |----------|--------------|-----------------|
-| `anthropic` | `claude-sonnet-5` | `claude-haiku-4-5` |
-| `openai` | `gpt-5.6-sol` | `gpt-5.6-luna` |
-| `bedrock` | `us.anthropic.claude-sonnet-5` | `us.anthropic.claude-haiku-4-5-20251001-v1:0` |
-| `gemini` | `gemini-3.5-flash` | `gemini-3.1-flash-lite` |
-| `vertexai` | `gemini-3.5-flash` | `gemini-3.1-flash-lite` |
-| `azure` | `gpt-5.6-sol` | `gpt-5.6-luna` |
+| `anthropic` | `claude-sonnet-5-5` | `claude-haiku-5-5` |
+| `openai` | `gpt-6.2-sol` | `gpt-6-luna` |
+| `bedrock` | `us.anthropic.claude-sonnet-5-5` | `us.anthropic.claude-haiku-5-5` |
+| `gemini` | `gemini-4-hydrogen` | `gemini-3.5-flash-lite` |
+| `vertexai` | `gemini-4-hydrogen` | `gemini-3.5-flash-lite` |
+| `azure` | `gpt-6.2-sol` | `gpt-6-luna` |
 | `ollama` | `qwen3.5:9b` | `qwen3.5:9b` |
 | `openai_compatible_server` | `Qwen/Qwen3.5-4B` | `Qwen/Qwen3.5-4B` |
 
@@ -124,10 +124,10 @@ config = OpenDataSciConfig.from_yaml("opendatasci_config.yaml")
 ```yaml
 # opendatasci_config.yaml
 provider: anthropic
-model: claude-sonnet-5
+model: claude-sonnet-5-5
 
 secondary_provider: openai
-secondary_model: gpt-5.6-luna
+secondary_model: gpt-6-luna
 
 primary_temperature: 0.1
 

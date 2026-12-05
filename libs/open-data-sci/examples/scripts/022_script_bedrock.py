@@ -107,12 +107,11 @@ async def main() -> None:
             log.info("Created %s", p)
 
     # aws_region falls back to the REGION env var, then "us-east-1".
-    # The cross-region inference model ID prefix (us., eu., ap.) must match
-    # the region you are authenticated against.
+    # The cross-region inference model ID prefix (us., eu.) must match the
+    # region you are authenticated against; global. routes across regions.
     config = OpenDataSciConfig(
         provider="bedrock",
-        model="us.anthropic.claude-sonnet-5",
-        primary_temperature=0.1,
+        model="us.anthropic.claude-sonnet-5-5",
     )
 
     csv_files = sorted(data_dir.glob("*.csv"))

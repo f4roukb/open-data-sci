@@ -79,14 +79,14 @@ REGION=us-west-2 opendatasci sales.csv --config examples/configs/config_bedrock.
 ### Cross-region inference model IDs
 
 Bedrock cross-region inference prefixes the model ID with the inference profile
-region (`us.`, `eu.`, `ap.`). Always use the prefixed form:
+region (`us.`, `eu.`) or `global.` for global routing. Always use the prefixed form:
 
 | Profile | Model ID |
 |---------|----------|
-| US | `us.anthropic.claude-sonnet-5` |
-| US | `us.anthropic.claude-haiku-4-5-20251001-v1:0` |
-| EU | `eu.anthropic.claude-sonnet-5` |
-| AP | `ap.anthropic.claude-sonnet-5` |
+| US | `us.anthropic.claude-sonnet-5-5` |
+| US | `us.anthropic.claude-haiku-5-5` |
+| EU | `eu.anthropic.claude-sonnet-5-5` |
+| Global | `global.anthropic.claude-sonnet-5-5` |
 
 ---
 
