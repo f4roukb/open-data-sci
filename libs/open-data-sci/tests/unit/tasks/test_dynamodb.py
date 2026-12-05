@@ -8,18 +8,16 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID, uuid4
 
+import boto3
 import pytest
+from moto import mock_aws
 
-pytest.importorskip("moto")
-import boto3  # noqa: E402
-from moto import mock_aws  # noqa: E402
-
-from opendatasci.tasks.base import (  # noqa: E402
+from opendatasci.tasks.base import (
     BackgroundTaskRecord,
     BackgroundTaskStatus,
     BackgroundTaskUpdateKind,
 )
-from opendatasci.tasks.dynamodb import (  # noqa: E402
+from opendatasci.tasks.dynamodb import (
     _MAX_ACTIVITY_BYTES,
     _MAX_ACTIVITY_ENTRIES,
     _MAX_ACTIVITY_ENTRY_LEN,
