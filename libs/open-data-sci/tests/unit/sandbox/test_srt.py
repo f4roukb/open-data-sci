@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from opendatasci.sandbox.base import PAYLOAD_SENTINEL
+from opendatasci.sandbox.base import PAYLOAD_SENTINEL, parse_runner_payload
 from opendatasci.sandbox.srt import SRTSandbox, SRTSandboxFactory, check_sandbox_dependencies
 
 
@@ -313,72 +313,41 @@ class TestRunSubprocessStreaming:
 
 
 # ---------------------------------------------------------------------------
-# SRTSandbox._parse_runner_payload: sentinel-based parsing
+# parse_runner_payload: sentinel-based parsing
 # ---------------------------------------------------------------------------
 
 
 class TestParseRunnerPayload:
-    def _sandbox(self) -> SRTSandbox:
-        return SRTSandbox(workspace_path=None)
-
     def test_parses_payload_after_sentinel(self) -> None:
-        sandbox = self._sandbox()
-        try:
-            raw = f'{PAYLOAD_SENTINEL}{{"success": true, "result": "42"}}'
-            payload = sandbox._parse_runner_payload(raw)
-            assert payload == {"success": True, "result": "42"}
-        finally:
-            shutil.rmtree(sandbox._session_dir, ignore_errors=True)
+        raw = f'{PAYLOAD_SENTINEL}{{"success": true, "result": "42"}}'
+        payload = parse_runner_payload(raw)
+        assert payload == {"success": True, "result": "42"}
 
     def test_ignores_progress_output_before_sentinel(self) -> None:
-        sandbox = self._sandbox()
-        try:
-            raw = f'progress line 1\nprogress line 2\n{PAYLOAD_SENTINEL}{{"success": true}}'
-            payload = sandbox._parse_runner_payload(raw)
-            assert payload == {"success": True}
-        finally:
-            shutil.rmtree(sandbox._session_dir, ignore_errors=True)
+        raw = f'progress line 1\nprogress line 2\n{PAYLOAD_SENTINEL}{{"success": true}}'
+        payload = parse_runner_payload(raw)
+        assert payload == {"success": True}
 
     def test_uses_last_sentinel_occurrence_if_user_output_contains_one(self) -> None:
-        sandbox = self._sandbox()
-        try:
-            raw = f'print("{PAYLOAD_SENTINEL}fake")\n{PAYLOAD_SENTINEL}{{"success": true}}'
-            payload = sandbox._parse_runner_payload(raw)
-            assert payload == {"success": True}
-        finally:
-            shutil.rmtree(sandbox._session_dir, ignore_errors=True)
+        raw = f'print("{PAYLOAD_SENTINEL}fake")\n{PAYLOAD_SENTINEL}{{"success": true}}'
+        payload = parse_runner_payload(raw)
+        assert payload == {"success": True}
 
     def test_raises_on_missing_sentinel(self) -> None:
-        sandbox = self._sandbox()
-        try:
-            with pytest.raises(ValueError, match="no payload sentinel"):
-                sandbox._parse_runner_payload("just some text, no sentinel here")
-        finally:
-            shutil.rmtree(sandbox._session_dir, ignore_errors=True)
+        with pytest.raises(ValueError, match="no payload sentinel"):
+            parse_runner_payload("just some text, no sentinel here")
 
     def test_raises_on_empty_stdout(self) -> None:
-        sandbox = self._sandbox()
-        try:
-            with pytest.raises(ValueError, match="no stdout payload"):
-                sandbox._parse_runner_payload("")
-        finally:
-            shutil.rmtree(sandbox._session_dir, ignore_errors=True)
+        with pytest.raises(ValueError, match="no stdout payload"):
+            parse_runner_payload("")
 
     def test_raises_on_non_json_payload(self) -> None:
-        sandbox = self._sandbox()
-        try:
-            with pytest.raises(ValueError, match="not valid JSON"):
-                sandbox._parse_runner_payload(f"{PAYLOAD_SENTINEL}not json")
-        finally:
-            shutil.rmtree(sandbox._session_dir, ignore_errors=True)
+        with pytest.raises(ValueError, match="not valid JSON"):
+            parse_runner_payload(f"{PAYLOAD_SENTINEL}not json")
 
     def test_raises_on_non_object_json_payload(self) -> None:
-        sandbox = self._sandbox()
-        try:
-            with pytest.raises(ValueError, match="not a JSON object"):
-                sandbox._parse_runner_payload(f"{PAYLOAD_SENTINEL}[1, 2, 3]")
-        finally:
-            shutil.rmtree(sandbox._session_dir, ignore_errors=True)
+        with pytest.raises(ValueError, match="not a JSON object"):
+            parse_runner_payload(f"{PAYLOAD_SENTINEL}[1, 2, 3]")
 
 
 # ---------------------------------------------------------------------------

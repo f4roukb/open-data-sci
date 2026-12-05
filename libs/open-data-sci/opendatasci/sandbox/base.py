@@ -1,5 +1,6 @@
 """Abstract sandbox interface for Python and TUI code execution."""
 
+import json
 import re
 import shlex
 from abc import ABC, abstractmethod
@@ -17,6 +18,32 @@ from opendatasci._utils.pydantic_utils import MutableStrictBaseModel
 # (see its module docstring) and so cannot import this module from inside
 # the sandboxed subprocess.
 PAYLOAD_SENTINEL: str = "###OPENDATASCI_PAYLOAD###"
+
+
+def parse_runner_payload(raw_stdout: str, raw_stderr: str = "") -> dict[str, Any]:
+    """Extract the JSON payload ``sandbox/_runner.py`` prints after
+    :data:`PAYLOAD_SENTINEL` from a run's combined stdout.
+
+    Uses the *last* sentinel occurrence, so user code that prints the literal
+    itself cannot spoof the result. Raises ``ValueError`` if the payload is
+    missing or malformed.
+    """
+    if not raw_stdout:
+        detail = f"stderr: {raw_stderr}" if raw_stderr else "no output"
+        raise ValueError(f"Sandbox runner returned no stdout payload ({detail}).")
+
+    idx = raw_stdout.rfind(PAYLOAD_SENTINEL)
+    if idx == -1:
+        raise ValueError(f"Sandbox runner output carried no payload sentinel: {raw_stdout}")
+
+    payload_text = raw_stdout[idx + len(PAYLOAD_SENTINEL) :].strip()
+    try:
+        parsed = json.loads(payload_text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Sandbox runner payload was not valid JSON: {payload_text}") from exc
+    if not isinstance(parsed, dict):
+        raise ValueError(f"Sandbox runner payload was not a JSON object: {payload_text}")
+    return parsed
 
 
 class SandboxExecResult(MutableStrictBaseModel):

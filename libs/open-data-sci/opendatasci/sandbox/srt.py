@@ -14,7 +14,6 @@ learning there runs on CPU only.
 
 import asyncio
 import base64
-import json
 import logging
 import os
 import shlex
@@ -46,6 +45,7 @@ from opendatasci.sandbox.base import (
     BaseSandbox,
     BaseSandboxFactory,
     SandboxExecResult,
+    parse_runner_payload,
     validate_cli_command,
 )
 
@@ -361,7 +361,7 @@ class SRTSandbox(BaseSandbox):
                 wrapped, env=env, cwd=workspace, on_stdout_line=on_stdout_line
             )
 
-            payload = self._parse_runner_payload(stdout_str, stderr_str)
+            payload = parse_runner_payload(stdout_str, stderr_str)
             stdout = payload.get("stdout", "")
 
             if payload.get("success"):
@@ -599,7 +599,7 @@ class SRTSandbox(BaseSandbox):
         ``communicate()`` would have returned for stdout).
 
         Forwarding stops at the runner's PAYLOAD_SENTINEL-prefixed line (the
-        terminal JSON payload, see ``_parse_runner_payload``) -- that line is
+        terminal JSON payload, see ``parse_runner_payload``) -- that line is
         the result, not progress, so a caller streaming into an activity log
         never sees it as one more line of "output". For non-runner commands
         (``execute_cli``) the sentinel never appears, so every line is
@@ -637,30 +637,6 @@ class SRTSandbox(BaseSandbox):
             await proc.wait()
         except Exception:
             logger.exception("Failed to reap timed-out subprocess")
-
-    def _parse_runner_payload(self, raw_stdout: str, raw_stderr: str = "") -> dict[str, Any]:
-        # The runner prefixes its final JSON payload with PAYLOAD_SENTINEL, so
-        # look for the *last* occurrence (rfind, not find) -- if user code
-        # itself ever printed that literal string, only the runner's own
-        # trailing write is the real payload. This also lets a streaming
-        # reader (_drain_stdout) recognise the payload line the moment it
-        # arrives, without waiting for EOF to try "is this JSON?" on every line.
-        if not raw_stdout:
-            detail = f"stderr: {raw_stderr}" if raw_stderr else "no output"
-            raise ValueError(f"SRT runner returned no stdout payload ({detail}).")
-
-        idx = raw_stdout.rfind(PAYLOAD_SENTINEL)
-        if idx == -1:
-            raise ValueError(f"SRT runner output carried no payload sentinel: {raw_stdout}")
-
-        payload_text = raw_stdout[idx + len(PAYLOAD_SENTINEL) :].strip()
-        try:
-            parsed = json.loads(payload_text)
-        except json.JSONDecodeError as exc:
-            raise ValueError(f"SRT runner payload was not valid JSON: {payload_text}") from exc
-        if not isinstance(parsed, dict):
-            raise ValueError(f"SRT runner payload was not a JSON object: {payload_text}")
-        return parsed
 
     def _fail(self, code: str, error: str) -> SandboxExecResult:
         return SandboxExecResult(success=False, error=error, stdout="", code=code)
