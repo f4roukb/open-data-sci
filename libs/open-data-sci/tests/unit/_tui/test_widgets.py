@@ -93,10 +93,10 @@ class TestAppHeaderVersionString:
 
     def test_model_line_shown_once_set(self) -> None:
         header = _make_header()
-        header._model_info = "Anthropic  claude-sonnet-5"
+        header._model_info = "Anthropic  claude-sonnet-5-5"
         text = _render_info_plain(header)
         assert "Model" in text
-        assert "Anthropic  claude-sonnet-5" in text
+        assert "Anthropic  claude-sonnet-5-5" in text
 
 
 # ---------------------------------------------------------------------------

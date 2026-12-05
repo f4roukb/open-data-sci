@@ -66,7 +66,7 @@ def controller(mock_ui: MagicMock) -> CLIController:
     return CLIController(
         ui=mock_ui,
         workspace_path="/fake/data.csv",
-        datasci_config=OpenDataSciConfig(provider="anthropic", model="claude-sonnet-4-6"),
+        datasci_config=OpenDataSciConfig(provider="anthropic", model="claude-sonnet-5-5"),
         session_id="testsid0",
     )
 

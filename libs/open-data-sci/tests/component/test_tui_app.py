@@ -44,7 +44,7 @@ from opendatasci.models.providers import Provider
 def _make_controller_stub(workspace_path: str) -> MagicMock:
     stub = MagicMock()
     stub.provider = "anthropic"
-    stub.model = "claude-sonnet-4-6"
+    stub.model = "claude-sonnet-5-5"
     stub._workspace_path = workspace_path
     stub.agent_running = False
     stub.awaiting_choice = False
@@ -400,9 +400,9 @@ class TestStartupWizard:
                         {
                             "theme": "light",
                             "provider": "anthropic",
-                            "model": "claude-sonnet-4-6",
+                            "model": "claude-sonnet-5-5",
                             "secondary_provider": "anthropic",
-                            "secondary_model": "claude-haiku-4-5",
+                            "secondary_model": "claude-haiku-5-5",
                         }
                     )
                     await pilot.pause()
@@ -496,15 +496,15 @@ class TestMainArgParsing:
         cfg = tmp_path / "config.yaml"
         cfg.write_text(
             "provider: openai\n"
-            "model: gpt-4o\n"
+            "model: gpt-6.2-sol\n"
             "secondary_provider: openai\n"
-            "secondary_model: gpt-4o-mini\n"
+            "secondary_model: gpt-6-luna\n"
         )
         _run_main(monkeypatch, str(data), "--config", str(cfg))
         config = app_cls_stub.call_args.kwargs["datasci_config"]
         assert config.provider == Provider.OPENAI
-        assert config.model == "gpt-4o"
-        assert config.secondary_model == "gpt-4o-mini"
+        assert config.model == "gpt-6.2-sol"
+        assert config.secondary_model == "gpt-6-luna"
         # Every provider/model field was explicit in the YAML — only theme
         # (which --config never sets) is left for the wizard to ask.
         assert app_cls_stub.call_args.kwargs["missing_selection"] == ["theme"]
@@ -515,7 +515,7 @@ class TestMainArgParsing:
         data = tmp_path / "d.csv"
         data.write_text("a\n1\n")
         cfg = tmp_path / "config.yaml"
-        cfg.write_text("provider: gemini\nmodel: gemini-2.5-pro\n")
+        cfg.write_text("provider: gemini\nmodel: gemini-4-neon\n")
         _run_main(monkeypatch, str(data), "--config", str(cfg))
         missing = app_cls_stub.call_args.kwargs["missing_selection"]
         assert "provider" not in missing

@@ -30,9 +30,9 @@ from opendatasci.models import local as local_models
 def openai_config() -> OpenDataSciConfig:
     return OpenDataSciConfig(
         provider="openai",
-        model="gpt-4o",
+        model="gpt-6.2-sol",
         secondary_provider="openai",
-        secondary_model="gpt-4o-mini",
+        secondary_model="gpt-6-luna",
         openai_api_key="sk-test",
         primary_temperature=0.3,
     )
@@ -60,7 +60,7 @@ def _fake_module(name: str, **attrs: object) -> ModuleType:
 class TestOpenAIFactory:
     def test_primary_model_parameters(self, openai_config) -> None:
         model = openai.create_openai_model(openai_config)
-        assert model.model_name == "gpt-4o"
+        assert model.model_name == "gpt-6.2-sol"
         assert model.temperature == 0.3
         assert model.openai_api_key.get_secret_value() == "sk-test"
         assert model.reasoning_effort == "medium"
@@ -68,7 +68,7 @@ class TestOpenAIFactory:
 
     def test_secondary_model_is_cheap_and_deterministic(self, openai_config) -> None:
         model = openai.create_openai_secondary_model(openai_config)
-        assert model.model_name == "gpt-4o-mini"
+        assert model.model_name == "gpt-6-luna"
         assert model.temperature == 0
         assert model.max_tokens == 1000
         assert model.model_kwargs["prompt_cache_key"] == "open-data-sci-system-v1"
@@ -250,9 +250,9 @@ class TestOllamaFactory:
 def gemini_config() -> OpenDataSciConfig:
     return OpenDataSciConfig(
         provider="gemini",
-        model="gemini-2.5-pro",
+        model="gemini-4-neon",
         secondary_provider="gemini",
-        secondary_model="gemini-2.5-flash",
+        secondary_model="gemini-3.5-flash-lite",
         google_api_key="g-key",
         google_cloud_project="my-project",
         google_cloud_location="europe-west1",
@@ -274,7 +274,7 @@ class TestGeminiFactory:
         with patch.dict(sys.modules, {"langchain_google_genai": fake}):
             model = google.create_gemini_model(gemini_config)
         assert model.kwargs == {
-            "model": "gemini-2.5-pro",
+            "model": "gemini-4-neon",
             "google_api_key": "g-key",
             "temperature": 0.5,
         }
@@ -284,7 +284,7 @@ class TestGeminiFactory:
         with patch.dict(sys.modules, {"langchain_google_genai": fake}):
             model = google.create_gemini_secondary_model(gemini_config)
         assert model.kwargs == {
-            "model": "gemini-2.5-flash",
+            "model": "gemini-3.5-flash-lite",
             "google_api_key": "g-key",
             "temperature": 0,
             "max_output_tokens": 1000,
@@ -308,7 +308,7 @@ class TestVertexAIFactory:
         with patch.dict(sys.modules, {"langchain_google_vertexai": fake}):
             model = google.create_vertexai_model(gemini_config)
         assert model.kwargs == {
-            "model": "gemini-2.5-pro",
+            "model": "gemini-4-neon",
             "project": "my-project",
             "location": "europe-west1",
             "temperature": 0.5,
@@ -318,7 +318,7 @@ class TestVertexAIFactory:
         fake = _fake_module("langchain_google_vertexai", ChatVertexAI=_RecordingModel)
         with patch.dict(sys.modules, {"langchain_google_vertexai": fake}):
             model = google.create_vertexai_secondary_model(gemini_config)
-        assert model.kwargs["model"] == "gemini-2.5-flash"
+        assert model.kwargs["model"] == "gemini-3.5-flash-lite"
         assert model.kwargs["temperature"] == 0
         assert model.kwargs["max_output_tokens"] == 1000
 

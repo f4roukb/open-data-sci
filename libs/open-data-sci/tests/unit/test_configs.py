@@ -31,8 +31,8 @@ class TestAgentConfigDefaults:
         assert cfg.model == DEFAULT_MODEL["anthropic"]
 
     def test_resolved_model_uses_explicit_value(self) -> None:
-        cfg = OpenDataSciConfig(provider="anthropic", model="claude-opus-4-7")
-        assert cfg.model == "claude-opus-4-7"
+        cfg = OpenDataSciConfig(provider="anthropic", model="claude-opus-5-5")
+        assert cfg.model == "claude-opus-5-5"
 
 
 # ---------------------------------------------------------------------------
@@ -57,14 +57,16 @@ class TestResolvedSecondaryModelProvider:
         cfg = OpenDataSciConfig(
             provider="anthropic",
             secondary_provider="openai",
-            secondary_model="gpt-4o-mini",
+            secondary_model="gpt-6-luna",
         )
-        assert cfg.secondary_model == "gpt-4o-mini"
+        assert cfg.secondary_model == "gpt-6-luna"
 
     def test_same_provider_both_models(self) -> None:
-        cfg = OpenDataSciConfig(provider="openai", model="gpt-5.5", secondary_model="gpt-4o-mini")
+        cfg = OpenDataSciConfig(
+            provider="openai", model="gpt-6.2-astra", secondary_model="gpt-6-luna"
+        )
         assert cfg.secondary_provider == "anthropic"
-        assert cfg.secondary_model == "gpt-4o-mini"
+        assert cfg.secondary_model == "gpt-6-luna"
 
     @pytest.mark.parametrize(
         "main_provider,secondary_provider",
@@ -112,19 +114,19 @@ class TestAgentConfigValidation:
 class TestAgentConfigFromYaml:
     def test_loads_provider_and_model(self, tmp_path: Path) -> None:
         f = tmp_path / "cfg.yaml"
-        f.write_text("provider: openai\nmodel: gpt-4o\n")
+        f.write_text("provider: openai\nmodel: gpt-6.2-sol\n")
         cfg = OpenDataSciConfig.from_yaml(f)
         assert cfg.provider == "openai"
-        assert cfg.model == "gpt-4o"
+        assert cfg.model == "gpt-6.2-sol"
 
     def test_loads_secondary_provider(self, tmp_path: Path) -> None:
         f = tmp_path / "cfg.yaml"
         f.write_text(
-            "provider: anthropic\nsecondary_provider: openai\nsecondary_model: gpt-4o-mini\n"
+            "provider: anthropic\nsecondary_provider: openai\nsecondary_model: gpt-6-luna\n"
         )
         cfg = OpenDataSciConfig.from_yaml(f)
         assert cfg.secondary_provider == "openai"
-        assert cfg.secondary_model == "gpt-4o-mini"
+        assert cfg.secondary_model == "gpt-6-luna"
 
     def test_loads_scalar_fields(self, tmp_path: Path) -> None:
         f = tmp_path / "cfg.yaml"

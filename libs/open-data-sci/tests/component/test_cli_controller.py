@@ -301,7 +301,7 @@ def _make_controller(
     ctrl = CLIController(
         ui=ui,
         workspace_path=str(tmp_path or Path.cwd()),
-        datasci_config=OpenDataSciConfig(provider="anthropic", model="claude-sonnet-4-6"),
+        datasci_config=OpenDataSciConfig(provider="anthropic", model="claude-sonnet-5-5"),
         session_id="test-session",
     )
     if service is not None:

@@ -1412,7 +1412,7 @@ class TestSessionId:
         ctrl = CLIController(
             ui=ui,
             workspace_path="/fake/data.csv",
-            datasci_config=OpenDataSciConfig(provider="anthropic", model="claude-sonnet-4-6"),
+            datasci_config=OpenDataSciConfig(provider="anthropic", model="claude-sonnet-5-5"),
             session_id="deadbeef",
         )
         assert ctrl._session_id == "deadbeef"
@@ -1426,7 +1426,7 @@ class TestSessionId:
         ctrl = CLIController(
             ui=mock_ui,
             workspace_path="/fake/data.csv",
-            datasci_config=OpenDataSciConfig(provider="anthropic", model="claude-sonnet-4-6"),
+            datasci_config=OpenDataSciConfig(provider="anthropic", model="claude-sonnet-5-5"),
             session_id="cafebabe",
         )
 
@@ -1482,7 +1482,7 @@ def _make_boot_ctrl(mock_ui: MagicMock, workspace_path: str = "/fake/data.csv") 
     return CLIController(
         ui=mock_ui,
         workspace_path=workspace_path,
-        datasci_config=OpenDataSciConfig(provider="anthropic", model="claude-sonnet-4-6"),
+        datasci_config=OpenDataSciConfig(provider="anthropic", model="claude-sonnet-5-5"),
         session_id="testsid0",
     )
 
@@ -1907,16 +1907,16 @@ class TestOpenConfigPanel:
         values = mock_ui.open_config_panel.call_args[0][1]
         assert values["theme"] == "light"
         assert values["provider"] == "anthropic"
-        assert values["model"] == "claude-sonnet-4-6"
+        assert values["model"] == "claude-sonnet-5-5"
 
     def test_uses_booted_cfg_over_base_config_once_available(
         self, controller: CLIController, mock_ui: MagicMock
     ) -> None:
-        controller._cfg = OpenDataSciConfig(provider="openai", model="gpt-4o")
+        controller._cfg = OpenDataSciConfig(provider="openai", model="gpt-6.2-sol")
         controller.open_config_panel()
         values = mock_ui.open_config_panel.call_args[0][1]
         assert values["provider"] == "openai"
-        assert values["model"] == "gpt-4o"
+        assert values["model"] == "gpt-6.2-sol"
 
 
 class TestApplyConfigChangesTheme:
@@ -1949,7 +1949,7 @@ class TestApplyConfigChangesModelProvider:
 
     async def test_agent_running_blocks_the_change(self, controller: CLIController) -> None:
         controller._agent_running = True
-        error = await controller._apply_config_changes({"model": "claude-opus-4-8"})
+        error = await controller._apply_config_changes({"model": "claude-opus-5-5"})
         assert error is not None
         assert "running" in error.lower()
 
@@ -1962,7 +1962,9 @@ class TestApplyConfigChangesModelProvider:
         self, controller: CLIController
     ) -> None:
         # base_config has no openai_api_key set.
-        error = await controller._apply_config_changes({"provider": "openai", "model": "gpt-4o"})
+        error = await controller._apply_config_changes(
+            {"provider": "openai", "model": "gpt-6.2-sol"}
+        )
         assert error is not None
         assert "OpenAI" in error
         assert controller._service is None
@@ -1970,7 +1972,7 @@ class TestApplyConfigChangesModelProvider:
     async def test_successful_rebuild_swaps_in_new_config(
         self, controller: CLIController, mock_ui: MagicMock
     ) -> None:
-        controller._cfg = OpenDataSciConfig(provider="anthropic", model="claude-sonnet-4-6")
+        controller._cfg = OpenDataSciConfig(provider="anthropic", model="claude-sonnet-5-5")
         old_service = MagicMock()
         old_service.close = AsyncMock()
         controller._service = old_service
@@ -1992,17 +1994,17 @@ class TestApplyConfigChangesModelProvider:
             patch("opendatasci._tui.controller.OpenDataSciTuiService"),
             patch("opendatasci._tui.controller.save_settings_values") as mock_save_settings,
         ):
-            error = await controller._apply_config_changes({"model": "claude-opus-4-8"})
+            error = await controller._apply_config_changes({"model": "claude-opus-5-5"})
 
         assert error is None
-        assert controller._base_config.model == "claude-opus-4-8"
+        assert controller._base_config.model == "claude-opus-5-5"
         old_service.close.assert_awaited_once()
-        mock_save_settings.assert_called_once_with({"model": "claude-opus-4-8"})
+        mock_save_settings.assert_called_once_with({"model": "claude-opus-5-5"})
 
     async def test_failed_rebuild_keeps_old_service_and_reports_error(
         self, controller: CLIController
     ) -> None:
-        controller._cfg = OpenDataSciConfig(provider="anthropic", model="claude-sonnet-4-6")
+        controller._cfg = OpenDataSciConfig(provider="anthropic", model="claude-sonnet-5-5")
         old_service = MagicMock()
         old_service.close = AsyncMock()
         controller._service = old_service
@@ -2017,7 +2019,7 @@ class TestApplyConfigChangesModelProvider:
             patch("opendatasci._tui.controller.load_global_mcp_servers", return_value=[]),
             patch("pathlib.Path.resolve", return_value=Path("/fake/data.csv")),
         ):
-            error = await controller._apply_config_changes({"model": "claude-opus-4-8"})
+            error = await controller._apply_config_changes({"model": "claude-opus-5-5"})
 
         assert error is not None
         assert "boom" in error

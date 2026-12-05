@@ -281,10 +281,10 @@ class TestBuildCLISessionInfo:
         info = CLISessionInfo.from_path(
             str(data_file),
             None,
-            OpenDataSciConfig(provider="openai", model="gpt-4o"),
+            OpenDataSciConfig(provider="openai", model="gpt-6.2-sol"),
         )
 
-        assert info.model == "gpt-4o"
+        assert info.model == "gpt-6.2-sol"
 
     def test_session_info_path_matches_input(self, tmp_path: Path) -> None:
         data_file = tmp_path / "data.csv"

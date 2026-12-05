@@ -211,7 +211,7 @@ class _ScriptedChatModel(GenericFakeChatModel):
 
 @pytest.fixture
 def datasci_config() -> OpenDataSciConfig:
-    return OpenDataSciConfig(provider="anthropic", model="claude-sonnet-4-6")
+    return OpenDataSciConfig(provider="anthropic", model="claude-sonnet-5-5")
 
 
 # ---------------------------------------------------------------------------

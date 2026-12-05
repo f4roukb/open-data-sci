@@ -89,7 +89,7 @@ class TestMainArgparse:
 
     def test_missing_selection_excludes_fields_set_by_config_yaml(self, tmp_path: Path) -> None:
         yaml_file = tmp_path / "cfg.yaml"
-        yaml_file.write_text("provider: openai\nmodel: gpt-4o\n")
+        yaml_file.write_text("provider: openai\nmodel: gpt-6.2-sol\n")
         app_cls = self._run_main(["data.csv", "--config", str(yaml_file)])
         missing = app_cls.call_args[1]["missing_selection"]
         assert "provider" not in missing
@@ -111,7 +111,7 @@ class TestMainArgparse:
                 patch("opendatasci._tui.app.load_secrets", return_value={}),
                 patch(
                     "opendatasci._tui.app.load_settings",
-                    return_value={"theme": "light", "provider": "openai", "model": "gpt-4o"},
+                    return_value={"theme": "light", "provider": "openai", "model": "gpt-6.2-sol"},
                 ),
             ):
                 main()
@@ -141,13 +141,13 @@ class TestMainArgparse:
     def test_config_flag_loads_yaml(self, tmp_path: Path) -> None:
         yaml_file = tmp_path / "cfg.yaml"
         yaml_file.write_text(
-            "provider: openai\nmodel: gpt-4o\nsecondary_provider: anthropic\nsecondary_model: claude-haiku-4-5\n"
+            "provider: openai\nmodel: gpt-6.2-sol\nsecondary_provider: anthropic\nsecondary_model: claude-haiku-5-5\n"
         )
         cfg = self._agent_config(["data.csv", "--config", str(yaml_file)])
         assert cfg.provider == "openai"
-        assert cfg.model == "gpt-4o"
+        assert cfg.model == "gpt-6.2-sol"
         assert cfg.secondary_provider == "anthropic"
-        assert cfg.secondary_model == "claude-haiku-4-5"
+        assert cfg.secondary_model == "claude-haiku-5-5"
 
 
 # ---------------------------------------------------------------------------

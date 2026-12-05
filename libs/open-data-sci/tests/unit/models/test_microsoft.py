@@ -33,9 +33,11 @@ def fake_azure_chat_openai(monkeypatch):
 
 class TestCreateAzurePrimaryModel:
     def test_uses_resolved_model(self, fake_azure_chat_openai, monkeypatch) -> None:
-        config = OpenDataSciConfig(provider="azure", model="gpt-4o-test", azure_endpoint=_ENDPOINT)  # type: ignore[arg-type]
+        config = OpenDataSciConfig(
+            provider="azure", model="gpt-6.2-sol-test", azure_endpoint=_ENDPOINT
+        )  # type: ignore[arg-type]
         create_azure_model(config)
-        assert fake_azure_chat_openai["azure_deployment"] == "gpt-4o-test"
+        assert fake_azure_chat_openai["azure_deployment"] == "gpt-6.2-sol-test"
 
     def test_falls_back_to_provider_default(self, fake_azure_chat_openai, monkeypatch) -> None:
         config = OpenDataSciConfig(provider="azure", azure_endpoint=_ENDPOINT)  # type: ignore[arg-type]
@@ -114,10 +116,10 @@ class TestCreateAzurePrimaryModel:
 class TestCreateAzureSecondaryModel:
     def test_uses_resolved_secondary_model(self, fake_azure_chat_openai, monkeypatch) -> None:
         config = OpenDataSciConfig(
-            provider="azure", secondary_model="gpt-4o-mini-test", azure_endpoint=_ENDPOINT
+            provider="azure", secondary_model="gpt-6-luna-test", azure_endpoint=_ENDPOINT
         )  # type: ignore[arg-type]
         create_azure_secondary_model(config)
-        assert fake_azure_chat_openai["azure_deployment"] == "gpt-4o-mini-test"
+        assert fake_azure_chat_openai["azure_deployment"] == "gpt-6-luna-test"
 
     def test_missing_endpoint_raises_llm_provider_error(
         self, fake_azure_chat_openai, monkeypatch
