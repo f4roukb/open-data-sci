@@ -57,6 +57,7 @@ class LocalCrossSessionCommunicationManager(BaseCrossSessionCommunicationManager
     """
 
     def __init__(self, workspace_path: Path, agent_id: str) -> None:
+        self._workspace_path = Path(workspace_path)
         self._agent_id = agent_id
         self._agents_dir = Path(workspace_path) / OPENDATASCI_DIRNAME / _AGENTS_DIRNAME
         self._own_dir = self._agents_dir / agent_id
@@ -66,6 +67,10 @@ class LocalCrossSessionCommunicationManager(BaseCrossSessionCommunicationManager
     @override
     def agent_id(self) -> str:
         return self._agent_id
+
+    @override
+    def for_agent(self, agent_id: str) -> "LocalCrossSessionCommunicationManager":
+        return LocalCrossSessionCommunicationManager(self._workspace_path, agent_id)
 
     @override
     async def start(self) -> None:

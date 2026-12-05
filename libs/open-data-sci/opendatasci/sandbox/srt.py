@@ -667,7 +667,7 @@ class SRTSandboxFactory(BaseSandboxFactory):
     Usage::
 
         factory = SRTSandboxFactory()
-        async with factory.create(workspace_path=path) as sandbox:
+        async with factory.create(workspace=str(path)) as sandbox:
             result = await sandbox.execute(code)
         # sandbox is closed here
 
@@ -695,14 +695,14 @@ class SRTSandboxFactory(BaseSandboxFactory):
         self._environment = environment
 
     @asynccontextmanager
-    async def create(self, workspace_path: Path | None = None) -> AsyncIterator[SRTSandbox]:
+    async def create(self, workspace: str | None = None) -> AsyncIterator[SRTSandbox]:
         check_sandbox_dependencies()
         python_executable = None
         if self._environment is not None:
             await self._environment.ensure()
             python_executable = self._environment.python_executable
         sandbox = SRTSandbox(
-            workspace_path=workspace_path,
+            workspace_path=Path(workspace) if workspace is not None else None,
             command_timeout=self._command_timeout,
             python_executable=python_executable,
         )

@@ -14,6 +14,8 @@ from opendatasci.context.local import OPENDATASCI_DIRNAME
 from opendatasci.workspace.base import BaseWorkspace, WorkspaceConflictError, WorkspaceFile
 
 _WRITE_LOCK_FILE = "workspace.lock"
+WORKSPACE_SKILLS_DIRNAME = "skills"
+"""Folder of ``.opendatasci/`` holding the workspace's own skills, which agents may edit."""
 
 # The process umask, read once at import: reading it means setting it, which
 # is not thread-safe once writes run in worker threads.
@@ -73,7 +75,11 @@ class LocalWorkspace(BaseWorkspace):
         file = (self._directory / path).resolve()
         if not file.is_relative_to(self._directory):
             raise PermissionError(f"'{path}' is outside the workspace.")
-        if file.relative_to(self._directory).parts[:1] == (OPENDATASCI_DIRNAME,):
+        parts = file.relative_to(self._directory).parts
+        # Files inside .opendatasci/skills/ are skills the agent may author;
+        # the rest of .opendatasci/ is internal.
+        is_skill_file = parts[1:2] == (WORKSPACE_SKILLS_DIRNAME,) and len(parts) > 2
+        if parts[:1] == (OPENDATASCI_DIRNAME,) and not is_skill_file:
             raise PermissionError(f"'{path}' is internal OpenDataSci state.")
         return file
 

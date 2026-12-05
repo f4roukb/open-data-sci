@@ -128,7 +128,7 @@ class _StubSandboxFactory(BaseSandboxFactory):
     def __init__(self, sandbox: BaseSandbox) -> None:
         self._sandbox = sandbox
 
-    def create(self, workspace_path: Path | None = None):
+    def create(self, workspace: str | None = None):
         sandbox = self._sandbox
 
         @asynccontextmanager

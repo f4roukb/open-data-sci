@@ -63,7 +63,9 @@ class MyRemoteSandbox(BaseSandbox):
 
 class MyRemoteSandboxFactory(BaseSandboxFactory):
     @asynccontextmanager
-    async def create(self, workspace_path: Path | None = None) -> AsyncIterator[MyRemoteSandbox]:
+    async def create(self, workspace: str | None = None) -> AsyncIterator[MyRemoteSandbox]:
+        # *workspace* is the agent's workspace reference (BaseWorkspace.get_reference()):
+        # a local directory, or a URI such as s3://bucket/prefix/.
         sandbox = MyRemoteSandbox()
         try:
             yield sandbox

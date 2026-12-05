@@ -319,15 +319,15 @@ class AgentCoreSandboxFactory(BaseSandboxFactory):
         factory = AgentCoreSandboxFactory(
             region_name="us-east-1",
             code_interpreter_identifier="my-custom-interpreter-id",
-            workspace_uri="s3://bucket/tenant/workspace/",
         )
-        async with factory.create() as sandbox:
+        async with factory.create(workspace="s3://bucket/tenant/workspace/") as sandbox:
             result = await sandbox.execute(code)
         # session stopped here
 
-    Arguments are forwarded to :class:`AgentCoreSandbox`. ``workspace_path``
-    passed to :meth:`create` is ignored: the session cannot see the local
-    filesystem, use ``workspace_uri`` instead.
+    Arguments are forwarded to :class:`AgentCoreSandbox`. The workspace is
+    given per :meth:`create` call, so one factory serves many tenants: an
+    ``s3://`` URI (``S3Workspace.get_reference()``) is synced into the session;
+    a local path is refused, as the session cannot see the local filesystem.
     """
 
     def __init__(
@@ -337,19 +337,17 @@ class AgentCoreSandboxFactory(BaseSandboxFactory):
         code_interpreter_identifier: str = "aws.codeinterpreter.v1",
         session_timeout_seconds: int | None = None,
         client: Any | None = None,
-        workspace_uri: str | None = None,
     ) -> None:
         self._kwargs: dict[str, Any] = {
             "region_name": region_name,
             "code_interpreter_identifier": code_interpreter_identifier,
             "session_timeout_seconds": session_timeout_seconds,
             "client": client,
-            "workspace_uri": workspace_uri,
         }
 
     @asynccontextmanager
-    async def create(self, workspace_path: Path | None = None) -> AsyncIterator[AgentCoreSandbox]:
-        sandbox = AgentCoreSandbox(**self._kwargs)
+    async def create(self, workspace: str | None = None) -> AsyncIterator[AgentCoreSandbox]:
+        sandbox = AgentCoreSandbox(**self._kwargs, workspace_uri=workspace)
         await sandbox.start()
         try:
             yield sandbox

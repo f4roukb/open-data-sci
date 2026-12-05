@@ -259,8 +259,8 @@ async def test_workspace_pulled_before_first_run_and_pushed_after_each() -> None
             else _result(_payload(success=True))
         )
     )
-    factory = AgentCoreSandboxFactory(client=client, workspace_uri="s3://bkt/tenant/ws/")
-    async with factory.create() as sandbox:
+    factory = AgentCoreSandboxFactory(client=client)
+    async with factory.create(workspace="s3://bkt/tenant/ws/") as sandbox:
         await sandbox.execute("a = 1")
         await sandbox.execute("b = 2")
         await sandbox.execute_cli("ls")
@@ -286,6 +286,28 @@ async def test_no_sync_without_workspace_uri() -> None:
     async with AgentCoreSandboxFactory(client=client).create() as sandbox:
         await sandbox.execute("a = 1")
     assert "pull" not in client.kinds() and "push" not in client.kinds()
+
+
+async def test_one_factory_serves_several_workspaces() -> None:
+    client = FakeClient(
+        lambda kind, kw: (
+            _result("", stdout="", stderr="", exitCode=0)
+            if kind == "command"
+            else _result(_payload(success=True))
+        )
+    )
+    factory = AgentCoreSandboxFactory(client=client)
+    for uri in ("s3://bkt/tenant-a/ws/", "s3://bkt/tenant-b/ws/"):
+        async with factory.create(workspace=uri) as sandbox:
+            await sandbox.execute("a = 1")
+    pulls = [kw["arguments"]["code"] for kind, kw in client.calls if kind == "pull"]
+    assert "tenant-a/ws/" in pulls[0] and "tenant-b/ws/" in pulls[1]
+
+
+async def test_factory_refuses_a_local_workspace() -> None:
+    with pytest.raises(ValueError, match="s3://"):
+        async with AgentCoreSandboxFactory(client=FakeClient()).create(workspace="/local/path"):
+            pass
 
 
 def test_invalid_workspace_uri_rejected() -> None:

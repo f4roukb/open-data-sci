@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
@@ -858,3 +859,62 @@ class TestRunMode:
             )
             assert "scheduled" in result.lower()
             await _drain_emit_tasks()
+
+
+class TestWorkerMessaging:
+    """With a cross-session manager, each worker is an agent others can message."""
+
+    async def test_no_messaging_without_a_manager(self) -> None:
+        tool = _make_tool()
+        with patch(_AGENT_PATCH) as mock_agent_cls:
+            mock_agent_cls.return_value.ainvoke = AsyncMock(return_value="ok")
+            await tool._arun_one(
+                0, TaskTool.TaskDetails(subtask="x", summary="y"), None, MagicMock()
+            )
+        _, kwargs = mock_agent_cls.call_args
+        assert not {"list_agents", "message_agent"} & {t.name for t in kwargs["tools"]}
+        assert kwargs.get("cross_session_manager") is None
+
+    async def test_worker_is_listed_and_can_message_while_it_runs(self, tmp_path: Path) -> None:
+        from opendatasci.communication import LocalCrossSessionCommunicationManager
+
+        async with LocalCrossSessionCommunicationManager(tmp_path, "main") as main:
+            tool = _make_tool(cross_session_manager=main)
+            task_id = uuid4()
+            seen: dict[str, object] = {}
+
+            async def _run(task: str, system_prompt: str, **_: object) -> str:
+                seen["listed"] = [info.agent_id for info in await main.list_agents()]
+                seen["prompt"] = system_prompt
+                return "ok"
+
+            with patch(_AGENT_PATCH) as mock_agent_cls:
+                mock_agent_cls.return_value.ainvoke = _run
+                await tool._arun_one(
+                    0, TaskTool.TaskDetails(subtask="x", summary="y"), task_id, MagicMock()
+                )
+            _, kwargs = mock_agent_cls.call_args
+            worker_id = f"main-worker-{task_id.hex[:8]}"
+            assert seen["listed"] == [worker_id]
+            assert {"list_agents", "message_agent"} <= {t.name for t in kwargs["tools"]}
+            assert kwargs["cross_session_manager"].agent_id == worker_id
+            assert worker_id in str(seen["prompt"]) and "main" in str(seen["prompt"])
+            assert await main.list_agents() == []  # withdrawn once the worker finishes
+
+    async def test_background_tasks_report_their_worker_ids(self, tmp_path: Path) -> None:
+        from opendatasci.communication import LocalCrossSessionCommunicationManager
+
+        async with LocalCrossSessionCommunicationManager(tmp_path, "main") as main:
+            manager = BackgroundTaskManager()
+            tool = _make_tool(cross_session_manager=main, background_task_manager=manager)
+            with patch(_AGENT_PATCH) as mock_agent_cls:
+                mock_agent_cls.return_value.ainvoke = AsyncMock(return_value="ok")
+                result = await tool._arun(
+                    subtasks=[TaskTool.TaskDetails(subtask="x", summary="y")],
+                    summary="s",
+                    communication="c",
+                    run_mode="background",
+                )
+                (record,) = await manager.list_tasks()
+                await asyncio.sleep(0.05)
+        assert f"main-worker-{record.task_id.hex[:8]}" in result

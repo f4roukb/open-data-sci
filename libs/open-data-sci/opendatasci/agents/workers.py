@@ -15,7 +15,9 @@ from langchain_core.tools import BaseTool
 
 from opendatasci._utils.message_utils import get_message_text_content, to_text_content_blocks
 from opendatasci.agents.graphs import WorkerGraphFactory
+from opendatasci.agents.nodes import SynchronizationNode
 from opendatasci.agents.states import AgentState
+from opendatasci.communication.base import BaseCrossSessionCommunicationManager
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.memory.messages import AgentToAgentMessage, MessageOrigin
 from opendatasci.models.factory import create_model, with_retry
@@ -41,6 +43,7 @@ class WorkerAgent:
         tools: list[BaseTool],
         config: OpenDataSciConfig | None = None,
         llm: BaseChatModel | None = None,
+        cross_session_manager: BaseCrossSessionCommunicationManager | None = None,
     ) -> None:
         self._config = config or OpenDataSciConfig()
         _llm = llm if llm is not None else create_model(self._config)
@@ -51,6 +54,12 @@ class WorkerAgent:
             llm_with_tools=_llm_with_tools,
             tools=tools,
             build_system_context=self._build_system_context,
+            # Messages from other agents reach the worker between tool calls.
+            synchronization_node=(
+                SynchronizationNode(cross_session_manager=cross_session_manager)
+                if cross_session_manager is not None
+                else None
+            ),
         ).build()
 
     def _build_system_context(self, state: AgentState) -> list[SystemMessage]:

@@ -25,7 +25,8 @@ class ListAgentsTool(OpenDataSciBaseTool):
 List the other agents currently working in this workspace, with their IDs.
 
 Other agents are separate sessions — started by the user or by someone else —
-that may read and change the same files as you. Call it before messaging an
+and the workers they start (IDs ending in -worker-...); all may read and change
+the same files as you. Call it before messaging an
 agent, or when a file keeps changing under you (edit_file refuses because the
 file changed since you read it) to find out who else is working here.
 

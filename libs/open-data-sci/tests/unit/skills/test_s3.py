@@ -47,7 +47,9 @@ class TestSkills:
 
     async def test_skill_md_without_frontmatter(self, store: S3SkillStore, client: Any) -> None:
         _put(client, "t1/skills/plain/SKILL.md", "Just text.")
-        assert await store.load("plain") == Skill(name="plain", description="", content="Just text.")
+        assert await store.load("plain") == Skill(
+            name="plain", description="", content="Just text."
+        )
 
     async def test_list_skills_ignores_folders_without_skill_md(
         self, store: S3SkillStore, client: Any

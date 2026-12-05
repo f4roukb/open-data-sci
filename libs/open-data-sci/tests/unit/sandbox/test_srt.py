@@ -94,7 +94,7 @@ class TestSRTSandboxFactoryCreate:
             side_effect=RuntimeError("missing deps"),
         ):
             with pytest.raises(RuntimeError, match="missing deps"):
-                async with factory.create(workspace_path=None):
+                async with factory.create(workspace=None):
                     pytest.fail("sandbox should never be yielded when dependencies are missing")
 
     async def test_create_yields_sandbox_when_deps_available(self) -> None:
@@ -107,7 +107,7 @@ class TestSRTSandboxFactoryCreate:
             sandbox_instance.close = AsyncMock()
             sandbox_cls.return_value = sandbox_instance
 
-            async with factory.create(workspace_path=None) as sandbox:
+            async with factory.create(workspace=None) as sandbox:
                 assert sandbox is sandbox_instance
 
 
@@ -166,7 +166,7 @@ class TestPythonExecutable:
         ):
             sandbox_cls.return_value.close = AsyncMock()
 
-            async with factory.create(workspace_path=None):
+            async with factory.create(workspace=None):
                 pass
 
         assert environment.ensure_calls == 1
@@ -180,7 +180,7 @@ class TestPythonExecutable:
         ):
             sandbox_cls.return_value.close = AsyncMock()
 
-            async with factory.create(workspace_path=None):
+            async with factory.create(workspace=None):
                 pass
 
         assert sandbox_cls.call_args.kwargs["python_executable"] is None

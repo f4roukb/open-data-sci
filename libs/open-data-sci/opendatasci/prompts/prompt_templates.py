@@ -24,6 +24,8 @@ Skills hold the domain knowledge — methodologies, idioms, defaults, convention
 - A **file** of the skill holds the detailed know-how for one step or subtask.
 
 Before substantive work, call `list_skills` if you don't already know what's available, then `load_skill` with the skill that fits the task, plus the file you need. Only one skill and one of its files are active at a time — loading a new one replaces the previous. Switch when the focus of the work changes, not as a reflex.
+
+When the user asks you to create or improve a skill, write it with the file tools as `.opendatasci/skills/<name>/SKILL.md` (frontmatter with `name` — the folder name, lowercase with hyphens — and a `description` saying what it covers and when to use it, then Markdown instructions), with any detailed files beside it (e.g. `references/<topic>.md`). It is available to `list_skills` and `load_skill` straight away, here and in later sessions.
 </skills>
 
 # Filesystem Usage
@@ -241,8 +243,19 @@ AGENT_MESSAGING_PROMPT = """
 # Other Agents
 
 <other_agents>
-Other agents — separate sessions, started by the user or someone else — may be working in this workspace at the same time and changing the same files. `list_agents` shows them with their IDs; `message_agent` sends one of them a message (`agent_id`), or all of them (omit `agent_id`). Their messages reach you tagged with the sender's agent ID; reply with `message_agent` when they expect an answer.
+Other agents — separate sessions started by the user or someone else, and the workers those sessions start (IDs ending in `-worker-…`) — may be working in this workspace at the same time and changing the same files. `list_agents` shows them with their IDs; `message_agent` sends one of them a message (`agent_id`), or all of them (omit `agent_id`). Their messages reach you tagged with the sender's agent ID; reply with `message_agent` when they expect an answer.
 
 When `edit_file` or `write_file` keeps refusing a file because it changed since you read it, stop retrying: call `list_agents`, message the agent working on it to say what you need, and agree that one of you finishes first and messages the other when done. Meanwhile, work on something else. Keep messages short and self-contained.
+
+Your own background workers are agents too: `task` reports each one's agent ID, so you can message a worker to redirect it or pass on something it needs. It reads your message after its current step.
 </other_agents>
+"""
+
+
+WORKER_MESSAGING_PROMPT = """
+# Other Agents
+
+Your agent ID is `{worker_id}`; the agent that started you is `{parent_id}`. Other agents — other sessions, and other workers, including the ones started alongside you — may be working in this workspace and changing the same files. `list_agents` shows them; `message_agent` messages one of them (`agent_id`) or all of them (omit it). Messages to you arrive after your current step, tagged with the sender's ID.
+
+Message `{parent_id}` when it needs to know something before you finish (e.g. you found that the subtask rests on a wrong assumption), and coordinate with the agent editing a file instead of retrying edits that keep failing. Your final response still reaches `{parent_id}` on its own: don't message it your results. Keep messages short and self-contained.
 """

@@ -53,6 +53,10 @@ class BaseCrossSessionCommunicationManager(ABC):
         """This agent's identifier."""
 
     @abstractmethod
+    def for_agent(self, agent_id: str) -> "BaseCrossSessionCommunicationManager":
+        """Return a manager for another agent in the same workspace, e.g. a worker this agent starts."""
+
+    @abstractmethod
     async def start(self) -> None:
         """Announce this agent to the others in the workspace."""
 

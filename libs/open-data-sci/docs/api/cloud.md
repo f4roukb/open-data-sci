@@ -36,6 +36,10 @@ from opendatasci.workspace.s3 import S3Workspace
 s3 = boto3.client("s3")
 ddb = boto3.client("dynamodb")
 checkpointer = DynamoDBSaver(table_name="ods-checkpoints", consistent_read=True)  # shared
+# Shared too: each sandbox syncs the workspace the agent passes to create().
+sandbox_factory = AgentCoreSandboxFactory(
+    code_interpreter_identifier="ods_interpreter-abc123"  # custom interpreter, see below
+)
 
 
 def build_agent(tenant_id: str, session_id: str) -> Agent:
@@ -52,10 +56,7 @@ def build_agent(tenant_id: str, session_id: str) -> Agent:
         skill_store=S3SkillStore(
             bucket="ods-skills", tenant_id=tenant_id, client=s3, fallback=LocalSkillStore()
         ),
-        sandbox_factory=AgentCoreSandboxFactory(
-            code_interpreter_identifier="ods_interpreter-abc123",  # custom interpreter, see below
-            workspace_uri=workspace.get_reference(),
-        ),
+        sandbox_factory=sandbox_factory,
         background_task_manager=DynamoDBBackgroundTaskManager(
             table_name="ods-tasks", tenant_id=tenant_id, session_id=session_id, client=ddb,
             outputs_bucket="ods-outputs", s3_client=s3,  # optional
@@ -109,7 +110,7 @@ Limits: `cancel_task` only stops tasks running in the calling process; activity 
 
 ### Code execution — `AgentCoreSandboxFactory`
 
-Runs the agent's Python and allow-listed CLI commands in an [Amazon Bedrock AgentCore Code Interpreter](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/code-interpreter-tool.html) session (one per agent), returning the same results as the local sandbox. With `workspace_uri`, the session downloads the workspace prefix before the first execution and uploads new and changed files after each one (never `.opendatasci/`).
+Runs the agent's Python and allow-listed CLI commands in an [Amazon Bedrock AgentCore Code Interpreter](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/code-interpreter-tool.html) session (one per agent), returning the same results as the local sandbox. The agent passes its workspace to the factory when it creates its sandbox, so one factory serves every tenant: for an `S3Workspace` (`s3://` reference), the session downloads the workspace prefix before the first execution and uploads new and changed files after each one (never `.opendatasci/`). A local workspace is refused, since the session can't see local files.
 
 Requirements and limits:
 

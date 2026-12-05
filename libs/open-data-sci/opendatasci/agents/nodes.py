@@ -92,7 +92,7 @@ class SynchronizationNode(BaseNode):
 
     def __init__(
         self,
-        background_task_manager: BackgroundTaskManagerBase,
+        background_task_manager: BackgroundTaskManagerBase | None = None,
         cross_session_manager: BaseCrossSessionCommunicationManager | None = None,
     ) -> None:
         self._background_task_manager = background_task_manager
@@ -101,7 +101,11 @@ class SynchronizationNode(BaseNode):
     async def ainvoke(
         self, state: AgentState, config: Optional[RunnableConfig] = None
     ) -> dict[str, Any]:
-        updates = await self._background_task_manager.pull_task_updates()
+        updates = (
+            await self._background_task_manager.pull_task_updates()
+            if self._background_task_manager is not None
+            else []
+        )
         grouped: dict[UUID, list[BackgroundTaskUpdate]] = defaultdict(list)
         for update in updates:
             grouped[update.task_id].append(update)

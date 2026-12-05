@@ -26,8 +26,14 @@ explicit `OpenDataSciConfig.skills_directory` (or the `SKILLS_DIRECTORY` env var
 set. A name that exists at more than one layer resolves to the highest-precedence one.
 
 The simplest way to add a skill to a single workspace is to drop its folder into the
-workspace's `.opendatasci/skills/` directory — no configuration needed. To share skills
-across workspaces, point `skills_directory` at a directory of skill folders instead:
+workspace's `.opendatasci/skills/` directory — no configuration needed.
+
+The agent can write skills too: ask it to turn what it learned into a skill and it writes
+`.opendatasci/skills/<name>/SKILL.md` (plus any `references/`) with its file tools, ready for
+this and later sessions. The rest of `.opendatasci/` stays off-limits to it, and code it runs
+still can't write anywhere in `.opendatasci/`.
+
+To share skills across workspaces, point `skills_directory` at a directory of skill folders:
 
 ```
 my_skills/

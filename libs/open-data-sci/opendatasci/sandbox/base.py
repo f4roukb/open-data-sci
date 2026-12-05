@@ -206,21 +206,21 @@ class BaseSandboxFactory(ABC):
     Callers must always acquire a sandbox through :meth:`create` so that
     teardown is guaranteed regardless of how the calling code exits::
 
-        async with factory.create(workspace_path=path) as sandbox:
+        async with factory.create(workspace=workspace.get_reference()) as sandbox:
             result = await sandbox.execute(code)
         # sandbox.close() has been called here
     """
 
     @abstractmethod
-    def create(
-        self, workspace_path: Path | None = None
-    ) -> AbstractAsyncContextManager["BaseSandbox"]:
+    def create(self, workspace: str | None = None) -> AbstractAsyncContextManager["BaseSandbox"]:
         """Return an async context manager that yields a fresh :class:`BaseSandbox`.
 
         The sandbox is closed automatically when the context manager exits,
         whether by normal return, exception, or cancellation.
 
         Args:
-            workspace_path: Optional filesystem root that the sandbox should
-                treat as its working directory.
+            workspace: The reference of the workspace the sandbox should treat
+                as its working directory (:meth:`BaseWorkspace.get_reference`:
+                a local directory, or a URI such as ``s3://bucket/prefix/``
+                for remote sandboxes). ``None`` gives a scratch directory.
         """

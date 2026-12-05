@@ -28,7 +28,7 @@ pytestmark = pytest.mark.skipif(not _srt_available(), reason="SRT sandbox depend
 
 async def test_sandboxed_code_cannot_write_internal_state(tmp_path: Path) -> None:
     (tmp_path / ".opendatasci" / "agents").mkdir(parents=True)
-    async with SRTSandboxFactory().create(workspace_path=tmp_path) as sandbox:
+    async with SRTSandboxFactory().create(workspace=str(tmp_path)) as sandbox:
         denied = await sandbox.execute("open('.opendatasci/agents/inbox', 'w').write('fake')")
         allowed = await sandbox.execute(
             "artifacts_directory.mkdir(exist_ok=True)\n"

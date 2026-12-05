@@ -36,7 +36,7 @@ from opendatasci.tools.user_interaction import create_user_interaction_tools
 from opendatasci.tools.web import create_web_tools
 from opendatasci.tools.workspace import create_workspace_tools
 from opendatasci.workspace.base import BaseWorkspace
-from opendatasci.workspace.local import LocalWorkspace
+from opendatasci.workspace.local import WORKSPACE_SKILLS_DIRNAME, LocalWorkspace
 
 
 class ToolName(StrEnum):
@@ -126,7 +126,7 @@ def create_worker_agent_tools(
         state_dir = _local_state_dir(workspace)
         skill_dirs = [datasci_config.builtin_skills_directory]
         skill_store = LocalSkillStore(
-            skill_dirs if state_dir is None else [*skill_dirs, state_dir / "skills"]
+            skill_dirs if state_dir is None else [*skill_dirs, state_dir / WORKSPACE_SKILLS_DIRNAME]
         )
     return _base_tools(
         workspace,
@@ -176,7 +176,7 @@ def create_execution_mode_tools(
         state_dir = _local_state_dir(workspace)
         skill_dirs = [datasci_config.builtin_skills_directory]
         skill_store = LocalSkillStore(
-            skill_dirs if state_dir is None else [*skill_dirs, state_dir / "skills"]
+            skill_dirs if state_dir is None else [*skill_dirs, state_dir / WORKSPACE_SKILLS_DIRNAME]
         )
     if background_task_manager is None:
         state_dir = _local_state_dir(workspace)
@@ -208,6 +208,7 @@ def create_execution_mode_tools(
             skill_store=skill_store,
             sandbox_factory=sandbox_factory,
             background_task_manager=background_task_manager,
+            cross_session_manager=cross_session_manager,
         )
     )
     tools.extend(create_task_management_tools(background_task_manager))

@@ -303,6 +303,21 @@ class TestTaskMessageFromRecord:
 
 
 class TestSynchronizationNode:
+    async def test_drains_agent_messages_without_a_task_manager(self, tmp_path: Path) -> None:
+        # Workers have no task manager of their own but still receive messages.
+        from opendatasci.communication import LocalCrossSessionCommunicationManager
+        from opendatasci.memory.messages import AgentToAgentMessage
+
+        async with (
+            LocalCrossSessionCommunicationManager(tmp_path, "worker") as worker,
+            LocalCrossSessionCommunicationManager(tmp_path, "main") as main,
+        ):
+            await main.send("stop after the plot", agent_id="worker")
+            node = SynchronizationNode(cross_session_manager=worker)
+            (message,) = (await node.ainvoke(_make_state()))["messages"]
+        assert isinstance(message, AgentToAgentMessage)
+        assert "stop after the plot" in message.content[0]["text"]
+
     async def test_returns_empty_dict_when_nothing_to_drain(self) -> None:
         node = SynchronizationNode(background_task_manager=BackgroundTaskManager())
         assert await node.ainvoke(_make_state()) == {}

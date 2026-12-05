@@ -102,6 +102,19 @@ class TestMessaging:
         assert _manager(tmp_path, "a").agent_id == "a"
 
 
+class TestForAgent:
+    async def test_manager_for_another_agent_in_the_same_workspace(self, tmp_path: Path) -> None:
+        async with _manager(tmp_path, "main") as main:
+            async with main.for_agent("main-worker-1") as worker:
+                assert worker.agent_id == "main-worker-1"
+                assert [info.agent_id for info in await main.list_agents()] == ["main-worker-1"]
+                await worker.send("done with a.csv", agent_id="main")
+                await main.send("thanks", agent_id="main-worker-1")
+                assert [m.content for m in await main.receive()] == ["done with a.csv"]
+                assert [m.content for m in await worker.receive()] == ["thanks"]
+            assert await main.list_agents() == []
+
+
 def _send_from_another_process(workspace: str) -> None:
     import asyncio
 

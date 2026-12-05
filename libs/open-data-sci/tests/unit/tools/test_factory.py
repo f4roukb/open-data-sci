@@ -410,6 +410,18 @@ class TestCreateMainAgentTools:
         edit = next(t for t in tools if t.name == "edit_file")
         assert edit.agent_messaging is True  # type: ignore[attr-defined]
 
+    def test_workers_get_the_agents_messaging(self) -> None:
+        manager = MagicMock(spec=BaseCrossSessionCommunicationManager)
+        tools = create_execution_mode_tools(
+            _make_workspace(),
+            _make_sandbox(),
+            None,
+            sandbox_factory=_make_sandbox_factory(),
+            cross_session_manager=manager,
+        )
+        task = next(t for t in tools if t.name == "task")
+        assert task.cross_session_manager is manager  # type: ignore[attr-defined]
+
     def test_includes_package_installation_with_an_environment(self) -> None:
         tools = create_execution_mode_tools(
             _make_workspace(),

@@ -167,10 +167,44 @@ class TestWriteFile:
         await workspace.write_file("a.txt", b"x", expected_version=None)
         assert sorted(p.name for p in tmp_path.iterdir() if p.name != ".opendatasci") == ["a.txt"]
 
-    @pytest.mark.parametrize("path", ["../outside.txt", ".opendatasci/session.json"])
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "../outside.txt",
+            ".opendatasci/session.json",
+            ".opendatasci/skills/../session.json",
+            ".opendatasci/skills",
+        ],
+    )
     async def test_refuses_paths_it_cannot_read(self, workspace: LocalWorkspace, path: str) -> None:
         with pytest.raises(PermissionError):
             await workspace.write_file(path, b"x", expected_version=None)
+
+
+class TestWorkspaceSkills:
+    """The agent may author skills in ``.opendatasci/skills/``, the rest of ``.opendatasci/`` stays internal."""
+
+    async def test_skill_files_can_be_written_and_read(
+        self, workspace: LocalWorkspace, tmp_path: Path
+    ) -> None:
+        path = ".opendatasci/skills/churn/SKILL.md"
+        version = await workspace.write_file(
+            path, b"---\nname: churn\n---\n", expected_version=None
+        )
+        assert (tmp_path / path).read_bytes() == b"---\nname: churn\n---\n"
+        assert (await workspace.read_file(path)).version == version
+
+    async def test_written_skill_is_found_by_the_local_skill_store(
+        self, workspace: LocalWorkspace, tmp_path: Path
+    ) -> None:
+        from opendatasci.skills.local import LocalSkillStore
+
+        skill_md = b"---\nname: churn\ndescription: Churn analysis playbook.\n---\nSteps.\n"
+        await workspace.write_file(
+            ".opendatasci/skills/churn/SKILL.md", skill_md, expected_version=None
+        )
+        store = LocalSkillStore([tmp_path / ".opendatasci" / "skills"])
+        assert "churn" in await store.list_skills()
 
 
 def _increment(workspace_dir: str, times: int) -> None:

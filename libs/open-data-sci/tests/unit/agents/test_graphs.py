@@ -7,7 +7,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph.state import CompiledStateGraph
 
-from opendatasci.agents.graphs import AgentGraphFactory
+from opendatasci.agents.graphs import AgentGraphFactory, WorkerGraphFactory
 from opendatasci.agents.nodes import BaseNode
 from opendatasci.agents.states import AgentState
 
@@ -83,3 +83,19 @@ class TestAgentGraphFactory:
         assert ("tools", "sync_task_updates") in edges
         assert ("sync_task_updates", "agent") in edges
         assert ("tools", "agent") not in edges
+
+
+class TestWorkerGraphFactory:
+    def _build(self, synchronization_node: BaseNode | None) -> CompiledStateGraph:
+        return WorkerGraphFactory(
+            llm_with_tools=MagicMock(),
+            tools=[],
+            build_system_context=lambda state: [],
+            synchronization_node=synchronization_node,
+        ).build()
+
+    def test_no_synchronization_node_by_default(self) -> None:
+        assert "sync_task_updates" not in self._build(None).nodes
+
+    def test_synchronization_node_runs_after_tools(self) -> None:
+        assert "sync_task_updates" in self._build(_StubSynchronizationNode()).nodes

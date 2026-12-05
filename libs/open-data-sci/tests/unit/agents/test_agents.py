@@ -185,6 +185,20 @@ class TestAgentInit:
         async with _make_agent_ctx() as agent:
             assert _get_messages(agent) == []
 
+    async def test_sandbox_is_created_for_the_workspace_reference(self) -> None:
+        # Passed as is, so an s3:// URI reaches a cloud sandbox intact.
+        received: list[object] = []
+        factory = MagicMock(spec=BaseSandboxFactory)
+
+        @asynccontextmanager
+        async def _create(workspace: str | None = None) -> AsyncIterator[MagicMock]:
+            received.append(workspace)
+            yield _make_mock_sandbox()
+
+        factory.create = _create
+        async with _agent_with_overrides_ctx(sandbox_factory=factory):
+            assert received == ["/tmp/fake_workspace"]
+
     async def test_task_manager_property_exposes_shared_manager(self) -> None:
         from opendatasci.tasks.base import BackgroundTaskManagerBase
 

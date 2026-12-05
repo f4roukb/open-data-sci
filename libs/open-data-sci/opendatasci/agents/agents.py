@@ -248,7 +248,7 @@ class Agent(BaseOpenDataSciAgent):
         self._summarizer_llm: BaseChatModel = create_secondary_model(self._config)
 
         self._sandbox: BaseSandbox = await self._exit_stack.enter_async_context(
-            self._sandbox_factory.create(workspace_path=Path(self._workspace.get_reference()))
+            self._sandbox_factory.create(workspace=self._workspace.get_reference())
         )
 
         if self._tools is None:
