@@ -6,39 +6,19 @@ from pathlib import Path
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
 
+LOCK_DIR = Path(__file__).parent / "locks"
+
+
+def _read_requirements(name: str) -> tuple[str, ...]:
+    lines = (line.strip() for line in (LOCK_DIR / name).read_text().splitlines())
+    return tuple(line for line in lines if line and not line.startswith("#"))
+
+
 # Installed when the environment is created, so the common case never waits on a download.
-# Installs take only wheels: a package whose versions are all source-only (like odfpy,
-# which pandas[excel] requires) can't be installed, so list the readers that have wheels.
-# After changing either list, run ``make pyenv-lock`` to regenerate the lock files.
-BASE_REQUIREMENTS: tuple[str, ...] = (
-    "numpy",
-    "pandas[parquet,feather]",
-    # Excel readers and writers (pandas[excel] without odfpy).
-    "openpyxl",
-    "xlrd",
-    "xlsxwriter",
-    "pyxlsb",
-    "python-calamine",
-    "polars[calamine]",
-    "duckdb",
-    "scipy",
-    "scikit-learn",
-    "statsmodels",
-    "matplotlib",
-    "seaborn",
-    "plotly",
-    "lxml",
-)
+BASE_REQUIREMENTS: tuple[str, ...] = _read_requirements("base.in")
 
 # Added on top of the base set only when ``deep_learning`` is enabled in the config.
-DEEP_LEARNING_REQUIREMENTS: tuple[str, ...] = (
-    "torch",
-    "jax",
-    "flax",
-    "optax",
-    "transformers",
-    "sentence-transformers",
-)
+DEEP_LEARNING_REQUIREMENTS: tuple[str, ...] = _read_requirements("deep-learning.in")
 
 # Everything else the agent may install on demand. Each entry has a matching
 # skill documenting it. Names must be in canonical form (see ``canonicalize_name``).
@@ -125,13 +105,11 @@ def validate_requirements(
     return list(requirements)
 
 
-LOCK_DIR = Path(__file__).parent / "locks"
-
-
 def lock_file(*, deep_learning: bool) -> Path:
     """The pinned packages a new environment starts with.
 
-    The lock files are resolved ahead of time for OpenDataSci's Python on every
-    supported platform, so creating an environment never has to resolve anything.
+    The lock files are resolved ahead of time (``make pyenv-lock``) from the
+    ``.in`` files beside them, for OpenDataSci's Python on every platform, so
+    creating an environment never has to resolve anything.
     """
     return LOCK_DIR / ("deep-learning.txt" if deep_learning else "base.txt")

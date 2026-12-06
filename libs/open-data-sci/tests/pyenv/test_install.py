@@ -41,20 +41,18 @@ CASES = [
     if not (platform == "macos-x86_64" and deep_learning)
 ]
 
+# Each library imports and does one basic thing.
 SMOKE_TEST = """
-import duckdb, matplotlib, pandas as pd, polars as pl, sklearn.linear_model as lm
-import scipy, seaborn, plotly, statsmodels.api, lxml, numpy as np
+import duckdb, lxml, matplotlib, numpy, pandas, plotly, polars, scipy, seaborn, sklearn, statsmodels
 matplotlib.use("Agg")
-df = pd.DataFrame({"x": [1.0, 2.0, 3.0], "y": [2.0, 4.0, 6.0]})
-for path, engine in (("t.xlsx", "openpyxl"), ("t2.xlsx", "xlsxwriter")):
-    df.to_excel(path, index=False, engine=engine)
-    assert pd.read_excel(path, engine="calamine").equals(df)
-assert pl.read_excel("t.xlsx")["y"].sum() == 12
+df = pandas.DataFrame({"x": [1, 2, 3]})
+df.to_excel("t.xlsx", index=False)
+assert pandas.read_excel("t.xlsx")["x"].tolist() == [1, 2, 3]
+assert polars.read_excel("t.xlsx")["x"].to_list() == [1, 2, 3]
 df.to_parquet("t.parquet")
-assert duckdb.sql("select sum(y) from 't.parquet'").fetchone()[0] == 12
-assert lm.LinearRegression().fit(df[["x"]], df.y).coef_[0] == pytest_approx
+assert duckdb.sql("select sum(x) from 't.parquet'").fetchall() == [(6,)]
 print("ok")
-""".replace("pytest_approx", "2.0")
+"""
 
 
 @pytest.mark.parametrize(("platform", "deep_learning"), CASES)

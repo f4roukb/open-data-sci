@@ -64,7 +64,7 @@ Anthropic, OpenAI, and any OpenAI-compatible server (e.g. vLLM) work with no ext
 
 ### Python environment
 
-On your own machine, the agent's code runs in a Python environment of its own, created once at `~/.opendatasci/envs/default` with the core data science libraries (pandas, polars, DuckDB, scikit-learn, statsmodels, matplotlib, ...). The first launch sets it up behind a progress bar, so nothing needs installing by hand. The environment lives outside your workspace, so executed code can use it but not alter it, and code execution itself stays offline.
+On your own machine, the agent's code runs in a Python environment of its own, created once at `~/.opendatasci/pyenvs/default` with the core data science libraries (pandas, polars, DuckDB, scikit-learn, statsmodels, matplotlib, ...). The first launch sets it up behind a progress bar, so nothing needs installing by hand. The environment lives outside your workspace, so executed code can use it but not alter it, and code execution itself stays offline.
 
 The agent can add more from an allowlist of trusted packages (MLflow, LightGBM, XGBoost, Optuna, SHAP, ...) with its `install_python_packages` tool. Only plain PyPI requirements are accepted, as prebuilt wheels, with your API keys withheld from the installer; anything else is refused. The **`python-environment`** skill documents the environment and the installable libraries, including MLflow experiment tracking.
 

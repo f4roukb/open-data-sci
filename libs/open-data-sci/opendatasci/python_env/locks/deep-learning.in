@@ -1,0 +1,7 @@
+# Added on top of base.in when deep learning is enabled in the config.
+torch
+jax
+flax
+optax
+transformers
+sentence-transformers

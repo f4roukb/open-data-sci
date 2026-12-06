@@ -212,9 +212,7 @@ class TestInstall:
                 Path(argv[-1]).mkdir(parents=True)
             return CommandResult(0, "ok")
 
-        python_env = DesktopPythonEnv(
-            tmp_path / "env", uv_bin=UV, requirements_file=LOCK, run=run
-        )
+        python_env = DesktopPythonEnv(tmp_path / "env", uv_bin=UV, requirements_file=LOCK, run=run)
         await python_env.ensure()
         await asyncio.gather(python_env.install(["mlflow"]), python_env.install(["optuna"]))
 

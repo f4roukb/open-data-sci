@@ -79,15 +79,12 @@ deadcode:
 static-checks: format-check lint type-check
 
 # The managed Python environment's lock files, for OpenDataSci's Python on every platform.
-PYENV_PYTHON = 3.12
 PYENV_LOCKS = $(PACKAGE)/python_env/locks
-PYENV_COMPILE = uv pip compile - --universal --python-version $(PYENV_PYTHON) --only-binary :all: --upgrade --quiet --custom-compile-command "make pyenv-lock"
-PYENV_LIST = uv run python -c "import sys; from opendatasci.python_env import requirements as r; print(*[s for n in sys.argv[1:] for s in getattr(r, n)], sep='\n')"
+PYENV_COMPILE = uv pip compile --universal --python-version 3.12 --only-binary :all: --upgrade --quiet
 
 pyenv-lock:
-	@mkdir -p $(PYENV_LOCKS)
-	$(PYENV_LIST) BASE_REQUIREMENTS | $(PYENV_COMPILE) -o $(PYENV_LOCKS)/base.txt
-	$(PYENV_LIST) BASE_REQUIREMENTS DEEP_LEARNING_REQUIREMENTS | $(PYENV_COMPILE) -o $(PYENV_LOCKS)/deep-learning.txt
+	$(PYENV_COMPILE) $(PYENV_LOCKS)/base.in -o $(PYENV_LOCKS)/base.txt
+	$(PYENV_COMPILE) $(PYENV_LOCKS)/base.in $(PYENV_LOCKS)/deep-learning.in -o $(PYENV_LOCKS)/deep-learning.txt
 
 test-pyenv:
 	uv run pytest tests/pyenv
