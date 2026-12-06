@@ -1,6 +1,6 @@
 """Tool for extending the agent's desktop Python environment."""
 
-from typing import Any, override
+from typing import Any, ClassVar, override
 
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel
@@ -18,7 +18,8 @@ class InstallPythonPackagesTool(OpenDataSciBaseTool):
         summary: str
         communication: str
 
-    name: str = "install_python_packages"
+    TOOL_NAME: ClassVar[str] = "install_python_packages"
+    name: str = TOOL_NAME
     description: str = (
         "Install Python packages into the environment that execute_python_code runs in.\n\n"
         "Code execution itself has no network access, so install what the task needs "

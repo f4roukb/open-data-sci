@@ -7,7 +7,7 @@ Exposes:
 - ``get_data_context_tools(session)``      – all three tools as a list.
 """
 
-from typing import Any, override
+from typing import Any, ClassVar, override
 
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel
@@ -252,7 +252,8 @@ class ReadDatasetInfoTool(OpenDataSciBaseTool):
         summary: str
         communication: str
 
-    name: str = "read_dataset_info"
+    TOOL_NAME: ClassVar[str] = "read_dataset_info"
+    name: str = TOOL_NAME
     description: str = """\
 Load all accumulated knowledge about a dataset — profile card and agent notes.
 
@@ -301,7 +302,8 @@ class ProfileDatasetTool(OpenDataSciBaseTool):
         summary: str
         communication: str
 
-    name: str = "profile_dataset"
+    TOOL_NAME: ClassVar[str] = "profile_dataset"
+    name: str = TOOL_NAME
     description: str = """\
 Auto-profile a dataset and return its card (shape, dtypes, null rates, distributions).
 
@@ -369,7 +371,8 @@ class UpdateDatasetInfoTool(OpenDataSciBaseTool):
         communication: str
         merge: bool = False
 
-    name: str = "update_dataset_info"
+    TOOL_NAME: ClassVar[str] = "update_dataset_info"
+    name: str = TOOL_NAME
     description: str = """\
 Persist findings, observations, and decisions for a dataset across sessions.
 

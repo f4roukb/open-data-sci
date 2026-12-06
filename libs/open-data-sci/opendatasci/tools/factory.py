@@ -1,6 +1,5 @@
 """Tool factory: assemble the main agent's tool set, and its subsets for each mode."""
 
-from enum import StrEnum, auto
 from pathlib import Path
 
 from langchain_core.tools import BaseTool
@@ -23,48 +22,20 @@ from opendatasci.tools.dataset_info import create_data_context_tools
 from opendatasci.tools.files import create_file_tools
 from opendatasci.tools.media import create_media_tools
 from opendatasci.tools.messaging import create_messaging_tools
-from opendatasci.tools.modes import create_mode_tools
+from opendatasci.tools.modes import (
+    ExitPlanModeTool,
+    ExitSelfReviewModeTool,
+    SwitchAgentModeTool,
+    create_mode_tools,
+)
 from opendatasci.tools.python_env import create_python_env_tools
 from opendatasci.tools.skills import create_skill_tools
-from opendatasci.tools.tasks import create_task_management_tools, create_task_tools
+from opendatasci.tools.tasks import TaskTool, create_task_management_tools, create_task_tools
 from opendatasci.tools.user_interaction import create_user_interaction_tools
 from opendatasci.tools.web import create_web_tools
 from opendatasci.tools.workspace import create_workspace_tools
 from opendatasci.workspace.base import BaseWorkspace
 from opendatasci.workspace.desktop import DesktopWorkspace
-
-
-class ToolName(StrEnum):
-    """Canonical names for all agent tools."""
-
-    EXECUTE_PYTHON_CODE = auto()
-    EXECUTE_CLI_COMMAND = auto()
-    LIST_PYTHON_LIBS = auto()
-    INSTALL_PYTHON_PACKAGES = auto()
-    LOAD_SKILL = auto()
-    LIST_SKILLS = auto()
-    SWITCH_AGENTIC_MODE = auto()
-    EXIT_PLAN_MODE = auto()
-    EXIT_SELF_REVIEW_MODE = auto()
-    TASK = auto()
-    CHECK_TASK = auto()
-    LIST_TASKS = auto()
-    STOP_TASK = auto()
-    MONITOR_TASK = auto()
-    READ_DATASET_INFO = auto()
-    UPDATE_DATASET_INFO = auto()
-    PROFILE_DATASET = auto()
-    LIST_WORKSPACE_FILES = auto()
-    RENDER_IMAGE = auto()
-    WEB_SEARCH = auto()
-    FETCH_URL = auto()
-    ASK_USER_MCQ = auto()
-    VERIFY_PYTHON_CODE = auto()
-    READ_FILE = auto()
-    EDIT_FILE = auto()
-    WRITE_FILE = auto()
-    LIST_AGENTS = auto()
-    MESSAGE_AGENT = auto()
 
 
 def create_execution_mode_tools(
@@ -150,9 +121,9 @@ def create_plan_mode_tools(execution_tools: list[BaseTool]) -> list[BaseTool]:
     is a legal way out of this mode).
     """
     excluded = {
-        ToolName.TASK,
-        ToolName.SWITCH_AGENTIC_MODE,
-        ToolName.EXIT_SELF_REVIEW_MODE,
+        TaskTool.TOOL_NAME,
+        SwitchAgentModeTool.TOOL_NAME,
+        ExitSelfReviewModeTool.TOOL_NAME,
     }
     return [tool for tool in execution_tools if tool.name not in excluded]
 
@@ -164,5 +135,5 @@ def create_self_review_mode_tools(execution_tools: list[BaseTool]) -> list[BaseT
     drops ``task`` and ``switch_agentic_mode``/``exit_plan_mode``
     (only ``exit_self_review_mode`` is a legal way out of this mode).
     """
-    excluded = {ToolName.TASK, ToolName.SWITCH_AGENTIC_MODE, ToolName.EXIT_PLAN_MODE}
+    excluded = {TaskTool.TOOL_NAME, SwitchAgentModeTool.TOOL_NAME, ExitPlanModeTool.TOOL_NAME}
     return [tool for tool in execution_tools if tool.name not in excluded]

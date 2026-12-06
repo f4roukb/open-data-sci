@@ -9,7 +9,7 @@ loads a skill and/or one of its files into the agent's system prompt.
 """
 
 import json
-from typing import Annotated, Any, override
+from typing import Annotated, Any, ClassVar, override
 
 from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool
@@ -46,7 +46,8 @@ class LoadSkillTool(OpenDataSciBaseTool):
         skill_name: str | None = None
         file: str | None = None
 
-    name: str = "load_skill"
+    TOOL_NAME: ClassVar[str] = "load_skill"
+    name: str = TOOL_NAME
     description: str = """\
 Load a skill and/or a file bundled with it to inform your work.
 
@@ -139,7 +140,8 @@ class ListSkillsTool(OpenDataSciBaseTool):
         summary: str
         communication: str
 
-    name: str = "list_skills"
+    TOOL_NAME: ClassVar[str] = "list_skills"
+    name: str = TOOL_NAME
     description: str = """\
 List the skills available to load, each with a description of what it
 covers and when to use it. Load one via ``load_skill(skill_name=...)``.

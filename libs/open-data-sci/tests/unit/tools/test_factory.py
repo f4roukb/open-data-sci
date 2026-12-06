@@ -13,68 +13,14 @@ from opendatasci.human_inputs.human_approval import HumanApprovalBaseManager
 from opendatasci.python_env.base import BasePythonEnv
 from opendatasci.sandbox.base import BaseSandbox, BaseSandboxFactory
 from opendatasci.skills.base import BaseSkillStore
+from opendatasci.tools.coding import ExecuteCliCommandTool
 from opendatasci.tools.factory import (
-    ToolName,
     create_execution_mode_tools,
     create_plan_mode_tools,
     create_self_review_mode_tools,
 )
 from opendatasci.workspace.base import BaseWorkspace
 from opendatasci.workspace.desktop import DesktopWorkspace
-
-# ---------------------------------------------------------------------------
-# ToolName enum
-# ---------------------------------------------------------------------------
-
-
-class TestToolName:
-    def test_execute_python_value(self) -> None:
-        assert ToolName.EXECUTE_PYTHON_CODE == "execute_python_code"
-
-    def test_execute_cli_value(self) -> None:
-        assert ToolName.EXECUTE_CLI_COMMAND == "execute_cli_command"
-
-    def test_is_string_subclass(self) -> None:
-        assert isinstance(ToolName.EXECUTE_PYTHON_CODE, str)
-
-    def test_all_expected_names_present(self) -> None:
-        expected = {
-            "execute_python_code",
-            "execute_cli_command",
-            "load_skill",
-            "list_skills",
-            "switch_agentic_mode",
-            "exit_plan_mode",
-            "exit_self_review_mode",
-            "task",
-            "check_task",
-            "list_tasks",
-            "stop_task",
-            "monitor_task",
-            "read_dataset_info",
-            "update_dataset_info",
-            "profile_dataset",
-            "list_workspace_files",
-            "render_image",
-            "list_python_libs",
-            "install_python_packages",
-            "web_search",
-            "fetch_url",
-            "ask_user_mcq",
-            "verify_python_code",
-            "read_file",
-            "edit_file",
-            "write_file",
-            "list_agents",
-            "message_agent",
-        }
-        actual = {member.value for member in ToolName}
-        assert expected == actual
-
-    def test_equality_with_plain_string(self) -> None:
-        assert ToolName.TASK == "task"
-        assert "task" == ToolName.TASK
-
 
 # ---------------------------------------------------------------------------
 # helpers
@@ -243,7 +189,7 @@ class TestCreateMainAgentTools:
         ) as mock_manager_cls:
             tools = _tools(datasci_config=config)
         mock_manager_cls.assert_called_once_with(config)
-        cli_tool = next(t for t in tools if t.name == ToolName.EXECUTE_CLI_COMMAND)
+        cli_tool = next(t for t in tools if t.name == ExecuteCliCommandTool.TOOL_NAME)
         assert "request_approval" in cli_tool.args
 
     def test_includes_mode_tools_unconditionally(self) -> None:

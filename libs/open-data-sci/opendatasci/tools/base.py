@@ -12,9 +12,12 @@ class OpenDataSciBaseTool(BaseTool):
     """Base class for async-only OpenDataSci tools.
 
     Subclasses set the usual :class:`BaseTool` fields (``name``,
-    ``description``, ``args_schema``) as class attributes, declare any bound
-    dependencies (sandbox, skill store, config, ...) as additional pydantic
-    fields, and implement :meth:`_arun` with the tool's actual behavior.
+    ``description``, ``args_schema``) as class attributes. A tool with a fixed
+    name declares it once, as ``TOOL_NAME: ClassVar[str] = "..."`` followed by
+    ``name: str = TOOL_NAME``, so other modules can refer to it by class.
+    Subclasses also declare any bound dependencies (sandbox, skill store,
+    config, ...) as additional pydantic fields, and implement :meth:`_arun`
+    with the tool's actual behavior.
     Every tool in this codebase is async-only; ``_run`` is intentionally not
     supported.
     """

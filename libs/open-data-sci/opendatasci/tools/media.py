@@ -1,7 +1,7 @@
 """render_image — point the TUI at a static image file to display inline."""
 
 from pathlib import Path
-from typing import Any, Literal, override
+from typing import Any, ClassVar, Literal, override
 
 from langchain_core.tools import BaseTool
 from PIL import Image, UnidentifiedImageError
@@ -30,7 +30,8 @@ class RenderImageTool(OpenDataSciBaseTool):
         summary: str
         communication: str
 
-    name: str = "render_image"
+    TOOL_NAME: ClassVar[str] = "render_image"
+    name: str = TOOL_NAME
     description: str = """\
 Display a static image file from the workspace inline in the conversation.
 

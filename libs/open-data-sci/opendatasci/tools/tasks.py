@@ -7,7 +7,7 @@ import json
 import logging
 import re
 from datetime import datetime
-from typing import Annotated, Any, Awaitable, Callable, override
+from typing import Annotated, Any, Awaitable, Callable, ClassVar, override
 from uuid import UUID
 
 from annotated_types import MaxLen, MinLen
@@ -57,7 +57,8 @@ class TaskTool(OpenDataSciBaseTool):
         communication: str
         run_mode: RunMode = RunMode.FOREGROUND
 
-    name: str = "task"
+    TOOL_NAME: ClassVar[str] = "task"
+    name: str = TOOL_NAME
     description: str = """
 Spawn 1-3 independent workers to execute narrow, concrete subtasks.
 
@@ -369,7 +370,8 @@ class CheckTaskTool(OpenDataSciBaseTool):
     class CallArgs(BaseModel):
         task_id: UUID
 
-    name: str = "check_task"
+    TOOL_NAME: ClassVar[str] = "check_task"
+    name: str = TOOL_NAME
     description: str = """
 Check the status of a background task previously scheduled via the `task` tool with
 `run_mode="background"`. Returns the task's summary, status, timestamps, its activity
@@ -404,7 +406,8 @@ class ListTasksTool(OpenDataSciBaseTool):
         )
         show_monitors: bool = False
 
-    name: str = "list_tasks"
+    TOOL_NAME: ClassVar[str] = "list_tasks"
+    name: str = TOOL_NAME
     description: str = """
 List background tasks previously scheduled via the `task` tool with `run_mode="background"`,
 filtered by status. Returns task_id, summary, status, and start time for each.
@@ -455,7 +458,8 @@ class StopTaskTool(OpenDataSciBaseTool):
     class CallArgs(BaseModel):
         task_id: UUID
 
-    name: str = "stop_task"
+    TOOL_NAME: ClassVar[str] = "stop_task"
+    name: str = TOOL_NAME
     description: str = """
 Stop a background task previously scheduled via the `task` tool with `run_mode="background"`.
 
@@ -485,7 +489,8 @@ class MonitorTaskTool(OpenDataSciBaseTool):
         task_id: UUID
         regex_patterns: Annotated[list[str], MinLen(1)]
 
-    name: str = "monitor_task"
+    TOOL_NAME: ClassVar[str] = "monitor_task"
+    name: str = TOOL_NAME
     description: str = """
 Register one or more regex monitors against the activity log of a background task previously
 scheduled via the `task` tool with `run_mode="background"`. Each monitor fires exactly once:

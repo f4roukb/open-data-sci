@@ -5,7 +5,7 @@ where several sessions may work in the same workspace at once.
 """
 
 import json
-from typing import Any, override
+from typing import Any, ClassVar, override
 
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel
@@ -21,7 +21,8 @@ class ListAgentsTool(OpenDataSciBaseTool):
         summary: str
         communication: str
 
-    name: str = "list_agents"
+    TOOL_NAME: ClassVar[str] = "list_agents"
+    name: str = TOOL_NAME
     description: str = """\
 List the other agents currently working in this workspace, as JSON.
 
@@ -63,7 +64,8 @@ class MessageAgentTool(OpenDataSciBaseTool):
         communication: str
         agent_id: str | None = None
 
-    name: str = "message_agent"
+    TOOL_NAME: ClassVar[str] = "message_agent"
+    name: str = TOOL_NAME
     description: str = """\
 Send a message to another agent working in this workspace, or to all of them.
 

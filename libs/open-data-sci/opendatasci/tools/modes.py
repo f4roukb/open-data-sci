@@ -9,7 +9,7 @@ different data.
 """
 
 from enum import Enum
-from typing import Annotated, Any, override
+from typing import Annotated, Any, ClassVar, override
 
 from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool
@@ -29,12 +29,6 @@ class AgentMode(str, Enum):
 
     PLAN = "plan"
     SELF_REVIEW = "self_review"
-
-
-_EXIT_TOOL_NAME: dict[AgentMode, str] = {
-    AgentMode.PLAN: "exit_plan_mode",
-    AgentMode.SELF_REVIEW: "exit_self_review_mode",
-}
 
 
 def _active_mode(state: AgentState) -> AgentMode | None:
@@ -58,7 +52,8 @@ class SwitchAgentModeTool(OpenDataSciBaseTool):
         tool_call_id: Annotated[str, InjectedToolCallId]
         skill: str | None = None
 
-    name: str = "switch_agentic_mode"
+    TOOL_NAME: ClassVar[str] = "switch_agentic_mode"
+    name: str = TOOL_NAME
     description: str = """\
 Switch into Plan Mode or Self-Review Mode. See the "Modes" section of your \
 system prompt for when to use each. Call ``exit_plan_mode`` or \
@@ -100,8 +95,8 @@ Args:
                         ToolMessage(
                             content=(
                                 f"Cannot switch mode: already in {label} mode. "
-                                f"Call {_EXIT_TOOL_NAME[current_mode]} first, then "
-                                "switch_agentic_mode again."
+                                f"Call {_exit_tool_name(current_mode)} first, then "
+                                f"{self.TOOL_NAME} again."
                             ),
                             tool_call_id=tool_call_id,
                         )
@@ -187,7 +182,8 @@ class ExitPlanModeTool(OpenDataSciBaseTool):
         communication: str
         tool_call_id: Annotated[str, InjectedToolCallId]
 
-    name: str = "exit_plan_mode"
+    TOOL_NAME: ClassVar[str] = "exit_plan_mode"
+    name: str = TOOL_NAME
     description: str = """\
 Exit Plan Mode and record the completed plan.
 
@@ -236,7 +232,8 @@ class ExitSelfReviewModeTool(OpenDataSciBaseTool):
         communication: str
         tool_call_id: Annotated[str, InjectedToolCallId]
 
-    name: str = "exit_self_review_mode"
+    TOOL_NAME: ClassVar[str] = "exit_self_review_mode"
+    name: str = TOOL_NAME
     description: str = """\
 Exit Self-Review Mode and record the review findings.
 
@@ -271,6 +268,12 @@ Args:
                 "messages": [ToolMessage(content=content, tool_call_id=tool_call_id)],
             }
         )
+
+
+def _exit_tool_name(mode: AgentMode) -> str:
+    if mode is AgentMode.PLAN:
+        return ExitPlanModeTool.TOOL_NAME
+    return ExitSelfReviewModeTool.TOOL_NAME
 
 
 def create_mode_tools(

@@ -10,7 +10,7 @@ can never both overwrite the same version.
 """
 
 import os
-from typing import Any, override
+from typing import Any, ClassVar, override
 
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel
@@ -78,7 +78,8 @@ class ReadFileTool(_FileTool):
         offset: int = 1
         limit: int = _DEFAULT_LINE_LIMIT
 
-    name: str = "read_file"
+    TOOL_NAME: ClassVar[str] = "read_file"
+    name: str = TOOL_NAME
     description: str = f"""\
 Read a text file from the workspace, with line numbers.
 
@@ -144,7 +145,8 @@ class EditFileTool(_FileTool):
         communication: str
         replace_all: bool = False
 
-    name: str = "edit_file"
+    TOOL_NAME: ClassVar[str] = "edit_file"
+    name: str = TOOL_NAME
     description: str = """\
 Replace exact text in a text file of the workspace.
 
@@ -215,7 +217,8 @@ class WriteFileTool(_FileTool):
         summary: str
         communication: str
 
-    name: str = "write_file"
+    TOOL_NAME: ClassVar[str] = "write_file"
+    name: str = TOOL_NAME
     description: str = """\
 Create a text file in the workspace, or overwrite one you have read.
 

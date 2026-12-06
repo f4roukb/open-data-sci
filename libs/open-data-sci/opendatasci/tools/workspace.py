@@ -1,7 +1,7 @@
 """Workspace navigation tool: inspect workspace files."""
 
 from pathlib import Path
-from typing import Any, override
+from typing import Any, ClassVar, override
 
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel
@@ -16,7 +16,8 @@ class ListWorkspaceFilesTool(OpenDataSciBaseTool):
         summary: str
         communication: str
 
-    name: str = "list_workspace_files"
+    TOOL_NAME: ClassVar[str] = "list_workspace_files"
+    name: str = TOOL_NAME
     description: str = """\
 Map the active workspace: list all files and directories with sizes.
 

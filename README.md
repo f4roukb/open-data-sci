@@ -12,7 +12,7 @@
 
 </div>
 
-OpenDataSci is a secure AI agent specialized in data science and machine learning. It works autonomously: plans, codes, corrects itself, iterates, and accumulates knowledge about your data across sessions. A from-scratch run scored **top-30% among 3,000+ teams** in a live Kaggle competition, with **zero guidance**. OpenDataSci runs anywhere: It ships to run locally on your **Linux/macOS device** offering a Claude-Code-adjacent experience, it runs in the **AWS cloud** as a stateless, multi-tenant service, its swappable backends leave room for other cloud providers, technologies and stacks, and it is compatible with **self-hosted deployments** (any OpenAI-compatible server). 
+OpenDataSci is a secure AI agent specialized in data science and machine learning. It works autonomously: plans, codes, corrects itself, iterates, and accumulates knowledge about your data across sessions. A from-scratch run scored **top-30% among 3,000+ teams** in a live Kaggle competition, with **zero guidance**. OpenDataSci runs anywhere: It runs on your **Linux/macOS desktop**, offering a Claude-Code-adjacent experience, it runs in the **AWS cloud** as a stateless, multi-tenant service, its swappable backends leave room for other cloud providers, technologies and stacks, and it is compatible with **self-hosted deployments** (any OpenAI-compatible server). 
 
 <div align="center">
   <img src="resources/demo/run-open-data-sci-fast.gif" alt="OpenDataSci demo" width="95%" />

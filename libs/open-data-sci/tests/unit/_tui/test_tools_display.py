@@ -221,15 +221,19 @@ class TestRegistryContents:
 
 
 # ---------------------------------------------------------------------------
-# Cross-module coverage: every ToolName must appear in REGISTRY
+# Cross-module coverage: every tool must appear in REGISTRY
 # ---------------------------------------------------------------------------
+
+
+def _tool_names() -> set[str]:
+    from tests.unit.tools.test_base import opendatasci_tool_classes
+
+    return {cls.TOOL_NAME for cls in opendatasci_tool_classes()}
 
 
 class TestAllToolNamesRegistered:
     def test_all_tool_names_have_display_entry(self) -> None:
-        from opendatasci.tools.factory import ToolName
-
-        missing = [name.value for name in ToolName if name.value not in REGISTRY]
+        missing = [name for name in _tool_names() if name not in REGISTRY]
         assert missing == [], f"Tools missing from REGISTRY: {missing}"
 
     def test_no_extra_entries_beyond_known_tools(self) -> None:
@@ -238,9 +242,7 @@ class TestAllToolNamesRegistered:
         This acts as a guard against typos in tool name strings — a misspelled
         registration produces an orphan key that never matches a real tool.
         """
-        from opendatasci.tools.factory import ToolName
-
-        known = {name.value for name in ToolName}
+        known = _tool_names()
         # Filter out test-only keys injected by other tests in this session.
         orphans = {k for k in REGISTRY if k not in known and not k.startswith("__")}
         assert orphans == set(), f"Unexpected orphan keys in REGISTRY: {orphans}"

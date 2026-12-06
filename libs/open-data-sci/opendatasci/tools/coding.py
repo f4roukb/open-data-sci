@@ -95,7 +95,8 @@ class ListPythonLibsTool(OpenDataSciBaseTool):
         summary: str
         communication: str
 
-    name: str = "list_python_libs"
+    TOOL_NAME: ClassVar[str] = "list_python_libs"
+    name: str = TOOL_NAME
     description: str = (
         "List the Python libraries available to execute_python_code, with versions.\n\n"
         "The sandbox's libraries are fixed and cannot be installed or changed, so check "
@@ -128,7 +129,8 @@ class ExecutePythonCodeForegroundOnlyTool(OpenDataSciBaseTool):
         summary: str
         communication: str
 
-    name: str = "execute_python_code"
+    TOOL_NAME: ClassVar[str] = "execute_python_code"
+    name: str = TOOL_NAME
     description: str = """\
 Execute Python code in the active workspace environment.
 
@@ -175,7 +177,8 @@ class ExecutePythonCodeTool(OpenDataSciBaseTool):
         communication: str
         run_mode: RunMode = RunMode.FOREGROUND
 
-    name: str = "execute_python_code"
+    TOOL_NAME: ClassVar[str] = ExecutePythonCodeForegroundOnlyTool.TOOL_NAME
+    name: str = TOOL_NAME
     description: str = """\
 Execute Python code in the active workspace environment.
 
@@ -267,7 +270,8 @@ class ExecuteCliCommandTool(OpenDataSciBaseTool):
         summary: str
         communication: str
 
-    name: str = "execute_cli_command"
+    TOOL_NAME: ClassVar[str] = "execute_cli_command"
+    name: str = TOOL_NAME
     description: str = """\
 Run a read-oriented TUI command inside the active workspace directory.
 
@@ -321,7 +325,8 @@ class ExecuteCliCommandWithApprovalTool(OpenDataSciBaseTool):
         "to accept. Never attempt to execute harmful commands."
     )
 
-    name: str = "execute_cli_command"
+    TOOL_NAME: ClassVar[str] = ExecuteCliCommandTool.TOOL_NAME
+    name: str = TOOL_NAME
     description: str = """\
 Run a read-oriented TUI command inside the active workspace directory.
 
@@ -423,7 +428,8 @@ that inflate wall-clock time or peak memory usage.
 Be terse. Reference specific lines or variable names. Do not explain what the code does.\
 """
 
-    name: str = "verify_python_code"
+    TOOL_NAME: ClassVar[str] = "verify_python_code"
+    name: str = TOOL_NAME
     description: str = """\
 Gate-check Python code for correctness and optimality before a costly execution.
 
