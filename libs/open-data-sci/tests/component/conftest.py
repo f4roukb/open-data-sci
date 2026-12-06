@@ -58,15 +58,18 @@ from unittest.mock import patch
 import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
+from langgraph.checkpoint.memory import MemorySaver
 
 from opendatasci._tui.service import OpenDataSciTuiService
 from opendatasci.agents.agents import Agent
 from opendatasci.configs import OpenDataSciConfig
-from opendatasci.context.local import LocalContextStore
+from opendatasci.context.desktop import DesktopContextStore
 from opendatasci.sandbox.base import BaseSandbox, BaseSandboxFactory, SandboxExecResult
-from opendatasci.skills.local import LocalSkillStore
+from opendatasci.session.desktop_session_manager import DesktopSessionManager
+from opendatasci.skills.desktop_store import DesktopSkillStore
+from opendatasci.tasks.desktop_task_manager import DesktopBackgroundTaskManager
 from opendatasci.tools.factory import create_execution_mode_tools
-from opendatasci.workspace.local import LocalWorkspace
+from opendatasci.workspace.desktop import DesktopWorkspace
 
 # ---------------------------------------------------------------------------
 # Workspace fixtures
@@ -118,7 +121,6 @@ def mock_sandbox():
     )
     sb.close = AsyncMock()
     sb.reset = MagicMock()
-    sb.get_history = MagicMock(return_value=[])
     return sb
 
 
@@ -128,7 +130,7 @@ class _StubSandboxFactory(BaseSandboxFactory):
     def __init__(self, sandbox: BaseSandbox) -> None:
         self._sandbox = sandbox
 
-    def create(self, workspace_path: Path | None = None):
+    def create(self, workspace: str | None = None):
         sandbox = self._sandbox
 
         @asynccontextmanager
@@ -211,7 +213,7 @@ class _ScriptedChatModel(GenericFakeChatModel):
 
 @pytest.fixture
 def datasci_config() -> OpenDataSciConfig:
-    return OpenDataSciConfig(provider="anthropic", model="claude-sonnet-4-6")
+    return OpenDataSciConfig(provider="anthropic", model="claude-sonnet-5-5")
 
 
 # ---------------------------------------------------------------------------
@@ -234,11 +236,12 @@ async def _build_entered_service(
     (with a sandbox factory, context store, and session id) so worker spawning
     and plan-mode persistence work end-to-end.
     """
-    workspace = LocalWorkspace(path)
+    workspace = DesktopWorkspace(path)
     workspace_path = Path(workspace.get_reference())
     factory = _StubSandboxFactory(sandbox)
-    context_store = LocalContextStore(workspace_path)
-    skill_store = LocalSkillStore()
+    context_store = DesktopContextStore(workspace_path)
+    skill_store = DesktopSkillStore()
+    task_manager = DesktopBackgroundTaskManager()
     session_id = "testsess"
 
     coding_llm = MagicMock()
@@ -258,6 +261,7 @@ async def _build_entered_service(
             sandbox_factory=factory,
             session_id=session_id,
             skill_store=skill_store,
+            background_task_manager=task_manager,
             datasci_config=config,
         )
 
@@ -270,9 +274,13 @@ async def _build_entered_service(
         agent = Agent(
             workspace=workspace,
             session_id=session_id,
+            tenant_id="test-tenant",
             context_store=context_store,
             skill_store=skill_store,
             sandbox_factory=factory,
+            background_task_manager=task_manager,
+            session_manager=DesktopSessionManager(workspace_path, session_id),
+            checkpointer=MemorySaver(),
             config=config,
             tools=tools,
         )

@@ -258,7 +258,7 @@ class AgentTurnStreamProcessor:
         return out
 
     def _handle_tool_call(self, tc: Any) -> list[AgentStreamEvent]:
-        from opendatasci.tools.factory import ToolName  # local import breaks circular dependency
+        from opendatasci.tools.tasks import TaskTool  # local import breaks circular dependency
 
         name = tc["name"]
         args = tc["args"] if isinstance(tc["args"], dict) else {}
@@ -284,7 +284,7 @@ class AgentTurnStreamProcessor:
             )
 
         # task carries task_summaries instead of a plain summary.
-        if name == ToolName.TASK:
+        if name == TaskTool.TOOL_NAME:
             tasks_arg = args.get("subtasks", [])
             task_summaries = [
                 t.get("summary", f"WorkerAgent {i + 1}")
@@ -295,11 +295,6 @@ class AgentTurnStreamProcessor:
             events.append(
                 ToolCallEvent(
                     content=str(tc["args"]),
-                    # ``ToolName`` is a (str, Enum), and ``str(member)`` returns
-                    # ``"ToolName.TASK"`` rather than ``"task"``. Storing ``name``
-                    # here keeps this branch consistent with the generic branch
-                    # below — the presenter does ``str(event.tool)`` before
-                    # comparing, so storing the enum here breaks its task detection.
                     tool=name,
                     tool_call_id=tc.get("id"),
                     task_summaries=task_summaries,

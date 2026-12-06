@@ -3,9 +3,9 @@ OpenDataSci — AI-powered data analytics SDK.
 
 Quick start::
 
-    from opendatasci import Invocation, OpenDataSciConfig, create_agent
+    from opendatasci import Invocation, OpenDataSciConfig, create_desktop_agent
 
-    async with create_agent("/data/sales.csv") as agent:
+    async with create_desktop_agent("/data/sales.csv") as agent:
         invocation = Invocation.from_text("What is the average revenue by region?")
         async for event in agent.astream(invocation):
             print(event)
@@ -15,33 +15,54 @@ Package layout::
     opendatasci/
         configs.py      OpenDataSciConfig — all settings in one place
         agents/         agent orchestration: graph, state, memory, streaming
-        workspace/      BaseWorkspace ABC and LocalWorkspace implementation
+        workspace/      BaseWorkspace ABC and its desktop and S3 implementations
         context/        dataset context and session plan stores
         models/         LLM provider factory and per-provider adapters
-        sandbox/        sandbox abstraction and SRT-backed implementation
+        sandbox/        sandbox abstraction and its SRT and AgentCore implementations
         skills/         skill loading and registry
         streaming/      AgentStreamEvent types and stream processors
-        tasks/          background task tracking (BackgroundTaskManagerBase, BackgroundTaskManager, BackgroundTaskRecord)
+        tasks/          background task tracking (BackgroundTaskManagerBase, DesktopBackgroundTaskManager, BackgroundTaskRecord)
         tools/          LangChain tools available to the agent
 """
 
+from typing import TYPE_CHECKING, Any
+
+from opendatasci._utils.version import package_version
 from opendatasci.agents.agents import Agent, Invocation
-from opendatasci.agents.agents_factory import create_agent
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.memory.chat_memory import ChatTurnContext
 from opendatasci.sandbox.base import SandboxExecResult
 from opendatasci.streaming.events import AgentStreamEvent
-from opendatasci.workspace import LocalWorkspace
 
-__version__ = "0.3.0"
+if TYPE_CHECKING:
+    from opendatasci.agents.agents_factory import create_desktop_agent
+    from opendatasci.workspace.desktop import DesktopWorkspace
+
+__version__ = package_version()
+
+# Desktop names load on first use, so a service that wires its own
+# implementations never loads the desktop ones.
+_DESKTOP_NAMES = {
+    "create_desktop_agent": "opendatasci.agents.agents_factory",
+    "DesktopWorkspace": "opendatasci.workspace.desktop",
+}
+
+
+def __getattr__(name: str) -> Any:
+    if name in _DESKTOP_NAMES:
+        import importlib
+
+        return getattr(importlib.import_module(_DESKTOP_NAMES[name]), name)
+    raise AttributeError(f"module 'opendatasci' has no attribute {name!r}")
+
 
 __all__ = [
     "Agent",
     "Invocation",
-    "create_agent",
+    "create_desktop_agent",
     "ChatTurnContext",
     "OpenDataSciConfig",
     "SandboxExecResult",
     "AgentStreamEvent",
-    "LocalWorkspace",
+    "DesktopWorkspace",
 ]

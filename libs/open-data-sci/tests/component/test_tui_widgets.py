@@ -121,10 +121,10 @@ class TestAppHeader:
     async def test_set_model_info_renders_a_model_line(self, harness) -> None:
         app, pilot, _ = harness
         header = app.query_one(AppHeader)
-        header.set_model_info("Anthropic  claude-sonnet-5")
+        header.set_model_info("Anthropic  claude-sonnet-5-5")
         info = _plain(app.query_one("#header-info", Static))
         assert "Model" in info
-        assert "Anthropic  claude-sonnet-5" in info
+        assert "Anthropic  claude-sonnet-5-5" in info
 
     async def test_set_file_count_and_workspace_rerender(self, harness) -> None:
         app, pilot, _ = harness

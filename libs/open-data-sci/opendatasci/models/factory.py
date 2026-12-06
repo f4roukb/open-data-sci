@@ -11,35 +11,12 @@ from langchain_core.language_models import BaseChatModel
 
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.models.providers import Provider
+from opendatasci.models.rejections import API_REJECTION_LOGGER, is_transient_error
 
 _LOG = logging.getLogger(__name__)
 
-_TRANSIENT_KEYWORDS = frozenset(
-    [
-        "rate limit",
-        "ratelimit",
-        "rate_limit",
-        "429",
-        "too many requests",
-        "overloaded",
-        "overload",
-        "503",
-        "service unavailable",
-        "throttl",
-        "connection error",
-        "connection refused",
-        "connecterror",
-        "apiconnectionerror",
-    ]
-)
-
 _MAX_RETRY_WAIT = 60.0
 _DEFAULT_MAX_ATTEMPTS = 5
-
-
-def _is_transient(exc: Exception) -> bool:
-    text = (type(exc).__name__ + " " + str(exc)).lower()
-    return any(kw in text for kw in _TRANSIENT_KEYWORDS)
 
 
 class _RetryRunnable:
@@ -54,7 +31,7 @@ class _RetryRunnable:
             try:
                 return await self._runnable.ainvoke(*args, **kwargs)
             except Exception as exc:
-                if _is_transient(exc) and attempt < self._max_attempts - 1:
+                if is_transient_error(exc) and attempt < self._max_attempts - 1:
                     wait = min(_MAX_RETRY_WAIT, (2**attempt) + random.random())
                     _LOG.warning(
                         "LLM transient error (attempt %d/%d), retrying in %.1fs: %s",
@@ -80,24 +57,44 @@ def _supported_providers() -> str:
 def bind_structured_output(llm: BaseChatModel, schema: type[Any], **kwargs: Any) -> Any:
     """Bind *schema* as *llm*'s structured-output parser.
 
-    Bedrock models use ``method="json_schema"`` to get Bedrock's native
-    constrained-decoding structured output (``outputConfig.textFormat``),
-    which guarantees schema-conformant JSON, instead of the forced-tool-call
-    method every other provider (and Bedrock's own default) uses.
+    Claude models (Anthropic and Bedrock) use ``method="json_schema"`` to get
+    native constrained-decoding structured output (``output_config.format`` /
+    Bedrock's ``outputConfig.textFormat``), which guarantees schema-conformant
+    JSON.  The forced-tool-call method every other provider uses is not an
+    option there: current Claude models reject forced ``tool_choice``.
     """
     from opendatasci.models.aws import is_bedrock_model
 
-    if is_bedrock_model(llm):
+    if is_bedrock_model(llm) or _is_anthropic_model(llm):
         return llm.with_structured_output(schema, method="json_schema", **kwargs)
     return llm.with_structured_output(schema, **kwargs)
+
+
+def _is_anthropic_model(llm: Any) -> bool:
+    try:
+        from langchain_anthropic import ChatAnthropic
+    except ImportError:
+        return False
+    return isinstance(llm, ChatAnthropic)
+
+
+def _with_rejection_logging(llm: BaseChatModel) -> BaseChatModel:
+    """Attach the handler that logs refusals and rejected API requests as errors."""
+    llm.callbacks = [*(llm.callbacks or []), API_REJECTION_LOGGER]  # type: ignore[misc]
+    return llm
 
 
 def create_model(config: OpenDataSciConfig) -> BaseChatModel:
     """Instantiate the primary LLM for the agent and workers.
 
-    Thinking is enabled by default for providers that support it (Anthropic, Bedrock).
+    Adaptive thinking is enabled for Claude providers (Anthropic, Bedrock).
     Falls back to the provider's default primary model when none is specified.
+    Refusals and rejected API requests are logged as errors.
     """
+    return _with_rejection_logging(_create_primary(config))
+
+
+def _create_primary(config: OpenDataSciConfig) -> BaseChatModel:
     match config.provider:
         case Provider.ANTHROPIC:
             from opendatasci.models.anthropic import create_anthropic_model as _create
@@ -140,13 +137,18 @@ def create_model(config: OpenDataSciConfig) -> BaseChatModel:
 def create_secondary_model(config: OpenDataSciConfig) -> BaseChatModel:
     """Instantiate the secondary (auxiliary) LLM for lightweight tasks such as summarization.
 
-    Thinking is disabled. Falls back to the provider's default secondary model when none is
-    specified.
+    Reasoning models run at ``medium`` effort, like the primary model. Falls back to the provider's default
+    secondary model when none is specified. Refusals and rejected API requests are logged as
+    errors.
 
     When ``config.secondary_provider`` differs from ``config.provider``, a
     lightweight config copy is used so the secondary model's factory resolves its
     API key from its own environment variable rather than the primary provider's.
     """
+    return _with_rejection_logging(_create_secondary(config))
+
+
+def _create_secondary(config: OpenDataSciConfig) -> BaseChatModel:
     secondary_provider = config.secondary_provider
 
     # When the secondary model uses a different provider, switch the provider

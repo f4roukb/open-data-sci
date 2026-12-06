@@ -1,6 +1,6 @@
 # Examples
 
-Patterns for working with OpenDataSci across every supported LLM provider.
+Patterns for working with OpenDataSci across every supported LLM provider, on your desktop and as a service on AWS.
 
 ## Prerequisites
 
@@ -14,7 +14,8 @@ pip install open-data-sci
 Provider extras (only needed for non-default providers):
 
 ```bash
-pip install "open-data-sci[aws]"      # Bedrock
+pip install "open-data-sci[aws]"      # Bedrock, and the AWS backends (S3, DynamoDB, AgentCore)
+pip install "open-data-sci[a2a]"      # Serving the agent over A2A
 pip install "open-data-sci[gemini]"   # Gemini AI Studio
 pip install "open-data-sci[gcp]"      # Vertex AI
 pip install "open-data-sci[azure]"    # Azure OpenAI
@@ -49,13 +50,42 @@ sales CSVs, analyses each, and writes plain-text reports to `./reports/`.
 Key pattern (identical across all variants):
 
 ```python
-async with create_agent(path, config=config) as agent:
-    async for event in agent.astream(Invocation.from_text(prompt)):
-        if event.type == "token":
-            print(event.content, end="", flush=True)
-        elif event.type == "response":
-            final = event.content
+async with create_desktop_agent(path, config=config) as agent:
+    events = agent.astream(Invocation.from_text(prompt))
+    while True:
+        async for event in events:
+            if event.type == "token":
+                print(event.content, end="", flush=True)
+            elif event.type == "response":
+                final = event.content
+        # The agent may pause to ask a question or to have a command approved.
+        if agent.is_approval_required():
+            events = agent.resume_with_approval(False)
+        elif agent.is_user_input_required():
+            events = agent.resume_with_input("Use your best judgment.")
+        else:
+            break
 ```
+
+---
+
+## Serving over HTTP (A2A)
+
+Run the agent as a service: a FastAPI app that mounts the A2A routes from
+`create_a2a_routes` and builds a fresh agent per request. They need `pip install fastapi uvicorn` besides the extras above.
+
+| File | What it shows |
+|------|---------------|
+| [`api/040_fastapi_a2a_local.py`](api/040_fastapi_a2a_local.py) | The app on your machine: one workspace directory per tenant, a `/healthz` route |
+| [`api/041_fastapi_a2a_aws.py`](api/041_fastapi_a2a_aws.py) | The same app as a stateless, multi-tenant AWS service: S3 workspace and skills, DynamoDB sessions, context, tasks and checkpoints, AgentCore sandbox, Bedrock models |
+| [`api/042_a2a_client.py`](api/042_a2a_client.py) | A plain-`httpx` client sending a message and reading the response |
+
+```bash
+uvicorn 040_fastapi_a2a_local:app --port 8080     # from examples/api/
+python 042_a2a_client.py "What can you do with a CSV file?"
+```
+
+See [Serving over A2A](../docs/api/a2a.md) and [Deploying on AWS](../docs/api/cloud.md).
 
 ---
 

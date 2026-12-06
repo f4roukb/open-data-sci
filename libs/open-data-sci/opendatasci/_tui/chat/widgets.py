@@ -254,10 +254,8 @@ _TIPS: tuple[str, ...] = (
     "Tip: type /models to switch the active provider or model",
     "Tip: type /compact to summarise a long conversation",
     "Tip: type /clear to wipe the conversation and start fresh",
-    "Tip: type /reset to reload your data from disk",
     "Tip: type /ls-workspace to list your workspace files",
     "Tip: type /cancel-message to drop the last queued message",
-    "Tip: press Ctrl+R to reset the session",
     "Tip: press Ctrl+L to clear the conversation",
     "Tip: disable tips in /config (or /settings) menu",
 )
@@ -1071,7 +1069,7 @@ class ChatPane(Widget):
     def clear_turn_status(self) -> None:
         """Remove any leftover turn-status bar (timer + context readout).
 
-        Called after ``/clear``, ``/reset``, and ``/compact`` so a frozen bar
+        Called after ``/clear`` and ``/compact`` so a frozen bar
         from a now-discarded conversation doesn't linger — the context size
         it showed no longer describes anything real.
         """

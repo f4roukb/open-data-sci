@@ -335,6 +335,7 @@ class TestChatHistoryBuilder:
     async def test_plan_message_appended_after_recap_before_ongoing_turn(self) -> None:
         plan = Plan(content="do the thing", metadata={})
         context_store = MagicMock()
+        context_store.get_current_plan = AsyncMock()
         context_store.get_current_plan.return_value = plan
         builder = self._builder(context_store=context_store, session_id="s1")
         builder.schedule_turn_summarization(_completed_turn())
@@ -345,6 +346,7 @@ class TestChatHistoryBuilder:
 
     async def test_no_plan_message_when_context_store_returns_none(self) -> None:
         context_store = MagicMock()
+        context_store.get_current_plan = AsyncMock()
         context_store.get_current_plan.return_value = None
         builder = self._builder(context_store=context_store, session_id="s1")
         ctx = await builder.build([UserMessage(content=to_text_content_blocks("x"))], [], None)

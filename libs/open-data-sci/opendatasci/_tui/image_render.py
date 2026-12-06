@@ -18,6 +18,8 @@ from pathlib import Path
 
 from PIL import Image, UnidentifiedImageError
 
+from opendatasci._utils.fs_utils import IMAGE_PREVIEWS_DIR, desktop_session_temp_dir
+
 # Static-image formats only. GIF is explicitly excluded (animated content has
 # no single-frame meaning here); other multi-frame/video containers are
 # rejected because Pillow simply won't recognize them as a still image.
@@ -88,8 +90,10 @@ def build_browser_preview(path: Path, caption: str) -> str:
         alt=html.escape(path.name),
         caption_html=caption_html,
     )
+    previews = desktop_session_temp_dir() / IMAGE_PREVIEWS_DIR
+    previews.mkdir(exist_ok=True)
     with tempfile.NamedTemporaryFile(
-        mode="w", suffix=".html", prefix="opendatasci-image-", delete=False, encoding="utf-8"
+        mode="w", suffix=".html", dir=previews, delete=False, encoding="utf-8"
     ) as fh:
         fh.write(content)
         preview_path = Path(fh.name)

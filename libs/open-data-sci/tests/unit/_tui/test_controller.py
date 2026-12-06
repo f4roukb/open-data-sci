@@ -666,11 +666,6 @@ class TestApprovalFlow:
         action, _ = await controller.on_submit("/exit")
         assert action == "quit"
 
-    async def test_reset_clears_awaiting_approval(self, loaded_controller: CLIController) -> None:
-        loaded_controller._awaiting_approval = True
-        await loaded_controller.reset()
-        assert loaded_controller.awaiting_approval is False
-
     async def test_clear_conv_clears_awaiting_approval(
         self, loaded_controller: CLIController
     ) -> None:
@@ -682,31 +677,6 @@ class TestApprovalFlow:
 # ---------------------------------------------------------------------------
 # CLIController — actions
 # ---------------------------------------------------------------------------
-
-
-class TestReset:
-    async def test_reset_with_no_service_still_clears_and_shows_command(
-        self, controller: CLIController, mock_ui: MagicMock
-    ) -> None:
-        await controller.reset()
-        mock_ui.clear_messages.assert_called_once()
-        mock_ui.add_message.assert_called_once_with("user", "/reset")
-
-    async def test_reset_with_service_resets(
-        self, loaded_controller: CLIController, mock_service: MagicMock, mock_ui: MagicMock
-    ) -> None:
-        await loaded_controller.reset()
-        mock_service.reset_session.assert_awaited_once()
-        mock_ui.clear_messages.assert_called_once()
-        mock_ui.add_message.assert_called_once_with("user", "/reset")
-
-    async def test_reset_failure_still_clears_and_shows_command(
-        self, loaded_controller: CLIController, mock_service: MagicMock, mock_ui: MagicMock
-    ) -> None:
-        mock_service.reset_session.side_effect = RuntimeError("disk full")
-        await loaded_controller.reset()  # should not raise
-        mock_ui.clear_messages.assert_called_once()
-        mock_ui.add_message.assert_called_once_with("user", "/reset")
 
 
 class TestClearConv:
@@ -791,9 +761,9 @@ class TestShowHelp:
             "/config",
             "/settings",
             "/exit",
-            "/reset",
         ]:
             assert cmd in content
+        assert "/reset" not in content
 
 
 class TestLsWorkspace:
@@ -1162,7 +1132,7 @@ class TestRunAgent:
     async def test_run_agent_tool_call_creates_ephemeral(
         self, loaded_controller: CLIController, mock_service: MagicMock, mock_ui: MagicMock
     ) -> None:
-        event = ToolCallEvent(tool="execute_python_code", tool_call_id="tc1", summary="sum")
+        event = ToolCallEvent(tool="execute", tool_call_id="tc1", summary="sum")
         mock_service.astream.return_value = _aiter(event)
         await loaded_controller.run_agent("q")
         mock_ui.add_ephemeral_block.assert_called()
@@ -1172,7 +1142,7 @@ class TestRunAgent:
     ) -> None:
         eph = mock_ui.add_ephemeral_block.return_value
         events = [
-            ToolCallEvent(tool="execute_python_code", tool_call_id="tc1"),
+            ToolCallEvent(tool="execute", tool_call_id="tc1"),
             ToolResultEvent(tool_call_id="tc1"),
         ]
         mock_service.astream.return_value = _aiter(*events)
@@ -1239,7 +1209,7 @@ class TestRunAgent:
         # Simulate: Tool A and task called in parallel.
         # Tool A's tool_result arrives BEFORE the task_done events (Tool A was faster).
         events = [
-            ToolCallEvent(tool="execute_python_code", tool_call_id="tc_a"),
+            ToolCallEvent(tool="execute", tool_call_id="tc_a"),
             ToolCallEvent(tool="task", tool_call_id="sw1", task_summaries=["Task A", "Task B"]),
             # Tool A finishes first — its tool_result arrives before task_done
             ToolResultEvent(content="result", tool_call_id="tc_a"),
@@ -1412,7 +1382,7 @@ class TestSessionId:
         ctrl = CLIController(
             ui=ui,
             workspace_path="/fake/data.csv",
-            datasci_config=OpenDataSciConfig(provider="anthropic", model="claude-sonnet-4-6"),
+            datasci_config=OpenDataSciConfig(provider="anthropic", model="claude-sonnet-5-5"),
             session_id="deadbeef",
         )
         assert ctrl._session_id == "deadbeef"
@@ -1421,19 +1391,18 @@ class TestSessionId:
         self, mock_ui: MagicMock
     ) -> None:
         # boot() now delegates agent construction (including the session context
-        # store) to create_agent(), enters it as an async context manager, and
+        # store) to create_desktop_agent(), enters it as an async context manager, and
         # wraps the agent + its sandbox in the TUI service.
         ctrl = CLIController(
             ui=mock_ui,
             workspace_path="/fake/data.csv",
-            datasci_config=OpenDataSciConfig(provider="anthropic", model="claude-sonnet-4-6"),
+            datasci_config=OpenDataSciConfig(provider="anthropic", model="claude-sonnet-5-5"),
             session_id="cafebabe",
         )
 
         mock_workspace = MagicMock()
         mock_workspace.get_reference.return_value = "/tmp/fake_workspace"
         mock_sandbox = MagicMock()
-        mock_sandbox.get_history = MagicMock(return_value=[])
         # The agent acts as its own async context manager.
         mock_agent = MagicMock()
         mock_agent.__aenter__ = AsyncMock(return_value=mock_agent)
@@ -1450,7 +1419,7 @@ class TestSessionId:
         with (
             patch("pathlib.Path.is_file", return_value=True),
             patch("pathlib.Path.is_dir", return_value=False),
-            patch("opendatasci._tui.controller.create_agent", mock_create_agent),
+            patch("opendatasci._tui.controller.create_desktop_agent", mock_create_agent),
             patch("opendatasci._tui.controller.OpenDataSciTuiService", mock_service_cls),
             patch("opendatasci._tui.session.CLISessionInfo.from_path", return_value=fake_info),
             patch("opendatasci._tui.controller.load_global_mcp_servers", return_value=[]),
@@ -1458,7 +1427,7 @@ class TestSessionId:
         ):
             await ctrl.boot()
 
-        # create_agent was invoked for the workspace, and the resulting agent +
+        # create_desktop_agent was invoked for the workspace, and the resulting agent +
         # its sandbox were handed to the service.
         mock_create_agent.assert_called_once()
         _, svc_kwargs = mock_service_cls.call_args
@@ -1482,7 +1451,7 @@ def _make_boot_ctrl(mock_ui: MagicMock, workspace_path: str = "/fake/data.csv") 
     return CLIController(
         ui=mock_ui,
         workspace_path=workspace_path,
-        datasci_config=OpenDataSciConfig(provider="anthropic", model="claude-sonnet-4-6"),
+        datasci_config=OpenDataSciConfig(provider="anthropic", model="claude-sonnet-5-5"),
         session_id="testsid0",
     )
 
@@ -1493,7 +1462,9 @@ class TestBootFailures:
         with (
             patch("pathlib.Path.is_file", return_value=False),
             patch("pathlib.Path.is_dir", return_value=False),
-            patch("opendatasci._tui.controller.create_agent", side_effect=FileNotFoundError()),
+            patch(
+                "opendatasci._tui.controller.create_desktop_agent", side_effect=FileNotFoundError()
+            ),
             patch("opendatasci._tui.controller.OpenDataSciTuiService"),
             patch("opendatasci._tui.session.CLISessionInfo.from_path"),
             patch("opendatasci._tui.controller.load_global_mcp_servers", return_value=[]),
@@ -1518,7 +1489,9 @@ class TestBootFailures:
         with (
             patch("pathlib.Path.is_file", return_value=False),
             patch("pathlib.Path.is_dir", return_value=False),
-            patch("opendatasci._tui.controller.create_agent", side_effect=FileNotFoundError()),
+            patch(
+                "opendatasci._tui.controller.create_desktop_agent", side_effect=FileNotFoundError()
+            ),
             patch("opendatasci._tui.controller.OpenDataSciTuiService"),
             patch("opendatasci._tui.session.CLISessionInfo.from_path"),
             patch("opendatasci._tui.controller.load_global_mcp_servers", return_value=[]),
@@ -1540,7 +1513,9 @@ class TestBootFailures:
         with (
             patch("pathlib.Path.is_file", return_value=False),
             patch("pathlib.Path.is_dir", return_value=False),
-            patch("opendatasci._tui.controller.create_agent", side_effect=FileNotFoundError()),
+            patch(
+                "opendatasci._tui.controller.create_desktop_agent", side_effect=FileNotFoundError()
+            ),
             patch("opendatasci._tui.controller.OpenDataSciTuiService"),
             patch("opendatasci._tui.session.CLISessionInfo.from_path"),
             patch("opendatasci._tui.controller.load_global_mcp_servers", return_value=[]),
@@ -1556,7 +1531,9 @@ class TestBootFailures:
         with (
             patch("pathlib.Path.is_file", return_value=True),
             patch("pathlib.Path.is_dir", return_value=False),
-            patch("opendatasci._tui.controller.create_agent", side_effect=PermissionError()),
+            patch(
+                "opendatasci._tui.controller.create_desktop_agent", side_effect=PermissionError()
+            ),
             patch("opendatasci._tui.controller.OpenDataSciTuiService"),
             patch("opendatasci._tui.session.CLISessionInfo.from_path"),
             patch("opendatasci._tui.controller.load_global_mcp_servers", return_value=[]),
@@ -1575,7 +1552,7 @@ class TestBootFailures:
             patch("pathlib.Path.is_file", return_value=True),
             patch("pathlib.Path.is_dir", return_value=False),
             patch(
-                "opendatasci._tui.controller.create_agent",
+                "opendatasci._tui.controller.create_desktop_agent",
                 side_effect=ValueError("bad key"),
             ),
             patch("opendatasci._tui.controller.OpenDataSciTuiService"),
@@ -1597,7 +1574,7 @@ class TestBootFailures:
             patch("pathlib.Path.is_file", return_value=True),
             patch("pathlib.Path.is_dir", return_value=False),
             patch(
-                "opendatasci._tui.controller.create_agent",
+                "opendatasci._tui.controller.create_desktop_agent",
                 side_effect=RuntimeError("something unexpected"),
             ),
             patch("opendatasci._tui.controller.OpenDataSciTuiService"),
@@ -1686,12 +1663,6 @@ class TestRunAgentSkipsNonStreamEvent:
 
 
 class TestSlashDispatch:
-    async def test_slash_reset_invokes_reset(
-        self, loaded_controller: CLIController, mock_service: MagicMock
-    ) -> None:
-        await loaded_controller.on_submit("/reset")
-        mock_service.reset_session.assert_awaited_once()
-
     async def test_slash_compact_invokes_compact(
         self, loaded_controller: CLIController, mock_service: MagicMock
     ) -> None:
@@ -1815,7 +1786,9 @@ class TestBootFailedState:
         with (
             patch("pathlib.Path.is_file", return_value=False),
             patch("pathlib.Path.is_dir", return_value=False),
-            patch("opendatasci._tui.controller.create_agent", side_effect=FileNotFoundError()),
+            patch(
+                "opendatasci._tui.controller.create_desktop_agent", side_effect=FileNotFoundError()
+            ),
             patch("opendatasci._tui.controller.OpenDataSciTuiService"),
             patch("opendatasci._tui.session.CLISessionInfo.from_path"),
             patch("opendatasci._tui.controller.load_global_mcp_servers", return_value=[]),
@@ -1907,16 +1880,16 @@ class TestOpenConfigPanel:
         values = mock_ui.open_config_panel.call_args[0][1]
         assert values["theme"] == "light"
         assert values["provider"] == "anthropic"
-        assert values["model"] == "claude-sonnet-4-6"
+        assert values["model"] == "claude-sonnet-5-5"
 
     def test_uses_booted_cfg_over_base_config_once_available(
         self, controller: CLIController, mock_ui: MagicMock
     ) -> None:
-        controller._cfg = OpenDataSciConfig(provider="openai", model="gpt-4o")
+        controller._cfg = OpenDataSciConfig(provider="openai", model="gpt-6.2-sol")
         controller.open_config_panel()
         values = mock_ui.open_config_panel.call_args[0][1]
         assert values["provider"] == "openai"
-        assert values["model"] == "gpt-4o"
+        assert values["model"] == "gpt-6.2-sol"
 
 
 class TestApplyConfigChangesTheme:
@@ -1949,7 +1922,7 @@ class TestApplyConfigChangesModelProvider:
 
     async def test_agent_running_blocks_the_change(self, controller: CLIController) -> None:
         controller._agent_running = True
-        error = await controller._apply_config_changes({"model": "claude-opus-4-8"})
+        error = await controller._apply_config_changes({"model": "claude-opus-5-5"})
         assert error is not None
         assert "running" in error.lower()
 
@@ -1962,7 +1935,9 @@ class TestApplyConfigChangesModelProvider:
         self, controller: CLIController
     ) -> None:
         # base_config has no openai_api_key set.
-        error = await controller._apply_config_changes({"provider": "openai", "model": "gpt-4o"})
+        error = await controller._apply_config_changes(
+            {"provider": "openai", "model": "gpt-6.2-sol"}
+        )
         assert error is not None
         assert "OpenAI" in error
         assert controller._service is None
@@ -1970,7 +1945,7 @@ class TestApplyConfigChangesModelProvider:
     async def test_successful_rebuild_swaps_in_new_config(
         self, controller: CLIController, mock_ui: MagicMock
     ) -> None:
-        controller._cfg = OpenDataSciConfig(provider="anthropic", model="claude-sonnet-4-6")
+        controller._cfg = OpenDataSciConfig(provider="anthropic", model="claude-sonnet-5-5")
         old_service = MagicMock()
         old_service.close = AsyncMock()
         controller._service = old_service
@@ -1986,23 +1961,25 @@ class TestApplyConfigChangesModelProvider:
         with (
             patch("pathlib.Path.is_file", return_value=True),
             patch("pathlib.Path.is_dir", return_value=False),
-            patch("opendatasci._tui.controller.create_agent", side_effect=_fake_create_agent),
+            patch(
+                "opendatasci._tui.controller.create_desktop_agent", side_effect=_fake_create_agent
+            ),
             patch("opendatasci._tui.controller.load_global_mcp_servers", return_value=[]),
             patch("pathlib.Path.resolve", return_value=Path("/fake/data.csv")),
             patch("opendatasci._tui.controller.OpenDataSciTuiService"),
             patch("opendatasci._tui.controller.save_settings_values") as mock_save_settings,
         ):
-            error = await controller._apply_config_changes({"model": "claude-opus-4-8"})
+            error = await controller._apply_config_changes({"model": "claude-opus-5-5"})
 
         assert error is None
-        assert controller._base_config.model == "claude-opus-4-8"
+        assert controller._base_config.model == "claude-opus-5-5"
         old_service.close.assert_awaited_once()
-        mock_save_settings.assert_called_once_with({"model": "claude-opus-4-8"})
+        mock_save_settings.assert_called_once_with({"model": "claude-opus-5-5"})
 
     async def test_failed_rebuild_keeps_old_service_and_reports_error(
         self, controller: CLIController
     ) -> None:
-        controller._cfg = OpenDataSciConfig(provider="anthropic", model="claude-sonnet-4-6")
+        controller._cfg = OpenDataSciConfig(provider="anthropic", model="claude-sonnet-5-5")
         old_service = MagicMock()
         old_service.close = AsyncMock()
         controller._service = old_service
@@ -2011,15 +1988,250 @@ class TestApplyConfigChangesModelProvider:
             patch("pathlib.Path.is_file", return_value=True),
             patch("pathlib.Path.is_dir", return_value=False),
             patch(
-                "opendatasci._tui.controller.create_agent",
+                "opendatasci._tui.controller.create_desktop_agent",
                 side_effect=RuntimeError("boom"),
             ),
             patch("opendatasci._tui.controller.load_global_mcp_servers", return_value=[]),
             patch("pathlib.Path.resolve", return_value=Path("/fake/data.csv")),
         ):
-            error = await controller._apply_config_changes({"model": "claude-opus-4-8"})
+            error = await controller._apply_config_changes({"model": "claude-opus-5-5"})
 
         assert error is not None
         assert "boom" in error
         assert controller._service is old_service
         old_service.close.assert_not_awaited()
+
+
+class TestApplyConfigChangesExtendedFields:
+    """Credentials, limits, and folders set through /config."""
+
+    @pytest.fixture
+    def rebuild_ok(self, controller: CLIController):
+        fake_agent = MagicMock()
+        fake_agent._workspace.get_reference.return_value = "/fake/data.csv"
+        fake_agent._sandbox = MagicMock()
+        created: list[OpenDataSciConfig] = []
+
+        @asynccontextmanager
+        async def _fake_create_agent(*args, config, **kwargs):
+            created.append(config)
+            yield fake_agent
+
+        with (
+            patch("pathlib.Path.is_file", return_value=True),
+            patch("pathlib.Path.is_dir", return_value=False),
+            patch(
+                "opendatasci._tui.controller.create_desktop_agent", side_effect=_fake_create_agent
+            ),
+            patch("opendatasci._tui.controller.load_global_mcp_servers", return_value=[]),
+            patch("pathlib.Path.resolve", return_value=Path("/fake/data.csv")),
+            patch("opendatasci._tui.controller.OpenDataSciTuiService"),
+            patch("opendatasci._tui.controller.save_settings_values") as save_settings,
+            patch("opendatasci._tui.controller.save_secret_values") as save_secrets,
+        ):
+            yield created, save_settings, save_secrets
+
+    async def test_credentials_go_to_the_secrets_store(
+        self, controller: CLIController, rebuild_ok
+    ) -> None:
+        created, save_settings, save_secrets = rebuild_ok
+        error = await controller._apply_config_changes(
+            {"anthropic_api_key": "sk-new", "azure_endpoint": "https://r.openai.azure.com"}
+        )
+        assert error is None
+        assert created[-1].anthropic_api_key == "sk-new"
+        save_secrets.assert_called_once_with(
+            {"anthropic_api_key": "sk-new", "azure_endpoint": "https://r.openai.azure.com"}
+        )
+        save_settings.assert_not_called()
+
+    async def test_key_staged_with_provider_switch_is_accepted(
+        self, controller: CLIController, rebuild_ok
+    ) -> None:
+        created, _, save_secrets = rebuild_ok
+        error = await controller._apply_config_changes(
+            {"provider": "openai", "model": "gpt-6.2-sol", "openai_api_key": "sk-openai"}
+        )
+        assert error is None
+        assert created[-1].provider == "openai"
+        save_secrets.assert_called_once_with({"openai_api_key": "sk-openai"})
+
+    async def test_limits_are_coerced_and_persisted_as_settings(
+        self, controller: CLIController, rebuild_ok
+    ) -> None:
+        created, save_settings, save_secrets = rebuild_ok
+        error = await controller._apply_config_changes(
+            {"autocompaction_threshold": "64000", "desktop_code_exec_timeout": "600"}
+        )
+        assert error is None
+        assert created[-1].autocompaction_threshold == 64000
+        assert created[-1].desktop_code_exec_timeout == 600
+        save_settings.assert_called_once_with(
+            {"autocompaction_threshold": "64000", "desktop_code_exec_timeout": "600"}
+        )
+        save_secrets.assert_not_called()
+
+    async def test_cleared_optional_value_becomes_none(
+        self, controller: CLIController, rebuild_ok
+    ) -> None:
+        created, _, _ = rebuild_ok
+        assert await controller._apply_config_changes({"llm_server_base_url": ""}) is None
+        assert created[-1].llm_server_base_url is None
+
+    async def test_skill_folders_apply_to_the_session_only(
+        self, controller: CLIController, rebuild_ok
+    ) -> None:
+        created, save_settings, save_secrets = rebuild_ok
+        error = await controller._apply_config_changes({"skills_directory": "/s"})
+        assert error is None
+        assert created[-1].skills_directory == Path("/s")
+        save_settings.assert_not_called()
+        save_secrets.assert_not_called()
+
+    async def test_invalid_number_is_rejected_without_rebuilding(
+        self, controller: CLIController
+    ) -> None:
+        error = await controller._apply_config_changes({"autocompaction_threshold": "lots"})
+        assert error is not None
+        assert "autocompaction_threshold" in error
+        assert controller._service is None
+
+
+class TestCoerceConfigValues:
+    def test_invalid_values_are_dropped_and_valid_ones_kept(self) -> None:
+        from opendatasci._tui.controller import _coerce_config_values
+
+        changes, error = _coerce_config_values(
+            {"worker_timeout_seconds": "soon", "name": "Ada", "desktop_code_exec_timeout": "60"}
+        )
+        assert changes == {"name": "Ada", "desktop_code_exec_timeout": 60}
+        assert error is not None and "worker_timeout_seconds" in error
+
+    def test_already_typed_persisted_values_are_kept_as_is(self) -> None:
+        # settings.yaml stores ``deep_learning: false`` as a YAML bool; turning it
+        # into the (truthy) string "False" would silently enable deep learning.
+        from opendatasci._tui.controller import _coerce_config_values
+
+        changes, error = _coerce_config_values({"deep_learning": False})
+        assert changes == {"deep_learning": False}
+        assert error is None
+
+
+class TestAgentMessageDelivery:
+    """Messages from other agents in the workspace start a turn when idle."""
+
+    @staticmethod
+    def _manager_with(*contents: str) -> MagicMock:
+        from datetime import datetime, timezone
+
+        from opendatasci.communication import InterAgentMessage
+
+        messages = [
+            InterAgentMessage(
+                message_id=f"m{i}",
+                sender_id="other",
+                content=c,
+                sent_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            )
+            for i, c in enumerate(contents)
+        ]
+        manager = MagicMock()
+        manager.has_messages = MagicMock(side_effect=lambda: bool(messages))
+
+        async def receive() -> list[InterAgentMessage]:
+            drained = list(messages)
+            messages.clear()
+            return drained
+
+        manager.receive = AsyncMock(side_effect=receive)
+        return manager
+
+    async def test_idle_agent_gets_a_turn(
+        self, loaded_controller: CLIController, mock_service: MagicMock
+    ) -> None:
+        mock_service.cross_session_manager = self._manager_with("done with notes.md")
+        mock_service.astream.return_value = _aiter()
+        loaded_controller._agent_running = False
+
+        await loaded_controller._deliver_agent_messages_if_idle()
+
+        batch = mock_service.astream.call_args[0][0]
+        assert [item.origin for item in batch] == [MessageOrigin.AGENT]
+        assert "done with notes.md" in batch[0].content[0]["text"]
+        assert "other" in batch[0].content[0]["text"]
+
+    async def test_never_shown_in_the_chat_when_idle(
+        self, loaded_controller: CLIController, mock_service: MagicMock
+    ) -> None:
+        mock_service.cross_session_manager = self._manager_with("secret plan")
+        mock_service.astream.return_value = _aiter()
+        loaded_controller._agent_running = False
+
+        await loaded_controller._deliver_agent_messages_if_idle()
+
+        assert mock_service.astream.called
+        loaded_controller._ui.add_message.assert_not_called()
+
+    async def test_never_shown_in_the_chat_after_a_turn(
+        self, loaded_controller: CLIController, mock_service: MagicMock
+    ) -> None:
+        mock_service.cross_session_manager = self._manager_with("secret plan")
+        mock_service.task_manager.has_task_updates.return_value = False
+        mock_service.is_user_input_required.return_value = False
+        mock_service.astream.side_effect = lambda *_: _aiter()
+
+        await loaded_controller._drain_loop()
+
+        assert mock_service.astream.called
+        loaded_controller._ui.add_message.assert_not_called()
+
+    async def test_running_agent_picks_messages_up_itself(
+        self, loaded_controller: CLIController, mock_service: MagicMock
+    ) -> None:
+        manager = self._manager_with("hi")
+        mock_service.cross_session_manager = manager
+        loaded_controller._agent_running = True
+
+        await loaded_controller._deliver_agent_messages_if_idle()
+
+        assert not mock_service.astream.called
+        manager.receive.assert_not_called()
+
+    async def test_waits_while_the_user_must_answer(
+        self, loaded_controller: CLIController, mock_service: MagicMock
+    ) -> None:
+        mock_service.cross_session_manager = self._manager_with("hi")
+        mock_service.is_user_input_required.return_value = True
+        loaded_controller._agent_running = False
+
+        await loaded_controller._deliver_agent_messages_if_idle()
+
+        assert not mock_service.astream.called
+
+    async def test_nothing_without_messaging(
+        self, loaded_controller: CLIController, mock_service: MagicMock
+    ) -> None:
+        loaded_controller._agent_running = False
+        await loaded_controller._deliver_agent_messages_if_idle()
+        assert not mock_service.astream.called
+
+    async def test_messages_arriving_during_a_turn_get_the_next_turn(
+        self, loaded_controller: CLIController, mock_service: MagicMock
+    ) -> None:
+        mock_service.cross_session_manager = self._manager_with("late")
+        mock_service.astream.return_value = _aiter()
+
+        await loaded_controller._drain_loop()
+
+        batch = mock_service.astream.call_args[0][0]
+        assert [item.origin for item in batch] == [MessageOrigin.AGENT]
+
+
+class TestSetDeepLearning:
+    def test_updates_the_base_config(self, controller) -> None:
+        assert controller.base_config.deep_learning is False
+
+        controller.set_deep_learning(True)
+
+        assert controller.base_config.deep_learning is True
+        assert "deep_learning" in controller.base_config.model_fields_set

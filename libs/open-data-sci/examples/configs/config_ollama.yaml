@@ -14,15 +14,14 @@
 # No API key required.
 
 # ── Primary model ─────────────────────────────────────────────────────────────
+# Supported local models: Qwen 3.5 up to Qwen 4 (e.g. qwen3.5:9b, qwen3.5:27b,
+# qwen3.8:27b).  Larger variants follow tool calls more reliably.
 provider: ollama
 model: qwen3.5:9b
 
 # ── Secondary (auxiliary) model ───────────────────────────────────────────────
 secondary_provider: ollama
 secondary_model: qwen3.5:9b
-
-# ── Sampling ──────────────────────────────────────────────────────────────────
-primary_temperature: 0.1
 
 # ── Server URL ────────────────────────────────────────────────────────────────
 # Falls back to LLM_SERVER_BASE_URL env var, then http://localhost:11434.

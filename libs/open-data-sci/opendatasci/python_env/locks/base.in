@@ -1,0 +1,19 @@
+# Packages every new environment starts with. Only wheels are installed, so
+# pandas[excel] is replaced by its readers that ship wheels (odfpy doesn't).
+# After editing this file or deep-learning.in, run `make pyenv-lock`.
+numpy
+pandas[parquet,feather]
+openpyxl
+xlrd
+xlsxwriter
+pyxlsb
+python-calamine
+polars[calamine]
+duckdb
+scipy
+scikit-learn
+statsmodels
+matplotlib
+seaborn
+plotly
+lxml

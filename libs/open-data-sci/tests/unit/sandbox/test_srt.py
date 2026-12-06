@@ -2,12 +2,19 @@
 and its wiring into SRTSandboxFactory.create()."""
 
 import asyncio
+import json
+import os
 import shutil
+import sys
+import tempfile
+from collections.abc import Callable, Sequence
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from opendatasci.sandbox.base import PAYLOAD_SENTINEL
+from opendatasci.python_env.base import BasePythonEnv, PythonEnvSetupError
+from opendatasci.sandbox.base import PAYLOAD_SENTINEL, parse_runner_payload
 from opendatasci.sandbox.srt import SRTSandbox, SRTSandboxFactory, check_sandbox_dependencies
 
 
@@ -89,7 +96,7 @@ class TestSRTSandboxFactoryCreate:
             side_effect=RuntimeError("missing deps"),
         ):
             with pytest.raises(RuntimeError, match="missing deps"):
-                async with factory.create(workspace_path=None):
+                async with factory.create(workspace=None):
                     pytest.fail("sandbox should never be yielded when dependencies are missing")
 
     async def test_create_yields_sandbox_when_deps_available(self) -> None:
@@ -102,13 +109,208 @@ class TestSRTSandboxFactoryCreate:
             sandbox_instance.close = AsyncMock()
             sandbox_cls.return_value = sandbox_instance
 
-            async with factory.create(workspace_path=None) as sandbox:
+            async with factory.create(workspace=None) as sandbox:
                 assert sandbox is sandbox_instance
+
+
+class _FakePythonEnv(BasePythonEnv):
+    def __init__(self, packages: frozenset[str] = frozenset(), *, ready: bool = True) -> None:
+        self.ensure_calls = 0
+        self.ready = ready
+        self.packages = packages
+
+    @property
+    def python_executable(self) -> Path:
+        return Path("/envs/default/bin/python")
+
+    def is_ready(self) -> bool:
+        return self.ready
+
+    async def ensure(self, on_output: Callable[[str], None] | None = None) -> None:
+        self.ensure_calls += 1
+
+    def installed_packages(self) -> frozenset[str]:
+        return self.packages
+
+    async def install(self, requirements: Sequence[str]) -> str:
+        return ""
+
+
+class TestPythonExecutable:
+    async def test_runs_code_with_the_given_interpreter(self) -> None:
+        sandbox = SRTSandbox(workspace_path=None, python_executable=Path("/envs/x/bin/python"))
+        payload = json.dumps({"success": True, "stdout": "", "result": None})
+        try:
+            with (
+                patch.object(sandbox, "_ensure_initialized", AsyncMock()),
+                patch.object(
+                    sandbox,
+                    "_run_subprocess",
+                    AsyncMock(return_value=(PAYLOAD_SENTINEL + payload, "", 0)),
+                ),
+                patch(
+                    "opendatasci.sandbox.srt.SandboxManager.wrap_with_sandbox",
+                    AsyncMock(return_value="wrapped"),
+                ) as wrap,
+            ):
+                result = await sandbox.execute("pass")
+
+            assert result.success
+            assert wrap.await_args.args[0].startswith("/envs/x/bin/python ")
+        finally:
+            shutil.rmtree(sandbox._session_dir, ignore_errors=True)
+
+    def test_defaults_to_the_host_interpreter(self) -> None:
+        sandbox = SRTSandbox(workspace_path=None)
+        try:
+            assert sandbox._python_executable == Path(sys.executable)
+        finally:
+            shutil.rmtree(sandbox._session_dir, ignore_errors=True)
+
+    async def test_factory_uses_the_environments_interpreter(self) -> None:
+        python_env = _FakePythonEnv()
+        factory = SRTSandboxFactory(python_env=python_env)
+        with (
+            patch("opendatasci.sandbox.srt.check_sandbox_dependencies"),
+            patch("opendatasci.sandbox.srt.SRTSandbox") as sandbox_cls,
+        ):
+            sandbox_cls.return_value.close = AsyncMock()
+
+            async with factory.create(workspace=None):
+                pass
+
+        assert sandbox_cls.call_args.kwargs["python_executable"] == python_env.python_executable
+
+    async def test_factory_never_builds_the_environment(self) -> None:
+        python_env = _FakePythonEnv(ready=False)
+        factory = SRTSandboxFactory(python_env=python_env)
+        with patch("opendatasci.sandbox.srt.check_sandbox_dependencies"):
+            with pytest.raises(PythonEnvSetupError, match="not set up"):
+                async with factory.create(workspace=None):
+                    pass
+
+        assert python_env.ensure_calls == 0
+
+    @pytest.mark.parametrize(
+        ("packages", "expected"),
+        [
+            (frozenset({"numpy"}), False),
+            (frozenset({"numpy", "torch"}), True),
+            (frozenset({"jax"}), True),
+        ],
+    )
+    async def test_factory_exposes_accelerators_when_the_environment_has_a_framework(
+        self, packages: frozenset[str], expected: bool
+    ) -> None:
+        factory = SRTSandboxFactory(python_env=_FakePythonEnv(packages))
+        with (
+            patch("opendatasci.sandbox.srt.check_sandbox_dependencies"),
+            patch("opendatasci.sandbox.srt.SRTSandbox") as sandbox_cls,
+        ):
+            sandbox_cls.return_value.close = AsyncMock()
+            async with factory.create(workspace=None):
+                pass
+
+        assert sandbox_cls.call_args.kwargs["expose_accelerators"] is expected
+
+    async def test_without_an_environment_accelerators_follow_the_host_frameworks(self) -> None:
+        factory = SRTSandboxFactory()
+        with (
+            patch("opendatasci.sandbox.srt.check_sandbox_dependencies"),
+            patch("opendatasci.sandbox.srt.SRTSandbox") as sandbox_cls,
+            patch("opendatasci.sandbox.srt.host_has_deep_learning_framework", return_value=True),
+        ):
+            sandbox_cls.return_value.close = AsyncMock()
+            async with factory.create(workspace=None):
+                pass
+
+        assert sandbox_cls.call_args.kwargs["expose_accelerators"] is True
+
+    @pytest.mark.parametrize("expose", [True, False])
+    async def test_only_exposes_accelerators_when_asked(self, expose: bool) -> None:
+        sandbox = SRTSandbox(workspace_path=None, expose_accelerators=expose)
+        payload = json.dumps({"success": True, "stdout": "", "result": None})
+        try:
+            with (
+                patch.object(sandbox, "_ensure_initialized", AsyncMock()),
+                patch.object(
+                    sandbox,
+                    "_run_subprocess",
+                    AsyncMock(return_value=(PAYLOAD_SENTINEL + payload, "", 0)),
+                ),
+                patch(
+                    "opendatasci.sandbox.srt.SandboxManager.wrap_with_sandbox",
+                    AsyncMock(return_value="wrapped"),
+                ),
+                patch(
+                    "opendatasci.sandbox.srt._inject_accelerator_devices", return_value="injected"
+                ) as inject,
+            ):
+                await sandbox.execute("pass")
+
+            assert inject.called is expose
+        finally:
+            shutil.rmtree(sandbox._session_dir, ignore_errors=True)
+
+    async def test_factory_without_an_environment_uses_the_host_interpreter(self) -> None:
+        factory = SRTSandboxFactory()
+        with (
+            patch("opendatasci.sandbox.srt.check_sandbox_dependencies"),
+            patch("opendatasci.sandbox.srt.SRTSandbox") as sandbox_cls,
+        ):
+            sandbox_cls.return_value.close = AsyncMock()
+
+            async with factory.create(workspace=None):
+                pass
+
+        assert sandbox_cls.call_args.kwargs["python_executable"] is None
 
 
 # ---------------------------------------------------------------------------
 # SRTSandbox._run_subprocess: cancellation must not orphan the spawned process
 # ---------------------------------------------------------------------------
+
+
+class TestCommands:
+    async def _run(self, command: str, **kwargs: object) -> tuple[SRTSandbox, AsyncMock]:
+        sandbox = SRTSandbox(workspace_path=None, python_executable=Path("/envs/x/bin/python"))
+        run = AsyncMock(return_value=("out", "", 0))
+        with (
+            patch.object(sandbox, "_ensure_initialized", AsyncMock()),
+            patch.object(sandbox, "_run_subprocess", run),
+            patch(
+                "opendatasci.sandbox.srt.SandboxManager.wrap_with_sandbox",
+                AsyncMock(side_effect=lambda command, **_: command),
+            ),
+        ):
+            result = await sandbox.execute_cli(command, **kwargs)  # type: ignore[arg-type]
+        shutil.rmtree(sandbox._session_dir, ignore_errors=True)
+        assert result.success
+        return sandbox, run
+
+    async def test_any_command_runs_including_python_code(self) -> None:
+        command = "python3 -c 'import sys; print(1 > 0)' && cat < data.csv"
+        _, run = await self._run(command)
+        assert run.await_args.args[0] == command
+
+    async def test_python_finds_the_environments_interpreter_first(self) -> None:
+        _, run = await self._run("python3 --version")
+        path = run.await_args.kwargs["env"]["PATH"]
+        assert path.split(os.pathsep)[0] == "/envs/x/bin"
+
+    async def test_output_lines_can_be_streamed(self) -> None:
+        on_line = AsyncMock()
+        _, run = await self._run("ls", on_stdout_line=on_line)
+        assert run.await_args.kwargs["on_stdout_line"] is on_line
+
+    @pytest.mark.parametrize(("platform", "name"), [("darwin", "macOS"), ("linux", "Linux")])
+    def test_names_its_platform(self, platform: str, name: str) -> None:
+        sandbox = SRTSandbox(workspace_path=None)
+        try:
+            with patch.object(sys, "platform", platform):
+                assert sandbox.platform == name
+        finally:
+            shutil.rmtree(sandbox._session_dir, ignore_errors=True)
 
 
 class TestRunSubprocessCancellation:
@@ -312,69 +514,127 @@ class TestRunSubprocessStreaming:
 
 
 # ---------------------------------------------------------------------------
-# SRTSandbox._parse_runner_payload: sentinel-based parsing
+# parse_runner_payload: sentinel-based parsing
 # ---------------------------------------------------------------------------
 
 
 class TestParseRunnerPayload:
-    def _sandbox(self) -> SRTSandbox:
-        return SRTSandbox(workspace_path=None)
-
     def test_parses_payload_after_sentinel(self) -> None:
-        sandbox = self._sandbox()
-        try:
-            raw = f'{PAYLOAD_SENTINEL}{{"success": true, "result": "42"}}'
-            payload = sandbox._parse_runner_payload(raw)
-            assert payload == {"success": True, "result": "42"}
-        finally:
-            shutil.rmtree(sandbox._session_dir, ignore_errors=True)
+        raw = f'{PAYLOAD_SENTINEL}{{"success": true, "result": "42"}}'
+        payload = parse_runner_payload(raw)
+        assert payload == {"success": True, "result": "42"}
 
     def test_ignores_progress_output_before_sentinel(self) -> None:
-        sandbox = self._sandbox()
-        try:
-            raw = f'progress line 1\nprogress line 2\n{PAYLOAD_SENTINEL}{{"success": true}}'
-            payload = sandbox._parse_runner_payload(raw)
-            assert payload == {"success": True}
-        finally:
-            shutil.rmtree(sandbox._session_dir, ignore_errors=True)
+        raw = f'progress line 1\nprogress line 2\n{PAYLOAD_SENTINEL}{{"success": true}}'
+        payload = parse_runner_payload(raw)
+        assert payload == {"success": True}
 
     def test_uses_last_sentinel_occurrence_if_user_output_contains_one(self) -> None:
-        sandbox = self._sandbox()
-        try:
-            raw = f'print("{PAYLOAD_SENTINEL}fake")\n{PAYLOAD_SENTINEL}{{"success": true}}'
-            payload = sandbox._parse_runner_payload(raw)
-            assert payload == {"success": True}
-        finally:
-            shutil.rmtree(sandbox._session_dir, ignore_errors=True)
+        raw = f'print("{PAYLOAD_SENTINEL}fake")\n{PAYLOAD_SENTINEL}{{"success": true}}'
+        payload = parse_runner_payload(raw)
+        assert payload == {"success": True}
 
     def test_raises_on_missing_sentinel(self) -> None:
-        sandbox = self._sandbox()
-        try:
-            with pytest.raises(ValueError, match="no payload sentinel"):
-                sandbox._parse_runner_payload("just some text, no sentinel here")
-        finally:
-            shutil.rmtree(sandbox._session_dir, ignore_errors=True)
+        with pytest.raises(ValueError, match="no payload sentinel"):
+            parse_runner_payload("just some text, no sentinel here")
 
     def test_raises_on_empty_stdout(self) -> None:
-        sandbox = self._sandbox()
-        try:
-            with pytest.raises(ValueError, match="no stdout payload"):
-                sandbox._parse_runner_payload("")
-        finally:
-            shutil.rmtree(sandbox._session_dir, ignore_errors=True)
+        with pytest.raises(ValueError, match="no stdout payload"):
+            parse_runner_payload("")
 
     def test_raises_on_non_json_payload(self) -> None:
-        sandbox = self._sandbox()
+        with pytest.raises(ValueError, match="not valid JSON"):
+            parse_runner_payload(f"{PAYLOAD_SENTINEL}not json")
+
+    def test_raises_on_non_object_json_payload(self) -> None:
+        with pytest.raises(ValueError, match="not a JSON object"):
+            parse_runner_payload(f"{PAYLOAD_SENTINEL}[1, 2, 3]")
+
+
+# ---------------------------------------------------------------------------
+# Internal state: sandboxed code may not write to .opendatasci/
+# ---------------------------------------------------------------------------
+
+
+class TestInternalStateIsReadOnly:
+    """``sandbox_runtime`` is stubbed in unit tests, so read the config's arguments."""
+
+    @staticmethod
+    def _config(sandbox: SRTSandbox, cli: bool = False) -> dict:
+        with patch("opendatasci.sandbox.srt.SandboxRuntimeConfig", side_effect=dict):
+            return sandbox._make_config(cli=cli)  # type: ignore[return-value]
+
+    @classmethod
+    def _filesystem(cls, sandbox: SRTSandbox, cli: bool = False) -> dict:
+        return cls._config(sandbox, cli)["filesystem"]
+
+    def test_only_cli_commands_reach_the_network(self, tmp_path: Path) -> None:
+        sandbox = SRTSandbox(workspace_path=tmp_path)
         try:
-            with pytest.raises(ValueError, match="not valid JSON"):
-                sandbox._parse_runner_payload(f"{PAYLOAD_SENTINEL}not json")
+            assert self._config(sandbox)["network"]["allowed_domains"] == []
+            assert "github.com" in self._config(sandbox, cli=True)["network"]["allowed_domains"]
         finally:
             shutil.rmtree(sandbox._session_dir, ignore_errors=True)
 
-    def test_raises_on_non_object_json_payload(self) -> None:
-        sandbox = self._sandbox()
+    @pytest.mark.parametrize("cli", [False, True])
+    def test_config_denies_writes_to_opendatasci(self, tmp_path: Path, cli: bool) -> None:
+        sandbox = SRTSandbox(workspace_path=tmp_path)
         try:
-            with pytest.raises(ValueError, match="not a JSON object"):
-                sandbox._parse_runner_payload(f"{PAYLOAD_SENTINEL}[1, 2, 3]")
+            filesystem = self._filesystem(sandbox, cli)
+            assert filesystem["deny_write"] == [
+                str(tmp_path / ".opendatasci"),
+                str(_agent_messaging_dir()),
+            ]
+            assert str(tmp_path) in filesystem["allow_write"]
         finally:
             shutil.rmtree(sandbox._session_dir, ignore_errors=True)
+
+    def test_opendatasci_exists_so_the_deny_rule_applies(self, tmp_path: Path) -> None:
+        # The sandbox runtime skips deny rules for paths that don't exist yet.
+        sandbox = SRTSandbox(workspace_path=tmp_path)
+        try:
+            self._filesystem(sandbox)
+            assert (tmp_path / ".opendatasci").is_dir()
+        finally:
+            shutil.rmtree(sandbox._session_dir, ignore_errors=True)
+
+    def test_no_workspace_still_protects_agent_messaging(self) -> None:
+        sandbox = SRTSandbox(workspace_path=None)
+        try:
+            assert self._filesystem(sandbox)["deny_write"] == [str(_agent_messaging_dir())]
+        finally:
+            shutil.rmtree(sandbox._session_dir, ignore_errors=True)
+
+    def test_agent_messaging_is_unreadable_and_exists(self, tmp_path: Path) -> None:
+        sandbox = SRTSandbox(workspace_path=tmp_path)
+        try:
+            assert str(_agent_messaging_dir()) in self._filesystem(sandbox)["deny_read"]
+            assert _agent_messaging_dir().is_dir()  # deny rules need the path to exist
+        finally:
+            shutil.rmtree(sandbox._session_dir, ignore_errors=True)
+
+    def test_its_python_env_is_readable_even_under_a_home_dotdir(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("HOME", str(tmp_path))
+        env = tmp_path / ".opendatasci" / "pyenvs" / "default"
+        (env / "bin").mkdir(parents=True)
+        sandbox = SRTSandbox(workspace_path=None, python_executable=env / "bin" / "python")
+        try:
+            deny_read = self._filesystem(sandbox)["deny_read"]
+            assert not any(str(env).startswith(path) for path in deny_read)
+        finally:
+            shutil.rmtree(sandbox._session_dir, ignore_errors=True)
+
+    def test_session_folder_is_in_the_desktop_session_temp_dir(self) -> None:
+        from opendatasci._utils.fs_utils import desktop_session_temp_dir
+
+        sandbox = SRTSandbox(workspace_path=None)
+        try:
+            assert sandbox._session_dir.parent == desktop_session_temp_dir() / "sandboxes"
+        finally:
+            shutil.rmtree(sandbox._session_dir, ignore_errors=True)
+
+
+def _agent_messaging_dir() -> Path:
+    return Path(tempfile.gettempdir()) / "opendatasci" / "agent_messaging"

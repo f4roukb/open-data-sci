@@ -61,7 +61,7 @@ nav:
   - Getting Started: getting-started.md
   - API Reference:
       - Overview: api/index.md
-      - create_agent: api/open_data_sci.md
+      - create_desktop_agent: api/open_data_sci.md
       - Agent: api/agent.md
       - OpenDataSciConfig: api/config.md
       - TUI Service: api/session_manager.md
@@ -70,7 +70,11 @@ nav:
       - Skills: api/skills.md
       - Sandbox & Execution: api/session.md
       - Background Tasks: api/tasks.md
+      - Agent Messaging: api/communication.md
+      - Python Environment: api/python_env.md
       - Events & Types: api/types.md
+      - Serving over A2A: api/a2a.md
+      - Deploying on AWS: api/cloud.md
 
 markdown_extensions:
   - admonition

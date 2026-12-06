@@ -52,6 +52,10 @@ class TestOpenDataSciServiceInit:
         svc, _, sandbox = _make_service()
         assert svc._sandbox is sandbox
 
+    def test_exposes_the_agents_cross_session_manager(self) -> None:
+        svc, agent, _ = _make_service()
+        assert svc.cross_session_manager is agent.cross_session_manager
+
 
 # ---------------------------------------------------------------------------
 # Async context manager
@@ -164,23 +168,6 @@ class TestOpenDataSciCLIServiceGetWorkspaceFiles:
 
 
 # ---------------------------------------------------------------------------
-# reset_session
-# ---------------------------------------------------------------------------
-
-
-class TestOpenDataSciServiceResetSession:
-    async def test_reset_session_calls_sandbox_reset(self) -> None:
-        svc, _, sandbox = _make_service()
-        await svc.reset_session()
-        sandbox.reset.assert_called_once()
-
-    async def test_reset_session_calls_agent_clear_chat_history(self) -> None:
-        svc, agent, _ = _make_service()
-        await svc.reset_session()
-        agent.clear_chat_history.assert_awaited_once()
-
-
-# ---------------------------------------------------------------------------
 # clear_context
 # ---------------------------------------------------------------------------
 
@@ -281,10 +268,10 @@ class TestBuildCLISessionInfo:
         info = CLISessionInfo.from_path(
             str(data_file),
             None,
-            OpenDataSciConfig(provider="openai", model="gpt-4o"),
+            OpenDataSciConfig(provider="openai", model="gpt-6.2-sol"),
         )
 
-        assert info.model == "gpt-4o"
+        assert info.model == "gpt-6.2-sol"
 
     def test_session_info_path_matches_input(self, tmp_path: Path) -> None:
         data_file = tmp_path / "data.csv"

@@ -13,7 +13,7 @@ def _make_session_info(**overrides: object) -> CLISessionInfo:
         "workspace_count": 1,
         "workspaces": [{"name": "report.csv"}],
         "provider": "anthropic",
-        "model": "claude-sonnet-4-6",
+        "model": "claude-sonnet-5-5",
     }
     defaults.update(overrides)
     return CLISessionInfo(**defaults)  # type: ignore[arg-type]
@@ -28,7 +28,7 @@ class TestCLISessionInfo:
         assert info.workspace_count == 1
         assert info.workspaces == [{"name": "report.csv"}]
         assert info.provider == "anthropic"
-        assert info.model == "claude-sonnet-4-6"
+        assert info.model == "claude-sonnet-5-5"
 
     def test_model_accepts_none(self) -> None:
         info = _make_session_info(model=None)

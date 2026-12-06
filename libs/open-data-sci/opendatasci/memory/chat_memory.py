@@ -148,7 +148,7 @@ class _TurnStepBatchSummaryOutput(FrozenBaseModel):
     artifacts: list[str] = Field(
         description=(
             "Paths of files this batch created or modified, especially anything written "
-            "under .opendatasci/artifacts/. Empty if nothing was created or modified."
+            "under artifacts/. Empty if nothing was created or modified."
         )
     )
 

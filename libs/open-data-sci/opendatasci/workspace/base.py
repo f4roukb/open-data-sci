@@ -1,6 +1,28 @@
 """Abstract base class for workspace containers."""
 
 from abc import ABC, abstractmethod
+from pathlib import Path
+
+from opendatasci._utils.pydantic_utils import FrozenStrictBaseModel
+
+OPENDATASCI_DIRNAME = ".opendatasci"
+"""Workspace folder holding OpenDataSci's internal state, hidden from the agent."""
+
+
+class WorkspaceConflictError(Exception):
+    """A conditional write found the file in a different state than expected."""
+
+
+class WorkspaceFile(FrozenStrictBaseModel):
+    """A file's content and the version it was read at.
+
+    Attributes:
+        content: The file's bytes.
+        version: Opaque token that changes whenever the content changes.
+    """
+
+    content: bytes
+    version: str
 
 
 class BaseWorkspace(ABC):
@@ -8,13 +30,64 @@ class BaseWorkspace(ABC):
 
     A workspace represents the root of the data the agent operates on.
     Implement this class to support custom storage backends.
+
+    File paths are relative to the workspace root. Implementations refuse
+    (``PermissionError``) paths outside the workspace and the workspace's
+    internal :data:`OPENDATASCI_DIRNAME` state.
     """
 
     @abstractmethod
     def get_reference(self) -> str:
         """Return the canonical location of this workspace as a string.
 
-        For local workspaces this is the absolute directory path; other
+        For desktop workspaces this is the absolute directory path; other
         backends may return a URI or a cloud bucket path.
+        """
+        ...
+
+    @property
+    def local_directory(self) -> Path | None:
+        """The workspace's directory on this machine, if it is one; ``None`` by default.
+
+        Tools that work on local files (listing the workspace, rendering
+        images) are offered only for a workspace with a local directory.
+        """
+        return None
+
+    @abstractmethod
+    async def read_file(self, path: str) -> WorkspaceFile:
+        """Return the file at *path* with its current version.
+
+        Raises:
+            FileNotFoundError: if there is no file at *path*.
+            PermissionError: if *path* is outside what the agent may access.
+        """
+        ...
+
+    @abstractmethod
+    async def get_version(self, path: str) -> str:
+        """Return the current version of the file or directory at *path*.
+
+        For a file this equals ``read_file(path).version``; for a directory it
+        changes whenever any file within changes. Stores use it to key what
+        they know about a dataset to the dataset's content.
+
+        Raises:
+            FileNotFoundError: if nothing exists at *path*.
+            PermissionError: if *path* is outside what the agent may access.
+        """
+        ...
+
+    @abstractmethod
+    async def write_file(self, path: str, content: bytes, *, expected_version: str | None) -> str:
+        """Write *content* to *path* only if the file is in the expected state.
+
+        With ``expected_version=None`` the file must not exist yet; otherwise
+        its current version must equal *expected_version*. The check and the
+        write are atomic, even across processes. Returns the new version.
+
+        Raises:
+            WorkspaceConflictError: if the file is not in the expected state.
+            PermissionError: if *path* is outside what the agent may access.
         """
         ...

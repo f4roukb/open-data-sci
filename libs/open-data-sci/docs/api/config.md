@@ -1,6 +1,6 @@
 # OpenDataSciConfig
 
-`OpenDataSciConfig` is the single configuration object accepted by `create_agent` and `Agent`. Every field can be set via:
+`OpenDataSciConfig` is the single configuration object accepted by `create_desktop_agent` and `Agent`. Every field can be set via:
 
 1. Direct constructor argument
 2. Environment variable (see the alias column below)
@@ -12,22 +12,21 @@
 ```python
 from opendatasci import OpenDataSciConfig
 
-# Defaults — uses Anthropic with claude-sonnet-5
+# Defaults — uses Anthropic with claude-sonnet-5-5
 config = OpenDataSciConfig()
 
-# OpenAI with custom temperature
+# OpenAI
 config = OpenDataSciConfig(
     provider="openai",
-    model="gpt-5.6-sol",
+    model="gpt-6.2-sol",
     openai_api_key="sk-...",
-    primary_temperature=0.2,
 )
 
 # Mixed providers — Anthropic for the primary model, OpenAI for summarisation
 config = OpenDataSciConfig(
     provider="anthropic",
     secondary_provider="openai",
-    secondary_model="gpt-5.6-luna",
+    secondary_model="gpt-6-luna",
     openai_api_key="sk-...",
 )
 
@@ -62,45 +61,37 @@ config = OpenDataSciConfig.from_yaml("opendatasci_config.yaml")
 | `aws_region` | `REGION` | AWS region for Bedrock |
 | `google_cloud_project` | `GOOGLE_CLOUD_PROJECT` | GCP project ID for Vertex AI |
 | `google_cloud_location` | `GOOGLE_CLOUD_LOCATION` | Vertex AI region |
-| `azure_endpoint` | `AZURE_OPENAI_ENDPOINT` | Azure OpenAI resource endpoint URL |
-| `azure_api_version` | `AZURE_OPENAI_API_VERSION` | Azure API version (default: `2025-01-01-preview`) |
+| `azure_endpoint` | `AZURE_OPENAI_ENDPOINT` | Azure OpenAI resource endpoint URL. Requests use the v1 GA API (`{endpoint}/openai/v1/`), which takes no dated api-version |
 | `llm_server_base_url` | `LLM_SERVER_BASE_URL` | Custom endpoint for Ollama / OpenAI-compatible server. Field default is `None`; if unset, falls back at runtime to `http://localhost:11434` for `ollama` and `http://localhost:8000/v1` for `openai_compatible_server` |
-
-### Sampling & reasoning
-
-| Field | Env var | Default | Description |
-|-------|---------|---------|-------------|
-| `primary_temperature` | `PRIMARY_TEMPERATURE` | `0.0` | LLM sampling temperature for the primary model (not sent to Claude 4.6+ / Sonnet 5 models) |
 
 ### Agent behaviour
 
 | Field | Env var | Default | Description |
 |-------|---------|---------|-------------|
 | `name` | `NAME` | `"Sai"` | Agent display name, injected into all system prompts |
-| `autocompaction_threshold` | `AUTOCOMPACTION_THRESHOLD` | `96000` | Token count after which the agent's context is compacted mid-turn |
+| `autocompaction_threshold` | `AUTOCOMPACTION_THRESHOLD` | `250000` | Token count after which the agent's context is compacted mid-turn |
 | `worker_timeout_seconds` | `WORKER_TIMEOUT_SECONDS` | `300.0` | Max seconds for all spawned workers to finish (`null` = no timeout) |
 
 ### Skills
 
 | Field | Env var | Default | Description |
 |-------|---------|---------|-------------|
-| `skills_directory` | `SKILLS_DIRECTORY` | `None` | Path to a directory of custom skill files, loaded in addition to built-ins |
+| `skills_directory` | `SKILLS_DIRECTORY` | `None` | Path to a directory of custom skill folders (Agent Skills format), loaded in addition to built-ins |
 | `builtin_skills_directory` | `BUILTIN_SKILLS_DIRECTORY` | *(bundled)* | Path to the built-in skills directory — override only to replace defaults entirely |
-| `skill_domains_directory` | `SKILL_DOMAINS_DIRECTORY` | `None` | Path to a directory of custom skill domains, loaded in addition to built-ins |
-| `builtin_skill_domains_directory` | `BUILTIN_SKILL_DOMAINS_DIRECTORY` | *(bundled)* | Path to the built-in skill domains directory — override only to replace defaults entirely |
 
 ### Sandbox
 
 | Field | Env var | Default | Description |
 |-------|---------|---------|-------------|
-| `local_code_exec_timeout` | `CODE_EXEC_TIMEOUT` | `1800` | Max seconds for a single local sandbox execution |
+| `desktop_code_exec_timeout` | `CODE_EXEC_TIMEOUT` | `1800` | Max seconds for a single execution in the desktop sandbox |
 | `enable_image_rendering` | `ENABLE_IMAGE_RENDERING` | `False` | Whether the `render_image` tool is offered to the agent. Set internally by the TUI based on terminal graphics-protocol support — not typically set by hand |
+| `deep_learning` | `DEEP_LEARNING` | `False` | Include the deep-learning frameworks (PyTorch, JAX, ...) in the desktop Python environment, and let sandboxed code use the machine's GPU. A large download; the TUI asks on first launch when this is unset. Desktop mode only |
 
 ### MCP
 
 | Field | Env var | Default | Description |
 |-------|---------|---------|-------------|
-| `mcp_servers` | `MCP_SERVERS` | `[]` | MCP tool server URLs |
+| `mcp_servers` | `MCP_SERVERS` | `[]` | MCP servers for a desktop agent (`create_desktop_agent`); an `Agent` you wire yourself gets them from its `mcp_server_store` ([Deploying on AWS](cloud.md#mcp-servers)) |
 
 ---
 
@@ -108,12 +99,12 @@ config = OpenDataSciConfig.from_yaml("opendatasci_config.yaml")
 
 | Provider | Primary model | Secondary model |
 |----------|--------------|-----------------|
-| `anthropic` | `claude-sonnet-5` | `claude-haiku-4-5` |
-| `openai` | `gpt-5.6-sol` | `gpt-5.6-luna` |
-| `bedrock` | `us.anthropic.claude-sonnet-5` | `us.anthropic.claude-haiku-4-5-20251001-v1:0` |
-| `gemini` | `gemini-3.5-flash` | `gemini-3.1-flash-lite` |
-| `vertexai` | `gemini-3.5-flash` | `gemini-3.1-flash-lite` |
-| `azure` | `gpt-5.6-sol` | `gpt-5.6-luna` |
+| `anthropic` | `claude-sonnet-5-5` | `claude-haiku-5-5` |
+| `openai` | `gpt-6.2-sol` | `gpt-6-luna` |
+| `bedrock` | `us.anthropic.claude-sonnet-5-5` | `us.anthropic.claude-haiku-5-5` |
+| `gemini` | `gemini-4-hydrogen` | `gemini-3.5-flash-lite` |
+| `vertexai` | `gemini-4-hydrogen` | `gemini-3.5-flash-lite` |
+| `azure` | `gpt-6.2-sol` | `gpt-6-luna` |
 | `ollama` | `qwen3.5:9b` | `qwen3.5:9b` |
 | `openai_compatible_server` | `Qwen/Qwen3.5-4B` | `Qwen/Qwen3.5-4B` |
 
@@ -124,12 +115,11 @@ config = OpenDataSciConfig.from_yaml("opendatasci_config.yaml")
 ```yaml
 # opendatasci_config.yaml
 provider: anthropic
-model: claude-sonnet-5
+model: claude-sonnet-5-5
 
 secondary_provider: openai
-secondary_model: gpt-5.6-luna
+secondary_model: gpt-6-luna
 
-primary_temperature: 0.1
 
 name: Sai
 

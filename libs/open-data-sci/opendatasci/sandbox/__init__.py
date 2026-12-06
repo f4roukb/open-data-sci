@@ -3,12 +3,9 @@ from opendatasci.sandbox.base import (
     BaseSandboxFactory,
     SandboxExecResult,
 )
-from opendatasci.sandbox.srt import SRTSandbox, SRTSandboxFactory
 
 __all__ = [
     "BaseSandbox",
     "BaseSandboxFactory",
     "SandboxExecResult",
-    "SRTSandbox",
-    "SRTSandboxFactory",
 ]

@@ -1,6 +1,13 @@
+import fcntl
 import glob
 import os
 import sys
+import tempfile
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from functools import cache
+from pathlib import Path
 
 
 def _interpreter_startup_paths() -> list[str]:
@@ -47,7 +54,7 @@ def _corridor_deny_paths(root: str, keep_paths: list[str]) -> list[str]:
     return deny_paths
 
 
-def find_maybe_sensitive_paths() -> list[str]:
+def find_maybe_sensitive_paths(python_executable: Path | None = None) -> list[str]:
     """Host locations that might be sensitive, identified heuristically by
     naming convention — not a confirmed or exhaustive list of credential
     stores.
@@ -63,7 +70,10 @@ def find_maybe_sensitive_paths() -> list[str]:
     Never denies a path the sandboxed Python interpreter needs to start up
     (see :func:`_interpreter_startup_paths`), even one living under an
     otherwise-denied dotdir (pyenv/uv/rye commonly install interpreters
-    under e.g. ``~/.local`` or ``~/.pyenv``).
+    under e.g. ``~/.local`` or ``~/.pyenv``), nor the virtual environment of
+    *python_executable* (``<env>/bin/python``), the interpreter the sandbox
+    runs instead of the host's, such as the desktop Python environment in
+    ``~/.opendatasci``.
     """
     home = os.path.realpath(os.path.expanduser("~"))
     candidate_paths: list[str] = []
@@ -78,7 +88,10 @@ def find_maybe_sensitive_paths() -> list[str]:
     candidate_paths.append(os.path.join(home, "Library", "Cookies"))
     candidate_paths.append(os.path.join(home, "Library", "HTTPStorages"))
 
-    interpreter_paths = [os.path.realpath(path) for path in _interpreter_startup_paths()]
+    startup_paths = _interpreter_startup_paths()
+    if python_executable is not None:
+        startup_paths.append(str(Path(python_executable).parent.parent))
+    interpreter_paths = [os.path.realpath(path) for path in startup_paths]
 
     maybe_sensitive_paths: list[str] = []
     for candidate in candidate_paths:
@@ -91,3 +104,73 @@ def find_maybe_sensitive_paths() -> list[str]:
             maybe_sensitive_paths.append(resolved)
 
     return maybe_sensitive_paths
+
+
+def atomic_write(path: Path, content: bytes, *, new_file_mode: int = 0o600) -> None:
+    """Replace *path* with *content*, so readers never see a partial write.
+
+    The content goes to a dot-prefixed temporary file next to *path* first
+    (readers listing the folder can skip names starting with a dot), which is
+    then renamed over it. An existing file keeps its permissions; a new one
+    gets *new_file_mode*. Missing parent folders are created.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    mode = path.stat().st_mode & 0o7777 if path.exists() else new_file_mode
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(content)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+@contextmanager
+def locked(lock_file: Path) -> Iterator[None]:
+    """Hold an exclusive lock on *lock_file*, across processes, for the block."""
+    lock_file.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock_file, "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def opendatasci_home_dir() -> Path:
+    """The user's own OpenDataSci state, kept across sessions and workspaces."""
+    return Path.home() / ".opendatasci"
+
+
+# Where each kind of temporary data goes, relative to its temp folder.
+# Shared by every process (opendatasci_temp_dir):
+AGENT_MESSAGING_DIR = Path("agent_messaging")
+# Per desktop session (desktop_session_temp_dir), or shared in cloud mode:
+SANDBOXES_DIR = Path("sandboxes")
+IMAGE_PREVIEWS_DIR = Path("image_previews")
+WORKER_OUTPUTS_DIR = Path("outputs") / "workers"
+
+
+def opendatasci_temp_dir() -> Path:
+    """The folder for temporary data shared by every OpenDataSci process on this
+    machine (agent messaging), under the system temp directory. Created if missing."""
+    path = Path(tempfile.gettempdir()) / "opendatasci"
+    path.mkdir(exist_ok=True)
+    return path
+
+
+@cache
+def desktop_session_id() -> str:
+    """A short random ID for this desktop session (this process), created on first use."""
+    return uuid.uuid4().hex[:8]
+
+
+def desktop_session_temp_dir() -> Path:
+    """The folder for this desktop session's own temporary data (sandbox session
+    folders, image previews, worker outputs), so that sessions don't mix theirs:
+    ``<tmp>/opendatasci-<desktop_session_id>``. Created if missing."""
+    path = Path(tempfile.gettempdir()) / f"opendatasci-{desktop_session_id()}"
+    path.mkdir(exist_ok=True)
+    return path

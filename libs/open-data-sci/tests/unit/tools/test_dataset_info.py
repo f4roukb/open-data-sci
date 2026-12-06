@@ -232,7 +232,7 @@ class TestProfileDatasetTool:
         sandbox = _make_sandbox()
         context.get_profile_info = AsyncMock(
             return_value=(
-                MagicMock(),
+                "/ws/data.csv",
                 "hash123",
                 None,
             )
@@ -250,7 +250,9 @@ class TestProfileDatasetTool:
                 }
             )
         assert "# New Profile" in result
-        context.save_dataset_profile.assert_called_once_with("hash123", "# New Profile")
+        context.save_dataset_profile.assert_called_once_with(
+            "/ws/data.csv", "hash123", "# New Profile"
+        )
 
     @pytest.mark.asyncio
     async def test_execution_failure_returns_error(self) -> None:

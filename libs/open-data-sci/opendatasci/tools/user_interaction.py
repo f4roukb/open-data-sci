@@ -1,6 +1,6 @@
 """User interaction tools: ask_user_mcq."""
 
-from typing import Any, override
+from typing import Any, ClassVar, override
 
 from langchain_core.tools import BaseTool
 from langgraph.types import interrupt
@@ -29,7 +29,8 @@ class AskUserMcqTool(OpenDataSciBaseTool):
         summary: str
         communication: str
 
-    name: str = "ask_user_mcq"
+    TOOL_NAME: ClassVar[str] = "ask_user_mcq"
+    name: str = TOOL_NAME
     description: str = """\
 Ask the user a multiple-choice question when the task cannot proceed without their input.
 

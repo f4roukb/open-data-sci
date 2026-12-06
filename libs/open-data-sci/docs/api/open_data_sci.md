@@ -1,13 +1,13 @@
-# create_agent
+# create_desktop_agent
 
-`create_agent` is the recommended entry point for the Python SDK. It constructs a fully-wired [`Agent`](agent.md) from a local file or directory path, wiring up the workspace, sandbox factory, skill store, and persistence stores automatically.
+`create_desktop_agent` is the recommended entry point for the Python SDK on the desktop. It constructs a fully-wired [`Agent`](agent.md) from a path to a file or directory on the desktop's filesystem, wiring up the desktop workspace, SRT sandbox, managed Python environment, skill store, agent messaging and persistence stores. To serve agents from the cloud, wire `Agent` yourself ([Deploying on AWS](cloud.md)).
 
 ## Usage
 
 ```python
-from opendatasci import Invocation, create_agent
+from opendatasci import Invocation, create_desktop_agent
 
-async with create_agent("data.csv") as agent:
+async with create_desktop_agent("data.csv") as agent:
     async for event in agent.astream(Invocation.from_text("What is the average revenue by region?")):
         if event.type == "token":
             print(event.content, end="", flush=True)
@@ -18,22 +18,22 @@ The function returns an `Agent` that must be used as an async context manager. T
 ## With a custom config
 
 ```python
-from opendatasci import create_agent, Invocation, OpenDataSciConfig
+from opendatasci import create_desktop_agent, Invocation, OpenDataSciConfig
 
 config = OpenDataSciConfig(
     provider="openai",
-    model="gpt-5.6-sol",
+    model="gpt-6.2-sol",
     openai_api_key="sk-...",
 )
 
-async with create_agent("/data/sales.parquet", config=config) as agent:
+async with create_desktop_agent("/data/sales.parquet", config=config) as agent:
     async for event in agent.astream(Invocation.from_text("Train a gradient-boosting classifier.")):
         ...
 ```
 
 ## Embedding OpenDataSci in your own app
 
-The same `create_agent`/`astream` pattern the TUI is built on works unattended — no terminal, no human answering prompts — which is the shape you want for a desktop app's backend, a batch job, an API service, or a cloud deployment.
+The same `create_desktop_agent`/`astream` pattern the TUI is built on works unattended — no terminal, no human answering prompts — which is the shape you want for a desktop app's backend, a batch job or a local API service.
 
 ### Headless batch processing
 
@@ -43,11 +43,11 @@ This pattern drives the agent over a batch of files with no TUI at all — suita
 import asyncio
 from pathlib import Path
 
-from opendatasci import Invocation, OpenDataSciConfig, create_agent
+from opendatasci import Invocation, OpenDataSciConfig, create_desktop_agent
 
 async def analyse(csv_path: Path, config: OpenDataSciConfig) -> str:
     final = ""
-    async with create_agent(str(csv_path), config=config) as agent:
+    async with create_desktop_agent(str(csv_path), config=config) as agent:
         async for event in agent.astream(Invocation.from_text("Summarise this dataset.")):
             if event.type == "response":
                 final = event.content
@@ -58,7 +58,7 @@ async def analyse(csv_path: Path, config: OpenDataSciConfig) -> str:
 async def main() -> None:
     # No terminal, no prompts — every value the provider needs must be
     # supplied here or via the environment before this runs.
-    config = OpenDataSciConfig(provider="anthropic", primary_temperature=0.1)
+    config = OpenDataSciConfig(provider="anthropic")
     for path in Path("data").glob("*.csv"):
         report = await analyse(path, config)
         Path("reports", path.with_suffix(".report.txt").name).write_text(report)
@@ -74,10 +74,10 @@ Keep the agent alive across multiple calls — each becomes a follow-up turn in 
 
 ```python
 from contextlib import AsyncExitStack
-from opendatasci import Invocation, create_agent
+from opendatasci import Invocation, create_desktop_agent
 
 stack = AsyncExitStack()
-agent = await stack.enter_async_context(create_agent("data.csv"))
+agent = await stack.enter_async_context(create_desktop_agent("data.csv"))
 
 async for event in agent.astream(Invocation.from_text("Profile this dataset.")):
     ...  # handle events (e.g. forward "token" events to a UI as they stream)
@@ -100,7 +100,7 @@ This is the shape a desktop app's backend or a long-running notebook kernel want
 
 ## Reference
 
-::: opendatasci.agents.agents_factory.create_agent
+::: opendatasci.agents.agents_factory.create_desktop_agent
     options:
       show_root_heading: true
       show_source: true

@@ -1,6 +1,6 @@
 """Component tests: session lifecycle management.
 
-Covers get_workspace_files(), reset_session(), clear_context(),
+Covers get_workspace_files(), clear_context(),
 RuntimeError guards, and context-manager cleanup — each exercising
 the real integration between OpenDataSci, Session, and Agent state.
 """
@@ -24,20 +24,6 @@ class TestWorkspaceInspection:
     ):
         files = loaded_opendatasci_service.get_workspace_files()
         assert data_file.name in files
-
-
-class TestSessionReset:
-    """reset_session() resets the sandbox; clear_context() does not touch it."""
-
-    async def test_reset_calls_sandbox_reset(self, loaded_opendatasci_service, mock_sandbox):
-        await loaded_opendatasci_service.reset_session()
-        mock_sandbox.reset.assert_called_once()
-
-    async def test_clear_context_does_not_reset_sandbox(
-        self, loaded_opendatasci_service, mock_sandbox
-    ):
-        await loaded_opendatasci_service.clear_context()
-        mock_sandbox.reset.assert_not_called()
 
 
 class TestContextManager:

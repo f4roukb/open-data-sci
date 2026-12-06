@@ -6,7 +6,7 @@ lowest possible boundary — the adapter and the service — and drive the
 controller through every public entry point:
 
 * on_submit dispatch (text, slash commands, paste attachments, awaiting-choice)
-* every slash command branch (/help, /reset, /clear, /compact, /export,
+* every slash command branch (/help, /clear, /compact, /export,
   /ls-workspace, /models, /stop, /vars, unknown)
 * the choice-prompt state machine (letter answer, free-form, cancel)
 * run_agent streaming dispatch into _TurnPresenter
@@ -257,11 +257,7 @@ def _make_service_stub(
     svc = MagicMock(spec=OpenDataSciTuiService)
     svc.close = AsyncMock()
     svc.get_workspace_files = MagicMock(return_value=workspace_files or [])
-    if reset_raises is not None:
-        svc.reset_session = AsyncMock(side_effect=reset_raises)
-    else:
-        svc.reset_session = AsyncMock()
-    svc.clear_context = AsyncMock()
+    svc.clear_context = AsyncMock(side_effect=reset_raises)
     if compact_raises is not None:
         svc.compact_chat_history = AsyncMock(side_effect=compact_raises)
     else:
@@ -288,6 +284,7 @@ def _make_service_stub(
     svc.is_user_input_required = MagicMock(side_effect=lambda: state["input_required"])
     svc.task_manager = MagicMock()
     svc.task_manager.has_task_updates = MagicMock(return_value=False)
+    svc.cross_session_manager = None
     return svc
 
 
@@ -301,7 +298,7 @@ def _make_controller(
     ctrl = CLIController(
         ui=ui,
         workspace_path=str(tmp_path or Path.cwd()),
-        datasci_config=OpenDataSciConfig(provider="anthropic", model="claude-sonnet-4-6"),
+        datasci_config=OpenDataSciConfig(provider="anthropic", model="claude-sonnet-5-5"),
         session_id="test-session",
     )
     if service is not None:
@@ -380,20 +377,19 @@ class TestSlashCommands:
         assert len(ui.config_panels) == 1
         assert ui.config_panels[0][2] == ["models"]
 
-    async def test_reset_calls_service_clears_and_shows_only_the_command(self):
+    async def test_reset_is_no_longer_a_command(self):
         svc = _make_service_stub()
         ctrl, ui = _make_controller(service=svc)
         await ctrl.on_submit("/reset")
-        svc.reset_session.assert_awaited_once()
-        assert ui.cleared == 1
-        assert [m.text for m in ui.messages] == ["/reset"]
+        svc.clear_context.assert_not_awaited()
+        assert "Unknown command" in ui.messages[-1].text
 
-    async def test_reset_handles_service_error_but_still_clears(self):
+    async def test_clear_handles_service_error_but_still_clears(self):
         svc = _make_service_stub(reset_raises=RuntimeError("kaboom"))
         ctrl, ui = _make_controller(service=svc)
-        await ctrl.on_submit("/reset")  # should not raise
+        await ctrl.on_submit("/clear")  # should not raise
         assert ui.cleared == 1
-        assert [m.text for m in ui.messages] == ["/reset"]
+        assert [m.text for m in ui.messages] == ["/clear"]
 
     async def test_clear_context_calls_service_and_shows_only_the_command(self):
         svc = _make_service_stub()
@@ -599,7 +595,7 @@ class TestStreamingAllEventTypes:
                 task_summaries=["w1", "w2"],
             ),
             SubagentEvent(
-                content="execute_python_code",
+                content="execute",
                 task_idx=0,
                 event_type="task_tool_call",
                 summary="compute mean",

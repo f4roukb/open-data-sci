@@ -36,7 +36,7 @@ pip install "open-data-sci[aws]"
 
 Bedrock uses the standard boto3 credential chain. Any of the following works:
 
-**Environment variables (quickest for local use):**
+**Environment variables (quickest on the desktop):**
 
 ```bash
 export AWS_ACCESS_KEY_ID=AKIA...
@@ -79,14 +79,14 @@ REGION=us-west-2 opendatasci sales.csv --config examples/configs/config_bedrock.
 ### Cross-region inference model IDs
 
 Bedrock cross-region inference prefixes the model ID with the inference profile
-region (`us.`, `eu.`, `ap.`). Always use the prefixed form:
+region (`us.`, `eu.`) or `global.` for global routing. Always use the prefixed form:
 
 | Profile | Model ID |
 |---------|----------|
-| US | `us.anthropic.claude-sonnet-5` |
-| US | `us.anthropic.claude-haiku-4-5-20251001-v1:0` |
-| EU | `eu.anthropic.claude-sonnet-5` |
-| AP | `ap.anthropic.claude-sonnet-5` |
+| US | `us.anthropic.claude-sonnet-5-5` |
+| US | `us.anthropic.claude-haiku-5-5` |
+| EU | `eu.anthropic.claude-sonnet-5-5` |
+| Global | `global.anthropic.claude-sonnet-5-5` |
 
 ---
 
@@ -124,7 +124,6 @@ only the setup and launch command differ.
 | `/cancel-all-messages` | Cancel all messages queued while the agent was busy |
 | `/cancel-message` | Cancel the most recently queued message |
 | `/compact` | Summarise and compress the conversation to free context |
-| `/reset` | Clear sandbox state and reload data from disk |
 | `/clear` | Clear conversation history |
 | `/ls-workspace` | List every file in the workspace |
 | `/models` | Show primary and secondary model in use |

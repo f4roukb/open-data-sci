@@ -1,6 +1,5 @@
-"""Workspace — abstractions and local implementation."""
+"""Workspace — the abstraction; implementations live in their own modules."""
 
-from opendatasci.workspace.base import BaseWorkspace
-from opendatasci.workspace.local import LocalWorkspace
+from opendatasci.workspace.base import BaseWorkspace, WorkspaceConflictError, WorkspaceFile
 
-__all__ = ["BaseWorkspace", "LocalWorkspace"]
+__all__ = ["BaseWorkspace", "WorkspaceConflictError", "WorkspaceFile"]

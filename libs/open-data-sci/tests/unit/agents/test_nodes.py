@@ -1,6 +1,7 @@
 """Unit tests for opendatasci.agents.nodes."""
 
 import uuid
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 from langchain_core.messages import AIMessage, SystemMessage
@@ -9,7 +10,7 @@ from opendatasci._utils.message_utils import get_message_text_content, to_text_c
 from opendatasci.agents.nodes import AgentNode, SynchronizationNode
 from opendatasci.agents.states import AgentState
 from opendatasci.memory.messages import AgentMessage, TaskMessage, UserMessage
-from opendatasci.tasks.local import BackgroundTaskManager
+from opendatasci.tasks.desktop_task_manager import DesktopBackgroundTaskManager
 
 
 def _make_state(messages: list | None = None) -> AgentState:
@@ -302,14 +303,29 @@ class TestTaskMessageFromRecord:
 
 
 class TestSynchronizationNode:
+    async def test_drains_agent_messages_without_a_task_manager(self, tmp_path: Path) -> None:
+        # Workers have no task manager of their own but still receive messages.
+        from opendatasci.communication.desktop import DesktopCrossSessionCommunicationManager
+        from opendatasci.memory.messages import AgentToAgentMessage
+
+        async with (
+            DesktopCrossSessionCommunicationManager(tmp_path).for_agent("worker") as worker,
+            DesktopCrossSessionCommunicationManager(tmp_path).for_agent("main") as main,
+        ):
+            await main.send("stop after the plot", agent_id="worker")
+            node = SynchronizationNode(cross_session_manager=worker)
+            (message,) = (await node.ainvoke(_make_state()))["messages"]
+        assert isinstance(message, AgentToAgentMessage)
+        assert "stop after the plot" in message.content[0]["text"]
+
     async def test_returns_empty_dict_when_nothing_to_drain(self) -> None:
-        node = SynchronizationNode(background_task_manager=BackgroundTaskManager())
+        node = SynchronizationNode(background_task_manager=DesktopBackgroundTaskManager())
         assert await node.ainvoke(_make_state()) == {}
 
     async def test_drains_and_wraps_records_as_task_messages(self) -> None:
         from opendatasci.tasks.base import BackgroundTaskStatus, BackgroundTaskUpdateKind
 
-        manager = BackgroundTaskManager()
+        manager = DesktopBackgroundTaskManager()
         await manager.record_task_update(
             uuid.uuid4(),
             BackgroundTaskUpdateKind.COMPLETED,
@@ -330,7 +346,7 @@ class TestSynchronizationNode:
     async def test_multiple_records_from_different_tasks_all_wrapped(self) -> None:
         from opendatasci.tasks.base import BackgroundTaskStatus, BackgroundTaskUpdateKind
 
-        manager = BackgroundTaskManager()
+        manager = DesktopBackgroundTaskManager()
         await manager.record_task_update(
             uuid.uuid4(),
             BackgroundTaskUpdateKind.COMPLETED,
@@ -355,7 +371,7 @@ class TestSynchronizationNode:
     async def test_multiple_updates_for_the_same_task_are_merged(self) -> None:
         from opendatasci.tasks.base import BackgroundTaskStatus, BackgroundTaskUpdateKind
 
-        manager = BackgroundTaskManager()
+        manager = DesktopBackgroundTaskManager()
         task_id = uuid.uuid4()
         await manager.record_task_update(
             task_id,
@@ -379,3 +395,26 @@ class TestSynchronizationNode:
 
         assert len(result["messages"]) == 1
         assert isinstance(result["messages"][0], TaskMessage)
+
+
+class TestSynchronizationNodeAgentMessages:
+    async def test_delivers_messages_from_other_agents(self, tmp_path: Path) -> None:
+        from opendatasci.communication.desktop import DesktopCrossSessionCommunicationManager
+        from opendatasci.memory.messages import AgentToAgentMessage
+
+        def manager(agent_id: str) -> DesktopCrossSessionCommunicationManager:
+            return DesktopCrossSessionCommunicationManager(tmp_path).for_agent(agent_id)
+
+        async with manager("me") as me, manager("other") as other:
+            await other.send("done with notes.md", agent_id="me")
+            node = SynchronizationNode(
+                background_task_manager=DesktopBackgroundTaskManager(), cross_session_manager=me
+            )
+            result = await node.ainvoke(_make_state())
+
+        (message,) = result["messages"]
+        assert isinstance(message, AgentToAgentMessage)
+        text = message.content[0]["text"]
+        assert "other" in text
+        assert "done with notes.md" in text
+        assert await node.ainvoke(_make_state()) == {}

@@ -31,12 +31,8 @@ from textual.widgets.option_list import Option
 
 from opendatasci._tui.config.config_tree import ConfigLeaf, ConfigNode, diff_values
 from opendatasci._tui.style.theme import active as theme
-from opendatasci.tools.mcp import (
-    MCPServerSpec,
-    MCPTransport,
-    check_mcp_server,
-    load_named_mcp_servers,
-)
+from opendatasci.integrations.desktop import load_named_mcp_servers
+from opendatasci.tools.mcp import MCPServerSpec, MCPTransport, check_mcp_server
 
 _SAVE = "Save changes"
 _DISCARD = "Discard changes"
@@ -448,6 +444,7 @@ class ConfigScreen(ModalScreen[None]):
             text_input = _ConfigTextInput(
                 value=self._staged.get(leaf.field, ""),
                 placeholder=leaf.text_placeholder,
+                password=leaf.secret,
             )
             body.mount(text_input)
             text_input.focus()
@@ -462,7 +459,9 @@ class ConfigScreen(ModalScreen[None]):
             return f"{child.label}  [dim]({suffix})[/dim]"
         if child.leaf is not None:
             value = self._staged.get(child.leaf.field, "")
-            return f"{child.label}  [dim]({value})[/dim]" if value else child.label
+            if value and child.leaf.secret:
+                value = "set"
+            return f"{child.label}  [dim]({escape(value)})[/dim]" if value else child.label
         return child.label
 
     # ── MCP servers editor ──────────────────────────────────────────────────
@@ -822,7 +821,9 @@ class ConfigScreen(ModalScreen[None]):
         self._breadcrumb_text()
         await self._clear_body()
         body = self.query_one("#config-body", Vertical)
-        text_input = _ConfigTextInput(value=value, placeholder=leaf.text_placeholder)
+        text_input = _ConfigTextInput(
+            value=value, placeholder=leaf.text_placeholder, password=leaf.secret
+        )
         body.mount(text_input)
         text_input.focus()
 

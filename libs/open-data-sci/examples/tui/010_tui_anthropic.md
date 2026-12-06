@@ -88,7 +88,6 @@ Type `/` and press **Tab** to autocomplete. All commands take effect immediately
 | `/cancel-all-messages` | Cancels all messages queued while the agent was busy |
 | `/cancel-message` | Cancels the most recently queued message |
 | `/compact` | Summarises the conversation and replaces it with a compressed version — use this when sessions get long instead of losing context |
-| `/reset` | Clears sandbox state and conversation; data is reloaded fresh from disk |
 | `/clear` | Clears conversation history |
 | `/ls-workspace` | Lists every file in the current workspace |
 | `/models` | Shows which primary model and secondary model are in use |
@@ -98,9 +97,9 @@ Type `/` and press **Tab** to autocomplete. All commands take effect immediately
 
 Sending a message while the agent is busy doesn't get rejected — it's pinned above the input box and runs automatically once the agent is free (unless it's waiting on your answer to a question). Use `/cancel-message` or `/cancel-all-messages` to drop queued messages instead.
 
-**When to use `/compact` vs `/reset`:** Use `/compact` to free up context while
-keeping the thread going — OpenDataSci summarises what happened and continues. Use `/reset`
-when you want a completely clean start (different question, fresh sandbox state).
+**When to use `/compact` vs `/clear`:** Use `/compact` to free up context while
+keeping the thread going — OpenDataSci summarises what happened and continues. Use `/clear`
+when you want a completely clean start on a different question.
 
 ---
 
@@ -152,7 +151,6 @@ AWS Bedrock, Azure OpenAI, and Google Vertex AI are also supported — see
 | Key | Action |
 |-----|--------|
 | `Enter` | Submit question |
-| `Ctrl+R` | Reset session |
 | `Ctrl+L` | Clear conversation |
 | `Ctrl+C` (twice) | Quit |
 | `Esc` | Focus input / cancel a pending choice |

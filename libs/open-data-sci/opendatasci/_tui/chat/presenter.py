@@ -30,7 +30,7 @@ from opendatasci.streaming.events import (
     ToolResultEvent,
     UsageEvent,
 )
-from opendatasci.tools.factory import ToolName
+from opendatasci.tools.tasks import TaskTool
 
 logger = logging.getLogger(__name__)
 
@@ -208,7 +208,7 @@ class _TurnPresenter:
         buffered_comm = self._comm_buffers.pop(tool_call_id, "")
         comm = "" if has_narration else buffered_comm
 
-        if str(event.tool) == ToolName.TASK:
+        if event.tool == TaskTool.TOOL_NAME:
             if existing is not None:
                 existing.dismiss()
                 self._ephemerals = [e for e in self._ephemerals if e is not existing]

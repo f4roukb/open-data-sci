@@ -19,7 +19,7 @@ from textual.widgets import Input
 
 import opendatasci._tui.app as app_module
 from opendatasci._tui.adapter import SubmitAction
-from opendatasci._tui.app import OpenDataSciApp, _get_version, main
+from opendatasci._tui.app import OpenDataSciApp, main
 from opendatasci._tui.chat.widgets import (
     AppHeader,
     ChatPane,
@@ -32,6 +32,7 @@ from opendatasci._tui.chat.widgets import (
     TurnStatusBar,
     WorkspacePanel,
 )
+from opendatasci._tui.screens.python_env_setup_screen import PythonEnvSetupScreen
 from opendatasci._tui.screens.startup_wizard_screen import StartupWizardScreen
 from opendatasci.configs import DEFAULT_MODEL, OpenDataSciConfig
 from opendatasci.models.providers import Provider
@@ -44,7 +45,7 @@ from opendatasci.models.providers import Provider
 def _make_controller_stub(workspace_path: str) -> MagicMock:
     stub = MagicMock()
     stub.provider = "anthropic"
-    stub.model = "claude-sonnet-4-6"
+    stub.model = "claude-sonnet-5-5"
     stub._workspace_path = workspace_path
     stub.agent_running = False
     stub.awaiting_choice = False
@@ -248,10 +249,8 @@ class TestQuitSemantics:
 
 
 class TestKeyRouting:
-    async def test_ctrl_r_resets_and_ctrl_l_clears(self, running_app) -> None:
+    async def test_ctrl_l_clears(self, running_app) -> None:
         app, pilot, stub = running_app
-        await pilot.press("ctrl+r")
-        stub.reset.assert_awaited_once()
         await pilot.press("ctrl+l")
         stub.clear_conv.assert_awaited_once()
 
@@ -400,9 +399,9 @@ class TestStartupWizard:
                         {
                             "theme": "light",
                             "provider": "anthropic",
-                            "model": "claude-sonnet-4-6",
+                            "model": "claude-sonnet-5-5",
                             "secondary_provider": "anthropic",
-                            "secondary_model": "claude-haiku-4-5",
+                            "secondary_model": "claude-haiku-5-5",
                         }
                     )
                     await pilot.pause()
@@ -414,20 +413,98 @@ class TestStartupWizard:
 
 
 # ---------------------------------------------------------------------------
-# _get_version
+# Python environment setup — between the system-dependency check and the wizard
 # ---------------------------------------------------------------------------
 
 
-class TestGetVersion:
-    def test_returns_installed_version(self) -> None:
-        assert _get_version() != ""
+class TestEnvironmentSetupStep:
+    def _app(self, tmp_path, config, *, ready: bool, with_factory: bool = True):
+        stub = _make_controller_stub(str(tmp_path))
+        stub.base_config = config
+        python_env = MagicMock()
+        python_env.is_ready.return_value = ready
+        python_env.ensure = AsyncMock()
+        factory = MagicMock(return_value=python_env) if with_factory else None
+        with patch.object(app_module, "CLIController", return_value=stub):
+            app = OpenDataSciApp(
+                workspace_path=str(tmp_path),
+                session_id="sess",
+                datasci_config=config,
+                missing_selection=["theme"],
+                create_python_env=factory,
+            )
+        return app, stub, factory
 
-    def test_falls_back_when_package_not_installed(self) -> None:
-        import importlib.metadata as md
+    async def _screen_after_mount(self, app, stub):
+        with patch.object(app_module, "CLIController", return_value=stub):
+            async with app.run_test(size=(100, 40)) as pilot:
+                await pilot.pause()
+                return type(app.screen)
 
-        with patch.object(app_module.importlib.metadata, "version") as version_mock:
-            version_mock.side_effect = md.PackageNotFoundError
-            assert _get_version() == "0.2.0"
+    async def test_shown_when_the_environment_does_not_exist_yet(
+        self, tmp_path, datasci_config
+    ) -> None:
+        app, stub, _ = self._app(tmp_path, datasci_config, ready=False)
+
+        assert await self._screen_after_mount(app, stub) is PythonEnvSetupScreen
+
+    async def test_skipped_when_the_environment_is_ready(self, tmp_path, datasci_config) -> None:
+        app, stub, _ = self._app(tmp_path, datasci_config, ready=True)
+
+        assert await self._screen_after_mount(app, stub) is StartupWizardScreen
+
+    async def test_skipped_without_an_environment_factory(self, tmp_path, datasci_config) -> None:
+        app, stub, _ = self._app(tmp_path, datasci_config, ready=False, with_factory=False)
+
+        assert await self._screen_after_mount(app, stub) is StartupWizardScreen
+
+    async def test_asks_only_when_deep_learning_was_never_configured(self, tmp_path) -> None:
+        unset = OpenDataSciConfig(provider="anthropic", model="claude-sonnet-5-5")
+        configured = OpenDataSciConfig(
+            provider="anthropic", model="claude-sonnet-5-5", deep_learning=True
+        )
+
+        app, stub, _ = self._app(tmp_path, unset, ready=False)
+        await self._screen_after_mount(app, stub)
+        assert app._python_env_screen_deep_learning is None
+
+        app, stub, _ = self._app(tmp_path, configured, ready=False)
+        await self._screen_after_mount(app, stub)
+        assert app._python_env_screen_deep_learning is True
+
+    async def test_the_users_choice_is_applied_and_remembered_before_the_wizard(
+        self, tmp_path, datasci_config
+    ) -> None:
+        app, stub, _ = self._app(tmp_path, datasci_config, ready=False)
+        with (
+            patch.object(app_module, "CLIController", return_value=stub),
+            patch.object(app_module, "save_settings_values") as save,
+        ):
+            async with app.run_test(size=(100, 40)) as pilot:
+                await pilot.pause()
+                app._on_environment_ready(True)
+                await pilot.pause()
+
+                stub.set_deep_learning.assert_called_once_with(True)
+                save.assert_called_once_with({"deep_learning": True})
+                assert isinstance(app.screen, StartupWizardScreen)
+
+    async def test_an_existing_choice_is_not_saved_again(self, tmp_path) -> None:
+        config = OpenDataSciConfig(
+            provider="anthropic", model="claude-sonnet-5-5", deep_learning=False
+        )
+        app, stub, _ = self._app(tmp_path, config, ready=False)
+        with (
+            patch.object(app_module, "CLIController", return_value=stub),
+            patch.object(app_module, "save_settings_values") as save,
+        ):
+            async with app.run_test(size=(100, 40)) as pilot:
+                await pilot.pause()
+                app._on_environment_ready(False)
+                await pilot.pause()
+
+                save.assert_not_called()
+                stub.set_deep_learning.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -496,15 +573,15 @@ class TestMainArgParsing:
         cfg = tmp_path / "config.yaml"
         cfg.write_text(
             "provider: openai\n"
-            "model: gpt-4o\n"
+            "model: gpt-6.2-sol\n"
             "secondary_provider: openai\n"
-            "secondary_model: gpt-4o-mini\n"
+            "secondary_model: gpt-6-luna\n"
         )
         _run_main(monkeypatch, str(data), "--config", str(cfg))
         config = app_cls_stub.call_args.kwargs["datasci_config"]
         assert config.provider == Provider.OPENAI
-        assert config.model == "gpt-4o"
-        assert config.secondary_model == "gpt-4o-mini"
+        assert config.model == "gpt-6.2-sol"
+        assert config.secondary_model == "gpt-6-luna"
         # Every provider/model field was explicit in the YAML — only theme
         # (which --config never sets) is left for the wizard to ask.
         assert app_cls_stub.call_args.kwargs["missing_selection"] == ["theme"]
@@ -515,7 +592,7 @@ class TestMainArgParsing:
         data = tmp_path / "d.csv"
         data.write_text("a\n1\n")
         cfg = tmp_path / "config.yaml"
-        cfg.write_text("provider: gemini\nmodel: gemini-2.5-pro\n")
+        cfg.write_text("provider: gemini\nmodel: gemini-4-neon\n")
         _run_main(monkeypatch, str(data), "--config", str(cfg))
         missing = app_cls_stub.call_args.kwargs["missing_selection"]
         assert "provider" not in missing

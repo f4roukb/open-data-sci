@@ -3,7 +3,7 @@
 import re
 from collections.abc import Coroutine
 from functools import lru_cache
-from typing import Annotated, Any, Callable, override
+from typing import Annotated, Any, Callable, ClassVar, override
 
 from annotated_types import Ge
 from langchain_core.tools import BaseTool
@@ -123,7 +123,8 @@ class WebSearchTool(OpenDataSciBaseTool):
         communication: str
         limit: Annotated[int, Ge(1)] = 10
 
-    name: str = "web_search"
+    TOOL_NAME: ClassVar[str] = "web_search"
+    name: str = TOOL_NAME
     description: str = """\
 Search the web for resources, documentation, data sources, or reference pages.
 
@@ -161,7 +162,8 @@ class FetchUrlTool(OpenDataSciBaseTool):
         summary: str
         communication: str
 
-    name: str = "fetch_url"
+    TOOL_NAME: ClassVar[str] = "fetch_url"
+    name: str = TOOL_NAME
     description: str = """\
 Fetch the full plain-text content of a URL.
 

@@ -4,7 +4,7 @@ Each test mocks at the LLM/sandbox boundary and exercises an end-to-end flow
 that involves several real subsystems wired together:
 
 * ``task`` → ``WorkerAgent`` lifecycle (queues, sub-agent events, redactor)
-* Plan-mode round-trip (``switch_agentic_mode`` → ``exit_plan_mode``, ``LocalContextStore``)
+* Plan-mode round-trip (``switch_agentic_mode`` → ``exit_plan_mode``, ``DesktopContextStore``)
 * Self-review-mode round-trip (``switch_agentic_mode`` → ``exit_self_review_mode``)
 * Turn summarization (``TurnSummarizer`` writing to ``ChatMemory``)
 """
@@ -111,7 +111,7 @@ class TestSpawnWorkersFlow:
 class TestPlanModeFlow:
     """switch_agentic_mode(mode="plan") → exit_plan_mode round-trip.
 
-    Exercises tools/modes.py, context/local.py (LocalContextStore), and the
+    Exercises tools/modes.py, context/desktop.py (DesktopContextStore), and the
     plan-mode branch of SystemPromptBuilder via mode flag mutation.
     """
 
@@ -145,8 +145,8 @@ class TestPlanModeFlow:
         events = [e async for e in svc.astream(Invocation.from_text("complex task"))]
         await asyncio.sleep(0)
 
-        # The plan was persisted into the LocalContextStore.
-        plan = agent._context_store.get_current_plan(agent._session_id)
+        # The plan was persisted into the DesktopContextStore.
+        plan = await agent._context_store.get_current_plan(agent._session_id)
         assert plan is not None
         assert plan.content == "1. Profile the data\n2. Compute revenue"
 
@@ -172,23 +172,23 @@ class TestPlanModeFlow:
             is agent._llm_with_tools_self_review
         )
 
-    def test_context_store_plan_persists_to_disk(self, tmp_path):
-        from opendatasci.context.local import LocalContextStore
+    async def test_context_store_plan_persists_to_disk(self, tmp_path):
+        from opendatasci.context.desktop import DesktopContextStore
 
-        store = LocalContextStore(tmp_path)
-        assert store.get_current_plan("abc12345") is None
+        store = DesktopContextStore(tmp_path)
+        assert await store.get_current_plan("abc12345") is None
 
-        store.save_plan("abc12345", "Step 1\nStep 2")
+        await store.save_plan("abc12345", "Step 1\nStep 2")
         # Plan is read back fresh from disk — no in-memory caching.
-        plan = store.get_current_plan("abc12345")
+        plan = await store.get_current_plan("abc12345")
         assert plan is not None
         assert plan.content == "Step 1\nStep 2"
 
         # Save a newer plan — older one is pruned.
-        store.save_plan("abc12345", "Step 1\nStep 2\nStep 3")
+        await store.save_plan("abc12345", "Step 1\nStep 2\nStep 3")
         plan_files = list(store._plans_root.glob("abc12345_*.json"))
         assert len(plan_files) == 1
-        plan = store.get_current_plan("abc12345")
+        plan = await store.get_current_plan("abc12345")
         assert plan is not None
         assert plan.content == "Step 1\nStep 2\nStep 3"
 

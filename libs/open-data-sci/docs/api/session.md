@@ -56,14 +56,23 @@ class MyRemoteSandbox(BaseSandbox):
         # line of stdout as it's produced if streaming progress is supported …
         ...
 
-    async def execute_cli(self, command: str) -> SandboxExecResult: ...
-    def reset(self) -> None: ...
+    async def execute_cli(
+        self, command: str, on_stdout_line: Callable[[str], Awaitable[None]] | None = None
+    ) -> SandboxExecResult:
+        # run any shell command in the workspace, with ``python3`` on the PATH …
+        ...
+
+    @property
+    def platform(self) -> str:
+        return "Linux"  # named in the execute tool's description
     # close() is optional — override it to release external resources
     # (e.g. a remote connection); the default implementation is a no-op.
 
 class MyRemoteSandboxFactory(BaseSandboxFactory):
     @asynccontextmanager
-    async def create(self, workspace_path: Path | None = None) -> AsyncIterator[MyRemoteSandbox]:
+    async def create(self, workspace: str | None = None) -> AsyncIterator[MyRemoteSandbox]:
+        # *workspace* is the agent's workspace reference (BaseWorkspace.get_reference()):
+        # a local directory, or a URI such as s3://bucket/prefix/.
         sandbox = MyRemoteSandbox()
         try:
             yield sandbox
@@ -74,13 +83,12 @@ class MyRemoteSandboxFactory(BaseSandboxFactory):
 Pass the factory to `Agent`:
 
 ```python
-from opendatasci.agents.agents import Agent
-from opendatasci import LocalWorkspace, OpenDataSciConfig
+from opendatasci import Agent
 
 async with Agent(
-    workspace=LocalWorkspace("data.csv"),
+    workspace=workspace,
     sandbox_factory=MyRemoteSandboxFactory(),
-    config=OpenDataSciConfig(),
+    # ...and the other dependencies, as in Agent
 ) as agent:
     ...
 ```
@@ -106,12 +114,6 @@ async with Agent(
       show_root_heading: true
       show_source: false
 
----
-
-::: opendatasci.sandbox.base.validate_cli_command
-    options:
-      show_root_heading: true
-      show_source: false
 
 ---
 

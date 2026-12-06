@@ -14,7 +14,7 @@ from langchain_core.messages import SystemMessage
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.prompts.builders import SystemContextBuilder as SystemPromptBuilder
 from opendatasci.prompts.prompt_templates import MAIN_SYSTEM_PROMPT, PLAN_MODE_SYSTEM_PROMPT
-from opendatasci.skills.base import Skill, SkillDomain
+from opendatasci.skills.base import Skill, SkillFile
 
 
 def _make_active_skills(skill_prompt: str | None) -> list[Skill]:
@@ -145,48 +145,40 @@ class TestSystemPromptBuilderBuild:
         assert len(messages) == 2
 
 
-class TestSystemPromptBuilderDomain:
+class TestSystemPromptBuilderSkillFile:
     def _make(
         self,
         provider: str = "anthropic",
-        domain_content: str | None = None,
         skill_prompt: str | None = None,
+        file_content: str | None = None,
     ) -> SystemPromptBuilder:
         config = OpenDataSciConfig(provider=provider)  # type: ignore[arg-type]
         builder = SystemPromptBuilder(config=config)
         active_skills = _make_active_skills(skill_prompt)
-        domain = SkillDomain(name="m", content=domain_content) if domain_content else None
+        files = (
+            [SkillFile(skill="m", path="references/r.md", content=file_content)]
+            if file_content
+            else []
+        )
         builder.build = partial(
-            builder.build, active_skills=active_skills, active_skill_domain=domain
+            builder.build, active_skills=active_skills, active_skill_files=files
         )
         return builder
 
-    def test_no_domain_message_when_none(self) -> None:
+    def test_no_file_message_when_none(self) -> None:
         builder = self._make()
         assert len(builder.build()) == 1
 
-    def test_includes_domain_prompt(self) -> None:
-        builder = self._make(domain_content="## My Skill Domain\nPoints to skills.")
-        text = _all_text(builder.build())
-        assert "My Skill Domain" in text
-
-    def test_domain_is_immediately_after_base(self) -> None:
-        builder = self._make(domain_content="domain body")
-        messages = builder.build()
-        assert "domain body" in _extract_text(messages[1].content)
-
-    def test_domain_before_skill_when_both_loaded(self) -> None:
-        builder = self._make(domain_content="domain body", skill_prompt="skill body")
+    def test_file_follows_its_skill(self) -> None:
+        builder = self._make(skill_prompt="skill body", file_content="file body")
         messages = builder.build()
         assert len(messages) == 3
-        assert "domain body" in _extract_text(messages[1].content)
-        assert "skill body" in _extract_text(messages[2].content)
+        assert "skill body" in _extract_text(messages[1].content)
+        assert "file body" in _extract_text(messages[2].content)
 
     @pytest.mark.parametrize("provider", ["anthropic", "bedrock"])
-    def test_three_cache_markers_when_domain_and_skill_loaded(self, provider: str) -> None:
-        builder = self._make(
-            provider=provider, domain_content="domain body", skill_prompt="skill body"
-        )
+    def test_three_cache_markers_when_skill_and_file_loaded(self, provider: str) -> None:
+        builder = self._make(provider=provider, skill_prompt="skill body", file_content="file body")
         messages = builder.build()
         marked = [m for m in messages if _has_cache_marker(m.content)]
         assert len(marked) == 3
@@ -283,3 +275,25 @@ class TestSystemPromptCachingAndOrder:
         assert isinstance(messages[0].content, str)
         assert isinstance(messages[1].content, str)
         assert "skill body" in messages[1].content
+
+
+class TestSystemPromptBuilderFilesAndOtherAgents:
+    def test_file_tools_are_encouraged(self) -> None:
+        text = _all_text(SystemPromptBuilder(config=OpenDataSciConfig()).build())
+        assert "edit_file" in text
+        assert "read_file" in text
+
+    def test_no_agent_messaging_guidance_by_default(self) -> None:
+        text = _all_text(SystemPromptBuilder(config=OpenDataSciConfig()).build())
+        assert "message_agent" not in text
+
+    def test_agent_messaging_guidance_in_every_mode(self) -> None:
+        builder = SystemPromptBuilder(config=OpenDataSciConfig(), agent_messaging=True)
+        for mode in ({}, {"is_plan_mode": True}, {"is_self_review_mode": True}):
+            text = _all_text(builder.build(**mode))
+            assert "list_agents" in text
+            assert "message_agent" in text
+
+    def test_agent_messaging_guidance_stays_in_the_cached_base_prompt(self) -> None:
+        builder = SystemPromptBuilder(config=OpenDataSciConfig(), agent_messaging=True)
+        assert len(builder.build()) == 1

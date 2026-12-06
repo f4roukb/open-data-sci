@@ -17,7 +17,6 @@ def create_openai_model(config: OpenDataSciConfig) -> BaseChatModel:
     return ChatOpenAI(
         model=config.model,
         api_key=config.openai_api_key,
-        temperature=config.primary_temperature,
         reasoning_effort="medium",
         model_kwargs={"prompt_cache_key": _PROMPT_CACHE_KEY},
     )
@@ -32,7 +31,6 @@ def create_openai_secondary_model(config: OpenDataSciConfig) -> BaseChatModel:
     return ChatOpenAI(
         model=config.secondary_model,
         api_key=config.openai_api_key,
-        temperature=0,
         max_tokens=1000,
         model_kwargs={"prompt_cache_key": _PROMPT_CACHE_KEY},
     )
@@ -42,8 +40,8 @@ def cached_system_prompt(prompt: str) -> str:
     """Return the system prompt unchanged.
 
     OpenAI performs automatic prompt caching for any prompt prefix >= 1024
-    tokens on `gpt-4o` and newer models, so no client-side cache markers are
-    needed. The model is constructed with a stable `prompt_cache_key` to keep
-    routing consistent and maximise cache hit rates.
+    tokens, so no client-side cache markers are needed. The model is
+    constructed with a stable `prompt_cache_key` to keep routing consistent
+    and maximise cache hit rates.
     """
     return prompt

@@ -24,19 +24,16 @@
 # not the underlying model name — they may differ depending on how you named
 # the deployment in the Azure portal.
 provider: azure
-model: gpt-5.6-sol
+model: gpt-6.2-sol
 
 # ── Secondary (auxiliary) model ───────────────────────────────────────────────
 secondary_provider: azure
-secondary_model: gpt-5.6-luna
+secondary_model: gpt-6-luna
 
-# ── Sampling ──────────────────────────────────────────────────────────────────
-primary_temperature: 0.1
-
-# ── Azure endpoint & API version ─────────────────────────────────────────────
-# Falls back to AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_API_VERSION env vars.
+# ── Azure endpoint ────────────────────────────────────────────────────────────
+# Falls back to AZURE_OPENAI_ENDPOINT env var.  Requests go to the v1 GA API
+# ({endpoint}/openai/v1/), which takes no dated api-version.
 # azure_endpoint: https://my-resource.openai.azure.com
-# azure_api_version: 2025-01-01-preview
 
 # ── Agent identity ────────────────────────────────────────────────────────────
 name: Sai

@@ -1,33 +1,13 @@
 """Unit tests for opendatasci._tui.app."""
 
-import importlib.metadata
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 import pytest
 
 from opendatasci._tui.adapter import SubmitAction
-from opendatasci._tui.app import OpenDataSciApp, _get_version, main
+from opendatasci._tui.app import OpenDataSciApp, main
 from opendatasci.configs import OpenDataSciConfig
-
-# ---------------------------------------------------------------------------
-# _get_version
-# ---------------------------------------------------------------------------
-
-
-class TestGetVersion:
-    def test_returns_installed_version(self) -> None:
-        with patch.object(importlib.metadata, "version", return_value="1.2.3"):
-            assert _get_version() == "1.2.3"
-
-    def test_falls_back_to_hardcoded_when_package_missing(self) -> None:
-        with patch.object(
-            importlib.metadata,
-            "version",
-            side_effect=importlib.metadata.PackageNotFoundError,
-        ):
-            assert _get_version() == "0.2.0"
-
 
 # ---------------------------------------------------------------------------
 # main() — argument parsing
@@ -66,7 +46,7 @@ class TestMainArgparse:
         assert self._agent_config(["data.csv"]).provider == "anthropic"
 
     def test_default_model_anthropic_is_claude_sonnet(self) -> None:
-        assert self._agent_config(["data.csv"]).model == "claude-sonnet-5"
+        assert self._agent_config(["data.csv"]).model == "claude-sonnet-5-5"
 
     def test_region_flag_is_removed(self) -> None:
         """--region is no longer a valid flag; aws_region defaults via OpenDataSciConfig."""
@@ -89,7 +69,7 @@ class TestMainArgparse:
 
     def test_missing_selection_excludes_fields_set_by_config_yaml(self, tmp_path: Path) -> None:
         yaml_file = tmp_path / "cfg.yaml"
-        yaml_file.write_text("provider: openai\nmodel: gpt-4o\n")
+        yaml_file.write_text("provider: openai\nmodel: gpt-6.2-sol\n")
         app_cls = self._run_main(["data.csv", "--config", str(yaml_file)])
         missing = app_cls.call_args[1]["missing_selection"]
         assert "provider" not in missing
@@ -111,7 +91,7 @@ class TestMainArgparse:
                 patch("opendatasci._tui.app.load_secrets", return_value={}),
                 patch(
                     "opendatasci._tui.app.load_settings",
-                    return_value={"theme": "light", "provider": "openai", "model": "gpt-4o"},
+                    return_value={"theme": "light", "provider": "openai", "model": "gpt-6.2-sol"},
                 ),
             ):
                 main()
@@ -141,13 +121,13 @@ class TestMainArgparse:
     def test_config_flag_loads_yaml(self, tmp_path: Path) -> None:
         yaml_file = tmp_path / "cfg.yaml"
         yaml_file.write_text(
-            "provider: openai\nmodel: gpt-4o\nsecondary_provider: anthropic\nsecondary_model: claude-haiku-4-5\n"
+            "provider: openai\nmodel: gpt-6.2-sol\nsecondary_provider: anthropic\nsecondary_model: claude-haiku-5-5\n"
         )
         cfg = self._agent_config(["data.csv", "--config", str(yaml_file)])
         assert cfg.provider == "openai"
-        assert cfg.model == "gpt-4o"
+        assert cfg.model == "gpt-6.2-sol"
         assert cfg.secondary_provider == "anthropic"
-        assert cfg.secondary_model == "claude-haiku-4-5"
+        assert cfg.secondary_model == "claude-haiku-5-5"
 
 
 # ---------------------------------------------------------------------------

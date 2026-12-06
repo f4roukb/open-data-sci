@@ -29,7 +29,7 @@ sudo dnf install -y bubblewrap socat ripgrep
 sudo pacman -S --noconfirm bubblewrap socat ripgrep
 ```
 
-Additionally, install the [GitHub CLI](https://cli.github.com) (`gh`) to use the built-in **`github.com`** skill (`execute_cli_command` shells out to it for read-oriented GitHub lookups):
+Additionally, install the [GitHub CLI](https://cli.github.com) (`gh`) to use the built-in **`github-com`** skill (the `execute` tool runs it as a shell command for read-oriented GitHub lookups):
 
 ```bash
 # macOS
@@ -63,19 +63,26 @@ The default installation includes the Anthropic and OpenAI clients. Install addi
 | `open-data-sci[azure]` | Azure OpenAI |
 | `open-data-sci[ollama]` | Ollama (local models) |
 
+### Python environment
+
+On your own machine, the agent's code runs in a Python environment of its own, created once at `~/.opendatasci/pyenvs/default` with the core data science libraries (pandas, polars, DuckDB, scikit-learn, statsmodels, matplotlib, ...). The first launch sets it up behind a progress bar. The environment lives outside your workspace, so executed code can use it but not alter it, and code execution itself stays offline.
+
+The agent can add more from an allowlist of trusted packages (MLflow, LightGBM, XGBoost, Optuna, SHAP, ...) with its `install_python_packages` tool. Only plain PyPI requirements are accepted, installed as prebuilt wheels with your API keys withheld from the installer. The built-in **`python-environment`** skill documents the environment and the installable libraries, including MLflow experiment tracking. This applies on the desktop; an agent served from the cloud runs code in a sandbox that brings its own packages, which the agent can list with `list_python_libs` but not change.
+
+**Deep learning** (PyTorch, JAX, Flax, Transformers, Sentence-Transformers) is off by default because it adds several gigabytes. The first launch asks whether to include it; or set `DEEP_LEARNING=true` (or `deep_learning: true` in a config file). It is required for the built-in **Deep Learning** skill. It needs Linux, or macOS 14+ on Apple Silicon: PyTorch has no wheels for Intel Macs.
+
+> **GPU access inside the sandbox is opt-in, and it's a real host-kernel exposure.** When the environment contains a deep-learning framework (`torch`, `jax`, `transformers`, `sentence-transformers`), the sandbox bind-mounts the host's accelerator device nodes (`/dev/nvidia*`, `/dev/dri/renderD*`, `/dev/dxg` for WSL2, and `/dev/accel/*` for NPUs on Linux) so those frameworks can actually use the hardware — otherwise sandboxed code has no path to accelerator hardware at all. This is a materially different risk than the sandbox's filesystem/network isolation: it hands sandboxed code direct `ioctl` access to the host kernel's GPU driver (GPU driver ioctl surfaces have a real CVE history), and there's no GPU-equivalent of the CPU/memory resource limits the sandbox otherwise enforces. A warning is logged whenever this activates. See the module docstring in `opendatasci/sandbox/srt.py` for the full detail — deep learning on macOS runs on CPU only, with no accelerator passthrough. Leave deep learning off to disable this entirely.
+
 ### Capability extras
 
 ```bash
-pip install "open-data-sci[deep-learning]" # Deep learning on the host — PyTorch, JAX, Transformers, Sentence-Transformers
 pip install "open-data-sci[finance]" # Finance data — yfinance
 ```
 
-The `[deep-learning]` extra — deep learning directly on the host, for machines with a GPU or NPU — is required for the built-in **Deep Learning** skill; `[finance]` for the built-in **`finance.yahoo.com`** skill. Combine extras freely:
-
-> **GPU access inside the sandbox is opt-in, and it's a real host-kernel exposure.** When a `[deep-learning]` package (`torch`, `jax`, `transformers`, `sentence-transformers`) is installed, the sandbox bind-mounts the host's accelerator device nodes (`/dev/nvidia*`, `/dev/dri/renderD*`, `/dev/dxg` for WSL2, and `/dev/accel/*` for NPUs on Linux) so those frameworks can actually use the hardware — otherwise sandboxed code has no path to accelerator hardware at all. This is a materially different risk than the sandbox's filesystem/network isolation: it hands sandboxed code direct `ioctl` access to the host kernel's GPU driver (GPU driver ioctl surfaces have a real CVE history), and there's no GPU-equivalent of the CPU/memory resource limits the sandbox otherwise enforces. A warning is logged whenever this activates. See the module docstring in `opendatasci/sandbox/srt.py` for the full detail — deep learning on macOS runs on CPU only, with no accelerator passthrough. Uninstall the `[deep-learning]` packages to disable this entirely.
+The `[finance]` extra is for the built-in **`finance-yahoo-com`** skill. Combine extras freely:
 
 ```bash
-pip install "open-data-sci[aws,gemini,deep-learning,finance]"
+pip install "open-data-sci[aws,gemini,finance]"
 ```
 
 ---
@@ -90,14 +97,16 @@ on first launch.
 
 | Provider | `provider` value | Default model | Auth |
 |----------|-------------------|---------------|------|
-| Anthropic *(default)* | `anthropic` | `claude-sonnet-5` | `ANTHROPIC_API_KEY` |
-| OpenAI | `openai` | `gpt-5.6-sol` | `OPENAI_API_KEY` |
-| AWS Bedrock | `bedrock` | `us.anthropic.claude-sonnet-5` | boto3 credential chain |
-| Google Gemini | `gemini` | `gemini-3.5-flash` | `GOOGLE_API_KEY` |
-| Google Vertex AI | `vertexai` | `gemini-3.5-flash` | Application Default Credentials |
-| Azure OpenAI | `azure` | `gpt-5.6-sol` | `AZURE_OPENAI_API_KEY` or service principal |
+| Anthropic *(default)* | `anthropic` | `claude-sonnet-5-5` | `ANTHROPIC_API_KEY` |
+| OpenAI | `openai` | `gpt-6.2-sol` | `OPENAI_API_KEY` |
+| AWS Bedrock | `bedrock` | `us.anthropic.claude-sonnet-5-5` | boto3 credential chain |
+| Google Gemini | `gemini` | `gemini-4-hydrogen` | `GOOGLE_API_KEY` |
+| Google Vertex AI | `vertexai` | `gemini-4-hydrogen` | Application Default Credentials |
+| Azure OpenAI | `azure` | `gpt-6.2-sol` | `AZURE_OPENAI_API_KEY` or service principal |
 | Ollama | `ollama` | `qwen3.5:9b` | none (local server) |
 | OpenAI-compatible server (e.g. vLLM) | `openai_compatible_server` | `Qwen/Qwen3.5-4B` | none (self-hosted) |
+
+Local providers (`ollama`, `openai_compatible_server`) support **Qwen 3.5 up to Qwen 4** (e.g. `qwen3.5:9b`, `qwen3.5:27b`, `qwen3.8:27b` on Ollama; `Qwen/Qwen3.5-4B` on vLLM). Serve them with tool calling enabled.
 
 ### Authentication
 
@@ -200,7 +209,6 @@ later from `/config` (or `/settings`) without relaunching.
 | Key | Action |
 |-----|--------|
 | `Ctrl+C` | Stop the running agent turn; press again while idle to quit |
-| `Ctrl+R` | Reset session |
 | `Ctrl+L` | Clear conversation |
 | `Escape` | Focus input box; step back a level in `/config` |
 | `Tab` | Cycle `@file` and `/command` completions |
@@ -229,10 +237,10 @@ The Python API is async-first. Every public method that touches the network is a
 
 ```python
 import asyncio
-from opendatasci import create_agent, Invocation
+from opendatasci import create_desktop_agent, Invocation
 
 async def main() -> None:
-    async with create_agent("sales.csv") as agent:
+    async with create_desktop_agent("sales.csv") as agent:
         invocation = Invocation.from_text("What is the average revenue by region?")
         async for event in agent.astream(invocation):
             if event.type == "token":
@@ -246,16 +254,15 @@ asyncio.run(main())
 ### With a custom provider
 
 ```python
-from opendatasci import create_agent, Invocation, OpenDataSciConfig
+from opendatasci import create_desktop_agent, Invocation, OpenDataSciConfig
 
 config = OpenDataSciConfig(
     provider="openai",
-    model="gpt-5.6-sol",
+    model="gpt-6.2-sol",
     openai_api_key="sk-...",
-    primary_temperature=0.2,
 )
 
-async with create_agent("data.parquet", config=config) as agent:
+async with create_desktop_agent("data.parquet", config=config) as agent:
     async for event in agent.astream(Invocation.from_text("Train a gradient-boosting model on the target column.")):
         ...
 ```
@@ -307,12 +314,11 @@ Pass `--config path/to/file.yaml` to the TUI or use `OpenDataSciConfig.from_yaml
 ```yaml
 # opendatasci_config.yaml
 provider: anthropic
-model: claude-sonnet-5
+model: claude-sonnet-5-5
 
 secondary_provider: openai
-secondary_model: gpt-5.6-luna
+secondary_model: gpt-6-luna
 
-primary_temperature: 0.1
 
 worker_timeout_seconds: 600
 autocompaction_threshold: 80000
@@ -328,7 +334,7 @@ config = OpenDataSciConfig.from_yaml("opendatasci_config.yaml")
 
 ## Workspace structure
 
-OpenDataSci reads from and writes to a **workspace** — a local directory containing your data files.
+OpenDataSci reads from and writes to a **workspace** — a directory on your machine containing your data files.
 
 ```
 my-project/
@@ -337,10 +343,8 @@ my-project/
 └── .opendatasci/            # managed by OpenDataSci
     ├── session.json         # session-to-thread mapping (auto-managed)
     ├── plans/                # persisted agent plans (auto-managed)
-    ├── dataset_notes/        # persisted dataset notes (auto-managed)
-    ├── dataset_profiling/    # persisted dataset profile cards (auto-managed)
-    ├── skills/               # optional — custom skill files (see below)
-    └── skill_domains/        # optional — custom skill-domain manifests
+    ├── knowledge/            # dataset profiles and notes, as an OKF bundle (auto-managed)
+    └── skills/               # optional — custom skill folders (see below)
 ```
 
 ### MCP tool servers
@@ -367,7 +371,7 @@ Only the `http` and `sse` transports are supported.
 
 ### Skills
 
-Create `.opendatasci/skills/` in your workspace and add Markdown files describing domain-specific methodology. The agent loads these automatically and applies them as additional expertise.
+Create `.opendatasci/skills/` in your workspace and add skill folders in the open [Agent Skills](https://agentskills.io/specification) format (`<name>/SKILL.md`). The agent sees each skill's description and loads the ones it needs as additional expertise. See [Skills](api/skills.md).
 
 ---
 
@@ -383,21 +387,17 @@ Create `.opendatasci/skills/` in your workspace and add Markdown files describin
 | `OPENAI_API_KEY` | OpenAI / OpenAI-compatible server API key |
 | `GOOGLE_API_KEY` | Google Gemini API key |
 | `AZURE_OPENAI_API_KEY` | Azure OpenAI API key |
-| `AZURE_OPENAI_ENDPOINT` | Azure OpenAI resource URL |
-| `AZURE_OPENAI_API_VERSION` | Azure OpenAI API version (default: `2025-01-01-preview`) |
+| `AZURE_OPENAI_ENDPOINT` | Azure OpenAI resource URL (requests use the v1 GA API, `{endpoint}/openai/v1/`) |
 | `REGION` | Cloud region (Bedrock, default: `us-east-1`) |
 | `GOOGLE_CLOUD_PROJECT` | GCP project ID (Vertex AI) |
 | `GOOGLE_CLOUD_LOCATION` | Vertex AI region |
 | `LLM_SERVER_BASE_URL` | Custom endpoint (Ollama / OpenAI-compatible server) |
-| `PRIMARY_TEMPERATURE` | Sampling temperature for the primary model (default: `0.0`) |
 | `NAME` | Display name for the agent (default: `Sai`) |
 | `MCP_SERVERS` | MCP servers the agent may connect to |
-| `SKILLS_DIRECTORY` | Path to a directory of custom skill files, loaded in addition to built-ins |
+| `SKILLS_DIRECTORY` | Path to a directory of custom skill folders, loaded in addition to built-ins |
 | `BUILTIN_SKILLS_DIRECTORY` | Override the bundled built-in skills directory |
-| `SKILL_DOMAINS_DIRECTORY` | Path to a directory of custom skill domains, loaded in addition to built-ins |
-| `BUILTIN_SKILL_DOMAINS_DIRECTORY` | Override the bundled built-in skill domains directory |
 | `WORKER_TIMEOUT_SECONDS` | Max seconds to wait for spawned workers to finish (default: `300`) |
-| `AUTOCOMPACTION_THRESHOLD` | Token count at which context is compacted mid-turn (default: `96000`) |
+| `AUTOCOMPACTION_THRESHOLD` | Token count at which context is compacted mid-turn (default: `250000`) |
 | `CODE_EXEC_TIMEOUT` | Max seconds for one sandbox execution (default: `1800`) |
 
 A `.env` file in the current working directory is loaded automatically on startup.

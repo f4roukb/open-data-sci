@@ -5,7 +5,7 @@ from langchain_core.messages import AIMessageChunk
 from langchain_core.outputs import ChatGenerationChunk
 
 from opendatasci.configs import OpenDataSciConfig
-from opendatasci.models.anthropic import supports_adaptive_thinking
+from opendatasci.models.anthropic import ADAPTIVE_THINKING_NO_DISPLAY
 
 _BedrockBase: type[BaseChatModel] | None
 try:
@@ -56,19 +56,16 @@ def create_bedrock_model(config: OpenDataSciConfig) -> BaseChatModel:
     return _CustomBedrockConverse(
         model=config.model,
         region_name=config.aws_region,
-        # No explicit temperature: adaptive thinking doesn't require it, and
-        # Opus 4.7+/Sonnet 5 reject sampling parameters with a 400.
         max_tokens=16000,
         additional_model_request_fields={
-            "thinking": {"type": "adaptive"},
+            "thinking": ADAPTIVE_THINKING_NO_DISPLAY,
             "output_config": {"effort": "medium"},
         },
         # langchain-aws's set_disable_streaming validator only recognises
-        # "claude-3" model IDs as streaming-capable.  Claude 4 models
-        # (claude-sonnet-5, etc.) match none of the patterns and default to
-        # disable_streaming=True, causing every response to arrive as a single
-        # non-streamed chunk.  Claude 4 supports Bedrock ConverseStream with
-        # tools, so we override the auto-detection explicitly.
+        # "claude-3" model IDs as streaming-capable, so current Claude IDs
+        # default to disable_streaming=True and every response would arrive as
+        # a single non-streamed chunk.  They support ConverseStream with tools,
+        # so override the auto-detection explicitly.
         disable_streaming=False,
     )
 
@@ -79,21 +76,23 @@ def is_bedrock_model(llm: Any) -> bool:
 
 
 def create_bedrock_secondary_model(config: OpenDataSciConfig) -> BaseChatModel:
-    """Instantiate a cheap Bedrock model for auxiliary tasks (thinking disabled)."""
-    if _BedrockBase is None:
+    """Instantiate a cheap Bedrock model for auxiliary tasks.
+
+    Thinking cannot be turned off on current Claude models, so the secondary
+    model runs adaptive thinking at ``medium`` effort, like every model, with
+    ``max_tokens`` leaving headroom for it on top of the short auxiliary answer.
+    """
+    if _CustomBedrockConverse is None:
         raise ValueError("langchain-aws is not installed.")
-    if supports_adaptive_thinking(config.secondary_model):
-        # Explicit temperature is rejected on Opus 4.7+ and Sonnet 5.
-        return _BedrockBase(
-            model=config.secondary_model,
-            region_name=config.aws_region,
-            max_tokens=1000,
-        )
-    return _BedrockBase(
+    return _CustomBedrockConverse(
         model=config.secondary_model,
         region_name=config.aws_region,
-        temperature=0,
-        max_tokens=1000,
+        max_tokens=4000,
+        disable_streaming=False,  # see create_bedrock_model
+        additional_model_request_fields={
+            "thinking": ADAPTIVE_THINKING_NO_DISPLAY,
+            "output_config": {"effort": "medium"},
+        },
     )
 
 

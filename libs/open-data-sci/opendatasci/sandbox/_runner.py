@@ -1,6 +1,7 @@
-"""Injected into the SRT sandbox session directory and executed as a subprocess.
+"""Copied into each sandbox's session directory and executed as a subprocess.
 
-Reads user code from an env-var, executes it inside a fresh namespace (no
+Reads user code and the workspace directory from env-vars (named as in
+``opendatasci.sandbox.base.runner_env``), executes it inside a fresh namespace (no
 state carries over from any prior call), and emits a single JSON payload to
 stdout.
 """
@@ -19,7 +20,7 @@ try:
 except ImportError:
     pd = None  # type: ignore[assignment]
 
-WORKSPACE = os.environ.get("OPENDATASCI_WORKSPACE", "/tmp/opendatasci_workspace")
+WORKSPACE = os.environ["OPENDATASCI_WORKSPACE"]
 code = base64.b64decode(os.environ["OPENDATASCI_CODE_B64"]).decode("utf-8")
 
 # Duplicated verbatim from ``opendatasci.sandbox.base.PAYLOAD_SENTINEL`` --
@@ -64,8 +65,7 @@ class _TeeStdout(io.TextIOBase):
 namespace: dict[str, object] = {}
 
 workspacedir = Path(WORKSPACE)
-opendatasci_directory = workspacedir / ".opendatasci"
-opendatasci_directory.mkdir(parents=True, exist_ok=True)
+artifacts_directory = workspacedir / "artifacts"
 os.chdir(str(workspacedir))
 
 saved_results: dict[str, object] = {}
@@ -78,12 +78,12 @@ def save_result(name: str, value: object) -> None:
 namespace.update(
     {
         "workspacedir": workspacedir,
-        "opendatasci_directory": opendatasci_directory,
+        "artifacts_directory": artifacts_directory,
         "save_result": save_result,
     }
 )
 
-skip_keys = {"workspacedir", "opendatasci_directory", "save_result", "__builtins__"}
+skip_keys = {"workspacedir", "artifacts_directory", "save_result", "__builtins__"}
 
 original_stdout = sys.stdout
 tee = _TeeStdout(original_stdout)

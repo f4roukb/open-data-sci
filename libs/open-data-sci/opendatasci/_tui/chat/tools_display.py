@@ -8,13 +8,39 @@ Usage::
 
     from opendatasci._tui.tools_display import REGISTRY, ToolDisplay
 
-    display = REGISTRY.get("execute_python_code", ToolDisplay(label="execute_python_code"))
+    display = REGISTRY.get(ExecuteTool.TOOL_NAME, ToolDisplay(label="Code"))
     print(display.label)  # Code
 """
 
 import types
 
 from opendatasci._utils.pydantic_utils import FrozenStrictBaseModel
+from opendatasci.tools.coding import (
+    ExecuteTool,
+    ListPythonLibsTool,
+    VerifyPythonCodeTool,
+)
+from opendatasci.tools.dataset_info import (
+    ProfileDatasetTool,
+    ReadDatasetInfoTool,
+    UpdateDatasetInfoTool,
+)
+from opendatasci.tools.files import EditFileTool, ReadFileTool, WriteFileTool
+from opendatasci.tools.media import RenderImageTool
+from opendatasci.tools.messaging import ListAgentsTool, MessageAgentTool
+from opendatasci.tools.modes import ExitPlanModeTool, ExitSelfReviewModeTool, SwitchAgentModeTool
+from opendatasci.tools.python_env import InstallPythonPackagesTool
+from opendatasci.tools.skills import ListSkillsTool, LoadSkillTool
+from opendatasci.tools.tasks import (
+    CheckTaskTool,
+    ListTasksTool,
+    MonitorTaskTool,
+    StopTaskTool,
+    TaskTool,
+)
+from opendatasci.tools.user_interaction import AskUserMcqTool
+from opendatasci.tools.web import FetchUrlTool, WebSearchTool
+from opendatasci.tools.workspace import ListWorkspaceFilesTool
 
 
 class ToolDisplay(FrozenStrictBaseModel):
@@ -51,79 +77,85 @@ def register(tool_name: str, display: ToolDisplay) -> None:
 
 
 # ── Registrations ─────────────────────────────────────────────────────────────
-# String literals are used for tool names so this module stays free of imports
-# from opendatasci.tools.factory (which creates a circular dependency).
 
-register("execute_python_code", ToolDisplay(label="Code", summary_arg="summary"))
-register("execute_cli_command", ToolDisplay(label="Command", summary_arg="summary"))
+register(ExecuteTool.TOOL_NAME, ToolDisplay(label="Code", summary_arg="summary"))
 register(
-    "list_python_libs",
+    ListPythonLibsTool.TOOL_NAME,
     ToolDisplay(label="Checking available libraries", summary_arg="summary"),
 )
 register(
-    "switch_agentic_mode",
+    InstallPythonPackagesTool.TOOL_NAME,
+    ToolDisplay(label="Installing packages", summary_arg="summary"),
+)
+register(
+    SwitchAgentModeTool.TOOL_NAME,
     ToolDisplay(label="Switching mode", summary_arg="summary"),
 )
-register("exit_plan_mode", ToolDisplay(label="Planning complete", summary_arg="summary"))
-register("load_skill", ToolDisplay(label="Loading skill", summary_arg="summary"))
+register(ExitPlanModeTool.TOOL_NAME, ToolDisplay(label="Planning complete", summary_arg="summary"))
+register(LoadSkillTool.TOOL_NAME, ToolDisplay(label="Loading skill", summary_arg="summary"))
 register(
-    "list_skills",
+    ListSkillsTool.TOOL_NAME,
     ToolDisplay(label="Checking available skills", summary_arg="summary"),
 )
-register("task", ToolDisplay(label="Spawning workers", summary_arg="summary"))
+register(TaskTool.TOOL_NAME, ToolDisplay(label="Spawning workers", summary_arg="summary"))
 register(
-    "check_task",
+    CheckTaskTool.TOOL_NAME,
     ToolDisplay(label="Checking task status", summary_arg="summary"),
 )
 register(
-    "list_tasks",
+    ListTasksTool.TOOL_NAME,
     ToolDisplay(label="Listing background tasks", summary_arg="summary"),
 )
-register("stop_task", ToolDisplay(label="Stopping task", summary_arg="summary"))
+register(StopTaskTool.TOOL_NAME, ToolDisplay(label="Stopping task", summary_arg="summary"))
 register(
-    "monitor_task",
+    MonitorTaskTool.TOOL_NAME,
     ToolDisplay(label="Monitoring task", summary_arg="summary"),
 )
 register(
-    "read_dataset_info",
+    ReadDatasetInfoTool.TOOL_NAME,
     ToolDisplay(
         label="Reading dataset information",
         summary_arg="summary",
     ),
 )
 register(
-    "update_dataset_info",
+    UpdateDatasetInfoTool.TOOL_NAME,
     ToolDisplay(label="Updating dataset notes", summary_arg="summary"),
 )
 register(
-    "profile_dataset",
+    ProfileDatasetTool.TOOL_NAME,
     ToolDisplay(label="Profiling dataset", summary_arg="summary"),
 )
+register(ReadFileTool.TOOL_NAME, ToolDisplay(label="Reading file", summary_arg="summary"))
+register(EditFileTool.TOOL_NAME, ToolDisplay(label="Editing file", summary_arg="summary"))
+register(WriteFileTool.TOOL_NAME, ToolDisplay(label="Writing file", summary_arg="summary"))
+register(ListAgentsTool.TOOL_NAME, ToolDisplay(label="Listing agents", summary_arg="summary"))
+register(MessageAgentTool.TOOL_NAME, ToolDisplay(label="Messaging agent", summary_arg="summary"))
 register(
-    "list_workspace_files",
+    ListWorkspaceFilesTool.TOOL_NAME,
     ToolDisplay(label="Listing workspace files", summary_arg="summary"),
 )
 register(
-    "render_image",
+    RenderImageTool.TOOL_NAME,
     ToolDisplay(label="Displaying image", summary_arg="summary"),
 )
 register(
-    "web_search",
+    WebSearchTool.TOOL_NAME,
     ToolDisplay(label="Searching the web", summary_arg="summary"),
 )
 register(
-    "fetch_url",
+    FetchUrlTool.TOOL_NAME,
     ToolDisplay(label="Fetching web content", summary_arg="summary"),
 )
 register(
-    "ask_user_mcq",
+    AskUserMcqTool.TOOL_NAME,
     ToolDisplay(label="Question", summary_arg="summary", display_status=False),
 )
 register(
-    "exit_self_review_mode",
+    ExitSelfReviewModeTool.TOOL_NAME,
     ToolDisplay(label="Done reviewing progress", summary_arg="summary"),
 )
 register(
-    "verify_python_code",
+    VerifyPythonCodeTool.TOOL_NAME,
     ToolDisplay(label="Reviewing code", summary_arg="summary"),
 )

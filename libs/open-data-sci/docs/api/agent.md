@@ -7,27 +7,51 @@
 The agent must be used as an async context manager. The sandbox is created on entry and closed on exit:
 
 ```python
-from opendatasci import Invocation, create_agent
+from opendatasci import Invocation, create_desktop_agent
 
-async with create_agent("data.csv") as agent:
+async with create_desktop_agent("data.csv") as agent:
     async for event in agent.astream(Invocation.from_text("Describe this dataset")):
         print(event)
 ```
 
-For advanced use cases where you need to control each dependency explicitly, construct the agent directly:
+To choose each dependency yourself, for example to serve agents from the cloud ([Deploying on AWS](cloud.md)), construct `Agent` directly. Every dependency that holds state is required, and `Agent` has no desktop defaults. This is roughly what `create_desktop_agent()` does, without messaging and the managed Python environment:
 
 ```python
-from opendatasci.agents.agents import Agent
-from opendatasci.workspace.local import LocalWorkspace
-from opendatasci import Invocation, OpenDataSciConfig
+from pathlib import Path
 
-workspace = LocalWorkspace("./data/")
-config = OpenDataSciConfig(provider="anthropic")
+from langgraph.checkpoint.memory import MemorySaver
 
-async with Agent(workspace=workspace, config=config) as agent:
+from opendatasci import Agent, Invocation, OpenDataSciConfig
+from opendatasci.configs import OpenDataSciMode
+from opendatasci.context.desktop import DesktopContextStore
+from opendatasci.sandbox.srt import SRTSandboxFactory
+from opendatasci.session.desktop_session_manager import DesktopSessionManager
+from opendatasci.skills.desktop_store import DesktopSkillStore
+from opendatasci.tasks.desktop_task_manager import DesktopBackgroundTaskManager, worker_outputs_dir
+from opendatasci.workspace.desktop import DesktopWorkspace
+
+path = Path("./data").resolve()
+async with Agent(
+    workspace=DesktopWorkspace(path),
+    session_id="s1",
+    tenant_id="me",  # who the agent works for: create_desktop_agent uses the OS user
+    session_manager=DesktopSessionManager(path, "s1"),
+    context_store=DesktopContextStore(path),
+    skill_store=DesktopSkillStore(mode=OpenDataSciMode.DESKTOP),  # the built-in skills
+    background_task_manager=DesktopBackgroundTaskManager(output_root=worker_outputs_dir()),
+    sandbox_factory=SRTSandboxFactory(),
+    checkpointer=MemorySaver(),  # in memory: use a shared one with several replicas
+    config=OpenDataSciConfig(provider="anthropic"),
+) as agent:
     async for event in agent.astream(Invocation.from_text("Analyse sales trends")):
         ...
 ```
+
+The skill store's `mode` decides which skills are offered: `CLOUD` hides the desktop-only ones (see [Skills](skills.md)).
+
+## Agent ID and messaging
+
+Each agent has an `agent_id`, set on creation (`Agent(agent_id=...)`, a new short ID by default), separate from its session ID. Other agents working in the same workspace address it by that ID. Pass a `cross_session_manager` to let the agent list and message them; `create_desktop_agent()` does this on the desktop. See [Agent Messaging](communication.md).
 
 ## Streaming events
 
@@ -89,36 +113,37 @@ print("Compacted:", summary)
 
 A session manager tracks the mapping from a session to its conversation threads in the graph checkpointer. Clearing the conversation (`clear_chat_history`) creates a new thread, so no prior state is visible to the LLM on the next turn.
 
-The default `LocalSessionManager` persists this mapping to `.opendatasci/session.json` inside the workspace. For cloud or multi-process deployments — where two agent instances must share a conversation — replace it with a custom `BaseSessionManager` backed by shared storage:
+`create_desktop_agent()` uses `DesktopSessionManager`, which persists this mapping to `.opendatasci/session.json` inside the workspace. For cloud or multi-process deployments — where two agent instances must share a conversation — replace it with a custom `BaseSessionManager` backed by shared storage:
 
 ```python
 import uuid
-from opendatasci.session.session_manager import BaseSessionManager
+from opendatasci.session.base import BaseSessionManager
 
 class RedisSessionManager(BaseSessionManager):
-    def get_or_create_thread(self) -> uuid.UUID: ...
-    def create_thread(self) -> uuid.UUID: ...
-    def get_current_thread(self) -> uuid.UUID: ...
+    async def get_or_create_thread(self) -> uuid.UUID: ...
+    async def create_thread(self) -> uuid.UUID: ...
+    async def get_current_thread(self) -> uuid.UUID: ...
 
-from opendatasci.agents.agents import Agent
-from opendatasci import LocalWorkspace, OpenDataSciConfig
+from opendatasci import Agent
 
 async with Agent(
-    workspace=LocalWorkspace("data/"),
+    workspace=workspace,
+    session_id="s1",
+    tenant_id="me",
     session_manager=RedisSessionManager(),
-    config=OpenDataSciConfig(),
+    # ...and the other dependencies, as in Agent
 ) as agent:
     ...
 ```
 
-::: opendatasci.session.session_manager.BaseSessionManager
+::: opendatasci.session.base.BaseSessionManager
     options:
       show_root_heading: true
       show_source: false
 
 ---
 
-::: opendatasci.session.session_manager.LocalSessionManager
+::: opendatasci.session.desktop_session_manager.DesktopSessionManager
     options:
       show_root_heading: true
       show_source: false
@@ -134,6 +159,8 @@ Workers run concurrently by design, each in its own sandbox, so their code and C
 A subtask can run in one of two modes. In the foreground, it runs to completion and returns its result immediately, blocking the conversation until it's done — the right choice when OpenDataSci needs the result before it can proceed. In the background, it's scheduled instead: the tool call returns right away with a task ID, and OpenDataSci keeps the conversation moving while the work continues — the right choice for long-running work like heavy training runs or large-scale processing. `agent.task_manager` exposes the full task-tracking API for background subtasks, including `listen_task_updates()` for learning about completions without polling — see [Background Tasks](tasks.md).
 
 A background task's result reaches the model automatically if it finishes while the agent is already working on something else. If it finishes while the agent is idle, delivering it is up to whoever is driving the agent — the bundled TUI does this for you — see [Background Tasks](tasks.md) for how.
+
+Each worker has its own `agent_id` too. When the spawning agent has messaging, the `task` tool passes the worker the same `cross_session_manager`; the worker binds it to its ID and, while it runs, other agents — including other workers — can list and message it ([Agent Messaging](communication.md)).
 
 ::: opendatasci.agents.workers.WorkerAgent
     options:

@@ -3,26 +3,21 @@
 import json
 from contextlib import asynccontextmanager
 from io import StringIO
-from pathlib import Path
 from typing import Any, AsyncIterator
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from mcp.types import TextContent
 
-import opendatasci.tools.mcp as mcp_module
 from opendatasci.tools.mcp import (
     MCPServerSpec,
     MCPTool,
     MCPTransport,
     _build_args_model,
-    _parse_mcp_servers,
     _server_tag,
     check_mcp_server,
     discover_mcp_tools,
-    load_global_mcp_servers,
-    load_named_mcp_servers,
-    save_global_mcp_servers,
+    parse_mcp_servers,
 )
 
 _HTTP_SERVER = MCPServerSpec(name="server-a", url="http://localhost:8080")
@@ -47,25 +42,25 @@ def _patched_session(session: MagicMock):
 
 
 # ---------------------------------------------------------------------------
-# MCPServerSpec / _parse_mcp_servers
+# MCPServerSpec / parse_mcp_servers
 # ---------------------------------------------------------------------------
 
 
 class TestParseMcpServers:
     def test_defaults_to_http_transport(self) -> None:
         data = {"mcpServers": {"a": {"url": "http://localhost:8080"}}}
-        specs = _parse_mcp_servers(data)
+        specs = parse_mcp_servers(data)
         assert specs == [MCPServerSpec(name="a", url="http://localhost:8080")]
         assert specs[0].transport is MCPTransport.HTTP
 
     def test_reads_sse_transport(self) -> None:
         data = {"mcpServers": {"a": {"url": "http://localhost:8080", "type": "sse"}}}
-        specs = _parse_mcp_servers(data)
+        specs = parse_mcp_servers(data)
         assert specs[0].transport is MCPTransport.SSE
 
     def test_unknown_transport_falls_back_to_http(self) -> None:
         data = {"mcpServers": {"a": {"url": "http://localhost:8080", "type": "stdio"}}}
-        specs = _parse_mcp_servers(data)
+        specs = parse_mcp_servers(data)
         assert specs[0].transport is MCPTransport.HTTP
 
     def test_reads_headers(self) -> None:
@@ -74,106 +69,20 @@ class TestParseMcpServers:
                 "a": {"url": "http://localhost:8080", "headers": {"Authorization": "Bearer x"}}
             }
         }
-        specs = _parse_mcp_servers(data)
+        specs = parse_mcp_servers(data)
         assert specs[0].headers == {"Authorization": "Bearer x"}
 
     def test_missing_headers_defaults_to_empty_dict(self) -> None:
         data = {"mcpServers": {"a": {"url": "http://localhost:8080"}}}
-        specs = _parse_mcp_servers(data)
+        specs = parse_mcp_servers(data)
         assert specs[0].headers == {}
 
     def test_skips_entries_without_url_key(self) -> None:
         data = {"mcpServers": {"no-url": {"host": "localhost"}}}
-        assert _parse_mcp_servers(data) == []
+        assert parse_mcp_servers(data) == []
 
     def test_no_mcp_servers_key_returns_empty(self) -> None:
-        assert _parse_mcp_servers({"other": {}}) == []
-
-
-# ---------------------------------------------------------------------------
-# load_global_mcp_servers / save_global_mcp_servers
-# ---------------------------------------------------------------------------
-
-
-@pytest.fixture
-def _global_mcp_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Point the module's global MCP config path at a scratch file."""
-    config_path = tmp_path / "integrations" / "mcp.json"
-    monkeypatch.setattr(mcp_module, "_MCP_GLOBAL_CONFIG_PATH", config_path)
-    return config_path
-
-
-class TestLoadGlobalMcpServers:
-    def test_returns_empty_list_when_file_absent(self, _global_mcp_path: Path) -> None:
-        assert load_global_mcp_servers() == []
-
-    def test_returns_specs_from_valid_config(self, _global_mcp_path: Path) -> None:
-        _global_mcp_path.parent.mkdir(parents=True)
-        config = {
-            "mcpServers": {
-                "server-a": {"url": "http://localhost:8080"},
-                "server-b": {"url": "http://localhost:9000", "type": "sse"},
-            }
-        }
-        _global_mcp_path.write_text(json.dumps(config))
-        result = load_global_mcp_servers()
-        assert MCPServerSpec(name="server-a", url="http://localhost:8080") in result
-        assert (
-            MCPServerSpec(name="server-b", url="http://localhost:9000", transport=MCPTransport.SSE)
-            in result
-        )
-
-    def test_returns_empty_list_for_malformed_json(self, _global_mcp_path: Path) -> None:
-        _global_mcp_path.parent.mkdir(parents=True)
-        _global_mcp_path.write_text("not valid json {{{")
-        assert load_global_mcp_servers() == []
-
-    def test_prints_warning_for_malformed_json(self, _global_mcp_path: Path) -> None:
-        _global_mcp_path.parent.mkdir(parents=True)
-        _global_mcp_path.write_text("not valid json")
-        captured = StringIO()
-        with patch("sys.stderr", captured):
-            load_global_mcp_servers()
-        assert "Warning" in captured.getvalue()
-
-
-class TestSaveGlobalMcpServers:
-    def test_writes_url_type_and_headers(self, _global_mcp_path: Path) -> None:
-        servers = [
-            MCPServerSpec(
-                name="server-a",
-                url="http://localhost:8080",
-                transport=MCPTransport.SSE,
-                headers={"X-Api-Key": "secret"},
-            )
-        ]
-        save_global_mcp_servers(servers)
-        data = json.loads(_global_mcp_path.read_text())
-        entry = data["mcpServers"]["server-a"]
-        assert entry["url"] == "http://localhost:8080"
-        assert entry["type"] == "sse"
-        assert entry["headers"] == {"X-Api-Key": "secret"}
-
-    def test_omits_headers_key_when_empty(self, _global_mcp_path: Path) -> None:
-        save_global_mcp_servers([MCPServerSpec(name="a", url="http://x")])
-        data = json.loads(_global_mcp_path.read_text())
-        assert "headers" not in data["mcpServers"]["a"]
-
-    def test_round_trips_through_load(self, _global_mcp_path: Path) -> None:
-        servers = [MCPServerSpec(name="a", url="http://x", transport=MCPTransport.SSE)]
-        save_global_mcp_servers(servers)
-        assert load_global_mcp_servers() == servers
-
-
-class TestLoadNamedMcpServers:
-    def test_raises_for_missing_file(self, tmp_path: Path) -> None:
-        with pytest.raises(FileNotFoundError):
-            load_named_mcp_servers(tmp_path / "nope.json")
-
-    def test_reads_specs(self, tmp_path: Path) -> None:
-        config_path = tmp_path / "mcp.json"
-        config_path.write_text(json.dumps({"mcpServers": {"a": {"url": "http://x"}}}))
-        assert load_named_mcp_servers(config_path) == [MCPServerSpec(name="a", url="http://x")]
+        assert parse_mcp_servers({"other": {}}) == []
 
 
 # ---------------------------------------------------------------------------

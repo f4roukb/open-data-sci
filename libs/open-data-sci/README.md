@@ -10,7 +10,7 @@ A production-grade AI agent for data science and machine learning — run it as 
 - **Sandboxed code execution** — the agent writes and runs real Python and CLI code against your data, isolated from the host
 - **Zero-config first run** — point it at a file or directory and an interactive wizard handles the rest; every setting is also scriptable through YAML, environment variables, or the Python SDK
 - **Extensible** — connect [MCP servers](#mcp-servers) for extra tools, or add [custom skills](#custom-skills) to specialise the agent for a domain
-- **Cloud-portable architecture** — every stateful dependency (workspace, sandbox, memory, sessions, background tasks) sits behind an abstract interface, so a multi-tenant deployment is a matter of swapping implementations rather than rewriting the agent ([details](#cloud-portability))
+- **Desktop and AWS cloud** — every stateful dependency (workspace, sandbox, memory, sessions, background tasks) sits behind an abstract interface with desktop and AWS implementations, and other cloud providers and stacks can be added the same way, so a multi-tenant deployment is a matter of swapping implementations rather than rewriting the agent ([details](#desktop-and-aws-cloud))
 
 Full documentation, including the complete Python API reference: https://opendatasci.readthedocs.io/en/latest/
 
@@ -24,7 +24,7 @@ Full documentation, including the complete Python API reference: https://opendat
 - [The `/config` Panel](#the-config-panel)
 - [File Attachments](#file-attachments)
 - [Python SDK](#python-sdk)
-- [Cloud Portability](#cloud-portability)
+- [Desktop and AWS Cloud](#desktop-and-aws-cloud)
 - [Models](#models)
 - [MCP Servers](#mcp-servers)
 - [Custom Skills](#custom-skills)
@@ -62,21 +62,28 @@ pip install "open-data-sci[ollama]"    # Ollama (local models)
 
 Anthropic, OpenAI, and any OpenAI-compatible server (e.g. vLLM) work with no extra.
 
+### Python environment
+
+On your own machine, the agent's code runs in a Python environment of its own, created once at `~/.opendatasci/pyenvs/default` with the core data science libraries (pandas, polars, DuckDB, scikit-learn, statsmodels, matplotlib, ...). The first launch sets it up behind a progress bar, so nothing needs installing by hand. The environment lives outside your workspace, so executed code can use it but not alter it, and code execution itself stays offline.
+
+The agent can add more from an allowlist of trusted packages (MLflow, LightGBM, XGBoost, Optuna, SHAP, ...) with its `install_python_packages` tool. Only plain PyPI requirements are accepted, as prebuilt wheels, with your API keys withheld from the installer; anything else is refused. The **`python-environment`** skill documents the environment and the installable libraries, including MLflow experiment tracking.
+
+**Deep learning** (PyTorch, JAX, Flax, Transformers, Sentence-Transformers) is off by default because it adds several gigabytes. The first launch asks whether to include it, or set `DEEP_LEARNING=true` (or `deep_learning: true` in a config file) before launching. It is required for the **Deep Learning** skill.
+
+> **GPU access inside the sandbox is opt-in, and it's a real host-kernel exposure.** When the environment contains a deep-learning framework, the sandbox bind-mounts the host's accelerator device nodes so those frameworks can actually use the hardware — a materially different risk than the sandbox's filesystem/network isolation, since it hands sandboxed code direct access to the host kernel's GPU driver. A warning is logged whenever this activates; leave deep learning off to disable it entirely. See the documentation for the full breakdown (device nodes, per-platform coverage, and the underlying risk).
+
 ### Capability extras
 
 ```bash
-pip install "open-data-sci[deep-learning]" # Deep learning on the host — PyTorch, JAX, Transformers, Sentence-Transformers
 pip install "open-data-sci[finance]"       # Finance data — yfinance
 ```
 
-The `[deep-learning]` extra — deep learning directly on the host, for machines with a GPU or NPU — is required to use the **Deep Learning** skill; without it, the agent's sandboxed Python environment has no training framework available. The `[finance]` extra is required to use the **`finance.yahoo.com`** skill.
-
-> **GPU access inside the sandbox is opt-in, and it's a real host-kernel exposure.** Installing a `[deep-learning]` package makes the sandbox bind-mount the host's accelerator device nodes so those frameworks can actually use the hardware — a materially different risk than the sandbox's filesystem/network isolation, since it hands sandboxed code direct access to the host kernel's GPU driver. A warning is logged whenever this activates; uninstall the `[deep-learning]` packages to disable it entirely. See the documentation for the full breakdown (device nodes, per-platform coverage, and the underlying risk).
+The `[finance]` extra is required to use the **`finance.yahoo.com`** skill.
 
 Multiple extras can be combined:
 
 ```bash
-pip install "open-data-sci[aws,gemini,deep-learning,finance]"
+pip install "open-data-sci[aws,gemini,finance]"
 ```
 
 ---
@@ -111,10 +118,9 @@ For a reusable configuration across projects, create a YAML file and pass it wit
 ```yaml
 # datasci.yaml
 provider: anthropic
-model: claude-sonnet-5
+model: claude-sonnet-5-5
 secondary_provider: openai
-secondary_model: gpt-5.6-luna
-primary_temperature: 0.1
+secondary_model: gpt-6-luna
 ```
 
 ```bash
@@ -126,9 +132,9 @@ An annotated config file ships for every supported provider.
 ### Quick start with the Python SDK
 
 ```python
-from opendatasci import create_agent, Invocation
+from opendatasci import create_desktop_agent, Invocation
 
-async with create_agent("data.csv") as agent:
+async with create_desktop_agent("data.csv") as agent:
     invocation = Invocation.from_text("Summarise this dataset and train a model on the target column.")
     async for event in agent.astream(invocation):
         print(event)
@@ -209,8 +215,7 @@ Type `/` in the input box to trigger autocomplete. All commands are available at
 | `/config` (alias `/settings`) | Open the [configuration panel](#the-config-panel) — theme, models, providers, MCP servers, and more |
 | `/help` | Show all available commands |
 | `/ls-workspace` | List all files currently in the workspace |
-| `/models` | Jump straight into `/config`'s Models section (primary/secondary provider and model, primary temperature) |
-| `/reset` | Reset the agent session and reload data from disk |
+| `/models` | Jump straight into `/config`'s Models section (primary/secondary provider and model) |
 | `/exit` | Quit OpenDataSci |
 
 Switching provider or model from `/config` rebuilds the agent in the background; if the new provider/model fails to start (e.g. a missing API key), the error is reported and your current session keeps running untouched.
@@ -227,11 +232,14 @@ Run `/config` (or `/settings` — same command, either name works) to open a nav
 
 | Section | What's in it |
 |---------|--------------|
+| **Context** | Autocompaction threshold (tokens after which the context is compacted mid-turn) |
 | **Display** | Theme; Tips (toggle the rotating footer hints) |
-| **Integrations** | **MCP Servers** — add, verify, or remove [MCP servers](#mcp-servers) the agent can call, either by loading candidates from an `mcp.json` file or entering one manually (name, URL, transport, headers); **Custom skills** — point at a folder of [custom skills](#custom-skills) |
-| **Models** | Grouped under **Primary Model** (provider, model, sampling temperature) and **Secondary Model** (provider, model) — picking a new provider resets its paired model to that provider's default, and the model choices offered depend on whichever provider is currently selected |
+| **Integrations** | **MCP Servers** — add, verify, or remove [MCP servers](#mcp-servers) the agent can call, either by loading candidates from an `mcp.json` file or entering one manually (name, URL, transport, headers); **Custom skills** — point at a folder of [custom skills](#custom-skills) (applies to the current session only) |
+| **Models** | Grouped under **Primary Model** (provider, model) and **Secondary Model** (provider, model) — picking a new provider resets its paired model to that provider's default, and the model choices offered depend on whichever provider is currently selected |
 | **Personalization** | Agent display name |
-| **Subagents** | Worker timeout (max seconds a spawned worker may run) |
+| **Providers** | Credentials and endpoints per provider: Anthropic / OpenAI / Google API keys, Azure OpenAI API key and endpoint, Bedrock region, Vertex AI project and location, and the server URL for Ollama / OpenAI-compatible servers. API keys are masked, and credentials are saved to `~/.opendatasci/secrets/api.yaml` (owner-only) |
+| **Sandbox** | Code execution timeout (max seconds for one code run in the desktop sandbox) |
+| **Subagents** | Worker timeout (max seconds a spawned worker may run; empty for no limit) |
 
 Navigate with arrow keys and Enter, back out a level with Escape. Changing a model or provider applies immediately in the background — a failed switch (bad key, unreachable server) leaves your current session running untouched and reports the error instead.
 
@@ -256,9 +264,9 @@ The async-first Python API gives full programmatic control over the agent, indep
 ### Basic usage
 
 ```python
-from opendatasci import Invocation, create_agent
+from opendatasci import Invocation, create_desktop_agent
 
-async with create_agent("sales.xlsx") as agent:
+async with create_desktop_agent("sales.xlsx") as agent:
     async for event in agent.astream(Invocation.from_text("What is the average revenue by region?")):
         print(event)
 ```
@@ -266,16 +274,15 @@ async with create_agent("sales.xlsx") as agent:
 ### Custom provider and model
 
 ```python
-from opendatasci import Invocation, OpenDataSciConfig, create_agent
+from opendatasci import Invocation, OpenDataSciConfig, create_desktop_agent
 
 config = OpenDataSciConfig(
     provider="openai",
-    model="gpt-5.6-sol",
+    model="gpt-6.2-sol",
     openai_api_key="sk-...",
-    primary_temperature=0.2,
 )
 
-async with create_agent("data.parquet", config=config) as agent:
+async with create_desktop_agent("data.parquet", config=config) as agent:
     async for event in agent.astream(Invocation.from_text("Train a gradient boosting model on the target column.")):
         print(event)
 ```
@@ -284,9 +291,9 @@ There's no wizard here — `OpenDataSciConfig` is a plain `pydantic-settings` mo
 
 ---
 
-## Cloud Portability
+## Desktop and AWS Cloud
 
-Every stateful dependency OpenDataSci relies on — where it stores data, where it runs code, where it keeps memory — sits behind an abstract interface (workspace, sandbox, project memory, session mapping, conversation checkpoints, background tasks, skill registry, human approval), and the local backend shipped today is just one implementation of each. None of this is enabled out of the box — the shipped implementations are all local. Swap in a cloud-infrastructure-backed implementation of the same interface (e.g. an S3-compatible object store for the workspace, Firecracker microVMs for sandboxing, Valkey for session state) and the agent keeps working unchanged, which is what makes moving OpenDataSci into a multi-tenant or distributed deployment a matter of configuration and infrastructure choice, not a rewrite. See the documentation for the full list of interfaces and their recommended cloud implementations.
+OpenDataSci runs both on the desktop and in the AWS cloud. Every stateful dependency it relies on — where it stores data, where it runs code, where it keeps memory — sits behind an abstract interface (workspace, sandbox, Python environment, project memory, session mapping, conversation checkpoints, background tasks, skill registry, agent messaging, human approval). The desktop implementations are the defaults; the AWS ones (S3 for the workspace and skills, DynamoDB for sessions, project memory and background tasks, Bedrock AgentCore for code execution) make a stateless, multi-tenant service — see [Deploying on AWS](https://opendatasci.readthedocs.io/en/latest/api/cloud/). Support for other cloud providers, technologies and stacks can be added by implementing the same interfaces, and the agent keeps working unchanged. See the documentation for the full list of interfaces and their implementations.
 
 ---
 
@@ -296,14 +303,16 @@ OpenDataSci supports every major LLM provider. Pass `provider`/`model` in your `
 
 | Provider | Value | Extra required | Default model |
 |----------|-------|-----------------|---------------|
-| Anthropic | `anthropic` | *(none — default)* | `claude-sonnet-5` |
-| OpenAI | `openai` | *(none)* | `gpt-5.6-sol` |
+| Anthropic | `anthropic` | *(none — default)* | `claude-sonnet-5-5` |
+| OpenAI | `openai` | *(none)* | `gpt-6.2-sol` |
 | OpenAI-compatible server (e.g. vLLM) | `openai_compatible_server` | *(none)* | `Qwen/Qwen3.5-4B` |
-| AWS Bedrock | `bedrock` | `open-data-sci[aws]` | `us.anthropic.claude-sonnet-5` |
-| Google Gemini | `gemini` | `open-data-sci[gemini]` | `gemini-3.5-flash` |
-| Google Vertex AI | `vertexai` | `open-data-sci[gcp]` | `gemini-3.5-flash` |
-| Azure OpenAI | `azure` | `open-data-sci[azure]` | `gpt-5.6-sol` |
+| AWS Bedrock | `bedrock` | `open-data-sci[aws]` | `us.anthropic.claude-sonnet-5-5` |
+| Google Gemini | `gemini` | `open-data-sci[gemini]` | `gemini-4-hydrogen` |
+| Google Vertex AI | `vertexai` | `open-data-sci[gcp]` | `gemini-4-hydrogen` |
+| Azure OpenAI | `azure` | `open-data-sci[azure]` | `gpt-6.2-sol` |
 | Ollama | `ollama` | `open-data-sci[ollama]` | `qwen3.5:9b` |
+
+Local providers (`ollama`, `openai_compatible_server`) support **Qwen 3.5 up to Qwen 4** (e.g. `qwen3.5:9b`, `qwen3.5:27b`, `qwen3.8:27b` on Ollama; `Qwen/Qwen3.5-4B` on vLLM). Serve them with tool calling enabled.
 
 ---
 
@@ -320,7 +329,7 @@ Tools are (re)discovered from every configured server at the start of each turn,
 ### Via the SDK
 
 ```python
-from opendatasci import OpenDataSciConfig, create_agent
+from opendatasci import OpenDataSciConfig, create_desktop_agent
 from opendatasci.tools.mcp import MCPServerSpec, MCPTransport
 
 config = OpenDataSciConfig(
@@ -329,7 +338,7 @@ config = OpenDataSciConfig(
     ]
 )
 
-async with create_agent("data.csv", config=config) as agent:
+async with create_desktop_agent("data.csv", config=config) as agent:
     ...
 ```
 
@@ -337,33 +346,34 @@ async with create_agent("data.csv", config=config) as agent:
 
 ## Custom Skills
 
-Skills are Markdown files that give the agent a specialised persona and instruction set. OpenDataSci ships several built-in skills; you can add your own at the workspace level or point the agent at any directory you choose.
+Skills use the open [Agent Skills](https://agentskills.io/specification) format, so skills written for other compatible agents plug in unchanged. OpenDataSci ships several built-in skills; you can add your own at the workspace level or point the agent at any directory you choose.
 
 ### Workspace skills (recommended)
 
-Place skill files inside `.opendatasci/skills/` in your workspace directory — they are picked up automatically, no configuration needed:
+Place skill folders inside `.opendatasci/skills/` in your workspace directory — they are picked up automatically, no configuration needed:
 
 ```
 <workspace>/
 └── .opendatasci/
-    ├── skills/
-    │   ├── my_skill.md              # standalone skill named "my_skill"
-    │   └── my_domain/
-    │       └── specialist.md        # domain-scoped skill: "my_domain::specialist"
-    └── skill_domains/
-        └── my_domain/
-            └── manifest.md          # optional domain manifest
+    └── skills/
+        └── forecasting/
+            ├── SKILL.md             # skill named "forecasting"
+            └── references/
+                └── seasonality.md   # detail the instructions point to
 ```
-
-Subdirectories create *domain-scoped* skills. The agent refers to them with the `domain::skill` naming convention (e.g. `my_domain::specialist`).
 
 ### File format
 
-Skill files must be `.md`. The filename stem becomes the skill name and the file body is the prompt content. Files with any other extension are silently ignored.
+Each skill is a folder named after the skill, holding a `SKILL.md`: YAML frontmatter with a `name` (lowercase letters, digits and hyphens, matching the folder) and a `description` of what the skill does and when to use it, followed by the instructions. The agent sees every skill's description and loads the instructions when relevant; files the instructions point to (e.g. `references/seasonality.md`) are loaded on demand.
 
 ```markdown
-<!-- .opendatasci/skills/forecasting.md -->
-You are a time-series forecasting specialist. When analysing data, always...
+---
+name: forecasting
+description: Time-series forecasting methodology. Use when predicting future values of a series.
+---
+# Forecasting
+
+When forecasting, always... For seasonal data, load `references/seasonality.md`.
 ```
 
 ### Global skills directory
@@ -374,16 +384,16 @@ To share skills across workspaces, set `SKILLS_DIRECTORY` in your environment or
 SKILLS_DIRECTORY=/home/user/my-skills
 ```
 
-This directory is scanned *in addition to* the workspace `.opendatasci/skills/` directory and the built-in skills. When two sources define a skill with the same name, the later source wins (built-ins → workspace → `SKILLS_DIRECTORY`). Skill *domains* have the equivalent `SKILL_DOMAINS_DIRECTORY`.
+This directory is scanned *in addition to* the workspace `.opendatasci/skills/` directory and the built-in skills. When two sources define a skill with the same name, the later source wins (built-ins → workspace → `SKILLS_DIRECTORY`).
 
 You can also pass `skills_directory` directly when using the Python SDK:
 
 ```python
-from opendatasci import OpenDataSciConfig, create_agent
+from opendatasci import OpenDataSciConfig, create_desktop_agent
 
 config = OpenDataSciConfig(skills_directory="/home/user/my-skills")
 
-async with create_agent("data.csv", config=config) as agent:
+async with create_desktop_agent("data.csv", config=config) as agent:
     ...
 ```
 
@@ -407,17 +417,13 @@ Each variable below is also settable as a field on `OpenDataSciConfig` directly 
 | `REGION` | AWS region for Bedrock |
 | `GOOGLE_CLOUD_PROJECT` | GCP project ID for Vertex AI |
 | `GOOGLE_CLOUD_LOCATION` | Vertex AI region / location |
-| `AZURE_OPENAI_ENDPOINT` | Azure OpenAI resource endpoint URL |
-| `AZURE_OPENAI_API_VERSION` | Azure OpenAI API version (default: `2025-01-01-preview`) |
+| `AZURE_OPENAI_ENDPOINT` | Azure OpenAI resource endpoint URL (requests use the v1 GA API, `{endpoint}/openai/v1/`) |
 | `LLM_SERVER_BASE_URL` | Custom API base URL — used by `ollama` and `openai_compatible_server` providers |
-| `PRIMARY_TEMPERATURE` | LLM sampling temperature for the primary model |
 | `MCP_SERVERS` | MCP server definitions — see [MCP Servers](#mcp-servers) |
-| `SKILLS_DIRECTORY` | Path to a directory of user-defined skill files |
+| `SKILLS_DIRECTORY` | Path to a directory of user-defined skill folders |
 | `BUILTIN_SKILLS_DIRECTORY` | Path to the built-in skills directory (defaults to the bundled skills) |
-| `SKILL_DOMAINS_DIRECTORY` | Path to a directory of user-defined skill domains |
-| `BUILTIN_SKILL_DOMAINS_DIRECTORY` | Path to the built-in skill domains directory (defaults to the bundled domains) |
 | `WORKER_TIMEOUT_SECONDS` | Max seconds to wait for spawned workers (default: `300`) |
-| `AUTOCOMPACTION_THRESHOLD` | Token count at which context is compacted mid-turn (default: `96000`) |
+| `AUTOCOMPACTION_THRESHOLD` | Token count at which context is compacted mid-turn (default: `250000`) |
 | `CODE_EXEC_TIMEOUT` | Max seconds for a single sandboxed code execution (default: `1800`) |
 
 A `.env` file in the working directory is loaded automatically at startup. A `--config` YAML file's fields take precedence over environment variables and `.env`, which in turn take precedence over whatever the setup wizard has saved to `~/.opendatasci/settings/global.yaml` and `~/.opendatasci/secrets/api.yaml`.

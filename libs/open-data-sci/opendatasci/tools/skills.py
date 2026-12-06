@@ -1,20 +1,15 @@
 """Skills tools: load_skill and list_skills.
 
-Two layers of domain knowledge are exposed here:
+Skills follow the open Agent Skills format: a skill is a ``SKILL.md`` with a
+name, a description of when to use it, and Markdown instructions, plus files
+bundled with it (e.g. ``references/*.md``) that the instructions point to.
 
-- A **skill domain** is a collection of skills scoped to a broad task
-  domain (e.g. a competition playbook). It does not itself carry
-  task-execution know-how — it is the map of the domain, pointing to the
-  skills that do.
-- A **skill** carries the actual know-how for a specific task or subtask —
-  methodologies, idioms, defaults, conventions.
-
-``list_skills`` surfaces what is available; ``load_skill`` loads a skill,
-a skill domain, or both into the agent's system prompt.
+``list_skills`` surfaces each skill's name and description; ``load_skill``
+loads a skill and/or one of its files into the agent's system prompt.
 """
 
 import json
-from typing import Annotated, Any, override
+from typing import Annotated, Any, ClassVar, override
 
 from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool
@@ -24,21 +19,17 @@ from langgraph.types import Command
 from pydantic import BaseModel, ConfigDict
 
 from opendatasci.agents.states import AgentState
-from opendatasci.skills import Skill, SkillDomain
 from opendatasci.skills.base import BaseSkillStore
-from opendatasci.skills.local import SKILL_LABELS
 from opendatasci.tools.base import OpenDataSciBaseTool
 
 
-def _label_for(name: str) -> str:
-    if name in SKILL_LABELS:
-        return SKILL_LABELS[name]
-    tail = name.rsplit("::", 1)[-1]
-    return tail.replace("_", " ").title()
+def _reply(tool_call_id: str, content: str, **update: object) -> Command[AgentState]:
+    message = ToolMessage(content=content, tool_call_id=tool_call_id)
+    return Command(update={**update, "messages": [message]})
 
 
 class LoadSkillTool(OpenDataSciBaseTool):
-    """Load a specific skill and/or a skill domain to inform your work."""
+    """Load a skill and/or a file bundled with it to inform your work."""
 
     class CallArgs(BaseModel):
         model_config = ConfigDict(arbitrary_types_allowed=True)
@@ -48,44 +39,36 @@ class LoadSkillTool(OpenDataSciBaseTool):
         state: Annotated[AgentState, InjectedState]
         tool_call_id: Annotated[str, InjectedToolCallId]
         skill_name: str | None = None
-        skill_domain_name: str | None = None
+        file: str | None = None
 
-    name: str = "load_skill"
+    TOOL_NAME: ClassVar[str] = "load_skill"
+    name: str = TOOL_NAME
     description: str = """\
-Load a specific skill and/or a skill domain to inform your work.
+Load a skill and/or a file bundled with it to inform your work.
 
-A skill domain is a collection of skills for a broad task domain —
-loading one gives you the map of that domain (which skills exist
-under it and when to reach for each) without itself teaching you how
-to do the work. A skill carries the actual know-how for a specific
-task or subtask.
+A skill's instructions often point to files bundled with it (e.g.
+``references/validation.md``) that hold the detailed know-how for one
+part of the work — load the one you need via ``file``.
 
-Call ``list_skills`` first if you are not sure what is available. Only
-one skill domain and one skill are active at a time: loading a new
-skill overrides the currently loaded skill, and loading a new skill
-domain overrides the currently loaded skill domain — each is replaced
-independently, so loading one does not clear the other.
+Call ``list_skills`` first if you are not sure what is available. One
+skill and one of its files are active at a time: loading a skill
+replaces the current one (and clears its loaded file); loading a file
+replaces the current file.
 
 # When to use this tool
-- At the start of a domain-specific task: load the domain for that
-  task, then the specific skill it points you to.
-- When you already know the exact skill you need, load it directly
-  via ``skill_name`` without a domain.
+- At the start of a domain-specific task: load the skill for that
+  task, then the file it points you to for the step at hand.
+- When moving to another step of the same task: load the next file.
 - When switching task domains mid-session.
 
 Args:
-    skill_name:        Name of the skill to load. Bare for a
-                       standalone skill (e.g. ``"data_science"``) or
-                       qualified for a skill that belongs to a domain
-                       (e.g. ``"competitive_data_science::reconnaissance"``).
-                       Omit to leave the current skill unchanged.
-    skill_domain_name: Name of the skill domain to load
-                       (e.g. ``"competitive_data_science"``). Omit to
-                       leave the current domain (or lack thereof)
-                       unchanged.
-    summary:           3-4 word status label (e.g. "Loading data science skill").
-    communication:     Brief message to the user about what you're doing
-                       (e.g. "Let me load the data science skill for this task.").\
+    skill_name:    Name of the skill to load (e.g. ``"data-science"``).
+                   Omit to load a file of the currently loaded skill.
+    file:          Path of a file bundled with the skill, relative to the
+                   skill (e.g. ``"references/exploratory_analysis.md"``).
+    summary:       3-4 word status label (e.g. "Loading data science skill").
+    communication: Brief message to the user about what you're doing
+                   (e.g. "Let me load the data science skill for this task.").\
 """
     args_schema: type[BaseModel] = CallArgs
 
@@ -99,100 +82,66 @@ Args:
         state: AgentState,
         tool_call_id: str,
         skill_name: str | None = None,
-        skill_domain_name: str | None = None,
+        file: str | None = None,
         **kwargs: Any,
     ) -> Command[AgentState]:
-        if skill_domain_name is None and skill_name is None:
-            return Command(
-                update={
-                    "messages": [
-                        ToolMessage(
-                            content=(
-                                "At least one of `skill_name` or `skill_domain_name` must be "
-                                "provided. Call `list_skills` to see what is available."
-                            ),
-                            tool_call_id=tool_call_id,
-                        )
-                    ]
-                }
+        active = state.active_skills[0] if state.active_skills else None
+        target = skill_name or (active.name if active is not None else None)
+        if target is None:
+            return _reply(
+                tool_call_id,
+                "Provide `skill_name` (no skill is loaded yet). "
+                "Call `list_skills` to see what is available.",
             )
 
-        state_update: dict[str, object] = {}
+        update: dict[str, object] = {}
         confirmations: list[str] = []
+        if active is not None and active.name == target:
+            if file is None:
+                confirmations.append(f"Skill '{target}' is already loaded.")
+        else:
+            skill = await self.skill_store.load(target)
+            if skill is None:
+                available = ", ".join(sorted(await self.skill_store.list_skills())) or "(none)"
+                return _reply(
+                    tool_call_id, f"Unknown skill '{target}'. Available skills: {available}"
+                )
+            update["active_skills"] = [skill]
+            update["active_skill_files"] = []
+            confirmations.append(f"Skill '{target}' loaded.")
 
-        if skill_domain_name is not None:
-            current_skill_domains = state.active_skill_domains
-            current_skill_domain = current_skill_domains[0] if current_skill_domains else None
-            if current_skill_domain is not None and current_skill_domain.name == skill_domain_name:
-                confirmations.append(f"Skill domain '{skill_domain_name}' is already loaded.")
+        if file is not None:
+            current = state.active_skill_files[0] if state.active_skill_files else None
+            if not update and current is not None and current.path == file:
+                confirmations.append(f"File '{file}' is already loaded.")
             else:
-                skill_domain: SkillDomain | None = self.skill_store.load_domain(skill_domain_name)
-                if skill_domain is None:
-                    available = ", ".join(sorted(self.skill_store.list_domains())) or "(none)"
-                    return Command(
-                        update={
-                            "messages": [
-                                ToolMessage(
-                                    content=(
-                                        f"Unknown skill domain '{skill_domain_name}'. "
-                                        f"Available skill domains: {available}"
-                                    ),
-                                    tool_call_id=tool_call_id,
-                                )
-                            ]
-                        }
-                    )
-                state_update["active_skill_domains"] = [skill_domain]
-                confirmations.append(f"{_label_for(skill_domain.name)} skill domain loaded.")
-
-        if skill_name is not None:
-            current_skills = state.active_skills
-            if current_skills and current_skills[0].name == skill_name:
-                confirmations.append(f"Skill '{skill_name}' is already loaded.")
-            else:
-                loaded: Skill | None = self.skill_store.load(skill_name)
+                loaded = await self.skill_store.load_file(target, file)
                 if loaded is None:
-                    available = ", ".join(sorted(self.skill_store.list_skills())) or "(none)"
-                    return Command(
-                        update={
-                            "messages": [
-                                ToolMessage(
-                                    content=(
-                                        f"Unknown skill '{skill_name}'. Available skills: {available}"
-                                    ),
-                                    tool_call_id=tool_call_id,
-                                )
-                            ]
-                        }
+                    return _reply(
+                        tool_call_id,
+                        f"File '{file}' not found in skill '{target}'. Use a path the "
+                        "skill's instructions point to, relative to the skill.",
                     )
-                state_update["active_skills"] = [loaded]
-                confirmations.append(f"{_label_for(loaded.name)} skill loaded.")
+                update["active_skill_files"] = [loaded]
+                confirmations.append(f"Loaded '{file}' from skill '{target}'.")
 
-        state_update["messages"] = [
-            ToolMessage(content=" ".join(confirmations), tool_call_id=tool_call_id)
-        ]
-        return Command(update=state_update)
+        return _reply(tool_call_id, " ".join(confirmations), **update)
 
 
 class ListSkillsTool(OpenDataSciBaseTool):
-    """List the skill domains and standalone skills available to load."""
+    """List the skills available to load, with what each is for."""
 
     class CallArgs(BaseModel):
         summary: str
         communication: str
 
-    name: str = "list_skills"
+    TOOL_NAME: ClassVar[str] = "list_skills"
+    name: str = TOOL_NAME
     description: str = """\
-List the skill domains and standalone skills available to load.
+List the skills available to load, each with a description of what it
+covers and when to use it. Load one via ``load_skill(skill_name=...)``.
 
-A skill domain is a collection of skills for a broad task domain; a
-standalone skill carries know-how for a specific task on its own.
-Load a skill domain via ``load_skill(skill_domain_name=...)`` to see
-the specific skills it points to, or load a standalone skill directly
-via ``load_skill(skill_name=...)``.
-
-Returns a JSON object with ``domains`` (skill domain names) and
-``standalone_skills`` (skill names not tied to any domain).
+Returns a JSON object with ``skills``: a list of ``{name, description}``.
 
 Args:
     summary:       3-4 word status label (e.g. "Checking available skills").
@@ -205,11 +154,15 @@ Args:
 
     @override
     async def _arun(self, summary: str, communication: str, **kwargs: Any) -> str:
-        domains = sorted(self.skill_store.list_domains())
-        standalone_skills = sorted(
-            name for name in self.skill_store.list_skills() if "::" not in name
+        skills = await self.skill_store.list_skills()
+        return json.dumps(
+            {
+                "skills": [
+                    {"name": name, "description": skills[name].description}
+                    for name in sorted(skills)
+                ]
+            }
         )
-        return json.dumps({"domains": domains, "standalone_skills": standalone_skills})
 
 
 def create_skill_tools(skill_store: BaseSkillStore) -> list[BaseTool]:

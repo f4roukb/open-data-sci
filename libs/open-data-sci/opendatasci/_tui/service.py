@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator
 
 from opendatasci.agents.agents import BaseOpenDataSciAgent, Invocation
+from opendatasci.communication.base import BaseCrossSessionCommunicationManager
 from opendatasci.sandbox.base import BaseSandbox
 from opendatasci.streaming import AgentStreamEvent
 from opendatasci.tasks.base import BackgroundTaskManagerBase
@@ -47,6 +48,11 @@ class OpenDataSciTuiService:
         """The agent's background-task manager (see ``listen_task_updates``)."""
         return self._agent.task_manager
 
+    @property
+    def cross_session_manager(self) -> BaseCrossSessionCommunicationManager | None:
+        """How the agent reaches other agents in the workspace, if it can."""
+        return self._agent.cross_session_manager
+
     async def astream(
         self, invocation: Invocation | list[Invocation]
     ) -> AsyncIterator[AgentStreamEvent]:
@@ -67,11 +73,6 @@ class OpenDataSciTuiService:
     def is_user_input_required(self) -> bool:
         """True iff the agent is paused awaiting the user's answer to a pending question or approval request."""
         return self._agent.is_user_input_required()
-
-    async def reset_session(self) -> None:
-        """Reset the execution session and clear agent conversation."""
-        self._sandbox.reset()
-        await self._agent.clear_chat_history()
 
     async def clear_context(self) -> None:
         """Clear all agent context: history, summaries, plan, and pending summarizations."""

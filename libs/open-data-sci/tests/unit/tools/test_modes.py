@@ -8,7 +8,7 @@ from langgraph.types import Command
 
 from opendatasci.agents.states import AgentState
 from opendatasci.context.base import BaseContextStore
-from opendatasci.skills import LocalSkillStore
+from opendatasci.skills.desktop_store import DesktopSkillStore
 from opendatasci.tools.modes import (
     AgentMode,
     ExitPlanModeTool,
@@ -19,7 +19,7 @@ from opendatasci.tools.modes import (
 
 _CALL_ID = "test_call_id"
 _SESSION_ID = "test_session"
-_STORE = LocalSkillStore()
+_STORE = DesktopSkillStore()
 
 
 # ---------------------------------------------------------------------------
@@ -223,16 +223,16 @@ class TestSwitchToSelfReviewMode:
     @pytest.mark.asyncio
     async def test_valid_skill_sets_active_skills(self) -> None:
         result = await _invoke_switch(
-            _switch_tool(), mode=AgentMode.SELF_REVIEW, skill="data_science::exploratory_analysis"
+            _switch_tool(), mode=AgentMode.SELF_REVIEW, skill="data-science"
         )
         skills = result.update.get("active_skills", [])
         assert len(skills) == 1
-        assert skills[0].name == "data_science::exploratory_analysis"
+        assert skills[0].name == "data-science"
 
     @pytest.mark.asyncio
     async def test_valid_skill_still_enables_self_review_mode(self) -> None:
         result = await _invoke_switch(
-            _switch_tool(), mode=AgentMode.SELF_REVIEW, skill="data_science::exploratory_analysis"
+            _switch_tool(), mode=AgentMode.SELF_REVIEW, skill="data-science"
         )
         assert result.update.get("is_self_review_mode") is True
 

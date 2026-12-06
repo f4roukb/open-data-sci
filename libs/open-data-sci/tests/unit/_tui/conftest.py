@@ -66,7 +66,7 @@ def controller(mock_ui: MagicMock) -> CLIController:
     return CLIController(
         ui=mock_ui,
         workspace_path="/fake/data.csv",
-        datasci_config=OpenDataSciConfig(provider="anthropic", model="claude-sonnet-4-6"),
+        datasci_config=OpenDataSciConfig(provider="anthropic", model="claude-sonnet-5-5"),
         session_id="testsid0",
     )
 
@@ -76,7 +76,6 @@ def mock_service() -> MagicMock:
     """A minimal mock for OpenDataSci."""
     svc = MagicMock()
     svc.close = AsyncMock()
-    svc.reset_session = AsyncMock()
     svc.clear_context = AsyncMock()
     svc.compact_chat_history = AsyncMock(return_value="compact summary")
     svc.get_workspace_files = MagicMock(return_value=["data.csv", "output.csv"])
@@ -87,6 +86,7 @@ def mock_service() -> MagicMock:
     svc.is_user_input_required = MagicMock(return_value=False)
     svc.task_manager = MagicMock()
     svc.task_manager.has_task_updates = MagicMock(return_value=False)
+    svc.cross_session_manager = None
     return svc
 
 

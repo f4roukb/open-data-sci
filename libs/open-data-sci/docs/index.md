@@ -8,7 +8,7 @@
 - **Sandboxed code execution** — all Python runs in an isolated sandbox; no side-effects to your environment
 - **Concurrent workers** — complex tasks (e.g. "compare five models") are split across concurrent sub-agents automatically
 - **Every major LLM provider** — Anthropic, OpenAI, AWS Bedrock, Google Gemini, Vertex AI, Azure OpenAI, Ollama, and any OpenAI-compatible server (e.g. vLLM)
-- **Adaptive thinking** — long-horizon reasoning via Anthropic and Bedrock's adaptive-thinking mode (Claude 4.6+)
+- **Adaptive thinking** — long-horizon reasoning via Anthropic and Bedrock's adaptive-thinking mode
 - **Skills system** — drop Markdown skill files into `.opendatasci/skills/` to inject domain methodology
 - **MCP tool servers** — connect the agent to external tool servers via `.opendatasci/mcp.json`
 
@@ -31,9 +31,9 @@
 === "Python SDK"
 
     ```python
-    from opendatasci import create_agent, Invocation
+    from opendatasci import create_desktop_agent, Invocation
 
-    async with create_agent("data.csv") as agent:
+    async with create_desktop_agent("data.csv") as agent:
         invocation = Invocation.from_text("Summarise this dataset.")
         async for event in agent.astream(invocation):
             if event.type == "token":
