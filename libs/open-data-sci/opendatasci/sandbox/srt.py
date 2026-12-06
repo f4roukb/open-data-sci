@@ -5,7 +5,7 @@ Linux. Windows is unsupported: ``sandbox_runtime`` imports the Unix-only
 ``resource`` module at import time, so this module fails to import at all on
 Windows; this class is therefore exercised only under mocks on such hosts.
 
-Accelerator (GPU/NPU) passthrough for the ``[deep-learning]`` extra is Linux
+Accelerator (GPU/NPU) passthrough for deep-learning frameworks is Linux
 only and opt-in — see ``_inject_accelerator_devices`` below for the mechanism
 and the security tradeoff it logs a warning about. Tested on native Linux and
 WSL2 with an NVIDIA GPU; macOS has no accelerator passthrough, so deep
@@ -13,7 +13,6 @@ learning there runs on CPU only.
 """
 
 import asyncio
-import base64
 import logging
 import os
 import shlex
@@ -33,22 +32,30 @@ from sandbox_runtime import SandboxManager, SandboxRuntimeConfig
 from sandbox_runtime.utils.platform import get_platform
 
 from opendatasci._utils.accelerator_utils import discover_accelerator_devices
-from opendatasci._utils.fs_utils import find_maybe_sensitive_paths
-from opendatasci._utils.package_extras_utils import is_deep_learning_extra_active
+from opendatasci._utils.fs_utils import (
+    SANDBOXES_DIR,
+    desktop_session_temp_dir,
+    find_maybe_sensitive_paths,
+)
+from opendatasci._utils.package_extras_utils import host_has_deep_learning_framework
 from opendatasci._utils.system_dependency_utils import (
     build_linux_install_command,
     build_macos_brew_install_command,
 )
-from opendatasci.context.local import OPENDATASCI_DIRNAME
-from opendatasci.environment.base import BaseEnvironment
+from opendatasci.communication.desktop import agent_messaging_dir
+from opendatasci.python_env.base import NOT_SET_UP_MESSAGE, BasePythonEnv, PythonEnvSetupError
+from opendatasci.python_env.requirements import DEEP_LEARNING_PACKAGES
 from opendatasci.sandbox.base import (
     PAYLOAD_SENTINEL,
+    RUNNER_SCRIPT,
     BaseSandbox,
     BaseSandboxFactory,
     SandboxExecResult,
     parse_runner_payload,
+    runner_env,
     validate_cli_command,
 )
+from opendatasci.workspace.base import OPENDATASCI_DIRNAME
 
 logger = logging.getLogger(__name__)
 
@@ -154,9 +161,6 @@ def build_auto_install_command(platform: str) -> list[str] | None:
     return None
 
 
-_RUNNER_SRC = Path(__file__).parent / "_runner.py"
-
-
 # Domains the sandboxed ``gh`` CLI (see ``execute_cli_command``) is permitted to
 # reach. Scoped narrowly to GitHub's own hosts rather than opening network
 # access generally; every other sandboxed command remains fully offline.
@@ -203,16 +207,16 @@ _ENV_PASSTHROUGH: tuple[str, ...] = (
 
 
 # ---------------------------------------------------------------------------
-# Accelerator (GPU/NPU) passthrough (Linux only; opt-in via ``[deep-learning]``)
+# Accelerator (GPU/NPU) passthrough (Linux only; only with a deep-learning framework)
 # ---------------------------------------------------------------------------
 #
 # ``sandbox_runtime`` (0.2.x) unconditionally runs ``bwrap --dev /dev`` on
 # Linux, which mounts only standard nodes (null, zero, random) and drops real
 # accelerator devices (/dev/nvidia*, /dev/dri/*, /dev/accel/*) with no config
 # knob to restore them. We work around that below by activating only when a
-# ``[deep-learning]`` package (torch/jax/transformers/sentence_transformers)
-# is importable, since it hands sandboxed code direct ioctl access to the
-# host kernel's accelerator driver (a real CVE surface, e.g.
+# deep-learning framework (torch/jax/transformers/sentence-transformers) is
+# installed in the environment the code runs in, since it hands sandboxed code
+# direct ioctl access to the host kernel's accelerator driver (a real CVE surface, e.g.
 # nvidia-container-toolkit) with no resource limiting the way CPU/memory
 # have — hence the one-time warning below. Only compute-capable nodes are
 # ever bound, never /dev/dri/card* (display/KMS).
@@ -251,9 +255,9 @@ def _inject_accelerator_devices(wrapped_command: str) -> str:
         _ACCELERATOR_WARNING_EMITTED = True
         warnings.warn(
             "opendatasci: the sandbox now has access to this machine's accelerator "
-            f"device(s) ({', '.join(devices)}), needed for the [deep-learning] extra to run "
+            f"device(s) ({', '.join(devices)}), needed for deep-learning frameworks to run "
             "deep learning on your GPU/NPU. This expands what sandboxed code can "
-            "reach on your machine. Reinstall without the [deep-learning] extra to disable it.",
+            "reach on your machine. Set DEEP_LEARNING=false (and recreate the environment) to disable it.",
             RuntimeWarning,
             stacklevel=2,
         )
@@ -307,10 +311,9 @@ class SRTSandbox(BaseSandbox):
     the same instance (e.g. a foreground call racing a background one) run
     genuinely in parallel rather than serializing behind each other.
 
-    ``reset()`` and construction-time bookkeeping (copying the runner script
-    once, initializing the process-global ``SandboxManager``) are the only
-    per-instance state that could otherwise race; :meth:`_ensure_initialized`
-    guards that under its own small lock.
+    The one-time bookkeeping (copying the runner script, initializing the
+    process-global ``SandboxManager``) is the only state that could otherwise
+    race; :meth:`_ensure_initialized` guards it under its own small lock.
     """
 
     def __init__(
@@ -319,17 +322,21 @@ class SRTSandbox(BaseSandbox):
         *,
         command_timeout: int | None = None,
         python_executable: Path | None = None,
+        expose_accelerators: bool = False,
     ) -> None:
         self._workspace_path = workspace_path
         self._python_executable = python_executable or Path(sys.executable)
+        self._expose_accelerators = expose_accelerators
         self._command_timeout = (
             command_timeout if command_timeout is not None else _DEFAULT_COMMAND_TIMEOUT
         )
 
-        self._session_dir = Path(tempfile.mkdtemp(prefix="opendatasci_srt_"))
+        sessions = desktop_session_temp_dir() / SANDBOXES_DIR
+        sessions.mkdir(exist_ok=True)
+        self._session_dir = Path(tempfile.mkdtemp(dir=sessions))
         self._runner_path = self._session_dir / "runner.py"
+        self._working_dir = workspace_path or self._session_dir
 
-        self._history: list[SandboxExecResult] = []
         self._sandbox_config: SandboxRuntimeConfig | None = None
         self._cli_sandbox_config: SandboxRuntimeConfig | None = None
         self._initialized = False
@@ -347,12 +354,8 @@ class SRTSandbox(BaseSandbox):
         try:
             await self._ensure_initialized()
 
-            workspace = str(self._workspace_path or self._session_dir)
-            env = {
-                **_base_sandbox_env(),
-                "OPENDATASCI_CODE_B64": base64.b64encode(code.encode("utf-8")).decode("ascii"),
-                "OPENDATASCI_WORKSPACE": workspace,
-            }
+            workspace = str(self._working_dir)
+            env = {**_base_sandbox_env(), **runner_env(code, workspace)}
 
             command = (
                 f"{shlex.quote(str(self._python_executable))} {shlex.quote(str(self._runner_path))}"
@@ -360,84 +363,48 @@ class SRTSandbox(BaseSandbox):
             wrapped = await SandboxManager.wrap_with_sandbox(
                 command, custom_config=self._make_config()
             )
-            if is_deep_learning_extra_active():
+            if self._expose_accelerators:
                 wrapped = _inject_accelerator_devices(wrapped)
             stdout_str, stderr_str, _ = await self._run_subprocess(
                 wrapped, env=env, cwd=workspace, on_stdout_line=on_stdout_line
             )
 
             payload = parse_runner_payload(stdout_str, stderr_str)
-            stdout = payload.get("stdout", "")
-
-            if payload.get("success"):
-                result = SandboxExecResult(
-                    success=True,
-                    output=payload.get("result"),
-                    stdout=stdout,
-                    code=code,
-                )
-            else:
-                result = SandboxExecResult(
-                    success=False,
-                    error=payload.get("error", "Unknown execution error"),
-                    stdout=stdout,
-                    code=code,
-                )
+            return SandboxExecResult.from_runner_payload(payload, code)
         except TimeoutError:
-            result = self._fail(
-                code,
-                f"TimeoutError: execution timed out after {self._command_timeout}s",
-            )
+            error = f"TimeoutError: execution timed out after {self._command_timeout}s"
         except Exception as exc:
-            result = self._fail(code, f"SRTError: {exc}\n{traceback.format_exc()}")
-
-        self._history.append(result)
-        return result
+            error = f"SRTError: {exc}\n{traceback.format_exc()}"
+        return SandboxExecResult(success=False, error=error, code=code)
 
     async def execute_cli(self, command: str) -> SandboxExecResult:
         error = validate_cli_command(command)
         if error:
-            result = self._fail(command, f"Error: {error}")
-            self._history.append(result)
-            return result
+            return SandboxExecResult(success=False, error=f"Error: {error}", code=command)
 
         try:
             await self._ensure_initialized()
 
-            workspace = str(self._workspace_path or self._session_dir)
             wrapped = await SandboxManager.wrap_with_sandbox(
                 command, custom_config=self._make_cli_config()
             )
             stdout_str, stderr_str, exit_code = await self._run_subprocess(
-                wrapped, env=_base_sandbox_env(), cwd=workspace
+                wrapped, env=_base_sandbox_env(), cwd=str(self._working_dir)
             )
 
             combined = "\n".join(filter(None, [stdout_str, stderr_str]))
             success = exit_code == 0
-            result = SandboxExecResult(
+            return SandboxExecResult(
                 success=success,
                 stdout=combined,
                 error=None if success else f"Command failed (exit {exit_code})",
                 code=command,
             )
         except TimeoutError:
-            result = self._fail(
-                command,
-                f"TimeoutError: command timed out after {self._command_timeout}s",
-            )
+            error = f"TimeoutError: command timed out after {self._command_timeout}s"
         except Exception as exc:
-            result = self._fail(command, f"SRTCLIError: {exc}")
-
-        self._history.append(result)
-        return result
-
-    def get_history(self) -> list[SandboxExecResult]:
-        return list(self._history)
-
-    def reset(self) -> None:
-        """Clear the execution history. No Python-level state to wipe: every
-        ``execute()`` call already starts from an empty namespace."""
-        self._history.clear()
+            error = f"SRTCLIError: {exc}"
+        return SandboxExecResult(success=False, error=error, code=command)
 
     async def close(self) -> None:
         # The SandboxManager is a process-global singleton shared with every
@@ -452,16 +419,15 @@ class SRTSandbox(BaseSandbox):
     # ------------------------------------------------------------------
 
     async def _ensure_initialized(self) -> None:
-        # Concurrent execute()/execute_cli() calls no longer serialize behind
-        # a shared lock, so this one-time bookkeeping (runner copy + flag)
-        # needs its own guard against a race on the very first call.
+        # Concurrent execute()/execute_cli() calls don't serialize, so this
+        # one-time bookkeeping (runner copy + flag) guards its own first run.
         if self._initialized:
             return
         async with self._init_lock:
             if self._initialized:
                 return
             await _ensure_manager_initialized(self._make_config())
-            shutil.copy2(_RUNNER_SRC, self._runner_path)
+            shutil.copy2(RUNNER_SCRIPT, self._runner_path)
             self._initialized = True
 
     def _make_config(self) -> SandboxRuntimeConfig:
@@ -494,20 +460,22 @@ class SRTSandbox(BaseSandbox):
     def _filesystem_rules(self) -> dict[str, list[str]]:
         """Writable: the workspace and this sandbox's session dir, except ``.opendatasci/``.
 
-        The host keeps its internal state there (sessions, agent messages,
-        plans, dataset knowledge), so sandboxed code must not change it — e.g.
-        to fake a message from another agent. The folder is created first
+        The host keeps its internal state there (sessions, plans, dataset
+        knowledge), so sandboxed code must not change it. Agent messaging, in
+        the temp directory, can be neither read nor written — e.g. to read
+        another agent's messages or fake one. Denied folders exist first
         because the runtime ignores deny rules for paths that don't exist.
         """
-        workspace = self._workspace_path or self._session_dir
         deny_write = []
         if self._workspace_path is not None:
             internal = self._workspace_path / OPENDATASCI_DIRNAME
             internal.mkdir(parents=True, exist_ok=True)
             deny_write.append(str(internal))
+        messaging = str(agent_messaging_dir())
+        deny_write.append(messaging)
         return {
-            "deny_read": find_maybe_sensitive_paths(),
-            "allow_write": [str(workspace), str(self._session_dir)],
+            "deny_read": [*find_maybe_sensitive_paths(), messaging],
+            "allow_write": [str(self._working_dir), str(self._session_dir)],
             "deny_write": deny_write,
         }
 
@@ -643,9 +611,6 @@ class SRTSandbox(BaseSandbox):
         except Exception:
             logger.exception("Failed to reap timed-out subprocess")
 
-    def _fail(self, code: str, error: str) -> SandboxExecResult:
-        return SandboxExecResult(success=False, error=error, stdout="", code=code)
-
     def __del__(self) -> None:
         # Warn on un-closed sandboxes, but always reclaim the temp dir — it is
         # allocated unconditionally in __init__, so even a sandbox that was never
@@ -675,36 +640,46 @@ class SRTSandboxFactory(BaseSandboxFactory):
         command_timeout: Maximum seconds a single sandbox command may run
             before being killed.  Forwarded verbatim to every
             :class:`SRTSandbox` created by :meth:`create`.
-        environment: Local Python environment to run code in. It is created
-            on first use if missing. ``None`` runs code with the host's own
-            interpreter.
+        python_env: Desktop Python environment to run code in. It must already
+            be set up (:meth:`BasePythonEnv.ensure`): :meth:`create` never
+            builds it. ``None`` runs code with the host's own interpreter.
 
     Raises:
         RuntimeError: From :meth:`create`, if the host is missing a required
             native sandbox dependency (e.g. bubblewrap/socat on Linux,
             ripgrep on macOS) or the platform is unsupported (e.g. Windows).
+        PythonEnvSetupError: From :meth:`create`, if *python_env* is not set up.
     """
 
     def __init__(
         self,
         *,
         command_timeout: int | None = None,
-        environment: BaseEnvironment | None = None,
+        python_env: BasePythonEnv | None = None,
     ) -> None:
         self._command_timeout = command_timeout
-        self._environment = environment
+        self._python_env = python_env
 
     @asynccontextmanager
     async def create(self, workspace: str | None = None) -> AsyncIterator[SRTSandbox]:
         check_sandbox_dependencies()
         python_executable = None
-        if self._environment is not None:
-            await self._environment.ensure()
-            python_executable = self._environment.python_executable
+        if self._python_env is not None:
+            # Building takes minutes and downloads gigabytes: the user opts in
+            # during TUI setup (or calls ``python_env.ensure()``), never mid-run.
+            if not self._python_env.is_ready():
+                raise PythonEnvSetupError(NOT_SET_UP_MESSAGE)
+            python_executable = self._python_env.python_executable
+            expose_accelerators = bool(
+                self._python_env.installed_packages() & DEEP_LEARNING_PACKAGES
+            )
+        else:
+            expose_accelerators = host_has_deep_learning_framework()
         sandbox = SRTSandbox(
             workspace_path=Path(workspace) if workspace is not None else None,
             command_timeout=self._command_timeout,
             python_executable=python_executable,
+            expose_accelerators=expose_accelerators,
         )
         try:
             yield sandbox

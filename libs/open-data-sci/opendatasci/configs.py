@@ -1,5 +1,6 @@
 """Configuration for OpenDataSci."""
 
+from enum import StrEnum
 from pathlib import Path
 from types import MappingProxyType
 from typing import List
@@ -8,8 +9,23 @@ from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from opendatasci.models.providers import Provider
-from opendatasci.skills.local import _BUILTIN_SKILLS_DIRECTORY as _DEFAULT_BUILTIN_SKILLS_DIRECTORY
 from opendatasci.tools.mcp import MCPServerSpec
+
+
+class OpenDataSciMode(StrEnum):
+    """Where OpenDataSci runs, which decides the features that are available."""
+
+    # On the user's own machine (the TUI, a script, a notebook): agents in the same
+    # workspace can message each other, and code runs in a managed Python environment
+    # the agent can extend with packages.
+    DESKTOP = "desktop"
+    # Served to others from a hosted deployment: the sandbox brings its own packages,
+    # which the agent can list but not change.
+    CLOUD = "cloud"
+
+
+BUILTIN_SKILLS_DIRECTORY = Path(__file__).resolve().parent / "resources" / "skills"
+"""The skills bundled with the package."""
 
 DEFAULT_MODEL: MappingProxyType[Provider, str] = MappingProxyType(
     {
@@ -70,8 +86,8 @@ class OpenDataSciConfig(BaseSettings):
         model:           Provider-specific model identifier.  Falls back to a
                          sensible default per provider when not set.
         secondary_provider: LLM provider for the secondary (auxiliary) model.
-                         Defaults to ``provider`` when not set.  Set to a
-                         different provider to mix backends — e.g. Anthropic
+                         Defaults to ``"anthropic"``, independently of
+                         ``provider``.  Set it to mix backends — e.g. Anthropic
                          for the primary model and OpenAI for summarisation.
         secondary_model: Model identifier for lightweight tasks such as memory
                          summarisation.  Falls back to a sensible default per
@@ -116,9 +132,9 @@ class OpenDataSciConfig(BaseSettings):
         autocompaction_threshold: Token count after which the agent's
                          context is compacted mid-turn (during a single turn's
                          reasoning/acting loop).  Must be strictly positive.
-                         Defaults to ``96000``.
-        local_code_exec_timeout: Maximum seconds allowed for a single
-                         code-execution run in the local sandbox
+                         Defaults to ``250000``.
+        desktop_code_exec_timeout: Maximum seconds allowed for a single
+                         code-execution run in the desktop sandbox
                          (``CODE_EXEC_TIMEOUT``).  Defaults to
                          ``1800`` (30 minutes).
     Cloud authentication (environment variables read by the underlying SDKs):
@@ -192,15 +208,18 @@ class OpenDataSciConfig(BaseSettings):
     # inline pixel rendering vs. a clickable link is then chosen per-image by
     # ImageBlock, based on the terminal's actual graphics-protocol support.
     enable_image_rendering: bool = Field(default=False, alias="ENABLE_IMAGE_RENDERING")
-    # Whether OpenDataSci runs on the user's machine (the TUI, a script, a
-    # notebook) rather than as a hosted service. Local-only features depend on
-    # it: agents in the same workspace can list and message each other
-    # (list_agents / message_agent). Set False when serving agents to others.
-    runs_locally: bool = Field(default=True, alias="RUNS_LOCALLY")
+    # Where OpenDataSci runs; see ``OpenDataSciMode``. Set "cloud" when serving
+    # agents to others.
+    opendatasci_mode: OpenDataSciMode = Field(
+        default=OpenDataSciMode.DESKTOP, alias="OPENDATASCI_MODE"
+    )
+    # Include the deep-learning frameworks (PyTorch, JAX, ...) in the desktop Python
+    # environment, and let sandboxed code use the machine's GPU. Large download.
+    deep_learning: bool = Field(default=False, alias="DEEP_LEARNING")
 
     # ── Context management ───────────────────────────────────────────────────────
     autocompaction_threshold: int = Field(
-        default=96000,
+        default=250_000,
         alias="AUTOCOMPACTION_THRESHOLD",
         gt=0,
         description="Token count after which the agent's context is compacted mid-turn. Only applies in execution mode.",
@@ -212,7 +231,7 @@ class OpenDataSciConfig(BaseSettings):
         alias="SKILLS_DIRECTORY",
     )
     builtin_skills_directory: Path = Field(
-        default=_DEFAULT_BUILTIN_SKILLS_DIRECTORY,
+        default=BUILTIN_SKILLS_DIRECTORY,
         alias="BUILTIN_SKILLS_DIRECTORY",
     )
 
@@ -223,11 +242,11 @@ class OpenDataSciConfig(BaseSettings):
     )
 
     # ── Sandbox ───────────────────────────────────────────────────────────────────
-    local_code_exec_timeout: int = Field(
+    desktop_code_exec_timeout: int = Field(
         default=1800,  # 30 minutes
         alias="CODE_EXEC_TIMEOUT",
         gt=0,
-        description="Maximum seconds allowed for a single local code-execution run.",
+        description="Maximum seconds allowed for a single code-execution run in the desktop sandbox.",
     )
 
     @model_validator(mode="after")
@@ -237,7 +256,7 @@ class OpenDataSciConfig(BaseSettings):
             raise ValueError(
                 f"Unknown provider '{self.provider}'. Supported providers: {supported}."
             )
-        if self.secondary_provider is not None and self.secondary_provider not in DEFAULT_MODEL:
+        if self.secondary_provider not in DEFAULT_MODEL:
             supported = ", ".join(f"'{p}'" for p in sorted(DEFAULT_MODEL))
             raise ValueError(
                 f"Unknown secondary model provider '{self.secondary_provider}'. "

@@ -36,12 +36,13 @@ class TestCachedSystemPrompt:
 
 
 class TestCreateBedrockSecondaryModel:
-    def test_returns_bedrock_base_instance(self) -> None:
-        # Secondary model uses the plain _BedrockBase (no streaming override needed).
+    def test_streams_through_the_usage_fix(self) -> None:
+        # The secondary model streams too, so it needs the same cacheDetails fix.
         model = aws_module.create_bedrock_secondary_model(
             OpenDataSciConfig(provider="bedrock")  # type: ignore[arg-type]
         )
-        assert isinstance(model, aws_module._BedrockBase)
+        assert isinstance(model, aws_module._CustomBedrockConverse)
+        assert model.disable_streaming is False
 
     def test_uses_resolved_secondary_model(self) -> None:
         config = OpenDataSciConfig(provider="bedrock", secondary_model="us.anthropic.fake-haiku")  # type: ignore[arg-type]
@@ -98,8 +99,8 @@ class TestMissingLangchainAws:
                     OpenDataSciConfig(provider="bedrock")  # type: ignore[arg-type]
                 )
 
-    def test_create_bedrock_secondary_model_raises_when_base_is_none(self) -> None:
-        with patch.object(aws_module, "_BedrockBase", None):
+    def test_create_bedrock_secondary_model_raises_when_custom_base_is_none(self) -> None:
+        with patch.object(aws_module, "_CustomBedrockConverse", None):
             with pytest.raises(ValueError, match="langchain-aws"):
                 aws_module.create_bedrock_secondary_model(
                     OpenDataSciConfig(provider="bedrock")  # type: ignore[arg-type]

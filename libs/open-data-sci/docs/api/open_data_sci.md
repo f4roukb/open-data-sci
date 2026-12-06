@@ -1,6 +1,6 @@
 # create_agent
 
-`create_agent` is the recommended entry point for the Python SDK. It constructs a fully-wired [`Agent`](agent.md) from a local file or directory path, wiring up the workspace, sandbox factory, skill store, and persistence stores automatically.
+`create_agent` is the recommended entry point for the Python SDK. It constructs a fully-wired [`Agent`](agent.md) from a path to a file or directory on the desktop's filesystem, wiring up the workspace, sandbox factory, skill store, and persistence stores automatically.
 
 ## Usage
 

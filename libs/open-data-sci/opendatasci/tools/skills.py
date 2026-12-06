@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict
 
 from opendatasci.agents.states import AgentState
 from opendatasci.skills.base import BaseSkillStore
-from opendatasci.skills.local import SKILL_LABELS
+from opendatasci.skills.desktop_store import SKILL_LABELS
 from opendatasci.tools.base import OpenDataSciBaseTool
 
 

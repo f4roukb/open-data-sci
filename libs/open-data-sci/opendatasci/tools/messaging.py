@@ -1,9 +1,10 @@
 """Agent messaging tools: list_agents and message_agent.
 
-Only offered when agents can reach each other — OpenDataSci running locally,
+Only offered when agents can reach each other — OpenDataSci running on the desktop,
 where several sessions may work in the same workspace at once.
 """
 
+import json
 from typing import Any, override
 
 from langchain_core.tools import BaseTool
@@ -22,13 +23,14 @@ class ListAgentsTool(OpenDataSciBaseTool):
 
     name: str = "list_agents"
     description: str = """\
-List the other agents currently working in this workspace, with their IDs.
+List the other agents currently working in this workspace, as JSON.
 
-Other agents are separate sessions — started by the user or by someone else —
-and the workers they start (IDs ending in -worker-...); all may read and change
-the same files as you. Call it before messaging an
-agent, or when a file keeps changing under you (edit_file refuses because the
-file changed since you read it) to find out who else is working here.
+Returns ``{"your_agent_id": ..., "agents": [{"agent_id", "agent_type",
+"started_at"}, ...]}``. ``agent_type`` is "agent" for a session's main agent —
+started by the user or by someone else — and "worker" for a worker one of them
+started. All of them may read and change the same files as you. Call it before
+messaging an agent, or when a file keeps changing under you (edit_file refuses
+because the file changed since you read it) to find out who else is working here.
 
 Args:
     summary:       3-4 word status label (e.g. "Listing other agents").
@@ -41,12 +43,15 @@ Args:
 
     @override
     async def _arun(self, summary: str, communication: str, **kwargs: Any) -> str:
-        own = f"Your agent ID is {self.manager.agent_id}."
-        agents = await self.manager.list_agents()
-        if not agents:
-            return f"No other agents are running in this workspace. {own}"
-        lines = [f"- {a.agent_id} (started {a.started_at.isoformat()})" for a in agents]
-        return "Other agents in this workspace:\n" + "\n".join(lines) + f"\n\n{own}"
+        agents = [
+            {
+                "agent_id": a.agent_id,
+                "agent_type": a.agent_type.value,
+                "started_at": a.started_at.isoformat(),
+            }
+            for a in await self.manager.list_agents()
+        ]
+        return json.dumps({"your_agent_id": self.manager.agent_id, "agents": agents}, indent=2)
 
 
 class MessageAgentTool(OpenDataSciBaseTool):

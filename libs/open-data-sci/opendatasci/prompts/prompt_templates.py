@@ -243,7 +243,7 @@ AGENT_MESSAGING_PROMPT = """
 # Other Agents
 
 <other_agents>
-Other agents — separate sessions started by the user or someone else, and the workers those sessions start (IDs ending in `-worker-…`) — may be working in this workspace at the same time and changing the same files. `list_agents` shows them with their IDs; `message_agent` sends one of them a message (`agent_id`), or all of them (omit `agent_id`). Their messages reach you tagged with the sender's agent ID; reply with `message_agent` when they expect an answer.
+Other agents — separate sessions started by the user or someone else, and the workers those sessions start (`agent_type` "worker") — may be working in this workspace at the same time and changing the same files. `list_agents` shows them with their IDs; `message_agent` sends one of them a message (`agent_id`), or all of them (omit `agent_id`). Their messages reach you tagged with the sender's agent ID; reply with `message_agent` when they expect an answer.
 
 When `edit_file` or `write_file` keeps refusing a file because it changed since you read it, stop retrying: call `list_agents`, message the agent working on it to say what you need, and agree that one of you finishes first and messages the other when done. Meanwhile, work on something else. Keep messages short and self-contained.
 

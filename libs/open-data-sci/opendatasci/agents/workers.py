@@ -1,11 +1,11 @@
 """WorkerAgent: one-shot worker agent for a single delegated subtask."""
 
-# Deliberately free of any dependency on opendatasci.tools, unlike
+# Deliberately free of any dependency on opendatasci.tools.factory, unlike
 # opendatasci.agents.agents, so that opendatasci.tools.tasks can import
-# WorkerAgent directly at module level without an opendatasci.tools ->
-# opendatasci.agents.agents -> opendatasci.tools cycle.
+# WorkerAgent directly at module level without an import cycle.
 
 import logging
+from contextlib import nullcontext
 from typing import Any, Callable
 
 from langchain_core.language_models import BaseChatModel
@@ -17,12 +17,19 @@ from opendatasci._utils.message_utils import get_message_text_content, to_text_c
 from opendatasci.agents.graphs import WorkerGraphFactory
 from opendatasci.agents.nodes import SynchronizationNode
 from opendatasci.agents.states import AgentState
-from opendatasci.communication.base import BaseCrossSessionCommunicationManager
+from opendatasci.communication.base import (
+    AgentType,
+    BaseCrossSessionCommunicationManager,
+    new_agent_id,
+)
 from opendatasci.configs import OpenDataSciConfig
-from opendatasci.memory.messages import AgentToAgentMessage, MessageOrigin
+from opendatasci.memory.messages import AgentToAgentMessage
 from opendatasci.models.factory import create_model, with_retry
+from opendatasci.prompts.builders import skill_system_messages
 from opendatasci.prompts.caching import cached_system_prompt
+from opendatasci.prompts.prompt_templates import WORKER_MESSAGING_PROMPT
 from opendatasci.skills.base import Skill
+from opendatasci.tools.messaging import create_messaging_tools
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +43,13 @@ _ARGS_PREVIEW_LEN = 80
 
 
 class WorkerAgent:
-    """One-shot worker agent that executes a single delegated subtask to completion."""
+    """One-shot worker agent that executes a single delegated subtask to completion.
+
+    With a *cross_session_manager* (the spawning agent's), the worker is an
+    agent of its own while it runs: bound to its *agent_id* (a new short ID
+    when omitted), listed to the other agents in the workspace as a worker,
+    able to list and message them, and receiving their messages between steps.
+    """
 
     def __init__(
         self,
@@ -44,7 +57,17 @@ class WorkerAgent:
         config: OpenDataSciConfig | None = None,
         llm: BaseChatModel | None = None,
         cross_session_manager: BaseCrossSessionCommunicationManager | None = None,
+        agent_id: str | None = None,
     ) -> None:
+        self.agent_id = agent_id or new_agent_id()
+        self._messaging: BaseCrossSessionCommunicationManager | None = None
+        self._messaging_prompt = ""
+        if cross_session_manager is not None:
+            self._messaging = cross_session_manager.for_agent(self.agent_id, AgentType.WORKER)
+            tools = [*tools, *create_messaging_tools(self._messaging)]
+            self._messaging_prompt = WORKER_MESSAGING_PROMPT.format(
+                worker_id=self.agent_id, parent_id=cross_session_manager.agent_id
+            )
         self._config = config or OpenDataSciConfig()
         _llm = llm if llm is not None else create_model(self._config)
         _llm_with_tools = with_retry(_llm.bind_tools(tools))
@@ -56,28 +79,21 @@ class WorkerAgent:
             build_system_context=self._build_system_context,
             # Messages from other agents reach the worker between tool calls.
             synchronization_node=(
-                SynchronizationNode(cross_session_manager=cross_session_manager)
-                if cross_session_manager is not None
+                SynchronizationNode(cross_session_manager=self._messaging)
+                if self._messaging is not None
                 else None
             ),
         ).build()
 
     def _build_system_context(self, state: AgentState) -> list[SystemMessage]:
-        messages: list[SystemMessage] = [
+        return [
             SystemMessage(
                 content=cached_system_prompt(self._current_system_prompt, self._config.provider)  # type: ignore[arg-type]
-            )
+            ),
+            *skill_system_messages(
+                state.active_skills, state.active_skill_files, self._config.provider
+            ),
         ]
-        for content in [
-            *(skill.content for skill in state.active_skills),
-            *(file.content for file in state.active_skill_files),
-        ]:
-            messages.append(
-                SystemMessage(
-                    content=cached_system_prompt(content, self._config.provider)  # type: ignore[arg-type]
-                )
-            )
-        return messages
 
     async def ainvoke(
         self,
@@ -88,13 +104,22 @@ class WorkerAgent:
         initial_active_skills: "list[Skill] | None" = None,
     ) -> str:
         """Execute *task* to completion and return the final text response."""
-        self._current_system_prompt = system_prompt
+        async with self._messaging or nullcontext():
+            return await self._ainvoke(
+                task, system_prompt, on_event, messages_out, initial_active_skills
+            )
+
+    async def _ainvoke(
+        self,
+        task: str,
+        system_prompt: str,
+        on_event: OnEventCallback | None,
+        messages_out: "list[Any] | None",
+        initial_active_skills: "list[Skill] | None",
+    ) -> str:
+        self._current_system_prompt = system_prompt + self._messaging_prompt
         initial_state = AgentState(
-            messages=[
-                AgentToAgentMessage(
-                    content=to_text_content_blocks(task), origin=MessageOrigin.AGENT
-                )
-            ],
+            messages=[AgentToAgentMessage(content=to_text_content_blocks(task))],
             active_skills=list(initial_active_skills or []),
         )
         invoke_config: RunnableConfig = {

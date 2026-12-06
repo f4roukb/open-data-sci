@@ -76,7 +76,6 @@ def mock_service() -> MagicMock:
     """A minimal mock for OpenDataSci."""
     svc = MagicMock()
     svc.close = AsyncMock()
-    svc.reset_session = AsyncMock()
     svc.clear_context = AsyncMock()
     svc.compact_chat_history = AsyncMock(return_value="compact summary")
     svc.get_workspace_files = MagicMock(return_value=["data.csv", "output.csv"])

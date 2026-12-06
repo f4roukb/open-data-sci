@@ -1,10 +1,9 @@
 import argparse
-import importlib.metadata
 import logging
 import os
 import uuid
 from pathlib import Path
-from typing import Awaitable, Callable, cast
+from typing import Awaitable, Callable
 
 from dotenv import load_dotenv
 from textual import events, on, work
@@ -49,10 +48,14 @@ from opendatasci._tui.controller import CLIController, _coerce_config_values
 from opendatasci._tui.graphics_utils import terminal_is_interactive
 from opendatasci._tui.screens.config_screen import ConfigScreen
 from opendatasci._tui.screens.onboarding_screen import OnboardingScreen
+from opendatasci._tui.screens.python_env_setup_screen import PythonEnvSetupScreen
 from opendatasci._tui.screens.startup_wizard_screen import StartupWizardScreen
 from opendatasci._tui.screens.system_dependencies_screen import SystemDependenciesScreen
 from opendatasci._tui.style import theme as _theme
-from opendatasci.configs import OpenDataSciConfig
+from opendatasci._utils.version import package_version
+from opendatasci.configs import OpenDataSciConfig, OpenDataSciMode
+from opendatasci.python_env.base import BasePythonEnv
+from opendatasci.python_env.desktop import create_desktop_python_env
 from opendatasci.sandbox.srt import get_system_dependency_status
 from opendatasci.tools.mcp import MCPServerSpec
 
@@ -76,14 +79,6 @@ def _apply_global_config_fallback(kwargs: dict[str, object], global_cfg: dict[st
         kwargs[field_name] = value
 
 
-def _get_version() -> str:
-    try:
-        return importlib.metadata.version("open-data-sci")
-    except importlib.metadata.PackageNotFoundError:
-        logger.warning("open-data-sci package not found; falling back to hardcoded version '0.2.0'")
-        return "0.2.0"
-
-
 class OpenDataSciApp(App[None]):
     """OpenDataSci — full TUI for AI-powered data science."""
 
@@ -102,9 +97,13 @@ class OpenDataSciApp(App[None]):
         session_id: str,
         datasci_config: OpenDataSciConfig,
         missing_selection: list[str] | None = None,
+        create_python_env: Callable[[bool], BasePythonEnv] | None = None,
     ) -> None:
         super().__init__()
         self._initial_datasci_config = datasci_config
+        # Builds the Python environment for a deep-learning choice. ``None``: the
+        # app does not manage one (e.g. the sandbox brings its own interpreter).
+        self._create_python_env = create_python_env
         self._controller = CLIController(
             ui=self,  # type: ignore[arg-type]
             workspace_path=workspace_path,
@@ -127,7 +126,7 @@ class OpenDataSciApp(App[None]):
 
     def compose(self) -> ComposeResult:
         yield AppHeader(
-            version=_get_version(),
+            version=package_version(),
             workspace=str(Path(self._controller._workspace_path).resolve()),
         )
         with Horizontal(id="main"):
@@ -140,9 +139,37 @@ class OpenDataSciApp(App[None]):
         self.query_one("#user-input", Input).focus()
         dependency_status = get_system_dependency_status()
         if dependency_status.supported and not dependency_status.satisfied:
-            self.push_screen(SystemDependenciesScreen(dependency_status, self._start_wizard))
+            self.push_screen(SystemDependenciesScreen(dependency_status, self._set_up_python_env))
         else:
+            self._set_up_python_env()
+
+    def _set_up_python_env(self) -> None:
+        """Build the agent's Python environment first, when it doesn't exist yet."""
+        config = self._initial_datasci_config
+        if (
+            self._create_python_env is None
+            or config.opendatasci_mode is not OpenDataSciMode.DESKTOP
+            or self._create_python_env(config.deep_learning).is_ready()
+        ):
             self._start_wizard()
+            return
+        # Ask only when the user never chose (config file, env var or saved setting).
+        self._python_env_screen_deep_learning = (
+            config.deep_learning if "deep_learning" in config.model_fields_set else None
+        )
+        self.push_screen(
+            PythonEnvSetupScreen(
+                self._create_python_env,
+                deep_learning=self._python_env_screen_deep_learning,
+                on_complete=self._on_environment_ready,
+            )
+        )
+
+    def _on_environment_ready(self, deep_learning: bool) -> None:
+        if self._python_env_screen_deep_learning is None:
+            self._controller.set_deep_learning(deep_learning)
+            save_settings_values({"deep_learning": deep_learning})
+        self._start_wizard()
 
     def _start_wizard(self) -> None:
         steps = self._build_wizard_steps()
@@ -480,7 +507,7 @@ Examples:
             "which it never sets) is picked interactively on startup."
         ),
     )
-    parser.add_argument("--version", action="version", version=f"OpenDataSci {_get_version()}")
+    parser.add_argument("--version", action="version", version=f"OpenDataSci {package_version()}")
     args = parser.parse_args()
 
     workspace_or_file = args.workspace_or_file or str(Path.cwd())
@@ -501,7 +528,7 @@ Examples:
 
     overrides: dict[str, object] = {}
     _apply_global_config_fallback(overrides, {**secrets, **settings})
-    overrides, coerce_error = _coerce_config_values(cast("dict[str, str]", overrides))
+    overrides, coerce_error = _coerce_config_values(overrides)
     if coerce_error is not None:
         logger.warning("Dropping invalid persisted config value: %s", coerce_error)
     overrides["enable_image_rendering"] = terminal_is_interactive()
@@ -517,6 +544,9 @@ Examples:
         session_id=session_id,
         datasci_config=datasci_config,
         missing_selection=missing_selection,
+        create_python_env=lambda deep_learning: create_desktop_python_env(
+            deep_learning=deep_learning
+        ),
     ).run()
 
 

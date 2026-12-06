@@ -87,7 +87,7 @@ This is exposed to the agent as the `monitor_task` tool, alongside `check_task`/
 
 ---
 
-::: opendatasci.tasks.local.BackgroundTaskManager
+::: opendatasci.tasks.desktop_task_manager.BackgroundTaskManager
     options:
       show_root_heading: true
       show_source: false

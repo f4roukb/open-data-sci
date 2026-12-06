@@ -8,8 +8,12 @@ import boto3
 import xxhash
 from botocore.exceptions import ClientError
 
-from opendatasci.context.local import OPENDATASCI_DIRNAME
-from opendatasci.workspace.base import BaseWorkspace, WorkspaceConflictError, WorkspaceFile
+from opendatasci.workspace.base import (
+    OPENDATASCI_DIRNAME,
+    BaseWorkspace,
+    WorkspaceConflictError,
+    WorkspaceFile,
+)
 
 _MISSING = ("404", "NoSuchKey")
 # NoSuchKey: S3 answers an If-Match write to a missing key with 404.
@@ -18,6 +22,11 @@ _CONFLICTS = ("PreconditionFailed", "ConditionalRequestConflict", "NoSuchKey")
 
 def _code(error: ClientError) -> str:
     return str(error.response.get("Error", {}).get("Code", ""))
+
+
+def _version(etag: str) -> str:
+    """Return the ETag S3 reports (a quoted string) as a file version."""
+    return etag.strip('"')
 
 
 class S3Workspace(BaseWorkspace):
@@ -56,7 +65,7 @@ class S3Workspace(BaseWorkspace):
             if _code(e) in _MISSING:
                 raise FileNotFoundError(f"'{path}' not found.") from e
             raise
-        return WorkspaceFile(content=content, version=response["ETag"].strip('"'))
+        return WorkspaceFile(content=content, version=_version(response["ETag"]))
 
     @override
     async def get_version(self, path: str) -> str:
@@ -66,7 +75,7 @@ class S3Workspace(BaseWorkspace):
                 head = await asyncio.to_thread(
                     self._client.head_object, Bucket=self._bucket, Key=key
                 )
-                return str(head["ETag"]).strip('"')
+                return _version(head["ETag"])
             except ClientError as e:
                 if _code(e) not in _MISSING:
                     raise
@@ -96,7 +105,7 @@ class S3Workspace(BaseWorkspace):
             if _code(e) in _CONFLICTS:
                 raise WorkspaceConflictError(f"'{path}' has changed.") from e
             raise
-        return str(response["ETag"]).strip('"')
+        return _version(response["ETag"])
 
     def _key(self, path: str) -> str:
         norm = posixpath.normpath(path)
@@ -110,7 +119,7 @@ class S3Workspace(BaseWorkspace):
         """Return ``(key relative to prefix, etag)`` for every object under *prefix*."""
         paginator = self._client.get_paginator("list_objects_v2")
         return [
-            (obj["Key"][len(prefix) :], obj["ETag"].strip('"'))
+            (obj["Key"][len(prefix) :], _version(obj["ETag"]))
             for page in paginator.paginate(Bucket=self._bucket, Prefix=prefix)
             for obj in page.get("Contents", [])
         ]

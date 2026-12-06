@@ -57,16 +57,19 @@ class SystemContextBuilder:
                 self._config.provider,
             )  # type: ignore[arg-type]
         )
-        messages: list[SystemMessage] = [base_msg]
+        return [
+            base_msg,
+            *skill_system_messages(
+                active_skills or [], active_skill_files or [], self._config.provider
+            ),
+        ]
 
-        for content in [
-            *(skill.content for skill in (active_skills or [])),
-            *(file.content for file in (active_skill_files or [])),
-        ]:
-            messages.append(
-                SystemMessage(
-                    content=cached_system_prompt(content, self._config.provider)  # type: ignore[arg-type]
-                )
-            )
 
-        return messages
+def skill_system_messages(
+    skills: list[Skill], files: list[SkillFile], provider: str
+) -> list[SystemMessage]:
+    """One cached system message per active skill, then per active skill file."""
+    return [
+        SystemMessage(content=cached_system_prompt(content, provider))  # type: ignore[arg-type]
+        for content in [*(s.content for s in skills), *(f.content for f in files)]
+    ]

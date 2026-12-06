@@ -1,6 +1,5 @@
 """Unit tests for opendatasci.tools.coding."""
 
-from contextlib import contextmanager
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
@@ -154,89 +153,30 @@ class TestExecuteCliCommandResultFormatting:
 # ---------------------------------------------------------------------------
 
 
-@contextmanager
-def _mock_pyproject(data: dict):
-    """Patch PYPROJECT_TOML and tomllib.load so no real file is read."""
-    mock_fh = MagicMock()
-    mock_path = MagicMock()
-    mock_path.open.return_value.__enter__.return_value = mock_fh
-    mock_path.open.return_value.__exit__.return_value = False
-    with (
-        patch("opendatasci.tools.coding.PYPROJECT_TOML", mock_path),
-        patch("opendatasci.tools.coding.tomllib.load", return_value=data),
-    ):
-        yield
+class TestListPythonLibsTool:
+    def _tool(self, packages: list[str] | Exception) -> ListPythonLibsTool:
+        sandbox = MagicMock(spec=BaseSandbox)
+        if isinstance(packages, Exception):
+            sandbox.list_packages = AsyncMock(side_effect=packages)
+        else:
+            sandbox.list_packages = AsyncMock(return_value=packages)
+        return ListPythonLibsTool(sandbox=sandbox)
 
+    async def test_lists_what_the_sandbox_reports(self) -> None:
+        result = await self._tool(["numpy==2.5.5", "pandas==3.1.2"]).ainvoke(
+            {"summary": "s", "communication": "c"}
+        )
+        assert result == "numpy==2.5.5, pandas==3.1.2"
 
-class TestListPythonLibs:
-    @pytest.mark.asyncio
-    async def test_returns_comma_separated_libs(self) -> None:
-        data = {
-            "tool": {
-                "opendatasci": {"opendatasci_agent_libs": ["pandas>=2.0", "numpy", "scikit-learn"]}
-            }
-        }
-        with _mock_pyproject(data):
-            result = await ListPythonLibsTool().ainvoke({"summary": "s", "communication": "c"})
-        assert result == "pandas>=2.0,numpy,scikit-learn"
+    async def test_no_packages(self) -> None:
+        result = await self._tool([]).ainvoke({"summary": "s", "communication": "c"})
+        assert "no" in result.lower()
 
-    @pytest.mark.asyncio
-    async def test_single_lib_has_no_comma(self) -> None:
-        data = {"tool": {"opendatasci": {"opendatasci_agent_libs": ["requests"]}}}
-        with _mock_pyproject(data):
-            result = await ListPythonLibsTool().ainvoke({"summary": "s", "communication": "c"})
-        assert result == "requests"
-
-    @pytest.mark.asyncio
-    async def test_empty_opendatasci_agent_libs_returns_no_libs_message(self) -> None:
-        data = {"tool": {"opendatasci": {"opendatasci_agent_libs": []}}}
-        with _mock_pyproject(data):
-            result = await ListPythonLibsTool().ainvoke({"summary": "s", "communication": "c"})
-        assert result == "No agent libraries configured."
-
-    @pytest.mark.asyncio
-    async def test_missing_opendatasci_agent_libs_key_returns_no_libs_message(self) -> None:
-        data = {"tool": {"opendatasci": {}}}
-        with _mock_pyproject(data):
-            result = await ListPythonLibsTool().ainvoke({"summary": "s", "communication": "c"})
-        assert result == "No agent libraries configured."
-
-    @pytest.mark.asyncio
-    async def test_missing_opendatasci_section_returns_no_libs_message(self) -> None:
-        data = {"tool": {}}
-        with _mock_pyproject(data):
-            result = await ListPythonLibsTool().ainvoke({"summary": "s", "communication": "c"})
-        assert result == "No agent libraries configured."
-
-    @pytest.mark.asyncio
-    async def test_missing_tool_section_returns_no_libs_message(self) -> None:
-        data = {}
-        with _mock_pyproject(data):
-            result = await ListPythonLibsTool().ainvoke({"summary": "s", "communication": "c"})
-        assert result == "No agent libraries configured."
-
-    @pytest.mark.asyncio
-    async def test_opens_pyproject_toml_in_binary_mode(self) -> None:
-        mock_fh = MagicMock()
-        mock_path = MagicMock()
-        mock_path.open.return_value.__enter__.return_value = mock_fh
-        mock_path.open.return_value.__exit__.return_value = False
-        data = {"tool": {"opendatasci": {"opendatasci_agent_libs": ["pandas"]}}}
-        with (
-            patch("opendatasci.tools.coding.PYPROJECT_TOML", mock_path),
-            patch("opendatasci.tools.coding.tomllib.load", return_value=data),
-        ):
-            await ListPythonLibsTool().ainvoke({"summary": "s", "communication": "c"})
-        mock_path.open.assert_called_once_with("rb")
-
-    @pytest.mark.asyncio
-    async def test_libs_preserve_version_constraints(self) -> None:
-        libs = ["pandas>=2.0,<3.0", "numpy~=1.26"]
-        data = {"tool": {"opendatasci": {"opendatasci_agent_libs": libs}}}
-        with _mock_pyproject(data):
-            result = await ListPythonLibsTool().ainvoke({"summary": "s", "communication": "c"})
-        for lib in libs:
-            assert lib in result
+    async def test_reports_a_failed_listing_instead_of_raising(self) -> None:
+        result = await self._tool(RuntimeError("session expired")).ainvoke(
+            {"summary": "s", "communication": "c"}
+        )
+        assert "session expired" in result
 
 
 # ---------------------------------------------------------------------------
@@ -250,15 +190,17 @@ class TestGetCodingTools:
         sandbox.execute = AsyncMock()
         return sandbox
 
-    def test_returns_two_tools(self) -> None:
+    def test_only_executes_code_by_default(self) -> None:
         tools = create_coding_tools(self._make_sandbox())
-        assert len(tools) == 2
+        assert [t.name for t in tools] == ["execute_python_code"]
 
-    def test_tool_names(self) -> None:
+    def test_lists_packages_when_the_sandbox_brings_its_own(self) -> None:
+        tools = create_coding_tools(self._make_sandbox(), list_packages=True)
+        assert [t.name for t in tools] == ["execute_python_code", "list_python_libs"]
+
+    def test_the_execute_description_does_not_depend_on_package_listing(self) -> None:
         tools = create_coding_tools(self._make_sandbox())
-        names = {t.name for t in tools}
-        assert "execute_python_code" in names
-        assert "list_python_libs" in names
+        assert "list_python_libs" not in tools[0].description
 
     @pytest.mark.asyncio
     async def test_execute_python_success_with_output(self) -> None:

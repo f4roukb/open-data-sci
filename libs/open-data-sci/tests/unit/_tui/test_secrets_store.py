@@ -19,7 +19,7 @@ def _mode(path) -> int:
 
 
 def test_secret_file_is_owner_only(secrets_path) -> None:
-    secrets.save_secret_value("anthropic_api_key", "sk-1")
+    secrets.save_secret_values({"anthropic_api_key": "sk-1"})
     assert _mode(secrets_path) == 0o600
 
 
@@ -32,7 +32,7 @@ def test_existing_readable_file_is_tightened(secrets_path) -> None:
 
 
 def test_save_values_merges_with_existing_entries(secrets_path) -> None:
-    secrets.save_secret_value("anthropic_api_key", "sk-1")
+    secrets.save_secret_values({"anthropic_api_key": "sk-1"})
     secrets.save_secret_values({"azure_endpoint": "https://r.openai.azure.com"})
     assert secrets.load_secrets() == {
         "anthropic_api_key": "sk-1",

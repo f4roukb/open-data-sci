@@ -257,11 +257,7 @@ def _make_service_stub(
     svc = MagicMock(spec=OpenDataSciTuiService)
     svc.close = AsyncMock()
     svc.get_workspace_files = MagicMock(return_value=workspace_files or [])
-    if reset_raises is not None:
-        svc.reset_session = AsyncMock(side_effect=reset_raises)
-    else:
-        svc.reset_session = AsyncMock()
-    svc.clear_context = AsyncMock()
+    svc.clear_context = AsyncMock(side_effect=reset_raises)
     if compact_raises is not None:
         svc.compact_chat_history = AsyncMock(side_effect=compact_raises)
     else:
@@ -385,7 +381,7 @@ class TestSlashCommands:
         svc = _make_service_stub()
         ctrl, ui = _make_controller(service=svc)
         await ctrl.on_submit("/reset")
-        svc.reset_session.assert_awaited_once()
+        svc.clear_context.assert_awaited_once()
         assert ui.cleared == 1
         assert [m.text for m in ui.messages] == ["/reset"]
 

@@ -1,5 +1,6 @@
 """Abstract sandbox interface for Python and TUI code execution."""
 
+import base64
 import json
 import re
 import shlex
@@ -10,14 +11,29 @@ from typing import Any, Awaitable, Callable
 
 from opendatasci._utils.pydantic_utils import MutableStrictBaseModel
 
+# The standalone script every sandbox runs Python snippets through (see its
+# module docstring), and the environment variables it reads them from.
+RUNNER_SCRIPT: Path = Path(__file__).parent / "_runner.py"
+_RUNNER_CODE_ENV = "OPENDATASCI_CODE_B64"
+_RUNNER_WORKSPACE_ENV = "OPENDATASCI_WORKSPACE"
+
 # Marks the runner's final JSON-payload line within a sandboxed Python
 # execution's combined stdout stream, so a streaming reader can tell "this
 # line is progress output" from "this line is the terminal result" without
 # waiting for EOF. Duplicated verbatim as a literal in
 # ``sandbox/_runner.py``, which must stay a self-contained standalone script
 # (see its module docstring) and so cannot import this module from inside
-# the sandboxed subprocess.
+# the sandboxed subprocess. The same goes for the variable names above.
 PAYLOAD_SENTINEL: str = "###OPENDATASCI_PAYLOAD###"
+
+
+def runner_env(code: str, workspace: str) -> dict[str, str]:
+    """Environment variables that hand *code* and the *workspace* directory to
+    ``sandbox/_runner.py``."""
+    return {
+        _RUNNER_CODE_ENV: base64.b64encode(code.encode("utf-8")).decode("ascii"),
+        _RUNNER_WORKSPACE_ENV: workspace,
+    }
 
 
 def parse_runner_payload(raw_stdout: str, raw_stderr: str = "") -> dict[str, Any]:
@@ -54,6 +70,16 @@ class SandboxExecResult(MutableStrictBaseModel):
     stdout: str = ""
     error: str | None = None
     code: str = ""
+
+    @classmethod
+    def from_runner_payload(cls, payload: dict[str, Any], code: str) -> "SandboxExecResult":
+        """The result of running *code*, from the runner's parsed payload
+        (see :func:`parse_runner_payload`)."""
+        stdout = payload.get("stdout", "")
+        if payload.get("success"):
+            return cls(success=True, output=payload.get("result"), stdout=stdout, code=code)
+        error = payload.get("error", "Unknown execution error")
+        return cls(success=False, error=error, stdout=stdout, code=code)
 
 
 ALLOWED_CLI_COMMANDS: frozenset[str] = frozenset(
@@ -155,6 +181,16 @@ def validate_cli_command(command: str) -> str | None:
     return None
 
 
+# Prints one ``name==version`` line per installed distribution. Runs inside the
+# sandbox, so it reports exactly what code executed there can import.
+_LIST_PACKAGES_CODE = """\
+from importlib.metadata import distributions
+
+names = {f"{d.metadata['Name']}=={d.version}" for d in distributions() if d.metadata["Name"]}
+print("\\n".join(sorted(names, key=str.lower)))
+"""
+
+
 class BaseSandbox(ABC):
     """Code execution sandbox scoped to a single agent session.
 
@@ -188,9 +224,19 @@ class BaseSandbox(ABC):
         before running it and return a failed ``SandboxExecResult`` on violation.
         """
 
-    @abstractmethod
-    def reset(self) -> None:
-        """Clear all session state (history, variables, results)."""
+    async def list_packages(self) -> list[str]:
+        """The ``name==version`` of every package code run by this sandbox can import.
+
+        Implemented on top of :meth:`execute`, so it works for any sandbox and
+        always reflects the interpreter that actually runs the code.
+
+        Raises:
+            RuntimeError: The sandbox could not report its packages.
+        """
+        result = await self.execute(_LIST_PACKAGES_CODE)
+        if not result.success:
+            raise RuntimeError(result.error or "The sandbox could not list its packages.")
+        return result.stdout.splitlines()
 
     async def close(self) -> None:
         """Release external resources held by this sandbox.

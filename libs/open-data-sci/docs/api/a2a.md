@@ -1,6 +1,6 @@
 # Serving over A2A
 
-`opendatasci.a2a` exposes an agent over the [A2A protocol](https://a2a-protocol.org), so other agents and A2A clients can send it work. It returns Starlette routes to mount in **your own** ASGI app — Starlette, FastAPI, or anything that accepts Starlette routes — rather than running a server of its own. Install the `a2a` extra:
+`opendatasci.api.a2a` exposes an agent over the [A2A protocol](https://a2a-protocol.org), so other agents and A2A clients can send it work. It returns Starlette routes to mount in **your own** ASGI app — Starlette, FastAPI, or anything that accepts Starlette routes — rather than running a server of its own. Install the `a2a` extra:
 
 ```bash
 pip install "open-data-sci[a2a]"
@@ -11,13 +11,13 @@ The routes serve the Agent Card at `/.well-known/agent-card.json` and the JSON-R
 ```python
 from starlette.applications import Starlette
 
-from opendatasci import Agent, LocalWorkspace
-from opendatasci.a2a import agent_card, create_a2a_routes
+from opendatasci import Agent, DesktopWorkspace
+from opendatasci.api.a2a import agent_card, create_a2a_routes
 
 
 def build_agent(tenant: str, context_id: str) -> Agent:
     # Called once per request; the A2A contextId is the agent's session.
-    return Agent(workspace=LocalWorkspace("data/"), session_id=context_id)
+    return Agent(workspace=DesktopWorkspace("data/"), session_id=context_id)
 
 
 routes = create_a2a_routes(
@@ -48,4 +48,4 @@ Each request builds a fresh agent from your factory and closes it when the turn 
 
 The A2A `tenant` is whatever the client sends: **authenticate callers in your app** (middleware, or `create_a2a_routes(..., context_builder=...)` to attach the authenticated user) and refuse requests for tenants they may not act for. Advertise your authentication scheme on the card (`AgentCard.security_schemes`) when clients need to know it.
 
-::: opendatasci.a2a
+::: opendatasci.api.a2a

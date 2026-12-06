@@ -1,4 +1,4 @@
-"""Tool factories: assemble the right tool sets for main and worker agents."""
+"""Tool factory: assemble the main agent's tool set, and its subsets for each mode."""
 
 from enum import StrEnum, auto
 from pathlib import Path
@@ -8,35 +8,30 @@ from langchain_core.tools import BaseTool
 from opendatasci.communication.base import BaseCrossSessionCommunicationManager
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.context.base import BaseContextStore
-from opendatasci.context.local import OPENDATASCI_DIRNAME
-from opendatasci.environment.base import BaseEnvironment
-from opendatasci.human_inputs.human_approval import (
-    HumanApprovalBaseManager,
-    HumanApprovalManager,
-)
+from opendatasci.human_inputs.human_approval import HumanApprovalManager
+from opendatasci.python_env.base import BasePythonEnv
 from opendatasci.sandbox.base import BaseSandbox, BaseSandboxFactory
 from opendatasci.skills import BaseSkillStore
-from opendatasci.skills.local import LocalSkillStore
 from opendatasci.tasks.base import BackgroundTaskManagerBase
-from opendatasci.tasks.local import BackgroundTaskManager
+from opendatasci.tasks.desktop_task_manager import BackgroundTaskManager, worker_outputs_dir
 from opendatasci.tools.coding import (
     create_cli_tools,
     create_code_verification_tools,
     create_coding_tools,
 )
 from opendatasci.tools.dataset_info import create_data_context_tools
-from opendatasci.tools.environment import create_environment_tools
 from opendatasci.tools.files import create_file_tools
 from opendatasci.tools.media import create_media_tools
 from opendatasci.tools.messaging import create_messaging_tools
 from opendatasci.tools.modes import create_mode_tools
+from opendatasci.tools.python_env import create_python_env_tools
 from opendatasci.tools.skills import create_skill_tools
 from opendatasci.tools.tasks import create_task_management_tools, create_task_tools
 from opendatasci.tools.user_interaction import create_user_interaction_tools
 from opendatasci.tools.web import create_web_tools
 from opendatasci.tools.workspace import create_workspace_tools
 from opendatasci.workspace.base import BaseWorkspace
-from opendatasci.workspace.local import WORKSPACE_SKILLS_DIRNAME, LocalWorkspace
+from opendatasci.workspace.desktop import DesktopWorkspace
 
 
 class ToolName(StrEnum):
@@ -72,133 +67,62 @@ class ToolName(StrEnum):
     MESSAGE_AGENT = auto()
 
 
-def _base_tools(
-    workspace: BaseWorkspace,
-    sandbox: BaseSandbox,
-    context_store: BaseContextStore | None,
-    skill_store: BaseSkillStore,
-    persist: bool = True,
-    approval_manager: HumanApprovalBaseManager | None = None,
-    background_task_manager: BackgroundTaskManagerBase | None = None,
-    enable_image_rendering: bool = False,
-    agent_messaging: bool = False,
-) -> list[BaseTool]:
-    tools: list[BaseTool] = [
-        *create_coding_tools(sandbox, background_task_manager=background_task_manager),
-        *create_cli_tools(sandbox, approval_manager=approval_manager),
-        *create_data_context_tools(context_store, sandbox, persist=persist),
-        *create_skill_tools(skill_store),
-        *create_file_tools(workspace, agent_messaging=agent_messaging),
-    ]
-    if isinstance(workspace, LocalWorkspace):
-        workspace_path = Path(workspace.get_reference())
-        tools.extend(create_workspace_tools(workspace_path))
-        if enable_image_rendering:
-            tools.extend(create_media_tools(workspace_path))
-    return tools
-
-
-def _local_state_dir(workspace: BaseWorkspace) -> Path | None:
-    """A local workspace's ``.opendatasci`` folder, where local defaults keep their state."""
-    if isinstance(workspace, LocalWorkspace):
-        return Path(workspace.get_reference()) / OPENDATASCI_DIRNAME
-    return None
-
-
-def create_worker_agent_tools(
-    workspace: BaseWorkspace,
-    context_store: BaseContextStore | None,
-    sandbox: BaseSandbox | None = None,
-    skill_store: BaseSkillStore | None = None,
-    datasci_config: OpenDataSciConfig | None = None,
-) -> list[BaseTool]:
-    """Return the tool list for a worker agent.
-
-    Workers share the same core tools as the main agent but cannot spawn
-    further sub-workers, plan, or access the web.
-    """
-    datasci_config = datasci_config or OpenDataSciConfig()
-    if sandbox is None:
-        from opendatasci.sandbox.srt import SRTSandbox
-
-        sandbox = SRTSandbox(workspace_path=Path(workspace.get_reference()))
-    if skill_store is None:
-        state_dir = _local_state_dir(workspace)
-        skill_dirs = [datasci_config.builtin_skills_directory]
-        skill_store = LocalSkillStore(
-            skill_dirs if state_dir is None else [*skill_dirs, state_dir / WORKSPACE_SKILLS_DIRNAME]
-        )
-    return _base_tools(
-        workspace,
-        sandbox,
-        context_store,
-        skill_store,
-        persist=False,
-        enable_image_rendering=datasci_config.enable_image_rendering,
-    )
-
-
 def create_execution_mode_tools(
     workspace: BaseWorkspace,
     sandbox: BaseSandbox,
     context_store: BaseContextStore | None,
     sandbox_factory: BaseSandboxFactory,
+    skill_store: BaseSkillStore,
     session_id: str | None = None,
-    skill_store: BaseSkillStore | None = None,
     datasci_config: OpenDataSciConfig | None = None,
     background_task_manager: BackgroundTaskManagerBase | None = None,
     cross_session_manager: BaseCrossSessionCommunicationManager | None = None,
-    environment: BaseEnvironment | None = None,
+    python_env: BasePythonEnv | None = None,
 ) -> list[BaseTool]:
     """Return the main agent's full tool set — the default, execution-mode list.
 
-    Extends the worker tool set with mode-switching, worker spawning, background
-    task management, web access, and user interaction. This is also the superset
-    every other main-agent tool list is derived from: pass the result to
-    ``create_plan_mode_tools`` / ``create_self_review_mode_tools`` to get the
-    subset the LLM should see once it has switched into that mode, and keep
-    this full list bound to the graph's tool-executing node so it can still
-    run whichever tool the model actually called (e.g. ``exit_plan_mode``,
-    which never appears in the execution-mode list itself).
+    This is the superset every other main-agent tool list is derived from:
+    pass the result to ``create_plan_mode_tools`` /
+    ``create_self_review_mode_tools`` to get the subset the LLM should see once
+    it has switched into that mode, and keep this full list bound to the
+    graph's tool-executing node so it can still run whichever tool the model
+    actually called (e.g. ``exit_plan_mode``, which never appears in the
+    execution-mode list itself).
 
-    With a *cross_session_manager* (OpenDataSci running locally), the agent
-    can also list and message the other agents in its workspace. With an
-    *environment* (also local-only), it can install packages into it.
+    With a *cross_session_manager*, the agent can also list and message the
+    other agents in its workspace. With a *python_env*, it can install packages
+    into it; without one, the sandbox's libraries are fixed and it can list them.
 
-    *skill_store*, *datasci_config*, and *background_task_manager* are provided by
-    the caller when it already has an instance to share (e.g. across agent
-    turns); otherwise a default is created here. Every tool downstream of this
-    factory receives its instance as a required argument — this is the only
-    layer that tolerates ``None``.
+    *datasci_config* and *background_task_manager* default to fresh instances
+    when the caller has none to share.
     """
     datasci_config = datasci_config or OpenDataSciConfig()
-    if skill_store is None:
-        state_dir = _local_state_dir(workspace)
-        skill_dirs = [datasci_config.builtin_skills_directory]
-        skill_store = LocalSkillStore(
-            skill_dirs if state_dir is None else [*skill_dirs, state_dir / WORKSPACE_SKILLS_DIRNAME]
-        )
     if background_task_manager is None:
-        state_dir = _local_state_dir(workspace)
         background_task_manager = BackgroundTaskManager(
-            output_root=None if state_dir is None else state_dir / "workers" / "outputs"
+            output_root=worker_outputs_dir(datasci_config.opendatasci_mode)
         )
-    # A single manager instance is shared by every tool that supports human approval.
-    approval_manager: HumanApprovalBaseManager = HumanApprovalManager(datasci_config)
-    tools = _base_tools(
-        workspace,
-        sandbox,
-        context_store,
-        skill_store,
-        approval_manager=approval_manager,
-        background_task_manager=background_task_manager,
-        enable_image_rendering=datasci_config.enable_image_rendering,
-        agent_messaging=cross_session_manager is not None,
-    )
+    agent_messaging = cross_session_manager is not None
+    tools: list[BaseTool] = [
+        *create_coding_tools(
+            sandbox,
+            background_task_manager=background_task_manager,
+            list_packages=python_env is None,
+        ),
+        # A single manager instance is shared by every tool that supports human approval.
+        *create_cli_tools(sandbox, approval_manager=HumanApprovalManager(datasci_config)),
+        *create_data_context_tools(context_store, sandbox),
+        *create_skill_tools(skill_store),
+        *create_file_tools(workspace, agent_messaging=agent_messaging),
+    ]
+    if isinstance(workspace, DesktopWorkspace):
+        workspace_path = Path(workspace.get_reference())
+        tools.extend(create_workspace_tools(workspace_path))
+        if datasci_config.enable_image_rendering:
+            tools.extend(create_media_tools(workspace_path))
     if cross_session_manager is not None:
         tools.extend(create_messaging_tools(cross_session_manager))
-    if environment is not None:
-        tools.extend(create_environment_tools(environment))
+    if python_env is not None:
+        tools.extend(create_python_env_tools(python_env))
     tools.extend(create_code_verification_tools(datasci_config))
     tools.extend(create_mode_tools(skill_store, context_store, session_id))
     tools.extend(

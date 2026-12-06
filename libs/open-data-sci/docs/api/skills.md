@@ -12,11 +12,24 @@ kaggle-com/
 
 The agent sees every skill's name and description (`list_skills`), loads a skill's instructions into its system prompt when relevant (`load_skill(skill_name=...)`), and loads a bundled file when the instructions point to it (`load_skill(file="references/competitions.md")`). One skill and one of its files are active at a time.
 
-The agent resolves skills at runtime via a `BaseSkillStore`. The default implementation, `LocalSkillStore`, loads skill folders from local directories.
+The agent resolves skills at runtime via a `BaseSkillStore`. The default implementation, `DesktopSkillStore`, loads skill folders from directories on the desktop's filesystem.
+
+A skill is available in every OpenDataSci mode unless its frontmatter restricts it, with the space-separated list of modes as an Agent Skills `metadata` entry:
+
+```yaml
+---
+name: python-environment
+description: ...
+metadata:
+  opendatasci-modes: desktop
+---
+```
+
+A store built with a `mode` (the agent's default store uses the configured `opendatasci_mode`) offers only the skills available in that mode.
 
 ## Built-in skills
 
-The library ships with built-in skills covering data science, machine learning, deep learning, competitive data science, quantitative analysis, data science education, and curated entry points into specific external sites (`kaggle-com`, `arxiv-org`, `huggingface-co`, `github-com`, `paperswithcode-com`, `finance-yahoo-com`). They are loaded automatically; no configuration is needed.
+The library ships with built-in skills covering data science, machine learning, deep learning, competitive data science, quantitative analysis, data science education, and curated entry points into specific external sites (`kaggle-com`, `arxiv-org`, `huggingface-co`, `github-com`, `paperswithcode-com`, `finance-yahoo-com`). In `desktop` mode there is one more, `python-environment`, which explains the agent's managed Python environment, MLflow experiment tracking and the installable libraries. They are loaded automatically; no configuration is needed.
 
 ## Custom skills
 
@@ -62,12 +75,12 @@ in its own sandbox.
 
 ## Custom skill store
 
-Subclass `BaseSkillStore` to load skills from any source (a database, remote store, etc.) and pass the instance to `Agent`. `parse_skill_md()` splits a `SKILL.md` into its frontmatter and body:
+Subclass `BaseSkillStore` to load skills from any source (a database, remote store, etc.) and pass the instance to `Agent`.:
 
 ```python
-from opendatasci.skills.base import BaseSkillStore, Skill, SkillFile, parse_skill_md
+from opendatasci.skills.base import BaseSkillStore, Skill, SkillFile
 from opendatasci.agents.agents import Agent
-from opendatasci import LocalWorkspace, OpenDataSciConfig
+from opendatasci import DesktopWorkspace, OpenDataSciConfig
 
 class RemoteSkillStore(BaseSkillStore):
     async def list_skills(self) -> dict[str, Skill]: ...
@@ -75,7 +88,7 @@ class RemoteSkillStore(BaseSkillStore):
     async def load_file(self, skill: str, path: str) -> SkillFile | None: ...
 
 async with Agent(
-    workspace=LocalWorkspace("data.csv"),
+    workspace=DesktopWorkspace("data.csv"),
     skill_store=RemoteSkillStore(),
     config=OpenDataSciConfig(),
 ) as agent:
@@ -98,13 +111,6 @@ async with Agent(
 
 ---
 
-::: opendatasci.skills.base.parse_skill_md
-    options:
-      show_root_heading: true
-      show_source: false
-
----
-
 ::: opendatasci.skills.base.BaseSkillStore
     options:
       show_root_heading: true
@@ -112,7 +118,7 @@ async with Agent(
 
 ---
 
-::: opendatasci.skills.local.LocalSkillStore
+::: opendatasci.skills.desktop_store.DesktopSkillStore
     options:
       show_root_heading: true
       show_source: false

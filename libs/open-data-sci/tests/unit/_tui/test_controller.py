@@ -696,14 +696,14 @@ class TestReset:
         self, loaded_controller: CLIController, mock_service: MagicMock, mock_ui: MagicMock
     ) -> None:
         await loaded_controller.reset()
-        mock_service.reset_session.assert_awaited_once()
+        mock_service.clear_context.assert_awaited_once()
         mock_ui.clear_messages.assert_called_once()
         mock_ui.add_message.assert_called_once_with("user", "/reset")
 
     async def test_reset_failure_still_clears_and_shows_command(
         self, loaded_controller: CLIController, mock_service: MagicMock, mock_ui: MagicMock
     ) -> None:
-        mock_service.reset_session.side_effect = RuntimeError("disk full")
+        mock_service.clear_context.side_effect = RuntimeError("disk full")
         await loaded_controller.reset()  # should not raise
         mock_ui.clear_messages.assert_called_once()
         mock_ui.add_message.assert_called_once_with("user", "/reset")
@@ -1433,7 +1433,6 @@ class TestSessionId:
         mock_workspace = MagicMock()
         mock_workspace.get_reference.return_value = "/tmp/fake_workspace"
         mock_sandbox = MagicMock()
-        mock_sandbox.get_history = MagicMock(return_value=[])
         # The agent acts as its own async context manager.
         mock_agent = MagicMock()
         mock_agent.__aenter__ = AsyncMock(return_value=mock_agent)
@@ -1690,7 +1689,7 @@ class TestSlashDispatch:
         self, loaded_controller: CLIController, mock_service: MagicMock
     ) -> None:
         await loaded_controller.on_submit("/reset")
-        mock_service.reset_session.assert_awaited_once()
+        mock_service.clear_context.assert_awaited_once()
 
     async def test_slash_compact_invokes_compact(
         self, loaded_controller: CLIController, mock_service: MagicMock
@@ -2084,13 +2083,13 @@ class TestApplyConfigChangesExtendedFields:
     ) -> None:
         created, save_settings, save_secrets = rebuild_ok
         error = await controller._apply_config_changes(
-            {"autocompaction_threshold": "64000", "local_code_exec_timeout": "600"}
+            {"autocompaction_threshold": "64000", "desktop_code_exec_timeout": "600"}
         )
         assert error is None
         assert created[-1].autocompaction_threshold == 64000
-        assert created[-1].local_code_exec_timeout == 600
+        assert created[-1].desktop_code_exec_timeout == 600
         save_settings.assert_called_once_with(
-            {"autocompaction_threshold": "64000", "local_code_exec_timeout": "600"}
+            {"autocompaction_threshold": "64000", "desktop_code_exec_timeout": "600"}
         )
         save_secrets.assert_not_called()
 
@@ -2125,10 +2124,19 @@ class TestCoerceConfigValues:
         from opendatasci._tui.controller import _coerce_config_values
 
         changes, error = _coerce_config_values(
-            {"worker_timeout_seconds": "soon", "name": "Ada", "local_code_exec_timeout": "60"}
+            {"worker_timeout_seconds": "soon", "name": "Ada", "desktop_code_exec_timeout": "60"}
         )
-        assert changes == {"name": "Ada", "local_code_exec_timeout": 60}
+        assert changes == {"name": "Ada", "desktop_code_exec_timeout": 60}
         assert error is not None and "worker_timeout_seconds" in error
+
+    def test_already_typed_persisted_values_are_kept_as_is(self) -> None:
+        # settings.yaml stores ``deep_learning: false`` as a YAML bool; turning it
+        # into the (truthy) string "False" would silently enable deep learning.
+        from opendatasci._tui.controller import _coerce_config_values
+
+        changes, error = _coerce_config_values({"deep_learning": False})
+        assert changes == {"deep_learning": False}
+        assert error is None
 
 
 class TestAgentMessageDelivery:
@@ -2142,9 +2150,12 @@ class TestAgentMessageDelivery:
 
         messages = [
             InterAgentMessage(
-                sender_id="other", content=c, sent_at=datetime(2026, 1, 1, tzinfo=timezone.utc)
+                message_id=f"m{i}",
+                sender_id="other",
+                content=c,
+                sent_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
             )
-            for c in contents
+            for i, c in enumerate(contents)
         ]
         manager = MagicMock()
         manager.has_messages = MagicMock(side_effect=lambda: bool(messages))
@@ -2170,6 +2181,31 @@ class TestAgentMessageDelivery:
         assert [item.origin for item in batch] == [MessageOrigin.AGENT]
         assert "done with notes.md" in batch[0].content[0]["text"]
         assert "other" in batch[0].content[0]["text"]
+
+    async def test_never_shown_in_the_chat_when_idle(
+        self, loaded_controller: CLIController, mock_service: MagicMock
+    ) -> None:
+        mock_service.cross_session_manager = self._manager_with("secret plan")
+        mock_service.astream.return_value = _aiter()
+        loaded_controller._agent_running = False
+
+        await loaded_controller._deliver_agent_messages_if_idle()
+
+        assert mock_service.astream.called
+        loaded_controller._ui.add_message.assert_not_called()
+
+    async def test_never_shown_in_the_chat_after_a_turn(
+        self, loaded_controller: CLIController, mock_service: MagicMock
+    ) -> None:
+        mock_service.cross_session_manager = self._manager_with("secret plan")
+        mock_service.task_manager.has_task_updates.return_value = False
+        mock_service.is_user_input_required.return_value = False
+        mock_service.astream.side_effect = lambda *_: _aiter()
+
+        await loaded_controller._drain_loop()
+
+        assert mock_service.astream.called
+        loaded_controller._ui.add_message.assert_not_called()
 
     async def test_running_agent_picks_messages_up_itself(
         self, loaded_controller: CLIController, mock_service: MagicMock
@@ -2211,3 +2247,13 @@ class TestAgentMessageDelivery:
 
         batch = mock_service.astream.call_args[0][0]
         assert [item.origin for item in batch] == [MessageOrigin.AGENT]
+
+
+class TestSetDeepLearning:
+    def test_updates_the_base_config(self, controller) -> None:
+        assert controller.base_config.deep_learning is False
+
+        controller.set_deep_learning(True)
+
+        assert controller.base_config.deep_learning is True
+        assert "deep_learning" in controller.base_config.model_fields_set

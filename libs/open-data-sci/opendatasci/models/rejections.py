@@ -9,10 +9,9 @@ A rejection takes one of two forms:
   would pass silently as an empty or truncated answer.
 * **An API error** — the request itself is rejected (400, 401, 403, 404, ...).
   Transient errors (rate limits, overload, connection failures) are left to
-  the retry wrapper in ``factory``, which logs each retry as a warning.
+  ``factory.with_retry``, which logs each retry as a warning.
 """
 
-import asyncio
 import logging
 from typing import Any
 
@@ -25,6 +24,32 @@ logger = logging.getLogger(__name__)
 _ANTHROPIC_REJECTIONS = frozenset({"refusal"})
 # Bedrock Converse ``stopReason`` values that mean the request was declined.
 _BEDROCK_REJECTIONS = frozenset({"refusal", "content_filtered", "guardrail_intervened"})
+
+# Substrings of an error's type name or message that mark it as transient.
+_TRANSIENT_KEYWORDS = frozenset(
+    [
+        "rate limit",
+        "ratelimit",
+        "rate_limit",
+        "429",
+        "too many requests",
+        "overloaded",
+        "overload",
+        "503",
+        "service unavailable",
+        "throttl",
+        "connection error",
+        "connection refused",
+        "connecterror",
+        "apiconnectionerror",
+    ]
+)
+
+
+def is_transient_error(exc: Exception) -> bool:
+    """Return True for errors worth retrying (rate limits, overload, connection failures)."""
+    text = (type(exc).__name__ + " " + str(exc)).lower()
+    return any(kw in text for kw in _TRANSIENT_KEYWORDS)
 
 
 class ApiRejectionLogger(BaseCallbackHandler):
@@ -42,11 +67,8 @@ class ApiRejectionLogger(BaseCallbackHandler):
                 _log_if_refused(metadata)
 
     def on_llm_error(self, error: BaseException, **kwargs: Any) -> None:
-        if not isinstance(error, Exception) or isinstance(error, asyncio.CancelledError):
-            return  # interrupted by the user, not rejected by the API
-        from opendatasci.models.factory import is_transient_error
-
-        if is_transient_error(error):
+        # A BaseException (cancellation, Ctrl-C) is an interruption, not a rejection.
+        if not isinstance(error, Exception) or is_transient_error(error):
             return
         logger.error("Model API rejected the request: %s: %s", type(error).__name__, error)
 

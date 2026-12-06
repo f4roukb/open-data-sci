@@ -27,7 +27,7 @@ import string
 from collections import defaultdict
 from contextlib import AsyncExitStack
 from pathlib import Path
-from typing import AsyncIterator
+from typing import AsyncIterator, Mapping
 from uuid import UUID
 
 from rich.markup import escape as escape_markup
@@ -111,19 +111,25 @@ _BACKGROUND_STATUS_POLL_SECONDS = 2
 _AGENT_MESSAGES_POLL_SECONDS = 1
 
 
-def _coerce_config_values(raw_changes: dict[str, str]) -> tuple[dict[str, object], str | None]:
+def _coerce_config_values(
+    raw_changes: Mapping[str, object],
+) -> tuple[dict[str, object], str | None]:
     """Coerce staged string values into the types ``OpenDataSciConfig`` expects.
 
     ``model_copy(update=...)`` skips validation, so any caller that stamps raw
     strings from a staged-values dict onto the config must convert them
-    first (see ``config_tree.FIELD_KINDS``).  Invalid values are left out of
-    the returned dict; the error string describes the first of them.
+    first (see ``config_tree.FIELD_KINDS``).  Values that aren't strings (YAML
+    already typed them) are kept as-is.  Invalid values are left out of the
+    returned dict; the error string describes the first of them.
     """
     config_changes: dict[str, object] = {}
     error: str | None = None
     for field_name, raw in raw_changes.items():
+        if not isinstance(raw, str):
+            config_changes[field_name] = raw
+            continue
         try:
-            config_changes[field_name] = coerce_value(field_name, str(raw))
+            config_changes[field_name] = coerce_value(field_name, raw)
         except ValueError as exc:
             if error is None:
                 error = f"Invalid value for {field_name}: {raw!r} ({exc})"
@@ -224,6 +230,10 @@ class CLIController:
         if error is not None:
             logger.warning("Dropping invalid onboarding config value: %s", error)
         self._base_config = self._base_config.model_copy(update=config_changes)
+
+    def set_deep_learning(self, enabled: bool) -> None:
+        """Record the user's deep-learning choice (made in the environment setup step)."""
+        self._base_config = self._base_config.model_copy(update={"deep_learning": enabled})
 
     # ── Boot ──────────────────────────────────────────────────────────────────
 
@@ -496,9 +506,9 @@ class CLIController:
     async def _drain_loop(self) -> None:
         """Keep starting new turns until nothing is left to send or a prompt opens.
 
-        Drains both the user-message queue and any task-manager content the
-        agent hasn't picked up yet, so neither has to wait for an unrelated
-        future event to surface.
+        Drains the user-message queue, then any task-manager content and
+        messages from other agents the agent hasn't picked up yet, so none of
+        them has to wait for an unrelated future event to surface.
         """
         assert self._service is not None
         while not (
@@ -510,19 +520,15 @@ class CLIController:
                 batch = self._drain_pending_batch()
                 await self._run_turn(self._service.astream(batch))
                 continue
+            batch = []
             if self._service.task_manager.has_task_updates():
                 batch = await self._drain_task_updates_batch()
-                if not batch:
-                    return
-                self._active_turn_status = self._ui.add_turn_status_bar()
-                await self._run_turn(self._service.astream(batch))
-                continue
-            batch = await self._drain_agent_messages_batch()
-            if batch:
-                self._active_turn_status = self._ui.add_turn_status_bar()
-                await self._run_turn(self._service.astream(batch))
-                continue
-            return
+            if not batch:
+                batch = await self._drain_agent_messages_batch()
+            if not batch:
+                return
+            self._active_turn_status = self._ui.add_turn_status_bar()
+            await self._run_turn(self._service.astream(batch))
 
     async def _drain_agent_messages_batch(self) -> list[Invocation]:
         """Drain messages from other agents in the workspace, tagged for the model."""
@@ -841,7 +847,7 @@ class CLIController:
         self._clear_pending_queue()
         if self._service is not None:
             try:
-                await self._service.reset_session()
+                await self._service.clear_context()
             except Exception:
                 logger.exception("Failed to reset session")
         self._ui.clear_messages()

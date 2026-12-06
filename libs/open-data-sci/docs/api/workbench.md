@@ -2,34 +2,34 @@
 
 A **workspace** is the data container the agent operates on. It provides a backend-agnostic reference that the agent uses to locate datasets and derive store paths.
 
-The only built-in implementation is `LocalWorkspace`, which is backed by a local filesystem directory.
+The only built-in implementation is `DesktopWorkspace`, which is backed by a directory on the desktop's filesystem.
 
-## LocalWorkspace
+## DesktopWorkspace
 
-`LocalWorkspace` accepts either a file path or a directory path:
+`DesktopWorkspace` accepts either a file path or a directory path:
 
 - **File path** — the parent directory becomes the workspace root.
 - **Directory path** — that directory is the workspace root.
 
 ```python
-from opendatasci import LocalWorkspace
+from opendatasci import DesktopWorkspace
 
 # Single file — workspace root is the parent directory
-ws = LocalWorkspace("data/sales.csv")
+ws = DesktopWorkspace("data/sales.csv")
 
 # Directory — workspace root is the directory itself
-ws = LocalWorkspace("data/")
+ws = DesktopWorkspace("data/")
 
 # Both raise FileNotFoundError if the path does not exist
 ```
 
-`LocalWorkspace` is passed to `Agent` directly when building a custom agent setup. `create_agent()` creates one automatically from the `path` argument.
+`DesktopWorkspace` is passed to `Agent` directly when building a custom agent setup. `create_agent()` creates one automatically from the `path` argument.
 
 ```python
 from opendatasci.agents.agents import Agent
-from opendatasci import LocalWorkspace, OpenDataSciConfig
+from opendatasci import DesktopWorkspace, OpenDataSciConfig
 
-workspace = LocalWorkspace("./project/")
+workspace = DesktopWorkspace("./project/")
 async with Agent(workspace=workspace, config=OpenDataSciConfig()) as agent:
     ...
 ```
@@ -84,7 +84,7 @@ class S3Workspace(BaseWorkspace):
 
 ---
 
-::: opendatasci.workspace.local.LocalWorkspace
+::: opendatasci.workspace.desktop.DesktopWorkspace
     options:
       show_root_heading: true
       show_source: false

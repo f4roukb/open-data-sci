@@ -13,6 +13,18 @@ from opendatasci._utils.message_utils import to_text_content_blocks
 from opendatasci._utils.pydantic_utils import MutableStrictBaseModel
 from opendatasci.memory.messages import TaskMessage
 
+MAX_ACTIVITY_ENTRIES = 200
+"""Most activity entries a task record keeps; older ones are dropped first."""
+MAX_ACTIVITY_ENTRY_LEN = 32768
+"""Longest activity entry kept, in characters; see :func:`truncate_activity`."""
+
+
+def truncate_activity(entry: str) -> str:
+    """Cut *entry* to :data:`MAX_ACTIVITY_ENTRY_LEN` characters, marking the cut."""
+    if len(entry) > MAX_ACTIVITY_ENTRY_LEN:
+        return entry[:MAX_ACTIVITY_ENTRY_LEN] + "... (truncated)"
+    return entry
+
 
 class BackgroundTaskStatus(StrEnum):
     RUNNING = auto()
@@ -48,6 +60,13 @@ class BackgroundTaskRecord(MutableStrictBaseModel):
     activity: list[str] = Field(default_factory=list)
     created_at: float = Field(default_factory=time.time)
     finished_at: float | None = None
+
+    def to_markdown(self) -> str:
+        """Render this finished task as the Markdown document its result is published as."""
+        return (
+            f"# {self.summary}\n\ntask_id: {self.task_id}\nstatus: {self.status.value}\n\n"
+            f"## Result\n\n{self.result}\n"
+        )
 
     def to_update_message(self) -> TaskMessage:
         """Render this finished background task as the content fed to the model."""

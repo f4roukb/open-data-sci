@@ -82,15 +82,13 @@ def create_bedrock_secondary_model(config: OpenDataSciConfig) -> BaseChatModel:
     model runs adaptive thinking at ``low`` effort, with ``max_tokens`` leaving
     headroom for it on top of the short auxiliary answer.
     """
-    if _BedrockBase is None:
+    if _CustomBedrockConverse is None:
         raise ValueError("langchain-aws is not installed.")
-    return _BedrockBase(
+    return _CustomBedrockConverse(
         model=config.secondary_model,
         region_name=config.aws_region,
         max_tokens=4000,
-        # langchain-aws only streams model IDs it recognises; Claude 5.5
-        # supports streaming, so opt in explicitly (as the primary does).
-        disable_streaming=False,
+        disable_streaming=False,  # see create_bedrock_model
         additional_model_request_fields={
             "thinking": ADAPTIVE_THINKING_NO_DISPLAY,
             "output_config": {"effort": "low"},

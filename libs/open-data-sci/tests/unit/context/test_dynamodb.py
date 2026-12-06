@@ -12,7 +12,7 @@ from moto import mock_aws
 from opendatasci._utils.frontmatter import join_frontmatter, split_frontmatter
 from opendatasci.context import okf
 from opendatasci.context.dynamodb import DynamoDBContextStore, create_table
-from opendatasci.workspace.local import LocalWorkspace
+from opendatasci.workspace.desktop import DesktopWorkspace
 
 _TABLE = "context"
 
@@ -26,8 +26,8 @@ def client() -> Iterator[Any]:
 
 
 @pytest.fixture
-def workspace(tmp_path: Path) -> LocalWorkspace:
-    return LocalWorkspace(tmp_path)
+def workspace(tmp_path: Path) -> DesktopWorkspace:
+    return DesktopWorkspace(tmp_path)
 
 
 @pytest.fixture
@@ -38,14 +38,14 @@ def dataset(tmp_path: Path) -> str:
     return "data/train.csv"
 
 
-def _store(client: Any, workspace: LocalWorkspace, tenant_id: str = "t1") -> DynamoDBContextStore:
+def _store(client: Any, workspace: DesktopWorkspace, tenant_id: str = "t1") -> DynamoDBContextStore:
     return DynamoDBContextStore(
         table_name=_TABLE, tenant_id=tenant_id, workspace=workspace, client=client
     )
 
 
 @pytest.fixture
-def store(client: Any, workspace: LocalWorkspace) -> DynamoDBContextStore:
+def store(client: Any, workspace: DesktopWorkspace) -> DynamoDBContextStore:
     return _store(client, workspace)
 
 
@@ -70,7 +70,7 @@ def _put(client: Any, pk: str, sk: str, document: str) -> None:
 
 class TestResolution:
     async def test_get_profile_info_returns_relative_path_and_workspace_version(
-        self, store: DynamoDBContextStore, workspace: LocalWorkspace, dataset: str
+        self, store: DynamoDBContextStore, workspace: DesktopWorkspace, dataset: str
     ) -> None:
         path, hash_hex, profile = await store.get_profile_info(f"./{dataset}")
         assert path == "data/train.csv"
@@ -170,7 +170,7 @@ class TestDocuments:
         assert info.startswith("# DATASET NOTES\n\n> **Status:** stale since 2000-01-01")
 
     async def test_tenants_do_not_share_dataset_knowledge(
-        self, client: Any, workspace: LocalWorkspace, dataset: str
+        self, client: Any, workspace: DesktopWorkspace, dataset: str
     ) -> None:
         a, b = _store(client, workspace, "a"), _store(client, workspace, "b")
         path, hash_hex, _ = await a.get_profile_info(dataset)
@@ -211,7 +211,9 @@ class TestPlans:
         await store.save_plan("s10", "x")
         assert await store.get_current_plan("s1") is None
 
-    async def test_tenants_do_not_share_plans(self, client: Any, workspace: LocalWorkspace) -> None:
+    async def test_tenants_do_not_share_plans(
+        self, client: Any, workspace: DesktopWorkspace
+    ) -> None:
         await _store(client, workspace, "a").save_plan("s1", "secret")
         assert await _store(client, workspace, "b").get_current_plan("s1") is None
 

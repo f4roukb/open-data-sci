@@ -48,3 +48,14 @@ class TestValidateStaticImage:
     def test_static_formats_pass(self, tmp_path: Path, fmt: str) -> None:
         path = _save(tmp_path / f"image.{fmt.lower()}", fmt=fmt)
         validate_static_image(path)  # must not raise
+
+
+def test_browser_preview_is_written_to_the_desktop_session_temp_dir(tmp_path: Path) -> None:
+    from opendatasci._tui.image_render import build_browser_preview
+    from opendatasci._utils.fs_utils import desktop_session_temp_dir
+
+    image = tmp_path / "plot.png"
+    image.write_bytes(b"png")
+    preview = Path(build_browser_preview(image, "A plot").removeprefix("file://"))
+    assert preview.parent == desktop_session_temp_dir() / "image_previews"
+    assert "A plot" in preview.read_text()

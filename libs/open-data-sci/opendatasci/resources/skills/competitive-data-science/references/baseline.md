@@ -15,4 +15,4 @@
 - Logging baseline metrics across all CV folds (mean, std, per-fold scores) characterises stability and informs how much variance later improvements need to overcome
 - Storing OOF predictions and feature importances from the baseline produces an immediate map of which features matter and where the model is uncertain — both feed directly into Phase 4
 - A baseline ablation (one feature removed at a time, scored against CV) is cheap and surfaces leakage candidates and dead features before serious feature work begins
-- Log the baseline as the first MLflow run, with per-fold scores, their standard deviation and the seed, so every later run is compared against a recorded anchor; setup is in the `python-environment` skill
+- Log the baseline as the first MLflow run, with per-fold scores, their standard deviation and the seed, so every later run is compared against a recorded anchor; setup is in the `python-environment` skill when that skill is available (skip tracking if MLflow isn't importable)

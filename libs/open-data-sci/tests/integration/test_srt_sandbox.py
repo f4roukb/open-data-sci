@@ -38,3 +38,19 @@ async def test_sandboxed_code_cannot_write_internal_state(tmp_path: Path) -> Non
     assert not (tmp_path / ".opendatasci" / "agents" / "inbox").exists()
     assert allowed.success
     assert (tmp_path / "artifacts" / "out.txt").read_text() == "ok"
+
+
+async def test_sandboxed_code_cannot_touch_agent_messaging(tmp_path: Path) -> None:
+    from opendatasci.communication.desktop import agent_messaging_dir
+
+    secret = agent_messaging_dir() / "other" / "inbox" / "1-m.json"
+    secret.parent.mkdir(parents=True)
+    secret.write_text('{"content": "private"}')
+    async with SRTSandboxFactory().create(workspace=str(tmp_path)) as sandbox:
+        read = await sandbox.execute(f"print(open({str(secret)!r}).read())")
+        write = await sandbox.execute(
+            f"open({str(secret.parent / '2-fake.json')!r}, 'w').write('fake')"
+        )
+    assert not read.success
+    assert not write.success
+    assert not (secret.parent / "2-fake.json").exists()

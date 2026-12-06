@@ -326,7 +326,6 @@ Args:
 
     context_store: BaseContextStore | None
     sandbox: BaseSandbox
-    persist: bool = True
 
     @override
     async def _arun(self, path: str, summary: str, communication: str, **kwargs: Any) -> str:
@@ -351,8 +350,7 @@ Args:
             if content.startswith("__PROFILE_SKIP__"):
                 return content[len("__PROFILE_SKIP__") :]
 
-            if self.persist:
-                await self.context_store.save_dataset_profile(resolved, hash_hex, content)
+            await self.context_store.save_dataset_profile(resolved, hash_hex, content)
             return content
 
         except FileNotFoundError as exc:
@@ -424,10 +422,10 @@ def create_read_dataset_info_tools(context_store: BaseContextStore | None) -> li
 
 
 def create_profile_dataset_tools(
-    context_store: BaseContextStore | None, sandbox: BaseSandbox, persist: bool = True
+    context_store: BaseContextStore | None, sandbox: BaseSandbox
 ) -> list[BaseTool]:
     """Return the ``profile_dataset`` tool bound to *context_store* and *sandbox*."""
-    return [ProfileDatasetTool(context_store=context_store, sandbox=sandbox, persist=persist)]
+    return [ProfileDatasetTool(context_store=context_store, sandbox=sandbox)]
 
 
 def create_update_dataset_info_tools(context_store: BaseContextStore | None) -> list[BaseTool]:
@@ -436,20 +434,16 @@ def create_update_dataset_info_tools(context_store: BaseContextStore | None) -> 
 
 
 def create_data_context_tools(
-    context_store: BaseContextStore | None, sandbox: BaseSandbox, persist: bool = True
+    context_store: BaseContextStore | None, sandbox: BaseSandbox
 ) -> list[BaseTool]:
     """Return dataset-context tools bound to *context_store* and *sandbox*.
 
     Args:
         context_store: I/O boundary for dataset notes and profiles.
         sandbox:      Execution sandbox used by ``profile_dataset``.
-        persist:      When ``False``, ``update_dataset_info`` is excluded and
-                      ``profile_dataset`` will not write profiles to disk.
     """
-    tools = [
+    return [
         *create_read_dataset_info_tools(context_store),
-        *create_profile_dataset_tools(context_store, sandbox, persist=persist),
+        *create_profile_dataset_tools(context_store, sandbox),
+        *create_update_dataset_info_tools(context_store),
     ]
-    if persist:
-        tools.extend(create_update_dataset_info_tools(context_store))
-    return tools

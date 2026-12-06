@@ -27,9 +27,10 @@ from mcp.types import TextContent
 from mcp.types import Tool as MCPToolDef
 from pydantic import BaseModel, ConfigDict, Field, create_model
 
+from opendatasci._utils.fs_utils import opendatasci_home_dir
 from opendatasci.tools.base import OpenDataSciBaseTool
 
-_MCP_GLOBAL_CONFIG_PATH = Path.home() / ".opendatasci" / "integrations" / "mcp.json"
+_MCP_GLOBAL_CONFIG_PATH = opendatasci_home_dir() / "integrations" / "mcp.json"
 
 # Timeout for an actual tool call — these can legitimately take a while.
 _MCP_CALL_TIMEOUT = 30.0

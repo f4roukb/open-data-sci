@@ -6,12 +6,12 @@ through the wizard or the ``/config`` panel, subsequent launches reuse it
 instead of asking or falling back to defaults.
 """
 
-from pathlib import Path
 from typing import Any
 
 from opendatasci._tui.config._yaml_store import _load_yaml_dict, _save_yaml_dict
+from opendatasci._utils.fs_utils import opendatasci_home_dir
 
-SETTINGS_PATH = Path.home() / ".opendatasci" / "settings" / "global.yaml"
+SETTINGS_PATH = opendatasci_home_dir() / "settings" / "global.yaml"
 
 
 def load_settings() -> dict[str, Any]:

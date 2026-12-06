@@ -1,0 +1,64 @@
+"""Abstract interface for the Python environment sandboxed code runs in."""
+
+from abc import ABC, abstractmethod
+from pathlib import Path
+from typing import Callable, Sequence
+
+
+class PythonEnvSetupError(RuntimeError):
+    """Creating the environment or installing into it failed."""
+
+
+# Why code can't run or packages can't be installed yet: only an explicit
+# setup builds the environment, as it takes minutes and downloads gigabytes.
+NOT_SET_UP_MESSAGE = (
+    "The Python environment is not set up. Launch the opendatasci TUI once to set it up, "
+    "or call `await python_env.ensure()` first."
+)
+
+
+class BasePythonEnv(ABC):
+    """A Python environment that can be created on demand and extended with packages.
+
+    Only deployments that run code on the user's own machine have one; others
+    (e.g. a cloud sandbox) bring their own interpreter and pass no environment.
+    """
+
+    @property
+    @abstractmethod
+    def python_executable(self) -> Path:
+        """Interpreter that sandboxed code should run with."""
+
+    @abstractmethod
+    def is_ready(self) -> bool:
+        """Whether the environment is already set up, so :meth:`ensure` returns at once.
+
+        Only :meth:`ensure` builds the environment; running code and installing
+        packages require it to be ready already.
+        """
+
+    @abstractmethod
+    async def ensure(self, on_output: Callable[[str], None] | None = None) -> None:
+        """Create the environment and its base packages if it doesn't exist yet.
+
+        *on_output* receives each line the installer prints, so a long first-time
+        setup can show progress.
+
+        Raises:
+            PythonEnvSetupError: The setup failed.
+        """
+
+    @abstractmethod
+    def installed_packages(self) -> frozenset[str]:
+        """Canonical names of the packages currently installed (empty before creation)."""
+
+    @abstractmethod
+    async def install(self, requirements: Sequence[str]) -> str:
+        """Install trusted *requirements* and return the installer's output.
+
+        Never builds the environment itself.
+
+        Raises:
+            UntrustedRequirementError: A requirement is not an allowed package.
+            PythonEnvSetupError: The environment is not set up, or the installation failed.
+        """

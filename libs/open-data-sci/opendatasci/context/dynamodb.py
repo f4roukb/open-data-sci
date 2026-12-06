@@ -11,35 +11,15 @@ from typing import Any, AsyncGenerator, Self
 
 import boto3
 
+from opendatasci._utils.dynamodb_utils import create_table as create_table
 from opendatasci._utils.frontmatter import join_frontmatter, split_frontmatter
 from opendatasci.context import okf
-from opendatasci.context.base import BaseContextStore
+from opendatasci.context.base import BaseContextStore, Concept, append_notes, render_dataset_info
 from opendatasci.context.plans import Plan
 from opendatasci.workspace.base import BaseWorkspace
 
 _NOTES = "notes"
 _PROFILE = "profile"
-
-
-def create_table(client: Any, table_name: str) -> None:
-    """Create a table with the schema :class:`DynamoDBContextStore` expects.
-
-    Partition key ``pk`` (string) and sort key ``sk`` (string), billed on
-    demand.  Blocks until the table exists.
-    """
-    client.create_table(
-        TableName=table_name,
-        KeySchema=[
-            {"AttributeName": "pk", "KeyType": "HASH"},
-            {"AttributeName": "sk", "KeyType": "RANGE"},
-        ],
-        AttributeDefinitions=[
-            {"AttributeName": "pk", "AttributeType": "S"},
-            {"AttributeName": "sk", "AttributeType": "S"},
-        ],
-        BillingMode="PAY_PER_REQUEST",
-    )
-    client.get_waiter("table_exists").wait(TableName=table_name)
 
 
 class DynamoDBContextStore(BaseContextStore):
@@ -53,7 +33,7 @@ class DynamoDBContextStore(BaseContextStore):
     Items (see :func:`create_table` for the table schema)::
 
         pk = "<tenant_id>#dataset#<hash>"   sk = "notes" | "profile"
-            document = OKF Markdown (frontmatter + body), as LocalContextStore writes
+            document = OKF Markdown (frontmatter + body), as DesktopContextStore writes
         pk = "<tenant_id>#plan#<session_id>"  sk = "<created_at>"
             content, created_at   # only the newest plan is kept
 
@@ -89,24 +69,16 @@ class DynamoDBContextStore(BaseContextStore):
 
     async def read_dataset_info(self, dataset_path: str) -> str:
         path, hash_hex = await self._resolve(dataset_path)
-        notes = await self._read_concept(hash_hex, _NOTES)
-        if notes is None:
-            text = f"# DATASET NOTES: {PurePosixPath(path).name}\n\n_No notes recorded yet._\n"
-        else:
-            text = _with_notices("# DATASET NOTES", notes)
-
-        profile = await self._read_concept(hash_hex, _PROFILE)
-        if profile is not None:
-            return _with_notices("# DATASET PROFILING", profile).rstrip() + "\n\n---\n\n" + text
-        return text
+        return render_dataset_info(
+            PurePosixPath(path).name,
+            notes=await self._read_concept(hash_hex, _NOTES),
+            profile=await self._read_concept(hash_hex, _PROFILE),
+        )
 
     async def update_dataset_info(self, dataset_path: str, update: str, merge: bool = True) -> str:
         path, hash_hex = await self._resolve(dataset_path)
         existing = await self._read_concept(hash_hex, _NOTES) if merge else None
-        if existing and existing[1].strip():
-            content = existing[1].rstrip() + "\n\n" + update.strip() + "\n"
-        else:
-            content = update.strip() + "\n"
+        content = append_notes(existing[1] if existing else None, update)
         name = PurePosixPath(path).name
         await self._save_concept(
             path, hash_hex, _NOTES, okf.NOTES_TYPE, f"Notes on {name}", content
@@ -131,7 +103,7 @@ class DynamoDBContextStore(BaseContextStore):
     def _dataset_pk(self, hash_hex: str) -> str:
         return f"{self._tenant_id}#dataset#{hash_hex}"
 
-    async def _read_concept(self, hash_hex: str, sk: str) -> tuple[dict[str, Any], str] | None:
+    async def _read_concept(self, hash_hex: str, sk: str) -> Concept | None:
         response = await asyncio.to_thread(
             self._client.get_item,
             TableName=self._table_name,
@@ -215,10 +187,3 @@ class DynamoDBContextStore(BaseContextStore):
             TableName=self._table_name,
             Key={"pk": item["pk"], "sk": item["sk"]},
         )
-
-
-def _with_notices(header: str, concept: tuple[dict[str, Any], str]) -> str:
-    meta, body = concept
-    found = okf.notices(meta, datetime.now(timezone.utc))
-    status = f"> **Status:** {'; '.join(found)}\n\n" if found else ""
-    return f"{header}\n\n{status}{body}"

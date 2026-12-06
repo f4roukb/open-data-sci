@@ -96,7 +96,7 @@ class AgentToAgentMessage(HumanMessage, RenderableMessageMixin["AgentToAgentMess
     """A message sent from one agent to another."""
 
     content: list[dict[str, Any]]  # type: ignore[assignment]
-    origin: MessageOrigin
+    origin: MessageOrigin = MessageOrigin.AGENT
     created_at: datetime = Field(default_factory=datetime_now)
 
     @field_validator("content")

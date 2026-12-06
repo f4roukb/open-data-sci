@@ -1,6 +1,10 @@
 import glob
 import os
 import sys
+import tempfile
+import uuid
+from functools import cache
+from pathlib import Path
 
 
 def _interpreter_startup_paths() -> list[str]:
@@ -91,3 +95,40 @@ def find_maybe_sensitive_paths() -> list[str]:
             maybe_sensitive_paths.append(resolved)
 
     return maybe_sensitive_paths
+
+
+def opendatasci_home_dir() -> Path:
+    """The user's own OpenDataSci state, kept across sessions and workspaces."""
+    return Path.home() / ".opendatasci"
+
+
+# Where each kind of temporary data goes, relative to its temp folder.
+# Shared by every process (opendatasci_temp_dir):
+AGENT_MESSAGING_DIR = Path("agent_messaging")
+# Per desktop session (desktop_session_temp_dir), or shared in cloud mode:
+SANDBOXES_DIR = Path("sandboxes")
+IMAGE_PREVIEWS_DIR = Path("image_previews")
+WORKER_OUTPUTS_DIR = Path("outputs") / "workers"
+
+
+def opendatasci_temp_dir() -> Path:
+    """The folder for temporary data shared by every OpenDataSci process on this
+    machine (agent messaging), under the system temp directory. Created if missing."""
+    path = Path(tempfile.gettempdir()) / "opendatasci"
+    path.mkdir(exist_ok=True)
+    return path
+
+
+@cache
+def desktop_session_id() -> str:
+    """A short random ID for this desktop session (this process), created on first use."""
+    return uuid.uuid4().hex[:8]
+
+
+def desktop_session_temp_dir() -> Path:
+    """The folder for this desktop session's own temporary data (sandbox session
+    folders, image previews, worker outputs), so that sessions don't mix theirs:
+    ``<tmp>/opendatasci-<desktop_session_id>``. Created if missing."""
+    path = Path(tempfile.gettempdir()) / f"opendatasci-{desktop_session_id()}"
+    path.mkdir(exist_ok=True)
+    return path

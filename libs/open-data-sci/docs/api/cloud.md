@@ -6,15 +6,15 @@ OpenDataSci ships AWS implementations of its storage and execution interfaces, s
 pip install "open-data-sci[aws]"
 ```
 
-Each implementation is independent — use one, several, or mix them with local or custom backends. None is configured through `OpenDataSciConfig`: you construct them and pass them to `Agent`. Each takes a `tenant_id` that leads every S3 key and DynamoDB partition key, and an optional boto3 `client` (one is created from the default credentials otherwise).
+Each implementation is independent — use one, several, or mix them with desktop or custom backends. None is configured through `OpenDataSciConfig`: you construct them and pass them to `Agent`. Each takes a `tenant_id` that leads every S3 key and DynamoDB partition key, and an optional boto3 `client` (one is created from the default credentials otherwise).
 
 | Interface | AWS implementation | Storage |
 |---|---|---|
 | `BaseWorkspace` | `opendatasci.workspace.s3.S3Workspace` | `s3://<bucket>/<tenant_id>/<workspace_id>/` |
-| `BaseSkillStore` | `opendatasci.skills.s3.S3SkillStore` | `s3://<bucket>/<tenant_id>/skills/<name>/SKILL.md` |
-| `BaseSessionManager` | `opendatasci.session.dynamodb.DynamoDBSessionManager` | DynamoDB table |
+| `BaseSkillStore` | `opendatasci.skills.s3_store.S3SkillStore` | `s3://<bucket>/<tenant_id>/skills/<name>/SKILL.md` |
+| `BaseSessionManager` | `opendatasci.session.aws_session_manager.DynamoDBSessionManager` | DynamoDB table |
 | `BaseContextStore` | `opendatasci.context.dynamodb.DynamoDBContextStore` | DynamoDB table |
-| `BackgroundTaskManagerBase` | `opendatasci.tasks.dynamodb.DynamoDBBackgroundTaskManager` | DynamoDB table |
+| `BackgroundTaskManagerBase` | `opendatasci.tasks.aws_task_manager.DynamoDBBackgroundTaskManager` | DynamoDB table |
 | `BaseSandboxFactory` | `opendatasci.sandbox.agentcore.AgentCoreSandboxFactory` | Bedrock AgentCore Code Interpreter |
 | `BaseCheckpointSaver` | `langgraph_checkpoint_aws.DynamoDBSaver` (third-party) | DynamoDB table (+ optional S3) |
 
@@ -25,12 +25,13 @@ import boto3
 from langgraph_checkpoint_aws import DynamoDBSaver
 
 from opendatasci import Agent
+from opendatasci.configs import OpenDataSciMode
 from opendatasci.context.dynamodb import DynamoDBContextStore
 from opendatasci.sandbox.agentcore import AgentCoreSandboxFactory
-from opendatasci.session.dynamodb import DynamoDBSessionManager
-from opendatasci.skills.local import LocalSkillStore
-from opendatasci.skills.s3 import S3SkillStore
-from opendatasci.tasks.dynamodb import DynamoDBBackgroundTaskManager
+from opendatasci.session.aws_session_manager import DynamoDBSessionManager
+from opendatasci.skills.desktop_store import DesktopSkillStore
+from opendatasci.skills.s3_store import S3SkillStore
+from opendatasci.tasks.aws_task_manager import DynamoDBBackgroundTaskManager
 from opendatasci.workspace.s3 import S3Workspace
 
 s3 = boto3.client("s3")
@@ -54,7 +55,8 @@ def build_agent(tenant_id: str, session_id: str) -> Agent:
             table_name="ods-context", tenant_id=tenant_id, workspace=workspace, client=ddb
         ),
         skill_store=S3SkillStore(
-            bucket="ods-skills", tenant_id=tenant_id, client=s3, fallback=LocalSkillStore()
+            bucket="ods-skills", tenant_id=tenant_id, client=s3, fallback=DesktopSkillStore(),
+            mode=OpenDataSciMode.CLOUD,  # hides desktop-only skills, the fallback's included
         ),
         sandbox_factory=sandbox_factory,
         background_task_manager=DynamoDBBackgroundTaskManager(
@@ -75,9 +77,9 @@ Every OpenDataSci table has a string partition key `pk` and a string sort key `s
 
 ```python
 from opendatasci.context.dynamodb import create_table as create_context_table
-from opendatasci.session.dynamodb import create_table as create_session_table
+from opendatasci.session.aws_session_manager import create_table as create_session_table
 
-from opendatasci.tasks.dynamodb import create_table as create_task_table
+from opendatasci.tasks.aws_task_manager import create_table as create_task_table
 
 create_session_table(ddb, "ods-sessions")
 create_context_table(ddb, "ods-context")
@@ -88,11 +90,11 @@ create_task_table(ddb, "ods-tasks")
 
 ### Workspace — `S3Workspace`
 
-A file's version is its ETag, and `write_file` uses S3 conditional writes (`If-None-Match` for new files, `If-Match` for updates), so two agents editing the same file cannot both succeed: the loser gets a `WorkspaceConflictError`, as with `LocalWorkspace`. `get_version` on a directory hashes the ETags of every file under it. Paths must be relative; `.opendatasci/` is refused.
+A file's version is its ETag, and `write_file` uses S3 conditional writes (`If-None-Match` for new files, `If-Match` for updates), so two agents editing the same file cannot both succeed: the loser gets a `WorkspaceConflictError`, as with `DesktopWorkspace`. `get_version` on a directory hashes the ETags of every file under it. Paths must be relative; `.opendatasci/` is refused.
 
 ### Skills — `S3SkillStore`
 
-Reads Agent Skills folders (`<name>/SKILL.md` plus any files) from S3. Pass `fallback=LocalSkillStore()` to keep the built-in skills; a skill in S3 wins over a fallback skill of the same name.
+Reads Agent Skills folders (`<name>/SKILL.md` plus any files) from S3. Pass `fallback=DesktopSkillStore()` to keep the built-in skills; a skill in S3 wins over a fallback skill of the same name.
 
 ### Sessions — `DynamoDBSessionManager`
 
@@ -100,7 +102,7 @@ Maps a session to its conversation threads. Item: `pk = "<tenant_id>#<session_id
 
 ### Dataset knowledge and plans — `DynamoDBContextStore`
 
-Stores the same [OKF](https://github.com/open-knowledge-format/open-knowledge-format) documents `LocalContextStore` writes — dataset notes and profile cards — plus the session's plan. Datasets are keyed by `workspace.get_version(path)`, so knowledge follows a dataset's content. Items: `pk = "<tenant_id>#dataset#<hash>"` with `sk = "notes" | "profile"`, and `pk = "<tenant_id>#plan#<session_id>"`. A DynamoDB item is limited to 400 KB, which bounds one dataset's notes or profile.
+Stores the same [OKF](https://github.com/open-knowledge-format/open-knowledge-format) documents `DesktopContextStore` writes — dataset notes and profile cards — plus the session's plan. Datasets are keyed by `workspace.get_version(path)`, so knowledge follows a dataset's content. Items: `pk = "<tenant_id>#dataset#<hash>"` with `sk = "notes" | "profile"`, and `pk = "<tenant_id>#plan#<session_id>"`. A DynamoDB item is limited to 400 KB, which bounds one dataset's notes or profile.
 
 ### Background tasks — `DynamoDBBackgroundTaskManager`
 
@@ -110,7 +112,7 @@ Limits: `cancel_task` only stops tasks running in the calling process; activity 
 
 ### Code execution — `AgentCoreSandboxFactory`
 
-Runs the agent's Python and allow-listed CLI commands in an [Amazon Bedrock AgentCore Code Interpreter](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/code-interpreter-tool.html) session (one per agent), returning the same results as the local sandbox. The agent passes its workspace to the factory when it creates its sandbox, so one factory serves every tenant: for an `S3Workspace` (`s3://` reference), the session downloads the workspace prefix before the first execution and uploads new and changed files after each one (never `.opendatasci/`). A local workspace is refused, since the session can't see local files.
+Runs the agent's Python and allow-listed CLI commands in an [Amazon Bedrock AgentCore Code Interpreter](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/code-interpreter-tool.html) session (one per agent), returning the same results as the desktop sandbox. The agent passes its workspace to the factory when it creates its sandbox, so one factory serves every tenant: for an `S3Workspace` (`s3://` reference), the session downloads the workspace prefix before the first execution and uploads new and changed files after each one (never `.opendatasci/`). A desktop workspace is refused, since the session can't see the desktop's files.
 
 Requirements and limits:
 

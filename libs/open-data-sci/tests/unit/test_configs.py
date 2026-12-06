@@ -5,8 +5,13 @@ from pathlib import Path
 import pytest
 from pydantic_core import ValidationError
 
-from opendatasci.configs import DEFAULT_MODEL, DEFAULT_SECONDARY_MODEL, OpenDataSciConfig
-from opendatasci.skills.local import _BUILTIN_SKILLS_DIRECTORY
+from opendatasci.configs import (
+    BUILTIN_SKILLS_DIRECTORY,
+    DEFAULT_MODEL,
+    DEFAULT_SECONDARY_MODEL,
+    OpenDataSciConfig,
+    OpenDataSciMode,
+)
 
 # ---------------------------------------------------------------------------
 # Basic construction and defaults
@@ -14,6 +19,12 @@ from opendatasci.skills.local import _BUILTIN_SKILLS_DIRECTORY
 
 
 class TestAgentConfigDefaults:
+    def test_default_autocompaction_threshold_is_250k(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("AUTOCOMPACTION_THRESHOLD", raising=False)
+        assert OpenDataSciConfig().autocompaction_threshold == 250_000
+
     def test_default_provider_is_anthropic(self) -> None:
         assert OpenDataSciConfig().provider == "anthropic"
 
@@ -41,9 +52,10 @@ class TestAgentConfigDefaults:
 
 
 class TestResolvedSecondaryModelProvider:
-    def test_defaults_to_main_provider_when_not_set(self) -> None:
-        cfg = OpenDataSciConfig(provider="anthropic")
+    def test_defaults_to_anthropic_whatever_the_main_provider(self) -> None:
+        cfg = OpenDataSciConfig(provider="openai")
         assert cfg.secondary_provider == "anthropic"
+        assert cfg.secondary_model == DEFAULT_SECONDARY_MODEL["anthropic"]
 
     def test_uses_explicit_secondary_provider(self) -> None:
         cfg = OpenDataSciConfig(provider="anthropic", secondary_provider="openai")
@@ -61,7 +73,7 @@ class TestResolvedSecondaryModelProvider:
         )
         assert cfg.secondary_model == "gpt-6-luna"
 
-    def test_same_provider_both_models(self) -> None:
+    def test_explicit_secondary_model_keeps_the_default_secondary_provider(self) -> None:
         cfg = OpenDataSciConfig(
             provider="openai", model="gpt-6.2-astra", secondary_model="gpt-6-luna"
         )
@@ -232,7 +244,7 @@ class TestSkillsDirectoryConfig:
 
     def test_builtin_skills_directory_defaults_to_bundled_path(self) -> None:
         cfg = OpenDataSciConfig()
-        assert cfg.builtin_skills_directory == _BUILTIN_SKILLS_DIRECTORY
+        assert cfg.builtin_skills_directory == BUILTIN_SKILLS_DIRECTORY
         assert cfg.builtin_skills_directory.is_dir()
 
     def test_skills_directory_accepts_path(self, tmp_path: Path) -> None:
@@ -258,3 +270,32 @@ class TestSkillsDirectoryConfig:
         f.write_text(f"builtin_skills_directory: {custom_builtin.as_posix()}\n")
         cfg = OpenDataSciConfig.from_yaml(f)
         assert cfg.builtin_skills_directory == custom_builtin
+
+
+class TestOpenDataSciMode:
+    def test_defaults_to_desktop(self) -> None:
+        assert OpenDataSciConfig().opendatasci_mode is OpenDataSciMode.DESKTOP
+
+    def test_values_are_the_plain_words(self) -> None:
+        assert [mode.value for mode in OpenDataSciMode] == ["desktop", "cloud"]
+
+    def test_accepts_the_mode_by_name_or_value(self) -> None:
+        assert OpenDataSciConfig(opendatasci_mode="cloud").opendatasci_mode is OpenDataSciMode.CLOUD
+        assert OpenDataSciConfig(OPENDATASCI_MODE="cloud").opendatasci_mode is OpenDataSciMode.CLOUD
+
+    def test_reads_the_environment_variable(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("OPENDATASCI_MODE", "cloud")
+        assert OpenDataSciConfig().opendatasci_mode is OpenDataSciMode.CLOUD
+
+    def test_rejects_unknown_modes(self) -> None:
+        with pytest.raises(ValidationError):
+            OpenDataSciConfig(opendatasci_mode="server")
+
+
+class TestDeepLearning:
+    def test_off_by_default(self) -> None:
+        assert OpenDataSciConfig().deep_learning is False
+
+    def test_reads_the_environment_variable(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("DEEP_LEARNING", "true")
+        assert OpenDataSciConfig().deep_learning is True

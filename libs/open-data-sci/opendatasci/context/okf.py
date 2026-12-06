@@ -11,12 +11,16 @@ leave where the files live to each store.
 """
 
 import datetime as dt
-import importlib.metadata
 from typing import Any
 
 from opendatasci._utils.frontmatter import join_frontmatter
+from opendatasci._utils.version import package_version
 
 OKF_VERSION = "0.3"
+INDEX_FILE = "index.md"
+"""Bundle-root file listing every concept (see :func:`render_index`)."""
+LOG_FILE = "log.md"
+"""Bundle-root change log; like the index, not a concept."""
 PROFILE_TYPE = "Dataset Profile"
 NOTES_TYPE = "Dataset Notes"
 CONTENT_HASH_KEY = "x-opendatasci-content-hash"
@@ -24,11 +28,7 @@ CONTENT_HASH_KEY = "x-opendatasci-content-hash"
 
 def generator() -> str:
     """Return this library's OKF actor id, ``opendatasci/<version>``."""
-    try:
-        version = importlib.metadata.version("open-data-sci")
-    except importlib.metadata.PackageNotFoundError:
-        version = "unknown"
-    return f"opendatasci/{version}"
+    return f"opendatasci/{package_version()}"
 
 
 def concept(

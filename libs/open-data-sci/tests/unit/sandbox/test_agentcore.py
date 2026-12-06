@@ -304,7 +304,7 @@ async def test_one_factory_serves_several_workspaces() -> None:
     assert "tenant-a/ws/" in pulls[0] and "tenant-b/ws/" in pulls[1]
 
 
-async def test_factory_refuses_a_local_workspace() -> None:
+async def test_factory_refuses_a_desktop_workspace() -> None:
     with pytest.raises(ValueError, match="s3://"):
         async with AgentCoreSandboxFactory(client=FakeClient()).create(workspace="/local/path"):
             pass

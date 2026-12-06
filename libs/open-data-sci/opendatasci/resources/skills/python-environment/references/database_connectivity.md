@@ -1,0 +1,45 @@
+# Python Environment — Database Connectivity
+
+Code execution on this machine has **no network access**: only DuckDB (and SQLite, built into Python) work here, on database files in the workspace. The server clients below are for code that will run where the deployment allows network access; otherwise ask the user to export the tables into the workspace (Parquet preferred) and query those with DuckDB.
+
+### DuckDB
+- When: SQL over local files — query CSV, Parquet and JSON in place, join them, and aggregate tables larger than memory; also queries pandas and polars DataFrames by name
+- Package: `duckdb` (import `duckdb`) — preinstalled
+- Docs: https://duckdb.org/docs/stable/clients/python/overview
+- Popular extras: `all` (optional integrations such as pandas, polars and pyarrow)
+
+### SQLAlchemy
+- When: one interface to any SQL database — engines, connection pooling, and `pandas.read_sql` / `DataFrame.to_sql`; pair it with a driver below
+- Package: `sqlalchemy` (import `sqlalchemy`)
+- Docs: https://docs.sqlalchemy.org/en/latest/
+- Popular extras: `postgresql-psycopg` (PostgreSQL via psycopg 3), `pymysql` (MySQL), `asyncio`, `mssql-pyodbc` (SQL Server), `oracle-oracledb` (Oracle)
+
+### psycopg
+- When: PostgreSQL (and Postgres-compatible: Redshift, Aurora, Neon) — direct queries, server-side cursors, fast `COPY` bulk loads
+- Package: `psycopg` (import `psycopg`)
+- Docs: https://www.psycopg.org/psycopg3/docs/
+- Popular extras: `binary` (prebuilt C speedups, no compiler needed), `pool` (connection pooling), `c`
+
+### PyMySQL
+- When: MySQL and MariaDB, pure Python, so it installs anywhere
+- Package: `pymysql` (import `pymysql`)
+- Docs: https://pymysql.readthedocs.io/en/latest/
+- Popular extras: `rsa` (sha256/caching_sha2 authentication), `ed25519` (MariaDB ed25519 authentication)
+
+### Snowflake Connector
+- When: querying Snowflake and fetching results straight into pandas (`fetch_pandas_all`)
+- Package: `snowflake-connector-python` (import `snowflake.connector`)
+- Docs: https://docs.snowflake.com/en/developer-guide/python-connector/python-connector
+- Popular extras: `pandas` (DataFrame fetch and `write_pandas`), `pyarrow`
+
+### Google BigQuery client
+- When: querying BigQuery and loading results into DataFrames (`query(...).to_dataframe()`)
+- Package: `google-cloud-bigquery` (import `google.cloud.bigquery`)
+- Docs: https://docs.cloud.google.com/python/docs/reference/bigquery/latest
+- Popular extras: `pandas` (DataFrame results), `bqstorage` (fast Storage API reads for large results), `all`
+
+### ClickHouse Connect
+- When: querying ClickHouse over HTTP with results as pandas, polars or Arrow
+- Package: `clickhouse-connect` (import `clickhouse_connect`)
+- Docs: https://clickhouse.com/docs/integrations/language-clients/python/index
+- Popular extras: `pandas`, `polars`, `arrow`, `sqlalchemy` (dialect), `async`

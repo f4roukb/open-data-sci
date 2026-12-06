@@ -8,7 +8,7 @@ from langgraph.types import Command
 
 from opendatasci.agents.states import AgentState
 from opendatasci.context.base import BaseContextStore
-from opendatasci.skills import LocalSkillStore
+from opendatasci.skills import DesktopSkillStore
 from opendatasci.tools.modes import (
     AgentMode,
     ExitPlanModeTool,
@@ -19,7 +19,7 @@ from opendatasci.tools.modes import (
 
 _CALL_ID = "test_call_id"
 _SESSION_ID = "test_session"
-_STORE = LocalSkillStore()
+_STORE = DesktopSkillStore()
 
 
 # ---------------------------------------------------------------------------

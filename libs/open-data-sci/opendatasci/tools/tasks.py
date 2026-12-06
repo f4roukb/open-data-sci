@@ -6,10 +6,9 @@ import asyncio
 import json
 import logging
 import re
-from contextlib import nullcontext
 from datetime import datetime
 from typing import Annotated, Any, Awaitable, Callable, override
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from annotated_types import MaxLen, MinLen
 from langchain_core.callbacks.manager import adispatch_custom_event
@@ -20,7 +19,7 @@ from pydantic import BaseModel, Field
 from opendatasci.agents.workers import WorkerAgent
 from opendatasci.communication.base import BaseCrossSessionCommunicationManager
 from opendatasci.configs import OpenDataSciConfig
-from opendatasci.prompts.prompt_templates import WORKER_MESSAGING_PROMPT, WORKER_SYSTEM_PROMPT
+from opendatasci.prompts.prompt_templates import WORKER_SYSTEM_PROMPT
 from opendatasci.sandbox.base import BaseSandboxFactory
 from opendatasci.skills import BaseSkillStore
 from opendatasci.tasks.base import (
@@ -31,7 +30,7 @@ from opendatasci.tasks.base import (
 )
 from opendatasci.tools.base import OpenDataSciBaseTool
 from opendatasci.tools.coding import create_cli_tools, create_coding_tools
-from opendatasci.tools.messaging import create_messaging_tools
+from opendatasci.tools.files import create_file_tools
 from opendatasci.tools.skills import create_skill_tools
 from opendatasci.workspace.base import BaseWorkspace
 
@@ -115,9 +114,10 @@ Args:
     background_task_manager: BackgroundTaskManagerBase
     cross_session_manager: BaseCrossSessionCommunicationManager | None = None
 
-    def _worker_id(self, task_id: UUID) -> str:
-        assert self.cross_session_manager is not None
-        return f"{self.cross_session_manager.agent_id}-worker-{task_id.hex[:8]}"
+    @staticmethod
+    def _worker_id(task_id: UUID) -> str:
+        # Short like every agent ID, and traceable to the background task.
+        return task_id.hex[:8]
 
     async def _arun_one(
         self,
@@ -174,39 +174,31 @@ Args:
         cancelled = False
         exc_info: BaseException | None = None
 
-        # With messaging, the worker is an agent others can list and message.
-        messaging = (
-            self.cross_session_manager.for_agent(self._worker_id(task_id or uuid4()))
-            if self.cross_session_manager is not None
-            else None
-        )
-        system_prompt = WORKER_SYSTEM_PROMPT
-        if messaging is not None:
-            assert self.cross_session_manager is not None
-            system_prompt += WORKER_MESSAGING_PROMPT.format(
-                worker_id=messaging.agent_id, parent_id=self.cross_session_manager.agent_id
-            )
-
-        async with (
-            self.sandbox_factory.create(workspace=self.workspace.get_reference()) as worker_sandbox,
-            messaging if messaging is not None else nullcontext(),
-        ):
+        async with self.sandbox_factory.create(
+            workspace=self.workspace.get_reference()
+        ) as worker_sandbox:
             tools: list[BaseTool] = [
                 *create_coding_tools(worker_sandbox),
                 *create_cli_tools(worker_sandbox),
                 *create_skill_tools(self.skill_store),
-                *(create_messaging_tools(messaging) if messaging is not None else []),
+                *create_file_tools(
+                    self.workspace, agent_messaging=self.cross_session_manager is not None
+                ),
             ]
 
             agent = WorkerAgent(
-                tools=tools, config=self.datasci_config, cross_session_manager=messaging
+                tools=tools,
+                config=self.datasci_config,
+                # With messaging, the worker is an agent others can list and message.
+                cross_session_manager=self.cross_session_manager,
+                agent_id=self._worker_id(task_id) if task_id is not None else None,
             )
             emit("task_started", subtask.summary)
 
             try:
                 return await agent.ainvoke(
                     subtask.subtask,
-                    system_prompt,
+                    WORKER_SYSTEM_PROMPT,
                     on_event=emit,
                     initial_active_skills=[initial_skill] if initial_skill is not None else [],
                 )
@@ -325,8 +317,9 @@ def create_task_tools(
                          so ``check_task``/``list_tasks``/``stop_task`` can see these tasks.
         skill_store:     Skill store shared across all spawned workers.
         cross_session_manager: The spawning agent's messaging, if any. Each worker
-                         then runs as an agent of its own (``<agent_id>-worker-<id>``)
-                         that other agents — including other workers — can list and message.
+                         then runs as an agent of its own (``agent_type`` "worker", ID the
+                         first 8 hex digits of its task ID) that other agents — including
+                         other workers — can list and message.
     """
     return [
         TaskTool(

@@ -11,37 +11,12 @@ from langchain_core.language_models import BaseChatModel
 
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.models.providers import Provider
-from opendatasci.models.rejections import API_REJECTION_LOGGER
+from opendatasci.models.rejections import API_REJECTION_LOGGER, is_transient_error
 
 _LOG = logging.getLogger(__name__)
 
-_TRANSIENT_KEYWORDS = frozenset(
-    [
-        "rate limit",
-        "ratelimit",
-        "rate_limit",
-        "429",
-        "too many requests",
-        "overloaded",
-        "overload",
-        "503",
-        "service unavailable",
-        "throttl",
-        "connection error",
-        "connection refused",
-        "connecterror",
-        "apiconnectionerror",
-    ]
-)
-
 _MAX_RETRY_WAIT = 60.0
 _DEFAULT_MAX_ATTEMPTS = 5
-
-
-def is_transient_error(exc: Exception) -> bool:
-    """Return True for errors worth retrying (rate limits, overload, connection failures)."""
-    text = (type(exc).__name__ + " " + str(exc)).lower()
-    return any(kw in text for kw in _TRANSIENT_KEYWORDS)
 
 
 class _RetryRunnable:

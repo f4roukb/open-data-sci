@@ -6,14 +6,14 @@ import pytest
 from langchain_core.tools import BaseTool
 
 from opendatasci.tools.files import create_file_tools
-from opendatasci.workspace import LocalWorkspace
+from opendatasci.workspace import DesktopWorkspace
 
 
 class Agent:
     """One agent's file tools; separate instances model separate agents."""
 
     def __init__(self, root: Path, *, agent_messaging: bool = False) -> None:
-        tools = create_file_tools(LocalWorkspace(root), agent_messaging=agent_messaging)
+        tools = create_file_tools(DesktopWorkspace(root), agent_messaging=agent_messaging)
         self._tools: dict[str, BaseTool] = {tool.name: tool for tool in tools}
 
     async def call(self, name: str, **args: object) -> str:
@@ -35,7 +35,7 @@ def agent(tmp_path: Path) -> Agent:
 
 
 def test_tool_names(tmp_path: Path) -> None:
-    tools = create_file_tools(LocalWorkspace(tmp_path), agent_messaging=False)
+    tools = create_file_tools(DesktopWorkspace(tmp_path), agent_messaging=False)
     assert [tool.name for tool in tools] == ["read_file", "edit_file", "write_file"]
 
 

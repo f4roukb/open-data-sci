@@ -45,7 +45,8 @@ class TestModelPicker:
 _NOT_IN_PANEL = {
     "mcp_servers",  # has its own editor leaf, driven separately
     "enable_image_rendering",  # detected from the terminal at startup
-    "runs_locally",  # the TUI always runs locally
+    "opendatasci_mode",  # the TUI always runs on the desktop
+    "deep_learning",  # chosen in the environment setup step, or set in the config file
     "builtin_skills_directory",  # internal: the bundled skills
 }
 
@@ -105,7 +106,7 @@ class TestCoerceValue:
             ("worker_timeout_seconds", "90", 90.0),
             ("worker_timeout_seconds", "", None),
             ("autocompaction_threshold", "64000", 64000),
-            ("local_code_exec_timeout", "600", 600),
+            ("desktop_code_exec_timeout", "600", 600),
             ("aws_region", "eu-west-1", "eu-west-1"),
             ("name", "Ada", "Ada"),
         ],
@@ -119,7 +120,7 @@ class TestCoerceValue:
             ("autocompaction_threshold", ""),
             ("autocompaction_threshold", "0"),
             ("autocompaction_threshold", "1.5"),
-            ("local_code_exec_timeout", "abc"),
+            ("desktop_code_exec_timeout", "abc"),
             ("worker_timeout_seconds", "-1"),
             ("worker_timeout_seconds", "soon"),
         ],
@@ -142,7 +143,9 @@ class TestValidators:
         assert leaf.validate("https://my-resource.openai.azure.com") is None  # type: ignore[misc]
         assert leaf.allow_empty
 
-    @pytest.mark.parametrize("field_name", ["autocompaction_threshold", "local_code_exec_timeout"])
+    @pytest.mark.parametrize(
+        "field_name", ["autocompaction_threshold", "desktop_code_exec_timeout"]
+    )
     def test_positive_ints_are_required(self, field_name: str) -> None:
         leaf = self._leaf(field_name)
         assert leaf.validate("0") is not None  # type: ignore[misc]

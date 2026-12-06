@@ -74,11 +74,6 @@ class OpenDataSciTuiService:
         """True iff the agent is paused awaiting the user's answer to a pending question or approval request."""
         return self._agent.is_user_input_required()
 
-    async def reset_session(self) -> None:
-        """Reset the execution session and clear agent conversation."""
-        self._sandbox.reset()
-        await self._agent.clear_chat_history()
-
     async def clear_context(self) -> None:
         """Clear all agent context: history, summaries, plan, and pending summarizations."""
         await self._agent.clear_chat_history()

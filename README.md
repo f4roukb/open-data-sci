@@ -12,7 +12,7 @@
 
 </div>
 
-OpenDataSci is a secure AI agent specialized in data science and machine learning. It works autonomously: plans, codes, corrects itself, iterates, and accumulates knowledge about your data across sessions. A from-scratch run scored **top-30% among 3,000+ teams** in a live Kaggle competition, with **zero guidance**. OpenDataSci runs anywhere: It ships to run locally on your **Linux/macOS device** offering a Claude-Code-adjacent experience, it's **cloud-portable** (AWS, GCP, Azure), and is compatible with **self-hosted deployments** (any OpenAI-compatible server). 
+OpenDataSci is a secure AI agent specialized in data science and machine learning. It works autonomously: plans, codes, corrects itself, iterates, and accumulates knowledge about your data across sessions. A from-scratch run scored **top-30% among 3,000+ teams** in a live Kaggle competition, with **zero guidance**. OpenDataSci runs anywhere: It ships to run locally on your **Linux/macOS device** offering a Claude-Code-adjacent experience, it runs in the **AWS cloud** as a stateless, multi-tenant service, its swappable backends leave room for other cloud providers, technologies and stacks, and it is compatible with **self-hosted deployments** (any OpenAI-compatible server). 
 
 <div align="center">
   <img src="resources/demo/run-open-data-sci-fast.gif" alt="OpenDataSci demo" width="95%" />
@@ -25,7 +25,7 @@ OpenDataSci is a secure AI agent specialized in data science and machine learnin
 - [Benchmark](#benchmark)
 - [What does OpenDataSci do?](#what-it-does)
 - [Supported LLM providers](#supported-llm-providers)
-- [Cloud portability](#cloud-portability)
+- [Desktop and AWS cloud](#desktop-and-aws-cloud)
 - [Built-in ML library surface](#built-in-ml-library-surface)
 - [Documentation](#documentation)
 - [Setup](#setup)
@@ -87,9 +87,9 @@ You can take it a step further and mix providers within a single session: one mo
 
 ---
 
-## Cloud portability
+## Desktop and AWS cloud
 
-Every stateful dependency the agent relies on is built behind a swappable interface rather than tied to your local machine. The shipped implementations all run locally, but the architecture lets you replace any of them with a cloud-backed equivalent without touching the agent itself. See [Cloud Portability](libs/open-data-sci/README.md#cloud-portability) in the library README, including the full [table of dependencies and their recommended cloud implementations](libs/open-data-sci/README.md#dependencies-and-their-interfaces).
+OpenDataSci runs both on your desktop and in the AWS cloud. Every stateful dependency the agent relies on is built behind a swappable interface: the desktop implementations are the defaults, and AWS ones (S3, DynamoDB, Bedrock AgentCore) turn the agent into a stateless, multi-tenant service. Support for other cloud providers, technologies and stacks can be added by implementing the same interfaces, without touching the agent itself. See [Desktop and AWS Cloud](libs/open-data-sci/README.md#desktop-and-aws-cloud) in the library README, and the [table of dependencies and their implementations](https://opendatasci.readthedocs.io/en/latest/api/#desktop-and-aws-cloud).
 
 ---
 

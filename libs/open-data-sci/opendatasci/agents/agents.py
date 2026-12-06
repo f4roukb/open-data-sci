@@ -32,11 +32,10 @@ from opendatasci.agents.graphs import AgentCompiledGraph, AgentGraphFactory
 from opendatasci.agents.interrupts import InterruptKind
 from opendatasci.agents.nodes import SynchronizationNode
 from opendatasci.agents.states import AgentState
-from opendatasci.communication.base import BaseCrossSessionCommunicationManager
+from opendatasci.communication.base import BaseCrossSessionCommunicationManager, new_agent_id
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.context.base import BaseContextStore
-from opendatasci.context.local import OPENDATASCI_DIRNAME, LocalContextStore
-from opendatasci.environment.base import BaseEnvironment
+from opendatasci.context.desktop import DesktopContextStore
 from opendatasci.memory.chat_memory import ChatHistoryCompactor
 from opendatasci.memory.messages import (
     AgentToAgentMessage,
@@ -52,10 +51,11 @@ from opendatasci.models.factory import (
     with_retry,
 )
 from opendatasci.prompts.builders import SystemContextBuilder
+from opendatasci.python_env.base import BasePythonEnv
 from opendatasci.sandbox.base import BaseSandbox, BaseSandboxFactory
 from opendatasci.sandbox.srt import SRTSandboxFactory
-from opendatasci.session import BaseSessionManager, LocalSessionManager
-from opendatasci.skills import BaseSkillStore, LocalSkillStore
+from opendatasci.session import BaseSessionManager, DesktopSessionManager
+from opendatasci.skills import BaseSkillStore, DesktopSkillStore
 from opendatasci.streaming import (
     AgentStreamEvent,
     AgentTurnStreamProcessor,
@@ -66,14 +66,15 @@ from opendatasci.streaming import (
     ResponseEvent,
 )
 from opendatasci.tasks.base import BackgroundTaskManagerBase
-from opendatasci.tasks.local import BackgroundTaskManager
+from opendatasci.tasks.desktop_task_manager import BackgroundTaskManager, worker_outputs_dir
 from opendatasci.tools.factory import (
     create_execution_mode_tools,
     create_plan_mode_tools,
     create_self_review_mode_tools,
 )
 from opendatasci.tools.mcp import MCPTool, discover_mcp_tools
-from opendatasci.workspace.base import BaseWorkspace
+from opendatasci.workspace.base import OPENDATASCI_DIRNAME, BaseWorkspace
+from opendatasci.workspace.desktop import WORKSPACE_SKILLS_DIRNAME
 
 logger = logging.getLogger(__name__)
 
@@ -128,6 +129,9 @@ class BaseOpenDataSciAgent(ABC):
     def is_user_input_required(self) -> bool: ...
 
     @abstractmethod
+    def is_approval_required(self) -> bool: ...
+
+    @abstractmethod
     async def rewind_turn(self) -> None: ...
 
     @abstractmethod
@@ -158,17 +162,24 @@ class Agent(BaseOpenDataSciAgent):
         workspace: The workspace the agent operates on.
         session_id: Identifier for this session.  Generated automatically
             when omitted.
+        agent_id: How other agents in the workspace address this one.  A new
+            short ID (:func:`new_agent_id`) when omitted.
+        cross_session_manager: The workspace's agent messaging; the agent binds
+            it to its *agent_id*.  ``None`` disables messaging.
         context_store: Store that supplies dataset profiles and notes for the
             active workspace and persists the agent's plan across turns.  A
-            local file-based store is created when omitted.
+            desktop file-based store is created when omitted.
         skill_store: Registry that the agent queries to resolve named skills
-            at runtime.  Defaults to the built-in :class:`LocalSkillStore`.
+            at runtime.  Defaults to a :class:`DesktopSkillStore` over the
+            built-in skills, the workspace's own ``.opendatasci/skills/`` and
+            the configured ``skills_directory``, in increasing precedence,
+            offering only the skills available in the configured mode.
         background_task_manager: Tracks background tasks spawned via the ``task``
             tool.  Defaults to a file-backed :class:`BackgroundTaskManager`.
         session_manager: Tracks the session's conversation threads in the
             graph checkpointer; clearing the conversation creates a new
-            thread.  Defaults to a file-backed :class:`LocalSessionManager`.
-        environment: Local Python environment that code runs in and the agent can
+            thread.  Defaults to a file-backed :class:`DesktopSessionManager`.
+        python_env: Desktop Python environment that code runs in and the agent can
             install packages into.  ``None`` (e.g. when serving agents remotely)
             disables package installation.
         sandbox_factory: Factory used to create the execution sandbox.
@@ -196,8 +207,10 @@ class Agent(BaseOpenDataSciAgent):
         session_manager: BaseSessionManager | None = None,
         config: OpenDataSciConfig | None = None,
         cross_session_manager: BaseCrossSessionCommunicationManager | None = None,
-        environment: BaseEnvironment | None = None,
+        python_env: BasePythonEnv | None = None,
+        agent_id: str | None = None,
     ) -> None:
+        self.agent_id = agent_id or new_agent_id()
         self._workspace = workspace
         self._session_id = session_id or uuid.uuid4().hex
         self._config = (config or OpenDataSciConfig()).model_copy(deep=True)
@@ -206,35 +219,45 @@ class Agent(BaseOpenDataSciAgent):
         # startup — but only when the caller didn't hand us a fixed list.
         self._mcp_dynamic = tools is None
         self._non_mcp_tools: list[BaseTool] = []
-        self._sandbox_factory = sandbox_factory
-        self._skill_store = skill_store
+        self._sandbox_factory = sandbox_factory or SRTSandboxFactory(
+            command_timeout=self._config.desktop_code_exec_timeout, python_env=python_env
+        )
+        self._skill_store = skill_store or DesktopSkillStore(
+            self._default_skill_directories(), mode=self._config.opendatasci_mode
+        )
         self._background_task_manager = background_task_manager
         self._context_store = context_store
         self._session_manager = session_manager
         self._checkpointer = checkpointer
-        self._cross_session_manager = cross_session_manager
-        self._environment = environment
+        self._cross_session_manager = (
+            cross_session_manager.for_agent(self.agent_id)
+            if cross_session_manager is not None
+            else None
+        )
+        self._python_env = python_env
+
+    def _default_skill_directories(self) -> list[Path]:
+        """Built-in skills, then the workspace's own, then ``skills_directory``."""
+        workspace_skills = (
+            Path(self._workspace.get_reference()) / OPENDATASCI_DIRNAME / WORKSPACE_SKILLS_DIRNAME
+        )
+        directories = [self._config.builtin_skills_directory, workspace_skills]
+        if self._config.skills_directory is not None:
+            directories.append(self._config.skills_directory)
+        return directories
 
     async def __aenter__(self) -> "Agent":
         self._exit_stack = AsyncExitStack()
 
-        if self._sandbox_factory is None:
-            self._sandbox_factory = SRTSandboxFactory(
-                command_timeout=self._config.local_code_exec_timeout,
-                environment=self._environment,
-            )
-        if self._skill_store is None:
-            self._skill_store = LocalSkillStore()
         if self._context_store is None:
             workspace_path = Path(self._workspace.get_reference())
-            self._context_store = LocalContextStore(workspace_path=workspace_path)
+            self._context_store = DesktopContextStore(workspace_path=workspace_path)
         if self._background_task_manager is None:
-            output_root = (
-                Path(self._workspace.get_reference()) / OPENDATASCI_DIRNAME / "workers" / "outputs"
+            self._background_task_manager = BackgroundTaskManager(
+                output_root=worker_outputs_dir(self._config.opendatasci_mode)
             )
-            self._background_task_manager = BackgroundTaskManager(output_root=output_root)
         if self._session_manager is None:
-            self._session_manager = LocalSessionManager(
+            self._session_manager = DesktopSessionManager(
                 workspace_path=Path(self._workspace.get_reference()),
                 session_id=self._session_id,
             )
@@ -262,7 +285,7 @@ class Agent(BaseOpenDataSciAgent):
                 datasci_config=self._config,
                 background_task_manager=self._background_task_manager,
                 cross_session_manager=self._cross_session_manager,
-                environment=self._environment,
+                python_env=self._python_env,
             )
             mcp_tools = (
                 await discover_mcp_tools(self._config.mcp_servers)
@@ -403,9 +426,7 @@ class Agent(BaseOpenDataSciAgent):
             case MessageOrigin.TASK:
                 return TaskMessage(content=item.content, created_at=item.created_at)
             case MessageOrigin.AGENT:
-                return AgentToAgentMessage(
-                    content=item.content, origin=MessageOrigin.AGENT, created_at=item.created_at
-                )
+                return AgentToAgentMessage(content=item.content, created_at=item.created_at)
             case _:
                 raise ValueError(f"Invocation.origin={item.origin!r} is not valid for astream()")
 
@@ -525,6 +546,12 @@ class Agent(BaseOpenDataSciAgent):
     def is_user_input_required(self) -> bool:
         """True iff the agent is paused awaiting the user's answer to a pending question or approval request."""
         return is_interrupt_state_snapshot(self._graph.get_state(self._graph_config))
+
+    @override
+    def is_approval_required(self) -> bool:
+        """True iff the pending request is a command approval, answered with :meth:`resume_with_approval`."""
+        intr_value = self._pending_interrupt_value(self._graph.get_state(self._graph_config))
+        return intr_value is not None and self._is_approval_interrupt(intr_value)
 
     async def _stream_turn(
         self, graph_input: Any, thread_id: Any, config: RunnableConfig

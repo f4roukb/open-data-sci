@@ -1,6 +1,6 @@
 # finance.yahoo.com — Pulling Data with `yfinance`
 
-- `yfinance` (optional — install it with `install_python_packages` first, see the `python-environment` skill; it also needs network access, which code execution lacks) is the interface to use, not `finance.yahoo.com`'s pages directly — it wraps Yahoo Finance's unofficial, undocumented API so callers don't have to
+- `yfinance` (optional — install it with `install_python_packages` first, if the `python-environment` skill is available; it also needs network access, which code execution lacks) is the interface to use, not `finance.yahoo.com`'s pages directly — it wraps Yahoo Finance's unofficial, undocumented API so callers don't have to
 - `yf.Ticker("AAPL").history(period="1y")` (or `start=`/`end=` for an exact range) gets one symbol's price history; prices are split/dividend-adjusted by default (`auto_adjust=True`), which is almost always what's wanted for return calculations — set it `False` explicitly if raw unadjusted closes are actually needed
 - `yf.download(["AAPL", "MSFT", "GOOG"], period="1y")` fetches multiple tickers in one batched call — prefer this over looping individual `Ticker.history()` calls, which is slower and more likely to hit rate limits
 - `Ticker.info` (a dict of company/market metadata) is inconsistent in coverage across tickers and drifts over time — treat any given key's presence as best-effort, and check for its existence rather than assuming every ticker has the same fields populated

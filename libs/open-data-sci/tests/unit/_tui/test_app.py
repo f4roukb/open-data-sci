@@ -1,33 +1,13 @@
 """Unit tests for opendatasci._tui.app."""
 
-import importlib.metadata
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 import pytest
 
 from opendatasci._tui.adapter import SubmitAction
-from opendatasci._tui.app import OpenDataSciApp, _get_version, main
+from opendatasci._tui.app import OpenDataSciApp, main
 from opendatasci.configs import OpenDataSciConfig
-
-# ---------------------------------------------------------------------------
-# _get_version
-# ---------------------------------------------------------------------------
-
-
-class TestGetVersion:
-    def test_returns_installed_version(self) -> None:
-        with patch.object(importlib.metadata, "version", return_value="1.2.3"):
-            assert _get_version() == "1.2.3"
-
-    def test_falls_back_to_hardcoded_when_package_missing(self) -> None:
-        with patch.object(
-            importlib.metadata,
-            "version",
-            side_effect=importlib.metadata.PackageNotFoundError,
-        ):
-            assert _get_version() == "0.2.0"
-
 
 # ---------------------------------------------------------------------------
 # main() — argument parsing

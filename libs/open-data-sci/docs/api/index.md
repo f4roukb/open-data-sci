@@ -7,10 +7,12 @@ This section documents the full public Python API for `opendatasci`.
 - **Run the agent** — build and converse with an agent via `create_agent()` or `Agent` directly.
 - **Configure it** — choose a provider, model, and behaviour via `OpenDataSciConfig`.
 - **Stream its output** — consume typed events (`AgentStreamEvent`) as the agent thinks, calls tools, and answers.
-- **Point it at your data** — `LocalWorkspace` (or your own `BaseWorkspace` backend) tells the agent where to find files.
+- **Point it at your data** — `DesktopWorkspace` (or your own `BaseWorkspace` backend) tells the agent where to find files.
 - **Inspect and manage memory** — `ChatTurnContext` and friends let you reason about what the agent remembers.
-- **Bring your own execution backend** — implement `BaseSandbox` / `BaseSandboxFactory` to run agent code somewhere other than the bundled local sandbox.
-- **Serve it to other agents** — mount A2A protocol routes in your own ASGI app with `opendatasci.a2a` ([Serving over A2A](a2a.md)).
+- **Bring your own execution backend** — implement `BaseSandbox` / `BaseSandboxFactory` to run agent code somewhere other than the bundled desktop sandbox.
+- **Serve it to other agents** — mount A2A protocol routes in your own ASGI app with `opendatasci.api.a2a` ([Serving over A2A](a2a.md)).
+- **Let agents coordinate** — agents and workers sharing a workspace list and message each other ([Agent Messaging](communication.md)).
+- **Run it on the desktop or in AWS** — the desktop defaults, or S3, DynamoDB and Bedrock AgentCore backends for a multi-tenant service ([Deploying on AWS](cloud.md)).
 - **Embed the terminal experience** — `OpenDataSciTuiService` is the layer the TUI is built on, for embedding it elsewhere.
 
 ## Public API summary
@@ -22,7 +24,7 @@ from opendatasci import (
     create_agent,           # Factory: build a fully-wired agent from a path
     Agent,                  # The agent class itself
     OpenDataSciConfig,      # Configuration dataclass
-    LocalWorkspace,         # Filesystem-backed workspace
+    DesktopWorkspace,         # Filesystem-backed workspace
     AgentStreamEvent,       # Streaming event dataclass
     SandboxExecResult,      # Code execution result dataclass
     ChatTurnContext,        # Assembled per-turn context (compaction + summaries + ongoing turn messages)
@@ -38,25 +40,31 @@ from opendatasci import (
 | [OpenDataSciConfig](config.md) | All configuration fields and environment variable mappings |
 | [TUI Service](session_manager.md) | `OpenDataSciTuiService` — service layer used by the terminal UI |
 | [Memory](memory.md) | `ChatTurnContext`, `ChatTurnSummary`, `ChatHistoryCompaction`, message provenance tagging |
-| [Workspace](workbench.md) | `BaseWorkspace`, `LocalWorkspace` |
-| [Skills](skills.md) | `Skill`, `SkillFile`, `BaseSkillStore`, `LocalSkillStore` |
+| [Workspace](workbench.md) | `BaseWorkspace`, `DesktopWorkspace` |
+| [Skills](skills.md) | `Skill`, `SkillFile`, `BaseSkillStore`, `DesktopSkillStore` |
 | [Sandbox & Execution](session.md) | `BaseSandbox`, `SandboxExecResult`, TUI command allowlist |
 | [Background Tasks](tasks.md) | `BackgroundTaskManagerBase`, `BackgroundTaskManager`, `BackgroundTaskRecord`, `BackgroundTaskStatus` — the data model behind background-scheduled worker subtasks |
+| [Agent Messaging](communication.md) | `BaseCrossSessionCommunicationManager`, `DesktopCrossSessionCommunicationManager`, `AgentInfo`, `AgentType`, `InterAgentMessage`, `new_agent_id` — how agents and workers in a workspace find and message each other |
+| [Python Environment](python_env.md) | `BasePythonEnv`, `DesktopPythonEnv`, `create_desktop_python_env`, `trusted_packages` — the desktop environment the agent's code runs in and installs into |
+| [Serving over A2A](a2a.md) | `create_a2a_routes`, `agent_card` — serve an agent to other agents over the A2A protocol |
+| [Deploying on AWS](cloud.md) | S3, DynamoDB and Bedrock AgentCore implementations for a stateless, multi-tenant service |
 | [Events & Types](types.md) | `AgentStreamEvent` — all event types explained |
 
-## Cloud portability
+## Desktop and AWS cloud
 
-Every stateful dependency OpenDataSci relies on — where it stores data, where it runs code, where it keeps memory — sits behind an abstract interface, and the local backend shipped today is just one implementation of each. Swap in a cloud-infrastructure-backed implementation of the same interface and the agent keeps working unchanged, which is what makes moving OpenDataSci into a multi-tenant or distributed deployment a matter of configuration and infrastructure choice, not a rewrite.
+OpenDataSci runs both on the desktop and in the AWS cloud. Every stateful dependency it relies on — where it stores data, where it runs code, where it keeps memory — sits behind an abstract interface, and each ships with a desktop implementation and, where it applies, an AWS one. Support for other cloud providers, technologies and stacks can be added the same way: implement the interface and the agent keeps working unchanged.
 
-| Dependency | Utility | Abstraction | Shipped Implementation | Open-Source Option | Popular Cloud-Provider Option |
-|---|---|---|---|---|---|
-| Workspace | The dataset files and other workspace artifacts | `BaseWorkspace` | Local directory on disk | Object store (e.g., Ceph, MinIO) | S3, GCS, or Azure Blob Storage |
-| Code execution | Running the agent's sandboxed Python and CLI executions | `BaseSandbox` | Local OS sandbox | gVisor | Fargate |
-| Project memory | Dataset profiles, notes, and session plans | `BaseContextStore` | Local project directory | MongoDB | MongoDB Atlas |
-| Session-to-thread mapping | The session-to-thread mapping | `BaseSessionManager` | Local session file | Valkey | ElastiCache |
-| Conversation checkpoints | Conversation checkpoint state | `BaseCheckpointSaver` (LangGraph) | In-memory saver | MongoDB | MongoDB Atlas |
-| Background tasks | Running and tracking background tasks | `BackgroundTaskManagerBase` | In-process async tasks | Celery + Valkey | Celery + SQS |
-| Skill store | Skill and skill-domain files shared across an agent fleet | `BaseSkillStore` | Local skill files | Object store (e.g., Ceph, MinIO) | S3, GCS, or Azure Blob Storage |
-| Human approval channel | Collecting the user's approve/reject decision for guarded actions in a headless deployment | `HumanApprovalBaseManager` | TUI prompt | | |
+| Dependency | Utility | Abstraction | Desktop (shipped) | AWS (shipped) | Other open-source option | Other cloud option |
+|---|---|---|---|---|---|---|
+| Workspace | The dataset files and other workspace artifacts | `BaseWorkspace` | Directory on disk | `S3Workspace` (S3) | Object store (e.g., Ceph, MinIO) | GCS or Azure Blob Storage |
+| Code execution | Running the agent's sandboxed Python and CLI executions | `BaseSandbox` | OS sandbox | `AgentCoreSandboxFactory` (Bedrock AgentCore) | gVisor | Fargate |
+| Python environment | The interpreter and packages the agent's code runs with | `BasePythonEnv` | `uv` virtual environment | Provided by the sandbox | Conda | Container image |
+| Project memory | Dataset profiles, notes, and session plans | `BaseContextStore` | The workspace's `.opendatasci/` directory | `DynamoDBContextStore` (DynamoDB) | MongoDB | MongoDB Atlas |
+| Session-to-thread mapping | The session-to-thread mapping | `BaseSessionManager` | Session file | `DynamoDBSessionManager` (DynamoDB) | Valkey | ElastiCache |
+| Conversation checkpoints | Conversation checkpoint state | `BaseCheckpointSaver` (LangGraph) | In-memory saver | `DynamoDBSaver` (third-party, DynamoDB) | MongoDB | MongoDB Atlas |
+| Background tasks | Running and tracking background tasks | `BackgroundTaskManagerBase` | In-process async tasks | `DynamoDBBackgroundTaskManager` (DynamoDB) | Celery + Valkey | Celery + SQS |
+| Skill store | Skill and skill-domain files shared across an agent fleet | `BaseSkillStore` | Skill folders on disk | `S3SkillStore` (S3) | Object store (e.g., Ceph, MinIO) | GCS or Azure Blob Storage |
+| Agent messaging | Agents and workers in a workspace finding and messaging each other | `BaseCrossSessionCommunicationManager` | Files in the temp directory | | Valkey | SQS |
+| Human approval channel | Collecting the user's approve/reject decision for guarded actions | `HumanApprovalBaseManager` | TUI prompt | A2A `input-required` (`opendatasci.api.a2a`) | | |
 
-The defaults are all local. OpenDataSci also ships AWS implementations — S3 for the workspace and skills, DynamoDB for sessions, project memory and background tasks, Bedrock AgentCore for code execution — see [Deploying on AWS](cloud.md). Cloud portability here means the architecture doesn't stand in the way: swapping in a cloud-backed implementation of one of these interfaces doesn't require touching the agent logic that depends on it. Each row offers one open-source path and one popular cloud-provider path, so a deployment can commit to one or mix them per dependency. Where it fits, the same technology carries across rows instead of pulling in something new per dependency: MongoDB covers both project memory and checkpoints, Valkey/ElastiCache covers both session mapping and the task queue, and the same object store covers both workspace and skill registry.
+The desktop implementations are the defaults; the AWS ones make a stateless, multi-tenant service — see [Deploying on AWS](cloud.md). Each implementation is independent, so a deployment can mix them per dependency. The last two columns are routes to other providers and stacks; where it fits, the same technology carries across rows instead of pulling in something new per dependency: MongoDB covers both project memory and checkpoints, Valkey/ElastiCache covers both session mapping and the task queue, and the same object store covers both workspace and skill registry.

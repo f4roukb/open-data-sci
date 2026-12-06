@@ -1,6 +1,7 @@
-"""Injected into the SRT sandbox session directory and executed as a subprocess.
+"""Copied into each sandbox's session directory and executed as a subprocess.
 
-Reads user code from an env-var, executes it inside a fresh namespace (no
+Reads user code and the workspace directory from env-vars (named as in
+``opendatasci.sandbox.base.runner_env``), executes it inside a fresh namespace (no
 state carries over from any prior call), and emits a single JSON payload to
 stdout.
 """
@@ -19,7 +20,7 @@ try:
 except ImportError:
     pd = None  # type: ignore[assignment]
 
-WORKSPACE = os.environ.get("OPENDATASCI_WORKSPACE", "/tmp/opendatasci_workspace")
+WORKSPACE = os.environ["OPENDATASCI_WORKSPACE"]
 code = base64.b64decode(os.environ["OPENDATASCI_CODE_B64"]).decode("utf-8")
 
 # Duplicated verbatim from ``opendatasci.sandbox.base.PAYLOAD_SENTINEL`` --

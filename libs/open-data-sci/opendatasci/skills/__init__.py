@@ -1,4 +1,4 @@
 from opendatasci.skills.base import BaseSkillStore, Skill, SkillFile
-from opendatasci.skills.local import LocalSkillStore
+from opendatasci.skills.desktop_store import DesktopSkillStore
 
-__all__ = ["BaseSkillStore", "Skill", "SkillFile", "LocalSkillStore"]
+__all__ = ["BaseSkillStore", "Skill", "SkillFile", "DesktopSkillStore"]

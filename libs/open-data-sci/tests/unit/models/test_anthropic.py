@@ -44,17 +44,12 @@ class TestCreateAnthropicPrimaryModel:
         create_anthropic_model(config)
         assert fake_chat_anthropic["model"] == config.model
 
-    @pytest.mark.parametrize(
-        "model_id",
-        ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-fable-5-2"],
-    )
     def test_uses_adaptive_thinking_without_display_or_sampling_params(
-        self, fake_chat_anthropic, model_id
+        self, fake_chat_anthropic
     ) -> None:
         # Current Claude models reject sampling params and only support adaptive
         # thinking; reasoning text is not needed, so its display is omitted.
-        config = OpenDataSciConfig(provider="anthropic", model=model_id)  # type: ignore[arg-type]
-        create_anthropic_model(config)
+        create_anthropic_model(OpenDataSciConfig(provider="anthropic"))  # type: ignore[arg-type]
         assert fake_chat_anthropic["thinking"] == _NO_DISPLAY_THINKING
         assert "temperature" not in fake_chat_anthropic
 

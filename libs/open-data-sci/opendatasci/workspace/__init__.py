@@ -1,6 +1,6 @@
-"""Workspace — abstractions and local implementation."""
+"""Workspace — abstractions and desktop implementation."""
 
 from opendatasci.workspace.base import BaseWorkspace, WorkspaceConflictError, WorkspaceFile
-from opendatasci.workspace.local import LocalWorkspace
+from opendatasci.workspace.desktop import DesktopWorkspace
 
-__all__ = ["BaseWorkspace", "LocalWorkspace", "WorkspaceConflictError", "WorkspaceFile"]
+__all__ = ["BaseWorkspace", "DesktopWorkspace", "WorkspaceConflictError", "WorkspaceFile"]

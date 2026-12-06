@@ -1,6 +1,6 @@
 """Component tests: the sandbox runner script (``opendatasci/sandbox/_runner.py``).
 
-In production the runner is injected into the SRT sandbox session directory and
+In production the runner is copied into each sandbox's session directory and
 executed as a subprocess: it reads user code from ``OPENDATASCI_CODE_B64``,
 executes it inside a fresh namespace (nothing carries over between calls), and
 emits one JSON payload on stdout.  Here we execute the *real* script in-process

@@ -62,11 +62,12 @@ from langchain_core.messages import AIMessage
 from opendatasci._tui.service import OpenDataSciTuiService
 from opendatasci.agents.agents import Agent
 from opendatasci.configs import OpenDataSciConfig
-from opendatasci.context.local import LocalContextStore
+from opendatasci.context.desktop import DesktopContextStore
 from opendatasci.sandbox.base import BaseSandbox, BaseSandboxFactory, SandboxExecResult
-from opendatasci.skills.local import LocalSkillStore
+from opendatasci.skills.desktop_store import DesktopSkillStore
+from opendatasci.tasks.desktop_task_manager import BackgroundTaskManager
 from opendatasci.tools.factory import create_execution_mode_tools
-from opendatasci.workspace.local import LocalWorkspace
+from opendatasci.workspace.desktop import DesktopWorkspace
 
 # ---------------------------------------------------------------------------
 # Workspace fixtures
@@ -118,7 +119,6 @@ def mock_sandbox():
     )
     sb.close = AsyncMock()
     sb.reset = MagicMock()
-    sb.get_history = MagicMock(return_value=[])
     return sb
 
 
@@ -234,11 +234,12 @@ async def _build_entered_service(
     (with a sandbox factory, context store, and session id) so worker spawning
     and plan-mode persistence work end-to-end.
     """
-    workspace = LocalWorkspace(path)
+    workspace = DesktopWorkspace(path)
     workspace_path = Path(workspace.get_reference())
     factory = _StubSandboxFactory(sandbox)
-    context_store = LocalContextStore(workspace_path)
-    skill_store = LocalSkillStore()
+    context_store = DesktopContextStore(workspace_path)
+    skill_store = DesktopSkillStore()
+    task_manager = BackgroundTaskManager()
     session_id = "testsess"
 
     coding_llm = MagicMock()
@@ -258,6 +259,7 @@ async def _build_entered_service(
             sandbox_factory=factory,
             session_id=session_id,
             skill_store=skill_store,
+            background_task_manager=task_manager,
             datasci_config=config,
         )
 
@@ -273,6 +275,7 @@ async def _build_entered_service(
             context_store=context_store,
             skill_store=skill_store,
             sandbox_factory=factory,
+            background_task_manager=task_manager,
             config=config,
             tools=tools,
         )

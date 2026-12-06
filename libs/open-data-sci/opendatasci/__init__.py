@@ -15,7 +15,7 @@ Package layout::
     opendatasci/
         configs.py      OpenDataSciConfig — all settings in one place
         agents/         agent orchestration: graph, state, memory, streaming
-        workspace/      BaseWorkspace ABC and LocalWorkspace implementation
+        workspace/      BaseWorkspace ABC and DesktopWorkspace implementation
         context/        dataset context and session plan stores
         models/         LLM provider factory and per-provider adapters
         sandbox/        sandbox abstraction and SRT-backed implementation
@@ -25,15 +25,16 @@ Package layout::
         tools/          LangChain tools available to the agent
 """
 
+from opendatasci._utils.version import package_version
 from opendatasci.agents.agents import Agent, Invocation
 from opendatasci.agents.agents_factory import create_agent
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.memory.chat_memory import ChatTurnContext
 from opendatasci.sandbox.base import SandboxExecResult
 from opendatasci.streaming.events import AgentStreamEvent
-from opendatasci.workspace import LocalWorkspace
+from opendatasci.workspace import DesktopWorkspace
 
-__version__ = "0.3.0"
+__version__ = package_version()
 
 __all__ = [
     "Agent",
@@ -43,5 +44,5 @@ __all__ = [
     "OpenDataSciConfig",
     "SandboxExecResult",
     "AgentStreamEvent",
-    "LocalWorkspace",
+    "DesktopWorkspace",
 ]

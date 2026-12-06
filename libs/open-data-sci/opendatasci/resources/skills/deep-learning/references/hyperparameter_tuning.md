@@ -11,4 +11,4 @@
 - Use `optuna` for Bayesian hyperparameter search over continuous and categorical spaces; it prunes unpromising trials early via median stopping or Hyperband and supports parallel trials
 - Run the search on a representative subsample of the data to cut per-trial cost; validate the winning configuration on the full dataset before committing
 - Fix random seeds across trials so differences in score reflect hyperparameter choices, not initialisation variance
-- Run Optuna trials as nested MLflow runs under one parent run per study, logging each trial's hyperparameters and validation score (including pruned trials), so the coarse-to-fine progression and the final choice are recoverable; setup is in the `python-environment` skill
+- Run Optuna trials as nested MLflow runs under one parent run per study, logging each trial's hyperparameters and validation score (including pruned trials), so the coarse-to-fine progression and the final choice are recoverable; setup is in the `python-environment` skill when that skill is available (skip tracking if MLflow isn't importable)

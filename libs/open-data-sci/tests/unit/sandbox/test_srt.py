@@ -5,13 +5,14 @@ import asyncio
 import json
 import shutil
 import sys
-from collections.abc import Sequence
+import tempfile
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from opendatasci.environment.base import BaseEnvironment
+from opendatasci.python_env.base import BasePythonEnv, PythonEnvSetupError
 from opendatasci.sandbox.base import PAYLOAD_SENTINEL, parse_runner_payload
 from opendatasci.sandbox.srt import SRTSandbox, SRTSandboxFactory, check_sandbox_dependencies
 
@@ -111,16 +112,24 @@ class TestSRTSandboxFactoryCreate:
                 assert sandbox is sandbox_instance
 
 
-class _FakeEnvironment(BaseEnvironment):
-    def __init__(self) -> None:
+class _FakePythonEnv(BasePythonEnv):
+    def __init__(self, packages: frozenset[str] = frozenset(), *, ready: bool = True) -> None:
         self.ensure_calls = 0
+        self.ready = ready
+        self.packages = packages
 
     @property
     def python_executable(self) -> Path:
         return Path("/envs/default/bin/python")
 
-    async def ensure(self) -> None:
+    def is_ready(self) -> bool:
+        return self.ready
+
+    async def ensure(self, on_output: Callable[[str], None] | None = None) -> None:
         self.ensure_calls += 1
+
+    def installed_packages(self) -> frozenset[str]:
+        return self.packages
 
     async def install(self, requirements: Sequence[str]) -> str:
         return ""
@@ -157,9 +166,9 @@ class TestPythonExecutable:
         finally:
             shutil.rmtree(sandbox._session_dir, ignore_errors=True)
 
-    async def test_factory_prepares_the_environment_and_uses_its_interpreter(self) -> None:
-        environment = _FakeEnvironment()
-        factory = SRTSandboxFactory(environment=environment)
+    async def test_factory_uses_the_environments_interpreter(self) -> None:
+        python_env = _FakePythonEnv()
+        factory = SRTSandboxFactory(python_env=python_env)
         with (
             patch("opendatasci.sandbox.srt.check_sandbox_dependencies"),
             patch("opendatasci.sandbox.srt.SRTSandbox") as sandbox_cls,
@@ -169,8 +178,78 @@ class TestPythonExecutable:
             async with factory.create(workspace=None):
                 pass
 
-        assert environment.ensure_calls == 1
-        assert sandbox_cls.call_args.kwargs["python_executable"] == environment.python_executable
+        assert sandbox_cls.call_args.kwargs["python_executable"] == python_env.python_executable
+
+    async def test_factory_never_builds_the_environment(self) -> None:
+        python_env = _FakePythonEnv(ready=False)
+        factory = SRTSandboxFactory(python_env=python_env)
+        with patch("opendatasci.sandbox.srt.check_sandbox_dependencies"):
+            with pytest.raises(PythonEnvSetupError, match="not set up"):
+                async with factory.create(workspace=None):
+                    pass
+
+        assert python_env.ensure_calls == 0
+
+    @pytest.mark.parametrize(
+        ("packages", "expected"),
+        [
+            (frozenset({"numpy"}), False),
+            (frozenset({"numpy", "torch"}), True),
+            (frozenset({"jax"}), True),
+        ],
+    )
+    async def test_factory_exposes_accelerators_when_the_environment_has_a_framework(
+        self, packages: frozenset[str], expected: bool
+    ) -> None:
+        factory = SRTSandboxFactory(python_env=_FakePythonEnv(packages))
+        with (
+            patch("opendatasci.sandbox.srt.check_sandbox_dependencies"),
+            patch("opendatasci.sandbox.srt.SRTSandbox") as sandbox_cls,
+        ):
+            sandbox_cls.return_value.close = AsyncMock()
+            async with factory.create(workspace=None):
+                pass
+
+        assert sandbox_cls.call_args.kwargs["expose_accelerators"] is expected
+
+    async def test_without_an_environment_accelerators_follow_the_host_frameworks(self) -> None:
+        factory = SRTSandboxFactory()
+        with (
+            patch("opendatasci.sandbox.srt.check_sandbox_dependencies"),
+            patch("opendatasci.sandbox.srt.SRTSandbox") as sandbox_cls,
+            patch("opendatasci.sandbox.srt.host_has_deep_learning_framework", return_value=True),
+        ):
+            sandbox_cls.return_value.close = AsyncMock()
+            async with factory.create(workspace=None):
+                pass
+
+        assert sandbox_cls.call_args.kwargs["expose_accelerators"] is True
+
+    @pytest.mark.parametrize("expose", [True, False])
+    async def test_only_exposes_accelerators_when_asked(self, expose: bool) -> None:
+        sandbox = SRTSandbox(workspace_path=None, expose_accelerators=expose)
+        payload = json.dumps({"success": True, "stdout": "", "result": None})
+        try:
+            with (
+                patch.object(sandbox, "_ensure_initialized", AsyncMock()),
+                patch.object(
+                    sandbox,
+                    "_run_subprocess",
+                    AsyncMock(return_value=(PAYLOAD_SENTINEL + payload, "", 0)),
+                ),
+                patch(
+                    "opendatasci.sandbox.srt.SandboxManager.wrap_with_sandbox",
+                    AsyncMock(return_value="wrapped"),
+                ),
+                patch(
+                    "opendatasci.sandbox.srt._inject_accelerator_devices", return_value="injected"
+                ) as inject,
+            ):
+                await sandbox.execute("pass")
+
+            assert inject.called is expose
+        finally:
+            shutil.rmtree(sandbox._session_dir, ignore_errors=True)
 
     async def test_factory_without_an_environment_uses_the_host_interpreter(self) -> None:
         factory = SRTSandboxFactory()
@@ -447,7 +526,10 @@ class TestInternalStateIsReadOnly:
         sandbox = SRTSandbox(workspace_path=tmp_path)
         try:
             filesystem = self._filesystem(sandbox, make_config)
-            assert filesystem["deny_write"] == [str(tmp_path / ".opendatasci")]
+            assert filesystem["deny_write"] == [
+                str(tmp_path / ".opendatasci"),
+                str(_agent_messaging_dir()),
+            ]
             assert str(tmp_path) in filesystem["allow_write"]
         finally:
             shutil.rmtree(sandbox._session_dir, ignore_errors=True)
@@ -461,9 +543,30 @@ class TestInternalStateIsReadOnly:
         finally:
             shutil.rmtree(sandbox._session_dir, ignore_errors=True)
 
-    def test_no_workspace_denies_nothing(self) -> None:
+    def test_no_workspace_still_protects_agent_messaging(self) -> None:
         sandbox = SRTSandbox(workspace_path=None)
         try:
-            assert self._filesystem(sandbox)["deny_write"] == []
+            assert self._filesystem(sandbox)["deny_write"] == [str(_agent_messaging_dir())]
         finally:
             shutil.rmtree(sandbox._session_dir, ignore_errors=True)
+
+    def test_agent_messaging_is_unreadable_and_exists(self, tmp_path: Path) -> None:
+        sandbox = SRTSandbox(workspace_path=tmp_path)
+        try:
+            assert str(_agent_messaging_dir()) in self._filesystem(sandbox)["deny_read"]
+            assert _agent_messaging_dir().is_dir()  # deny rules need the path to exist
+        finally:
+            shutil.rmtree(sandbox._session_dir, ignore_errors=True)
+
+    def test_session_folder_is_in_the_desktop_session_temp_dir(self) -> None:
+        from opendatasci._utils.fs_utils import desktop_session_temp_dir
+
+        sandbox = SRTSandbox(workspace_path=None)
+        try:
+            assert sandbox._session_dir.parent == desktop_session_temp_dir() / "sandboxes"
+        finally:
+            shutil.rmtree(sandbox._session_dir, ignore_errors=True)
+
+
+def _agent_messaging_dir() -> Path:
+    return Path(tempfile.gettempdir()) / "opendatasci" / "agent_messaging"

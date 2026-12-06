@@ -2,8 +2,6 @@
 
 import ast
 import re
-import tomllib
-from pathlib import Path
 from typing import Any, ClassVar, Literal, override
 from uuid import UUID
 
@@ -17,8 +15,6 @@ from opendatasci.models.factory import bind_structured_output, create_model
 from opendatasci.sandbox.base import BaseSandbox, SandboxExecResult
 from opendatasci.tasks.base import BackgroundTaskManagerBase, RunMode
 from opendatasci.tools.base import OpenDataSciBaseTool
-
-PYPROJECT_TOML: Path = Path(__file__).parent.parent / "pyproject.toml"
 
 
 def _format_exec_error(code: str, error: str) -> str:
@@ -93,7 +89,7 @@ def _format_cli_result(result: SandboxExecResult) -> str:
 
 
 class ListPythonLibsTool(OpenDataSciBaseTool):
-    """Check available Python libraries."""
+    """List the Python libraries the sandbox provides."""
 
     class CallArgs(BaseModel):
         summary: str
@@ -101,19 +97,22 @@ class ListPythonLibsTool(OpenDataSciBaseTool):
 
     name: str = "list_python_libs"
     description: str = (
-        "Check which Python libraries are available before writing code that imports them.\n\n"
-        "Stdlib modules are always present; only non-standard imports need checking."
+        "List the Python libraries available to execute_python_code, with versions.\n\n"
+        "The sandbox's libraries are fixed and cannot be installed or changed, so check "
+        "this before writing code that imports a non-standard library. Stdlib modules "
+        "are always present."
     )
     args_schema: type[BaseModel] = CallArgs
 
+    sandbox: BaseSandbox
+
     @override
     async def _arun(self, **kwargs: Any) -> str:
-        with PYPROJECT_TOML.open("rb") as fh:
-            data = tomllib.load(fh)
-        libs = data.get("tool", {}).get("opendatasci", {}).get("opendatasci_agent_libs", [])
-        if not libs:
-            return "No agent libraries configured."
-        return ",".join(libs)
+        try:
+            packages = await self.sandbox.list_packages()
+        except RuntimeError as exc:
+            return f"Could not list the available libraries: {exc}"
+        return ", ".join(packages) or "No third-party libraries are installed."
 
 
 class ExecutePythonCodeForegroundOnlyTool(OpenDataSciBaseTool):
@@ -144,7 +143,7 @@ Execute Python code in the active workspace environment.
 
 # How to use this tool
 - Assign ``result = ...`` to return a value.
-- Any library can be imported; check ``list_python_libs`` first for non-standard ones.
+- Any installed library can be imported; an import of anything else fails.
 - Prefer vectorised operations over row-wise loops on large DataFrames.
 - For long-running code, print or log periodic progress rather than staying silent —
   it can then be tracked with `monitor_task` when running in the background.
@@ -191,7 +190,7 @@ Execute Python code in the active workspace environment.
 
 # How to use this tool
 - Assign ``result = ...`` to return a value.
-- Any library can be imported; check ``list_python_libs`` first for non-standard ones.
+- Any installed library can be imported; an import of anything else fails.
 - Prefer vectorised operations over row-wise loops on large DataFrames.
 - Assign a ``run_mode``:
 
@@ -496,8 +495,14 @@ Args:
 def create_coding_tools(
     sandbox: BaseSandbox,
     background_task_manager: BackgroundTaskManagerBase | None = None,
+    *,
+    list_packages: bool = False,
 ) -> list[BaseTool]:
-    """Return execution tools bound to *sandbox*: execute_python_code and list_python_libs.
+    """Return execution tools bound to *sandbox*: execute_python_code, plus
+    list_python_libs when *list_packages* is set.
+
+    *list_packages* is for sandboxes whose libraries are fixed (cloud mode);
+    where the agent manages its own environment it checks for itself.
 
     When *background_task_manager* is provided (main agent only — background
     tasks are only reachable via ``check_task``/``list_tasks``/``monitor_task``,
@@ -513,7 +518,7 @@ def create_coding_tools(
         execute_python_code = ExecutePythonCodeTool(
             sandbox=sandbox, background_task_manager=background_task_manager
         )
-    return [execute_python_code, ListPythonLibsTool()]
+    return [execute_python_code, *([ListPythonLibsTool(sandbox=sandbox)] if list_packages else [])]
 
 
 def create_cli_tools(

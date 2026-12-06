@@ -36,7 +36,7 @@ pip install "open-data-sci[aws]"
 
 Bedrock uses the standard boto3 credential chain. Any of the following works:
 
-**Environment variables (quickest for local use):**
+**Environment variables (quickest on the desktop):**
 
 ```bash
 export AWS_ACCESS_KEY_ID=AKIA...

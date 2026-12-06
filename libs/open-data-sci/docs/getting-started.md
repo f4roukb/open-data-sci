@@ -63,19 +63,26 @@ The default installation includes the Anthropic and OpenAI clients. Install addi
 | `open-data-sci[azure]` | Azure OpenAI |
 | `open-data-sci[ollama]` | Ollama (local models) |
 
+### Python environment
+
+On your own machine, the agent's code runs in a Python environment of its own, created once at `~/.opendatasci/envs/default` with the core data science libraries (pandas, polars, DuckDB, scikit-learn, statsmodels, matplotlib, ...). The first launch sets it up behind a progress bar. The environment lives outside your workspace, so executed code can use it but not alter it, and code execution itself stays offline.
+
+The agent can add more from an allowlist of trusted packages (MLflow, LightGBM, XGBoost, Optuna, SHAP, ...) with its `install_python_packages` tool. Only plain PyPI requirements are accepted, installed as prebuilt wheels with your API keys withheld from the installer. The built-in **`python-environment`** skill documents the environment and the installable libraries, including MLflow experiment tracking. This applies in `desktop` mode (the default); with `OPENDATASCI_MODE=cloud` the sandbox brings its own packages, which the agent can list with `list_python_libs` but not change.
+
+**Deep learning** (PyTorch, JAX, Flax, Transformers, Sentence-Transformers) is off by default because it adds several gigabytes. The first launch asks whether to include it; or set `DEEP_LEARNING=true` (or `deep_learning: true` in a config file). It is required for the built-in **Deep Learning** skill.
+
+> **GPU access inside the sandbox is opt-in, and it's a real host-kernel exposure.** When the environment contains a deep-learning framework (`torch`, `jax`, `transformers`, `sentence-transformers`), the sandbox bind-mounts the host's accelerator device nodes (`/dev/nvidia*`, `/dev/dri/renderD*`, `/dev/dxg` for WSL2, and `/dev/accel/*` for NPUs on Linux) so those frameworks can actually use the hardware — otherwise sandboxed code has no path to accelerator hardware at all. This is a materially different risk than the sandbox's filesystem/network isolation: it hands sandboxed code direct `ioctl` access to the host kernel's GPU driver (GPU driver ioctl surfaces have a real CVE history), and there's no GPU-equivalent of the CPU/memory resource limits the sandbox otherwise enforces. A warning is logged whenever this activates. See the module docstring in `opendatasci/sandbox/srt.py` for the full detail — deep learning on macOS runs on CPU only, with no accelerator passthrough. Leave deep learning off to disable this entirely.
+
 ### Capability extras
 
 ```bash
-pip install "open-data-sci[deep-learning]" # Deep learning on the host — PyTorch, JAX, Transformers, Sentence-Transformers
 pip install "open-data-sci[finance]" # Finance data — yfinance
 ```
 
-The `[deep-learning]` extra — deep learning directly on the host, for machines with a GPU or NPU — is required for the built-in **Deep Learning** skill; `[finance]` for the built-in **`finance-yahoo-com`** skill. Combine extras freely:
-
-> **GPU access inside the sandbox is opt-in, and it's a real host-kernel exposure.** When a `[deep-learning]` package (`torch`, `jax`, `transformers`, `sentence-transformers`) is installed, the sandbox bind-mounts the host's accelerator device nodes (`/dev/nvidia*`, `/dev/dri/renderD*`, `/dev/dxg` for WSL2, and `/dev/accel/*` for NPUs on Linux) so those frameworks can actually use the hardware — otherwise sandboxed code has no path to accelerator hardware at all. This is a materially different risk than the sandbox's filesystem/network isolation: it hands sandboxed code direct `ioctl` access to the host kernel's GPU driver (GPU driver ioctl surfaces have a real CVE history), and there's no GPU-equivalent of the CPU/memory resource limits the sandbox otherwise enforces. A warning is logged whenever this activates. See the module docstring in `opendatasci/sandbox/srt.py` for the full detail — deep learning on macOS runs on CPU only, with no accelerator passthrough. Uninstall the `[deep-learning]` packages to disable this entirely.
+The `[finance]` extra is for the built-in **`finance-yahoo-com`** skill. Combine extras freely:
 
 ```bash
-pip install "open-data-sci[aws,gemini,deep-learning,finance]"
+pip install "open-data-sci[aws,gemini,finance]"
 ```
 
 ---
@@ -328,7 +335,7 @@ config = OpenDataSciConfig.from_yaml("opendatasci_config.yaml")
 
 ## Workspace structure
 
-OpenDataSci reads from and writes to a **workspace** — a local directory containing your data files.
+OpenDataSci reads from and writes to a **workspace** — a directory on your machine containing your data files.
 
 ```
 my-project/
@@ -391,7 +398,7 @@ Create `.opendatasci/skills/` in your workspace and add skill folders in the ope
 | `SKILLS_DIRECTORY` | Path to a directory of custom skill folders, loaded in addition to built-ins |
 | `BUILTIN_SKILLS_DIRECTORY` | Override the bundled built-in skills directory |
 | `WORKER_TIMEOUT_SECONDS` | Max seconds to wait for spawned workers to finish (default: `300`) |
-| `AUTOCOMPACTION_THRESHOLD` | Token count at which context is compacted mid-turn (default: `96000`) |
+| `AUTOCOMPACTION_THRESHOLD` | Token count at which context is compacted mid-turn (default: `250000`) |
 | `CODE_EXEC_TIMEOUT` | Max seconds for one sandbox execution (default: `1800`) |
 
 A `.env` file in the current working directory is loaded automatically on startup.

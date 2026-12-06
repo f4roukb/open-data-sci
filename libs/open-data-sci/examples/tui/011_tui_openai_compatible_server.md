@@ -139,9 +139,8 @@ but may struggle with complex multi-step ML pipelines. Upgrade to a larger model
 (e.g. `Qwen/Qwen3.5-27B`) for harder problems — but check VRAM requirements.
 
 **Secondary model:** The secondary model (used for memory summarisation) defaults to
-the same model as the primary. This is fine for local setups but doubles VRAM usage
-if both are running concurrently. Set `secondary_provider: anthropic` (and
-`secondary_model`) in your config file to offload lightweight tasks to a cloud
-model if you prefer.
+Anthropic's, whatever the primary provider. To keep everything local, set
+`secondary_provider: openai_compatible_server` (and `secondary_model`) in your config
+file; serving it alongside the primary model adds to VRAM usage.
 
 **Keyboard shortcuts:** identical to [`010_tui_anthropic.md`](010_tui_anthropic.md).

@@ -29,5 +29,5 @@ def _save_yaml_dict(path: Path, data: dict[str, Any], *, private: bool = False) 
         return
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
-        os.fchmod(f.fileno(), 0o600)  # also tightens a file created before this change
+        os.fchmod(f.fileno(), 0o600)  # os.open's mode only applies to a new file
         f.write(text)

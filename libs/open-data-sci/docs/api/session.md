@@ -77,10 +77,10 @@ Pass the factory to `Agent`:
 
 ```python
 from opendatasci.agents.agents import Agent
-from opendatasci import LocalWorkspace, OpenDataSciConfig
+from opendatasci import DesktopWorkspace, OpenDataSciConfig
 
 async with Agent(
-    workspace=LocalWorkspace("data.csv"),
+    workspace=DesktopWorkspace("data.csv"),
     sandbox_factory=MyRemoteSandboxFactory(),
     config=OpenDataSciConfig(),
 ) as agent:

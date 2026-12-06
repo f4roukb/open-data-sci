@@ -164,23 +164,6 @@ class TestOpenDataSciCLIServiceGetWorkspaceFiles:
 
 
 # ---------------------------------------------------------------------------
-# reset_session
-# ---------------------------------------------------------------------------
-
-
-class TestOpenDataSciServiceResetSession:
-    async def test_reset_session_calls_sandbox_reset(self) -> None:
-        svc, _, sandbox = _make_service()
-        await svc.reset_session()
-        sandbox.reset.assert_called_once()
-
-    async def test_reset_session_calls_agent_clear_chat_history(self) -> None:
-        svc, agent, _ = _make_service()
-        await svc.reset_session()
-        agent.clear_chat_history.assert_awaited_once()
-
-
-# ---------------------------------------------------------------------------
 # clear_context
 # ---------------------------------------------------------------------------
 

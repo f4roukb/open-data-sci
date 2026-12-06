@@ -7,7 +7,7 @@ import pytest
 from langgraph.types import Command
 
 from opendatasci.agents.states import AgentState
-from opendatasci.skills import LocalSkillStore, Skill, SkillFile
+from opendatasci.skills import DesktopSkillStore, Skill, SkillFile
 from opendatasci.skills.base import BaseSkillStore
 from opendatasci.tools.skills import create_skill_tools
 
@@ -25,7 +25,7 @@ def store(tmp_path: Path) -> BaseSkillStore:
         )
     (tmp_path / "alpha" / "references").mkdir()
     (tmp_path / "alpha" / "references" / "deep.md").write_text("alpha deep dive")
-    return LocalSkillStore([tmp_path])
+    return DesktopSkillStore([tmp_path])
 
 
 async def _load(store: BaseSkillStore, *, state: AgentState | None = None, **args: str) -> Command:
@@ -58,7 +58,7 @@ class TestListSkillsTool:
         }
 
     async def test_builtin_catalog_is_listed(self) -> None:
-        tool = create_skill_tools(LocalSkillStore())[1]
+        tool = create_skill_tools(DesktopSkillStore())[1]
         payload = json.loads(await tool.ainvoke({"summary": "s", "communication": "c"}))
         names = {entry["name"] for entry in payload["skills"]}
         assert {"data-science", "machine-learning", "kaggle-com"} <= names
@@ -143,7 +143,7 @@ class TestLoadSkill:
 
     async def test_builtin_skill_and_reference_load(self) -> None:
         result = await _load(
-            LocalSkillStore(), skill_name="kaggle-com", file="references/competitions.md"
+            DesktopSkillStore(), skill_name="kaggle-com", file="references/competitions.md"
         )
         assert result.update["active_skills"][0].name == "kaggle-com"
         assert result.update["active_skill_files"][0].content.strip()

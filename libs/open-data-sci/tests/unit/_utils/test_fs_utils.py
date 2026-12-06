@@ -176,3 +176,44 @@ class TestFindMaybeSensitivePaths:
         denied = find_maybe_sensitive_paths()
 
         assert os.path.realpath(str(_fake_home / ".ssh")) in denied
+
+
+class TestOpendatasciTempDir:
+    def test_is_opendatasci_under_the_system_temp_dir(self) -> None:
+        import tempfile
+
+        from opendatasci._utils.fs_utils import opendatasci_temp_dir
+
+        path = opendatasci_temp_dir()
+        assert path == Path(tempfile.gettempdir()) / "opendatasci"
+        assert path.is_dir()
+
+
+class TestDesktopSessionTempDir:
+    def test_is_named_after_the_desktop_session_id(self) -> None:
+        import tempfile
+
+        from opendatasci._utils.fs_utils import desktop_session_id, desktop_session_temp_dir
+
+        path = desktop_session_temp_dir()
+        assert path == Path(tempfile.gettempdir()) / f"opendatasci-{desktop_session_id()}"
+        assert path.is_dir()
+
+    def test_id_is_8_hex_characters_fixed_for_the_process(self) -> None:
+        from opendatasci._utils.fs_utils import desktop_session_id
+
+        assert len(desktop_session_id()) == 8
+        int(desktop_session_id(), 16)
+        assert desktop_session_id() == desktop_session_id()
+
+    def test_another_process_gets_another_folder(self) -> None:
+        import subprocess
+        import sys
+
+        from opendatasci._utils.fs_utils import desktop_session_temp_dir
+
+        code = "from opendatasci._utils.fs_utils import desktop_session_temp_dir as d; print(d())"
+        other = subprocess.run(
+            [sys.executable, "-c", code], capture_output=True, text=True, check=True
+        ).stdout.strip()
+        assert Path(other) != desktop_session_temp_dir()

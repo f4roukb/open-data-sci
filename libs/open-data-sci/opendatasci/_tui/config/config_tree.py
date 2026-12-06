@@ -46,7 +46,7 @@ FIELD_KINDS: dict[str, FieldKind] = {
     "skills_directory": "optional_path",
     "worker_timeout_seconds": "optional_float",
     "autocompaction_threshold": "positive_int",
-    "local_code_exec_timeout": "positive_int",
+    "desktop_code_exec_timeout": "positive_int",
 }
 
 # Provider credentials and endpoints.  /config persists these to the secrets
@@ -68,10 +68,12 @@ CREDENTIAL_FIELDS: frozenset[str] = frozenset(
 
 def coerce_value(field_name: str, raw: str) -> object:
     """Convert one staged string to its config value; raises ``ValueError``."""
-    value = raw.strip()
     kind = FIELD_KINDS.get(field_name)
-    if kind is None:
-        return value
+    return raw.strip() if kind is None else _coerce(kind, raw)
+
+
+def _coerce(kind: FieldKind, raw: str) -> object:
+    value = raw.strip()
     if not value:
         if kind == "positive_int":
             raise ValueError("a value is required")
@@ -224,7 +226,7 @@ def build_model_leaf(field_name: str, provider_field: str) -> ConfigLeaf:
 
 def _validate_positive_int(value: str) -> str | None:
     try:
-        coerce_value("autocompaction_threshold", value)
+        _coerce("positive_int", value)
     except ValueError:
         return f"Enter a whole number greater than 0: {value!r}"
     return None
@@ -232,7 +234,7 @@ def _validate_positive_int(value: str) -> str | None:
 
 def _validate_positive_number(value: str) -> str | None:
     try:
-        coerce_value("worker_timeout_seconds", value)
+        _coerce("optional_float", value)
     except ValueError:
         return f"Enter a number greater than 0: {value!r}"
     return None
@@ -445,10 +447,10 @@ def build_config_tree() -> ConfigNode:
                 label="Sandbox",
                 children=[
                     ConfigNode(
-                        key="local_code_exec_timeout",
+                        key="desktop_code_exec_timeout",
                         label="Code execution timeout",
                         leaf=build_text_leaf(
-                            "local_code_exec_timeout",
+                            "desktop_code_exec_timeout",
                             "Seconds",
                             allow_empty=False,
                             validate=_validate_positive_int,

@@ -10,7 +10,7 @@ from opendatasci._utils.message_utils import get_message_text_content, to_text_c
 from opendatasci.agents.nodes import AgentNode, SynchronizationNode
 from opendatasci.agents.states import AgentState
 from opendatasci.memory.messages import AgentMessage, TaskMessage, UserMessage
-from opendatasci.tasks.local import BackgroundTaskManager
+from opendatasci.tasks.desktop_task_manager import BackgroundTaskManager
 
 
 def _make_state(messages: list | None = None) -> AgentState:
@@ -305,12 +305,12 @@ class TestTaskMessageFromRecord:
 class TestSynchronizationNode:
     async def test_drains_agent_messages_without_a_task_manager(self, tmp_path: Path) -> None:
         # Workers have no task manager of their own but still receive messages.
-        from opendatasci.communication import LocalCrossSessionCommunicationManager
+        from opendatasci.communication import DesktopCrossSessionCommunicationManager
         from opendatasci.memory.messages import AgentToAgentMessage
 
         async with (
-            LocalCrossSessionCommunicationManager(tmp_path, "worker") as worker,
-            LocalCrossSessionCommunicationManager(tmp_path, "main") as main,
+            DesktopCrossSessionCommunicationManager(tmp_path).for_agent("worker") as worker,
+            DesktopCrossSessionCommunicationManager(tmp_path).for_agent("main") as main,
         ):
             await main.send("stop after the plot", agent_id="worker")
             node = SynchronizationNode(cross_session_manager=worker)
@@ -399,11 +399,11 @@ class TestSynchronizationNode:
 
 class TestSynchronizationNodeAgentMessages:
     async def test_delivers_messages_from_other_agents(self, tmp_path: Path) -> None:
-        from opendatasci.communication import LocalCrossSessionCommunicationManager
+        from opendatasci.communication import DesktopCrossSessionCommunicationManager
         from opendatasci.memory.messages import AgentToAgentMessage
 
-        def manager(agent_id: str) -> LocalCrossSessionCommunicationManager:
-            return LocalCrossSessionCommunicationManager(workspace_path=tmp_path, agent_id=agent_id)
+        def manager(agent_id: str) -> DesktopCrossSessionCommunicationManager:
+            return DesktopCrossSessionCommunicationManager(tmp_path).for_agent(agent_id)
 
         async with manager("me") as me, manager("other") as other:
             await other.send("done with notes.md", agent_id="me")

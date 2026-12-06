@@ -69,7 +69,7 @@ config = OpenDataSciConfig.from_yaml("opendatasci_config.yaml")
 | Field | Env var | Default | Description |
 |-------|---------|---------|-------------|
 | `name` | `NAME` | `"Sai"` | Agent display name, injected into all system prompts |
-| `autocompaction_threshold` | `AUTOCOMPACTION_THRESHOLD` | `96000` | Token count after which the agent's context is compacted mid-turn |
+| `autocompaction_threshold` | `AUTOCOMPACTION_THRESHOLD` | `250000` | Token count after which the agent's context is compacted mid-turn |
 | `worker_timeout_seconds` | `WORKER_TIMEOUT_SECONDS` | `300.0` | Max seconds for all spawned workers to finish (`null` = no timeout) |
 
 ### Skills
@@ -83,9 +83,10 @@ config = OpenDataSciConfig.from_yaml("opendatasci_config.yaml")
 
 | Field | Env var | Default | Description |
 |-------|---------|---------|-------------|
-| `local_code_exec_timeout` | `CODE_EXEC_TIMEOUT` | `1800` | Max seconds for a single local sandbox execution |
+| `desktop_code_exec_timeout` | `CODE_EXEC_TIMEOUT` | `1800` | Max seconds for a single execution in the desktop sandbox |
 | `enable_image_rendering` | `ENABLE_IMAGE_RENDERING` | `False` | Whether the `render_image` tool is offered to the agent. Set internally by the TUI based on terminal graphics-protocol support — not typically set by hand |
-| `runs_locally` | `RUNS_LOCALLY` | `True` | Whether OpenDataSci runs on the user's machine (TUI, script, notebook). When `True`, `create_agent()` lets agents in the same workspace list and message each other (`list_agents`, `message_agent`). Set `False` when serving agents as a service |
+| `opendatasci_mode` | `OPENDATASCI_MODE` | `desktop` | Where OpenDataSci runs: `desktop` (the TUI, a script or a notebook on the user's machine) or `cloud` (served to others). In `desktop` mode `create_agent()` lets agents in the same workspace message each other, runs code in a managed Python environment the agent can extend with `install_python_packages`, and offers the `python-environment` skill. In `cloud` mode none of that exists; the sandbox brings its own packages and the agent lists them with `list_python_libs` |
+| `deep_learning` | `DEEP_LEARNING` | `False` | Include the deep-learning frameworks (PyTorch, JAX, ...) in the desktop Python environment, and let sandboxed code use the machine's GPU. A large download; the TUI asks on first launch when this is unset. Desktop mode only |
 
 ### MCP
 

@@ -4,6 +4,9 @@ from abc import ABC, abstractmethod
 
 from opendatasci._utils.pydantic_utils import FrozenStrictBaseModel
 
+OPENDATASCI_DIRNAME = ".opendatasci"
+"""Workspace folder holding OpenDataSci's internal state, hidden from the agent."""
+
 
 class WorkspaceConflictError(Exception):
     """A conditional write found the file in a different state than expected."""
@@ -29,14 +32,14 @@ class BaseWorkspace(ABC):
 
     File paths are relative to the workspace root. Implementations refuse
     (``PermissionError``) paths outside the workspace and the workspace's
-    internal ``.opendatasci`` state.
+    internal :data:`OPENDATASCI_DIRNAME` state.
     """
 
     @abstractmethod
     def get_reference(self) -> str:
         """Return the canonical location of this workspace as a string.
 
-        For local workspaces this is the absolute directory path; other
+        For desktop workspaces this is the absolute directory path; other
         backends may return a URI or a cloud bucket path.
         """
         ...
