@@ -1,13 +1,12 @@
 """S3Workspace — workspace stored in an S3 bucket (requires the ``aws`` extra)."""
 
-import asyncio
-import posixpath
 from typing import Any, override
 
-import boto3
 import xxhash
 from botocore.exceptions import ClientError
 
+from opendatasci._utils.aws_utils import aws_call, aws_client
+from opendatasci._utils.s3_utils import error_code, is_missing_key, normalize_key
 from opendatasci.workspace.base import (
     OPENDATASCI_DIRNAME,
     BaseWorkspace,
@@ -15,13 +14,8 @@ from opendatasci.workspace.base import (
     WorkspaceFile,
 )
 
-_MISSING = ("404", "NoSuchKey")
 # NoSuchKey: S3 answers an If-Match write to a missing key with 404.
 _CONFLICTS = ("PreconditionFailed", "ConditionalRequestConflict", "NoSuchKey")
-
-
-def _code(error: ClientError) -> str:
-    return str(error.response.get("Error", {}).get("Code", ""))
 
 
 def _version(etag: str) -> str:
@@ -39,7 +33,7 @@ class S3Workspace(BaseWorkspace):
         bucket: Bucket holding the workspace.
         tenant_id: Leading key segment isolating one tenant's data.
         workspace_id: Key segment identifying the workspace within the tenant.
-        client: A boto3 S3 client; defaults to ``boto3.client("s3")``.
+        client: A boto3 S3 client; defaults to a client from the default credentials.
     """
 
     def __init__(
@@ -47,7 +41,7 @@ class S3Workspace(BaseWorkspace):
     ) -> None:
         self._bucket = bucket
         self._root = f"{tenant_id}/{workspace_id}/"
-        self._client: Any = client if client is not None else boto3.client("s3")
+        self._client: Any = client if client is not None else aws_client("s3")
 
     @override
     def get_reference(self) -> str:
@@ -57,12 +51,10 @@ class S3Workspace(BaseWorkspace):
     async def read_file(self, path: str) -> WorkspaceFile:
         key = self._key(path)
         try:
-            response = await asyncio.to_thread(
-                self._client.get_object, Bucket=self._bucket, Key=key
-            )
-            content = await asyncio.to_thread(response["Body"].read)
+            response = await aws_call(self._client.get_object, Bucket=self._bucket, Key=key)
+            content = await aws_call(response["Body"].read)
         except ClientError as e:
-            if _code(e) in _MISSING:
+            if is_missing_key(e):
                 raise FileNotFoundError(f"'{path}' not found.") from e
             raise
         return WorkspaceFile(content=content, version=_version(response["ETag"]))
@@ -72,15 +64,13 @@ class S3Workspace(BaseWorkspace):
         key = self._key(path)
         if key != self._root:
             try:
-                head = await asyncio.to_thread(
-                    self._client.head_object, Bucket=self._bucket, Key=key
-                )
+                head = await aws_call(self._client.head_object, Bucket=self._bucket, Key=key)
                 return _version(head["ETag"])
             except ClientError as e:
-                if _code(e) not in _MISSING:
+                if not is_missing_key(e):
                     raise
         prefix = key.rstrip("/") + "/"
-        entries = await asyncio.to_thread(self._list, prefix)
+        entries = await aws_call(self._list, prefix)
         if not entries:
             raise FileNotFoundError(f"'{path}' not found.")
         h = xxhash.xxh3_128()
@@ -98,18 +88,18 @@ class S3Workspace(BaseWorkspace):
             else {"IfMatch": f'"{expected_version}"'}
         )
         try:
-            response = await asyncio.to_thread(
+            response = await aws_call(
                 self._client.put_object, Bucket=self._bucket, Key=key, Body=content, **condition
             )
         except ClientError as e:
-            if _code(e) in _CONFLICTS:
+            if error_code(e) in _CONFLICTS:
                 raise WorkspaceConflictError(f"'{path}' has changed.") from e
             raise
         return _version(response["ETag"])
 
     def _key(self, path: str) -> str:
-        norm = posixpath.normpath(path)
-        if norm.startswith("/") or norm == ".." or norm.startswith("../"):
+        norm = normalize_key(path)
+        if norm is None:
             raise PermissionError(f"'{path}' is outside the workspace.")
         if norm.split("/")[0] == OPENDATASCI_DIRNAME:
             raise PermissionError(f"'{path}' is internal OpenDataSci state.")

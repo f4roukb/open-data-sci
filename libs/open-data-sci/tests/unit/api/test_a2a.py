@@ -8,6 +8,7 @@ from typing import Any
 
 import httpx
 import pytest
+from a2a.server.tasks import InMemoryTaskStore
 from starlette.applications import Starlette
 
 from opendatasci.api.a2a import agent_card, create_a2a_routes
@@ -74,12 +75,14 @@ class _FakeAgent:
 
 
 class _Harness:
-    def __init__(self, *turns: list[AgentStreamEvent]) -> None:
+    def __init__(self, *turns: list[AgentStreamEvent], task_store: Any = None) -> None:
         self.calls: list[tuple[str, Any]] = []
         self.sessions: list[tuple[str, str]] = []
         self._agents: dict[tuple[str, str], _FakeAgent] = {}
         self._turns = list(turns)
-        routes = create_a2a_routes(self._factory, agent_card(url=URL + "/a2a"), rpc_url="/a2a")
+        routes = create_a2a_routes(
+            self._factory, agent_card(url=URL + "/a2a"), rpc_url="/a2a", task_store=task_store
+        )
         self.client = httpx.AsyncClient(
             transport=httpx.ASGITransport(app=Starlette(routes=routes)), base_url=URL
         )
@@ -115,6 +118,17 @@ class _Harness:
         assert "error" not in body, body
         return body["result"]["task"]  # type: ignore[no-any-return]
 
+    async def get_task(self, task_id: str, *, tenant: str = "") -> dict[str, Any]:
+        params: dict[str, Any] = {"id": task_id}
+        if tenant:
+            params["tenant"] = tenant
+        response = await self.client.post(
+            "/a2a",
+            json={"jsonrpc": "2.0", "id": 1, "method": "GetTask", "params": params},
+            headers={"A2A-Version": "1.0"},
+        )
+        return response.json()  # type: ignore[no-any-return]
+
     async def stream(self, text: str) -> list[dict[str, Any]]:
         message = {
             "messageId": uuid.uuid4().hex,
@@ -146,8 +160,8 @@ def _text(task: dict[str, Any]) -> str:
 async def harness_factory() -> AsyncIterator[Any]:
     async with contextlib.AsyncExitStack() as stack:
 
-        def make(*turns: list[AgentStreamEvent]) -> _Harness:
-            harness = _Harness(*turns)
+        def make(*turns: list[AgentStreamEvent], task_store: Any = None) -> _Harness:
+            harness = _Harness(*turns, task_store=task_store)
             stack.push_async_callback(harness.client.aclose)
             return harness
 
@@ -186,6 +200,31 @@ class TestSendMessage:
         await harness.send("x", context_id="c1")
         await harness.send("y", context_id="c2", tenant="acme")
         assert harness.sessions == [("", "c1"), ("acme", "c2")]
+
+
+class TestTenantIsolation:
+    async def test_a_task_is_visible_to_its_own_tenant(self, harness_factory: Any) -> None:
+        harness = harness_factory([ResponseEvent(content="a")])
+        task = await harness.send("x", tenant="acme")
+        assert (await harness.get_task(task["id"], tenant="acme"))["result"]["id"] == task["id"]
+
+    async def test_a_task_is_hidden_from_other_tenants(self, harness_factory: Any) -> None:
+        harness = harness_factory([ResponseEvent(content="a")])
+        task = await harness.send("x", tenant="acme")
+        assert "error" in await harness.get_task(task["id"], tenant="other")
+        assert "error" in await harness.get_task(task["id"])
+
+    async def test_a_store_you_pass_is_kept_per_tenant(self, harness_factory: Any) -> None:
+        # The SDK store's default owner is the user alone.
+        harness = harness_factory([ResponseEvent(content="a")], task_store=InMemoryTaskStore())
+        task = await harness.send("x", tenant="acme")
+        assert "result" in await harness.get_task(task["id"], tenant="acme")
+        assert "error" in await harness.get_task(task["id"], tenant="other")
+
+    async def test_tenant_names_cannot_collide(self, harness_factory: Any) -> None:
+        harness = harness_factory([ResponseEvent(content="a")])
+        task = await harness.send("x", tenant="a/b")
+        assert "error" in await harness.get_task(task["id"], tenant="a")
 
 
 class TestInputRequired:

@@ -20,12 +20,7 @@ from pydantic import BaseModel, ConfigDict
 
 from opendatasci.agents.states import AgentState
 from opendatasci.skills.base import BaseSkillStore
-from opendatasci.skills.desktop_store import SKILL_LABELS
 from opendatasci.tools.base import OpenDataSciBaseTool
-
-
-def _label_for(name: str) -> str:
-    return SKILL_LABELS.get(name) or name.replace("-", " ").title()
 
 
 def _reply(tool_call_id: str, content: str, **update: object) -> Command[AgentState]:
@@ -113,7 +108,7 @@ Args:
                 )
             update["active_skills"] = [skill]
             update["active_skill_files"] = []
-            confirmations.append(f"{_label_for(target)} skill loaded.")
+            confirmations.append(f"Skill '{target}' loaded.")
 
         if file is not None:
             current = state.active_skill_files[0] if state.active_skill_files else None
@@ -128,7 +123,7 @@ Args:
                         "skill's instructions point to, relative to the skill.",
                     )
                 update["active_skill_files"] = [loaded]
-                confirmations.append(f"Loaded '{file}' from {_label_for(target)}.")
+                confirmations.append(f"Loaded '{file}' from skill '{target}'.")
 
         return _reply(tool_call_id, " ".join(confirmations), **update)
 

@@ -7,13 +7,11 @@ from opendatasci.communication.base import (
     InterAgentMessage,
     new_agent_id,
 )
-from opendatasci.communication.desktop import DesktopCrossSessionCommunicationManager
 
 __all__ = [
     "AgentInfo",
     "AgentType",
     "BaseCrossSessionCommunicationManager",
     "InterAgentMessage",
-    "DesktopCrossSessionCommunicationManager",
     "new_agent_id",
 ]

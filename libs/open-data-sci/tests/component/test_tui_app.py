@@ -249,10 +249,8 @@ class TestQuitSemantics:
 
 
 class TestKeyRouting:
-    async def test_ctrl_r_resets_and_ctrl_l_clears(self, running_app) -> None:
+    async def test_ctrl_l_clears(self, running_app) -> None:
         app, pilot, stub = running_app
-        await pilot.press("ctrl+r")
-        stub.reset.assert_awaited_once()
         await pilot.press("ctrl+l")
         stub.clear_conv.assert_awaited_once()
 
@@ -454,15 +452,6 @@ class TestEnvironmentSetupStep:
         app, stub, _ = self._app(tmp_path, datasci_config, ready=True)
 
         assert await self._screen_after_mount(app, stub) is StartupWizardScreen
-
-    async def test_skipped_in_cloud_mode(self, tmp_path) -> None:
-        config = OpenDataSciConfig(
-            provider="anthropic", model="claude-sonnet-5-5", opendatasci_mode="cloud"
-        )
-        app, stub, factory = self._app(tmp_path, config, ready=False)
-
-        assert await self._screen_after_mount(app, stub) is StartupWizardScreen
-        factory.assert_not_called()
 
     async def test_skipped_without_an_environment_factory(self, tmp_path, datasci_config) -> None:
         app, stub, _ = self._app(tmp_path, datasci_config, ready=False, with_factory=False)

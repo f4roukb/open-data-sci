@@ -3,13 +3,11 @@
 Requires the ``aws`` extra (``boto3``).
 """
 
-import asyncio
 import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-import boto3
-
+from opendatasci._utils.aws_utils import aws_call, aws_client
 from opendatasci._utils.dynamodb_utils import create_table as create_table
 from opendatasci.session.base import BaseSessionManager
 
@@ -45,12 +43,12 @@ class DynamoDBSessionManager(BaseSessionManager):
     ) -> None:
         self._table_name = table_name
         self._pk = f"{tenant_id}#{session_id}"
-        self._client = client if client is not None else boto3.client("dynamodb")
+        self._client = client if client is not None else aws_client("dynamodb")
 
     async def create_thread(self) -> uuid.UUID:
         thread_id = uuid.uuid4()
         created_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
-        await asyncio.to_thread(
+        await aws_call(
             self._client.put_item,
             TableName=self._table_name,
             Item={
@@ -63,7 +61,7 @@ class DynamoDBSessionManager(BaseSessionManager):
         return thread_id
 
     async def get_current_thread(self) -> uuid.UUID:
-        response = await asyncio.to_thread(
+        response = await aws_call(
             self._client.query,
             TableName=self._table_name,
             KeyConditionExpression="pk = :pk",

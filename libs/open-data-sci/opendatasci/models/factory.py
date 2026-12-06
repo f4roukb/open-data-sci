@@ -137,7 +137,7 @@ def _create_primary(config: OpenDataSciConfig) -> BaseChatModel:
 def create_secondary_model(config: OpenDataSciConfig) -> BaseChatModel:
     """Instantiate the secondary (auxiliary) LLM for lightweight tasks such as summarization.
 
-    Runs at the provider's lowest-cost reasoning setting. Falls back to the provider's default
+    Reasoning models run at ``medium`` effort, like the primary model. Falls back to the provider's default
     secondary model when none is specified. Refusals and rejected API requests are logged as
     errors.
 

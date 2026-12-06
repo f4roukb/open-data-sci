@@ -12,7 +12,6 @@ SLASH_COMMANDS: list[str] = [
     "/help",
     "/ls-workspace",
     "/models",
-    "/reset",
     "/settings",
 ]
 
@@ -26,7 +25,6 @@ SLASH_COMMAND_DESCRIPTIONS: dict[str, str] = {
     "/help": "Show all commands",
     "/ls-workspace": "List workspace files",
     "/models": "Pick the primary and secondary provider and model",
-    "/reset": "Reset agent session",
     "/settings": "Same as /config",
 }
 
@@ -34,7 +32,6 @@ SLASH_COMMAND_DESCRIPTIONS: dict[str, str] = {
 # Sourced from OpenDataSciApp.BINDINGS in _tui/app.py — keep in sync.
 SLASH_COMMAND_SHORTCUTS: dict[str, str] = {
     "/clear": "Ctrl+L",
-    "/reset": "Ctrl+R",
 }
 
 _PROVIDER_DISPLAY: dict[Provider, str] = {
@@ -59,7 +56,6 @@ _COMMAND_HELP_TEXT: dict[str, str] = {
     "/help": "Show this help message",
     "/ls-workspace": "List files in the workspace",
     "/models": "Pick the primary and secondary provider and model",
-    "/reset": "Reset the agent session and reload data from disk",
     "/settings": "Same as /config",
 }
 

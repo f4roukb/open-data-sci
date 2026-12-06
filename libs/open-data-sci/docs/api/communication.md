@@ -1,6 +1,6 @@
 # Agent Messaging
 
-Several agents can work in the same workspace at once: separate sessions started by the user or someone else, and the workers those sessions start. Agent messaging lets them find and message each other, for example to agree who edits a shared file. It is available on the desktop (`opendatasci_mode="desktop"`), where agents share a machine; `create_agent()` wires it up for you.
+Several agents can work in the same workspace at once: separate sessions started by the user or someone else, and the workers those sessions start. Agent messaging lets them find and message each other, for example to agree who edits a shared file. It is available on the desktop, where agents share a machine; `create_desktop_agent()` wires it up for you.
 
 ## Agent IDs
 
@@ -13,14 +13,16 @@ You create one manager for the workspace and pass it to the agent, which binds i
 ```python
 from pathlib import Path
 
-from opendatasci import Agent, DesktopWorkspace
-from opendatasci.communication import DesktopCrossSessionCommunicationManager
+from opendatasci import Agent
+from opendatasci.communication.desktop import DesktopCrossSessionCommunicationManager
+from opendatasci.workspace.desktop import DesktopWorkspace
 
 workspace_path = Path("./data")
 async with Agent(
     workspace=DesktopWorkspace(workspace_path),
     cross_session_manager=DesktopCrossSessionCommunicationManager(workspace_path),
     agent_id="analyst1",  # optional
+    # ...and the other dependencies, as in Agent
 ) as agent:
     print(agent.agent_id)  # analyst1
 ```

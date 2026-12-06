@@ -6,7 +6,7 @@ lowest possible boundary — the adapter and the service — and drive the
 controller through every public entry point:
 
 * on_submit dispatch (text, slash commands, paste attachments, awaiting-choice)
-* every slash command branch (/help, /reset, /clear, /compact, /export,
+* every slash command branch (/help, /clear, /compact, /export,
   /ls-workspace, /models, /stop, /vars, unknown)
 * the choice-prompt state machine (letter answer, free-form, cancel)
 * run_agent streaming dispatch into _TurnPresenter
@@ -377,20 +377,19 @@ class TestSlashCommands:
         assert len(ui.config_panels) == 1
         assert ui.config_panels[0][2] == ["models"]
 
-    async def test_reset_calls_service_clears_and_shows_only_the_command(self):
+    async def test_reset_is_no_longer_a_command(self):
         svc = _make_service_stub()
         ctrl, ui = _make_controller(service=svc)
         await ctrl.on_submit("/reset")
-        svc.clear_context.assert_awaited_once()
-        assert ui.cleared == 1
-        assert [m.text for m in ui.messages] == ["/reset"]
+        svc.clear_context.assert_not_awaited()
+        assert "Unknown command" in ui.messages[-1].text
 
-    async def test_reset_handles_service_error_but_still_clears(self):
+    async def test_clear_handles_service_error_but_still_clears(self):
         svc = _make_service_stub(reset_raises=RuntimeError("kaboom"))
         ctrl, ui = _make_controller(service=svc)
-        await ctrl.on_submit("/reset")  # should not raise
+        await ctrl.on_submit("/clear")  # should not raise
         assert ui.cleared == 1
-        assert [m.text for m in ui.messages] == ["/reset"]
+        assert [m.text for m in ui.messages] == ["/clear"]
 
     async def test_clear_context_calls_service_and_shows_only_the_command(self):
         svc = _make_service_stub()

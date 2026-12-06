@@ -4,7 +4,7 @@ This section documents the full public Python API for `opendatasci`.
 
 ## What you can do with it
 
-- **Run the agent** — build and converse with an agent via `create_agent()` or `Agent` directly.
+- **Run the agent** — build and converse with an agent via `create_desktop_agent()` or `Agent` directly.
 - **Configure it** — choose a provider, model, and behaviour via `OpenDataSciConfig`.
 - **Stream its output** — consume typed events (`AgentStreamEvent`) as the agent thinks, calls tools, and answers.
 - **Point it at your data** — `DesktopWorkspace` (or your own `BaseWorkspace` backend) tells the agent where to find files.
@@ -21,8 +21,8 @@ All of the following are importable directly from `opendatasci`:
 
 ```python
 from opendatasci import (
-    create_agent,           # Factory: build a fully-wired agent from a path
-    Agent,                  # The agent class itself
+    create_desktop_agent,   # Factory: build a fully-wired desktop agent from a path
+    Agent,                  # The agent class itself, for wiring your own dependencies
     OpenDataSciConfig,      # Configuration dataclass
     DesktopWorkspace,         # Filesystem-backed workspace
     AgentStreamEvent,       # Streaming event dataclass
@@ -35,7 +35,7 @@ from opendatasci import (
 
 | Page | What it covers |
 |------|---------------|
-| [create_agent](open_data_sci.md) | `create_agent()` — the recommended way to build an agent |
+| [create_desktop_agent](open_data_sci.md) | `create_desktop_agent()` — the recommended way to build an agent on the desktop |
 | [Agent](agent.md) | Full agent class: `astream`, `rewind_turn`, `compact_chat_history`, `BaseSessionManager`, … |
 | [OpenDataSciConfig](config.md) | All configuration fields and environment variable mappings |
 | [TUI Service](session_manager.md) | `OpenDataSciTuiService` — service layer used by the terminal UI |
@@ -43,7 +43,7 @@ from opendatasci import (
 | [Workspace](workbench.md) | `BaseWorkspace`, `DesktopWorkspace` |
 | [Skills](skills.md) | `Skill`, `SkillFile`, `BaseSkillStore`, `DesktopSkillStore` |
 | [Sandbox & Execution](session.md) | `BaseSandbox`, `SandboxExecResult`, TUI command allowlist |
-| [Background Tasks](tasks.md) | `BackgroundTaskManagerBase`, `BackgroundTaskManager`, `BackgroundTaskRecord`, `BackgroundTaskStatus` — the data model behind background-scheduled worker subtasks |
+| [Background Tasks](tasks.md) | `BackgroundTaskManagerBase`, `DesktopBackgroundTaskManager`, `BackgroundTaskRecord`, `BackgroundTaskStatus` — the data model behind background-scheduled worker subtasks |
 | [Agent Messaging](communication.md) | `BaseCrossSessionCommunicationManager`, `DesktopCrossSessionCommunicationManager`, `AgentInfo`, `AgentType`, `InterAgentMessage`, `new_agent_id` — how agents and workers in a workspace find and message each other |
 | [Python Environment](python_env.md) | `BasePythonEnv`, `DesktopPythonEnv`, `create_desktop_python_env`, `trusted_packages` — the desktop environment the agent's code runs in and installs into |
 | [Serving over A2A](a2a.md) | `create_a2a_routes`, `agent_card` — serve an agent to other agents over the A2A protocol |

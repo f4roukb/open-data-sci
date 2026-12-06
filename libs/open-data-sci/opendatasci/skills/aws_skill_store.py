@@ -1,12 +1,11 @@
 """S3SkillStore — Agent Skills stored in an S3 bucket (requires the ``aws`` extra)."""
 
-import asyncio
-import posixpath
 from typing import Any, override
 
-import boto3
 from botocore.exceptions import ClientError
 
+from opendatasci._utils.aws_utils import aws_call, aws_client
+from opendatasci._utils.s3_utils import is_missing_key, normalize_key
 from opendatasci.configs import OpenDataSciMode
 from opendatasci.skills.base import SKILL_FILE, BaseSkillStore, Skill, SkillFile
 
@@ -22,7 +21,7 @@ class S3SkillStore(BaseSkillStore):
         bucket: Bucket holding the skills.
         tenant_id: Leading key segment isolating one tenant's skills.
         prefix: Key prefix of the skills folder within the tenant.
-        client: A boto3 S3 client; defaults to ``boto3.client("s3")``.
+        client: A boto3 S3 client; defaults to a client from the default credentials.
         fallback: Store consulted for skills missing from S3, e.g.
             ``DesktopSkillStore()`` for the built-in skills.
         mode: Only offer the skills available in this mode, the fallback's
@@ -42,13 +41,13 @@ class S3SkillStore(BaseSkillStore):
         super().__init__(mode)
         self._bucket = bucket
         self._root = f"{tenant_id}/{prefix}"
-        self._client: Any = client if client is not None else boto3.client("s3")
+        self._client: Any = client if client is not None else aws_client("s3")
         self._fallback = fallback
 
     @override
     async def _list_skills(self) -> dict[str, Skill]:
         skills = await self._fallback.list_skills() if self._fallback else {}
-        for name in await asyncio.to_thread(self._names):
+        for name in await aws_call(self._names):
             skill = await self._read_skill(name)
             if skill is not None:
                 skills[name] = skill
@@ -65,8 +64,8 @@ class S3SkillStore(BaseSkillStore):
     async def _load_file(self, skill: str, path: str) -> SkillFile | None:
         if await self._read_skill(skill) is None:
             return await self._fallback.load_file(skill, path) if self._fallback else None
-        norm = posixpath.normpath(path)
-        if norm.startswith("/") or norm == "." or norm == ".." or norm.startswith("../"):
+        norm = normalize_key(path)
+        if norm is None or norm == ".":
             return None
         data = await self._get(f"{self._root}{skill}/{norm}")
         if data is None:
@@ -89,12 +88,12 @@ class S3SkillStore(BaseSkillStore):
             try:
                 response = self._client.get_object(Bucket=self._bucket, Key=key)
             except ClientError as e:
-                if e.response.get("Error", {}).get("Code") in ("404", "NoSuchKey"):
+                if is_missing_key(e):
                     return None
                 raise
             return bytes(response["Body"].read())
 
-        return await asyncio.to_thread(get)
+        return await aws_call(get)
 
     def _names(self) -> list[str]:
         """Return the names of the folders under the root holding a ``SKILL.md``."""

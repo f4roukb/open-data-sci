@@ -217,3 +217,64 @@ class TestDesktopSessionTempDir:
             [sys.executable, "-c", code], capture_output=True, text=True, check=True
         ).stdout.strip()
         assert Path(other) != desktop_session_temp_dir()
+
+
+class TestAtomicWrite:
+    def test_writes_content_creating_parents(self, tmp_path: Path) -> None:
+        from opendatasci._utils.fs_utils import atomic_write
+
+        target = tmp_path / "a" / "b.json"
+        atomic_write(target, b"data")
+        assert target.read_bytes() == b"data"
+
+    def test_new_file_is_private_by_default(self, tmp_path: Path) -> None:
+        from opendatasci._utils.fs_utils import atomic_write
+
+        target = tmp_path / "f"
+        atomic_write(target, b"x")
+        assert target.stat().st_mode & 0o777 == 0o600
+
+    def test_new_file_gets_the_given_mode(self, tmp_path: Path) -> None:
+        from opendatasci._utils.fs_utils import atomic_write
+
+        target = tmp_path / "f"
+        atomic_write(target, b"x", new_file_mode=0o640)
+        assert target.stat().st_mode & 0o777 == 0o640
+
+    def test_replacing_keeps_the_existing_mode(self, tmp_path: Path) -> None:
+        from opendatasci._utils.fs_utils import atomic_write
+
+        target = tmp_path / "f"
+        target.write_bytes(b"old")
+        target.chmod(0o604)
+        atomic_write(target, b"new")
+        assert target.read_bytes() == b"new"
+        assert target.stat().st_mode & 0o777 == 0o604
+
+    def test_leaves_no_temp_file_on_failure(self, tmp_path: Path) -> None:
+        from opendatasci._utils.fs_utils import atomic_write
+
+        target = tmp_path / "dir"
+        target.mkdir()
+        with pytest.raises(OSError):
+            atomic_write(target, b"x")  # cannot replace a directory
+        assert [p.name for p in tmp_path.iterdir()] == ["dir"]
+
+
+class TestLocked:
+    def test_creates_the_lock_file_and_its_folder(self, tmp_path: Path) -> None:
+        from opendatasci._utils.fs_utils import locked
+
+        lock_file = tmp_path / "state" / "x.lock"
+        with locked(lock_file):
+            assert lock_file.exists()
+
+    def test_excludes_other_holders(self, tmp_path: Path) -> None:
+        import fcntl
+
+        from opendatasci._utils.fs_utils import locked
+
+        lock_file = tmp_path / "x.lock"
+        with locked(lock_file), open(lock_file) as other:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)

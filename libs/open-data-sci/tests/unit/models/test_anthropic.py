@@ -65,6 +65,10 @@ class TestCreateAnthropicPrimaryModel:
         create_anthropic_model(config)
         assert fake_chat_anthropic["api_key"] == "env-fallback"
 
+    def test_medium_effort_like_every_other_model(self, fake_chat_anthropic) -> None:
+        create_anthropic_model(OpenDataSciConfig(provider="anthropic"))  # type: ignore[arg-type]
+        assert fake_chat_anthropic["effort"] == "medium"
+
     def test_max_tokens_set_for_thinking(self, fake_chat_anthropic) -> None:
         create_anthropic_model(OpenDataSciConfig(provider="anthropic"))  # type: ignore[arg-type]
         # Large max_tokens budget gives adaptive thinking room to work.
@@ -86,11 +90,10 @@ class TestCreateAnthropicSecondaryModel:
         create_anthropic_secondary_model(OpenDataSciConfig(provider="anthropic"))  # type: ignore[arg-type]
         assert "temperature" not in fake_chat_anthropic
 
-    def test_adaptive_thinking_at_low_effort(self, fake_chat_anthropic) -> None:
-        # Thinking can't be disabled on current Claude models; low effort keeps it cheap.
+    def test_adaptive_thinking_at_medium_effort(self, fake_chat_anthropic) -> None:
         create_anthropic_secondary_model(OpenDataSciConfig(provider="anthropic"))  # type: ignore[arg-type]
         assert fake_chat_anthropic["thinking"] == _NO_DISPLAY_THINKING
-        assert fake_chat_anthropic["effort"] == "low"
+        assert fake_chat_anthropic["effort"] == "medium"
 
     def test_max_tokens_leaves_room_for_thinking(self, fake_chat_anthropic) -> None:
         create_anthropic_secondary_model(OpenDataSciConfig(provider="anthropic"))  # type: ignore[arg-type]

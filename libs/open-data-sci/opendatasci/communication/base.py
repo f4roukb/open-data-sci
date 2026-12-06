@@ -57,6 +57,10 @@ class InterAgentMessage(FrozenStrictBaseModel):
     content: str
     sent_at: datetime
 
+    def for_recipient(self) -> str:
+        """The message as the receiving agent's model reads it, naming the sender."""
+        return f"Agent {self.sender_id} messaged you:\n\n{self.content}"
+
 
 class BaseCrossSessionCommunicationManager(ABC):
     """Lets agents in the same workspace find and message each other.
@@ -123,8 +127,7 @@ class BaseCrossSessionCommunicationManager(ABC):
 
 def to_agent_to_agent_message(message: InterAgentMessage) -> AgentToAgentMessage:
     """Render *message* for the receiving agent's model, naming the sender."""
-    text = f"Agent {message.sender_id} messaged you:\n\n{message.content}"
     return AgentToAgentMessage(
-        content=to_text_content_blocks(text),
+        content=to_text_content_blocks(message.for_recipient()),
         created_at=message.sent_at,
     )

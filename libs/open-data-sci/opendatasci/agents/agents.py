@@ -3,7 +3,6 @@ import uuid
 from abc import ABC, abstractmethod
 from contextlib import AsyncExitStack
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any, AsyncIterator, override
 
 from langchain_core.language_models import BaseChatModel
@@ -15,7 +14,6 @@ from langchain_core.messages import (
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
 from langgraph.checkpoint.base import BaseCheckpointSaver
-from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import Command
 
 from opendatasci._utils.graph_utils import is_interrupt_state_snapshot
@@ -35,7 +33,7 @@ from opendatasci.agents.states import AgentState
 from opendatasci.communication.base import BaseCrossSessionCommunicationManager, new_agent_id
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.context.base import BaseContextStore
-from opendatasci.context.desktop import DesktopContextStore
+from opendatasci.integrations.base import BaseMCPServerStore
 from opendatasci.memory.chat_memory import ChatHistoryCompactor
 from opendatasci.memory.messages import (
     AgentToAgentMessage,
@@ -53,9 +51,8 @@ from opendatasci.models.factory import (
 from opendatasci.prompts.builders import SystemContextBuilder
 from opendatasci.python_env.base import BasePythonEnv
 from opendatasci.sandbox.base import BaseSandbox, BaseSandboxFactory
-from opendatasci.sandbox.srt import SRTSandboxFactory
-from opendatasci.session import BaseSessionManager, DesktopSessionManager
-from opendatasci.skills import BaseSkillStore, DesktopSkillStore
+from opendatasci.session.base import BaseSessionManager
+from opendatasci.skills.base import BaseSkillStore
 from opendatasci.streaming import (
     AgentStreamEvent,
     AgentTurnStreamProcessor,
@@ -66,15 +63,13 @@ from opendatasci.streaming import (
     ResponseEvent,
 )
 from opendatasci.tasks.base import BackgroundTaskManagerBase
-from opendatasci.tasks.desktop_task_manager import BackgroundTaskManager, worker_outputs_dir
 from opendatasci.tools.factory import (
     create_execution_mode_tools,
     create_plan_mode_tools,
     create_self_review_mode_tools,
 )
 from opendatasci.tools.mcp import MCPTool, discover_mcp_tools
-from opendatasci.workspace.base import OPENDATASCI_DIRNAME, BaseWorkspace
-from opendatasci.workspace.desktop import WORKSPACE_SKILLS_DIRNAME
+from opendatasci.workspace.base import BaseWorkspace
 
 logger = logging.getLogger(__name__)
 
@@ -144,6 +139,16 @@ class BaseOpenDataSciAgent(ABC):
     @abstractmethod
     def task_manager(self) -> BackgroundTaskManagerBase: ...
 
+    @property
+    def cross_session_manager(self) -> BaseCrossSessionCommunicationManager | None:
+        """How this agent reaches the other agents in its workspace; ``None`` if it can't.
+
+        Exposed so a caller driving this agent (the TUI) can start a turn when
+        another agent's message arrives while this one is idle; mid-turn,
+        the agent picks messages up on its own.
+        """
+        return None
+
 
 class Agent(BaseOpenDataSciAgent):
     """Data science and machine learning conversational AI agent.
@@ -155,80 +160,83 @@ class Agent(BaseOpenDataSciAgent):
             async for event in agent.astream("analyse the data"):
                 ...
 
-    For most use cases prefer the :func:`create_agent` factory, which wires
-    all dependencies from a file or directory path.
+    Every dependency that holds state is passed in, so the same class serves
+    a desktop session and a stateless cloud service. On the desktop, prefer
+    :func:`~opendatasci.agents.agents_factory.create_desktop_agent`, which wires
+    the desktop implementations from a file or directory path.
 
     Args:
         workspace: The workspace the agent operates on.
-        session_id: Identifier for this session.  Generated automatically
-            when omitted.
-        agent_id: How other agents in the workspace address this one.  A new
-            short ID (:func:`new_agent_id`) when omitted.
-        cross_session_manager: The workspace's agent messaging; the agent binds
-            it to its *agent_id*.  ``None`` disables messaging.
-        context_store: Store that supplies dataset profiles and notes for the
-            active workspace and persists the agent's plan across turns.  A
-            desktop file-based store is created when omitted.
-        skill_store: Registry that the agent queries to resolve named skills
-            at runtime.  Defaults to a :class:`DesktopSkillStore` over the
-            built-in skills, the workspace's own ``.opendatasci/skills/`` and
-            the configured ``skills_directory``, in increasing precedence,
-            offering only the skills available in the configured mode.
-        background_task_manager: Tracks background tasks spawned via the ``task``
-            tool.  Defaults to a file-backed :class:`BackgroundTaskManager`.
+        session_id: Identifier for this session; the same one *session_manager*
+            tracks.
+        tenant_id: Who the agent works for (on the desktop, the OS user). Every
+            checkpoint key starts with it, so a conversation's state is found
+            only by agents of the same tenant, whatever thread id they use.
         session_manager: Tracks the session's conversation threads in the
-            graph checkpointer; clearing the conversation creates a new
-            thread.  Defaults to a file-backed :class:`DesktopSessionManager`.
-        python_env: Desktop Python environment that code runs in and the agent can
-            install packages into.  ``None`` (e.g. when serving agents remotely)
-            disables package installation.
+            graph checkpointer; clearing the conversation creates a new thread.
+        context_store: Store that supplies dataset profiles and notes for the
+            active workspace and persists the agent's plan across turns.
+        skill_store: Registry that the agent queries to resolve named skills
+            at runtime.
+        background_task_manager: Tracks background tasks spawned via the ``task``
+            tool.
         sandbox_factory: Factory used to create the execution sandbox.
             The sandbox lifetime is tied to the agent's context manager scope.
-            Defaults to :class:`SRTSandboxFactory`.
-        checkpointer: Checkpoint backend for graph state.  Defaults to an
-            in-memory store.
+        checkpointer: Checkpoint backend for graph state.  A conversation
+            paused on a question or an approval resumes from it, so a service
+            with several replicas needs one they all share.
+        config: LLM provider and model settings.  Defaults to
+            :class:`OpenDataSciConfig` with its built-in defaults.
         tools: Full set of tools available to the agent.  Plan mode and
             self-review mode use this list minus worker-spawning tools.
             Override to restrict capabilities or inject custom tools.
-        config: LLM provider and model settings.  Defaults to
-            :class:`OpenDataSciConfig` with its built-in defaults.
+        cross_session_manager: The workspace's agent messaging; the agent binds
+            it to its *agent_id*.  ``None`` disables messaging.
+        mcp_server_store: Where the agent finds the MCP servers it may use,
+            asked at the start of every turn.  ``None`` means no MCP servers;
+            ``config.mcp_servers`` is read only by :func:`create_desktop_agent`.
+        python_env: Python environment that code runs in and the agent can
+            install packages into.  ``None`` (e.g. when serving agents remotely)
+            disables package installation.
+        agent_id: How other agents in the workspace address this one.  A new
+            short ID (:func:`new_agent_id`) when omitted.
     """
 
     def __init__(
         self,
         workspace: BaseWorkspace,
-        context_store: BaseContextStore | None = None,
-        skill_store: BaseSkillStore | None = None,
-        background_task_manager: BackgroundTaskManagerBase | None = None,
-        sandbox_factory: BaseSandboxFactory | None = None,
-        checkpointer: BaseCheckpointSaver[Any] | None = None,
-        tools: list[BaseTool] | None = None,
-        session_id: str | None = None,
-        session_manager: BaseSessionManager | None = None,
+        *,
+        session_id: str,
+        tenant_id: str,
+        session_manager: BaseSessionManager,
+        context_store: BaseContextStore,
+        skill_store: BaseSkillStore,
+        background_task_manager: BackgroundTaskManagerBase,
+        sandbox_factory: BaseSandboxFactory,
+        checkpointer: BaseCheckpointSaver[Any],
         config: OpenDataSciConfig | None = None,
+        tools: list[BaseTool] | None = None,
         cross_session_manager: BaseCrossSessionCommunicationManager | None = None,
+        mcp_server_store: BaseMCPServerStore | None = None,
         python_env: BasePythonEnv | None = None,
         agent_id: str | None = None,
     ) -> None:
         self.agent_id = agent_id or new_agent_id()
         self._workspace = workspace
-        self._session_id = session_id or uuid.uuid4().hex
+        self._session_id = session_id
+        self.tenant_id = tenant_id
+        self._session_manager = session_manager
+        self._context_store = context_store
+        self._skill_store = skill_store
+        self._background_task_manager = background_task_manager
+        self._sandbox_factory = sandbox_factory
+        self._checkpointer = checkpointer
         self._config = (config or OpenDataSciConfig()).model_copy(deep=True)
         self._tools = tools
-        # MCP tools are (re)discovered regularly rather than bound once at
+        # MCP tools are (re)discovered every turn rather than bound once at
         # startup — but only when the caller didn't hand us a fixed list.
-        self._mcp_dynamic = tools is None
+        self._mcp_server_store = mcp_server_store if tools is None else None
         self._non_mcp_tools: list[BaseTool] = []
-        self._sandbox_factory = sandbox_factory or SRTSandboxFactory(
-            command_timeout=self._config.desktop_code_exec_timeout, python_env=python_env
-        )
-        self._skill_store = skill_store or DesktopSkillStore(
-            self._default_skill_directories(), mode=self._config.opendatasci_mode
-        )
-        self._background_task_manager = background_task_manager
-        self._context_store = context_store
-        self._session_manager = session_manager
-        self._checkpointer = checkpointer
         self._cross_session_manager = (
             cross_session_manager.for_agent(self.agent_id)
             if cross_session_manager is not None
@@ -236,34 +244,10 @@ class Agent(BaseOpenDataSciAgent):
         )
         self._python_env = python_env
 
-    def _default_skill_directories(self) -> list[Path]:
-        """Built-in skills, then the workspace's own, then ``skills_directory``."""
-        workspace_skills = (
-            Path(self._workspace.get_reference()) / OPENDATASCI_DIRNAME / WORKSPACE_SKILLS_DIRNAME
-        )
-        directories = [self._config.builtin_skills_directory, workspace_skills]
-        if self._config.skills_directory is not None:
-            directories.append(self._config.skills_directory)
-        return directories
-
     async def __aenter__(self) -> "Agent":
         self._exit_stack = AsyncExitStack()
 
-        if self._context_store is None:
-            workspace_path = Path(self._workspace.get_reference())
-            self._context_store = DesktopContextStore(workspace_path=workspace_path)
-        if self._background_task_manager is None:
-            self._background_task_manager = BackgroundTaskManager(
-                output_root=worker_outputs_dir(self._config.opendatasci_mode)
-            )
-        if self._session_manager is None:
-            self._session_manager = DesktopSessionManager(
-                workspace_path=Path(self._workspace.get_reference()),
-                session_id=self._session_id,
-            )
         self._thread_id = await self._session_manager.get_or_create_thread()
-        checkpointer = self._checkpointer or MemorySaver()
-        self._checkpointer_instance = checkpointer
         if self._cross_session_manager is not None:
             await self._exit_stack.enter_async_context(self._cross_session_manager)
 
@@ -287,12 +271,7 @@ class Agent(BaseOpenDataSciAgent):
                 cross_session_manager=self._cross_session_manager,
                 python_env=self._python_env,
             )
-            mcp_tools = (
-                await discover_mcp_tools(self._config.mcp_servers)
-                if self._config.mcp_servers
-                else []
-            )
-            self._tools = [*self._non_mcp_tools, *mcp_tools]
+            self._tools = [*self._non_mcp_tools, *(await self._find_mcp_tools() or [])]
 
         self._tools_in_plan_mode: list[BaseTool] = create_plan_mode_tools(self._tools)
         self._tools_in_self_review_mode: list[BaseTool] = create_self_review_mode_tools(self._tools)
@@ -320,7 +299,7 @@ class Agent(BaseOpenDataSciAgent):
             cross_session_manager=self._cross_session_manager,
         )
 
-        self._graph: AgentCompiledGraph = self._build_graph(checkpointer)
+        self._graph: AgentCompiledGraph = self._build_graph(self._checkpointer)
         return self
 
     async def __aexit__(self, *exc_info: Any) -> None:
@@ -334,16 +313,11 @@ class Agent(BaseOpenDataSciAgent):
         equivalent) can watch for background-task completions via
         :meth:`BackgroundTaskManagerBase.listen_task_updates`.
         """
-        return self._background_task_manager  # type: ignore[return-value]
+        return self._background_task_manager
 
     @property
+    @override
     def cross_session_manager(self) -> BaseCrossSessionCommunicationManager | None:
-        """How this agent reaches the other agents in its workspace, if it can.
-
-        Exposed so a caller driving this agent (the TUI) can start a turn when
-        another agent's message arrives while this one is idle; mid-turn,
-        the agent picks messages up on its own.
-        """
         return self._cross_session_manager
 
     @property
@@ -352,7 +326,7 @@ class Agent(BaseOpenDataSciAgent):
 
     async def _refresh_thread(self) -> uuid.UUID:
         """Re-read the session's current thread, which another process may have changed."""
-        self._thread_id = await self._session_manager.get_or_create_thread()  # type: ignore[union-attr]
+        self._thread_id = await self._session_manager.get_or_create_thread()
         return self._thread_id
 
     @property
@@ -374,22 +348,30 @@ class Agent(BaseOpenDataSciAgent):
             is_self_review_mode=state.is_self_review_mode,
         )
 
+    async def _find_mcp_tools(self) -> list[BaseTool] | None:
+        """The tools of the store's servers; ``None`` (logged) when that fails."""
+        if self._mcp_server_store is None:
+            return []
+        try:
+            servers = await self._mcp_server_store.list_servers()
+            return await discover_mcp_tools(servers) if servers else []
+        except Exception:
+            logger.exception("Failed to discover MCP tools")
+            return None
+
     async def _discover_mcp_tools(self) -> None:
         """Re-discover MCP tools and rebind them if the available set changed.
 
-        Called at the start of every turn, not just once at startup — a
-        server can enable or disable tools between turns, so discovery has
-        to happen regularly to pick that up. A no-op when the caller
-        supplied a fixed ``tools=`` list or no MCP servers are configured.
-        A failed discovery pass logs and keeps the previous tool set rather
-        than breaking the turn.
+        Called at the start of every turn, not just once at startup — servers
+        and their tools can change between turns, so discovery has to happen
+        regularly to pick that up. A no-op when the caller supplied a fixed
+        ``tools=`` list or no MCP server store. A failed discovery pass keeps
+        the previous tool set rather than breaking the turn.
         """
-        if not self._mcp_dynamic or not self._config.mcp_servers:
+        if self._mcp_server_store is None:
             return
-        try:
-            mcp_tools = await discover_mcp_tools(self._config.mcp_servers)
-        except Exception:
-            logger.exception("Failed to discover MCP tools; keeping the previous set")
+        mcp_tools = await self._find_mcp_tools()
+        if mcp_tools is None:
             return
 
         assert self._tools is not None  # set in __aenter__ before any turn can run
@@ -406,7 +388,7 @@ class Agent(BaseOpenDataSciAgent):
         self._llm_with_tools_self_review = with_retry(
             self._llm.bind_tools(self._tools_in_self_review_mode)
         )
-        self._graph = self._build_graph(self._checkpointer_instance)
+        self._graph = self._build_graph(self._checkpointer)
 
     def _build_graph(self, checkpointer: BaseCheckpointSaver[Any] | None) -> AgentCompiledGraph:
         return AgentGraphFactory(
@@ -434,10 +416,11 @@ class Agent(BaseOpenDataSciAgent):
     def _prepare_batch_messages(cls, items: list[Invocation]) -> list[BaseMessage]:
         return [cls._message_from_invocation(item) for item in items]
 
-    def _thread_config(self, thread_id: Any) -> RunnableConfig:
+    def _thread_config(self, thread_id: uuid.UUID) -> RunnableConfig:
+        # The thread is a UUID, so the key splits unambiguously at its last "/".
         return {
             "recursion_limit": AGENT_RECURSION_LIMIT,
-            "configurable": {"thread_id": str(thread_id)},
+            "configurable": {"thread_id": f"{self.tenant_id}/{thread_id}"},
         }
 
     @classmethod
@@ -589,7 +572,7 @@ class Agent(BaseOpenDataSciAgent):
 
         # A clear_chat_history() issued while this turn was streaming created
         # a new thread; summarizing the cleared turn would leak it back in.
-        if thread_id == await self._session_manager.get_current_thread():  # type: ignore[union-attr]
+        if thread_id == await self._session_manager.get_current_thread():
             self._chat_history_builder.schedule_turn_summarization(completed_turn_messages)
 
         yield ResponseEvent(content=final_response)
@@ -621,7 +604,7 @@ class Agent(BaseOpenDataSciAgent):
         deletes the session's persisted plan so it is no longer recalled.
         """
         self._chat_history_builder.cancel_pending_tasks()
-        self._thread_id = await self._session_manager.create_thread()  # type: ignore[union-attr]
+        self._thread_id = await self._session_manager.create_thread()
         if self._context_store is not None:
             await self._context_store.clear_plans(self._session_id)
 

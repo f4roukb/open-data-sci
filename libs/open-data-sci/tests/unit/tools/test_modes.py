@@ -8,7 +8,7 @@ from langgraph.types import Command
 
 from opendatasci.agents.states import AgentState
 from opendatasci.context.base import BaseContextStore
-from opendatasci.skills import DesktopSkillStore
+from opendatasci.skills.desktop_store import DesktopSkillStore
 from opendatasci.tools.modes import (
     AgentMode,
     ExitPlanModeTool,

@@ -44,14 +44,7 @@ Args:
 
     @override
     async def _arun(self, summary: str, communication: str, **kwargs: Any) -> str:
-        agents = [
-            {
-                "agent_id": a.agent_id,
-                "agent_type": a.agent_type.value,
-                "started_at": a.started_at.isoformat(),
-            }
-            for a in await self.manager.list_agents()
-        ]
+        agents = [a.model_dump(mode="json") for a in await self.manager.list_agents()]
         return json.dumps({"your_agent_id": self.manager.agent_id, "agents": agents}, indent=2)
 
 

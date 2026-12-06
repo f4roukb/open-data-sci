@@ -118,7 +118,6 @@ cloud providers; only the setup differs.
 | `/cancel-all-messages` | Cancel all messages queued while the agent was busy |
 | `/cancel-message` | Cancel the most recently queued message |
 | `/compact` | Summarise and compress the conversation to free context |
-| `/reset` | Clear sandbox state and reload data from disk |
 | `/clear` | Clear conversation history |
 | `/ls-workspace` | List every file in the workspace |
 | `/models` | Show primary and secondary model in use |

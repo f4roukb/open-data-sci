@@ -1,6 +1,5 @@
-"""Workspace — abstractions and desktop implementation."""
+"""Workspace — the abstraction; implementations live in their own modules."""
 
 from opendatasci.workspace.base import BaseWorkspace, WorkspaceConflictError, WorkspaceFile
-from opendatasci.workspace.desktop import DesktopWorkspace
 
-__all__ = ["BaseWorkspace", "DesktopWorkspace", "WorkspaceConflictError", "WorkspaceFile"]
+__all__ = ["BaseWorkspace", "WorkspaceConflictError", "WorkspaceFile"]

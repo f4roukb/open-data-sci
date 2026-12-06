@@ -52,6 +52,10 @@ class TestOpenDataSciServiceInit:
         svc, _, sandbox = _make_service()
         assert svc._sandbox is sandbox
 
+    def test_exposes_the_agents_cross_session_manager(self) -> None:
+        svc, agent, _ = _make_service()
+        assert svc.cross_session_manager is agent.cross_session_manager
+
 
 # ---------------------------------------------------------------------------
 # Async context manager

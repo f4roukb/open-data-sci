@@ -217,7 +217,7 @@ class TestCompletionStateNoArgMode:
     def test_typing_past_a_command_does_not_open_a_popup(self) -> None:
         state = CompletionState()
         ui = _make_ui()
-        state.on_input_changed("/reset x", ui)
+        state.on_input_changed("/clear x", ui)
         ui.show_completion.assert_not_called()
         assert state.has_matches is False
 

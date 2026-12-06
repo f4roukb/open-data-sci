@@ -7,7 +7,7 @@ import logging
 from pathlib import Path
 from typing import Any, AsyncIterator
 
-from opendatasci.agents.agents import Agent, BaseOpenDataSciAgent, Invocation
+from opendatasci.agents.agents import BaseOpenDataSciAgent, Invocation
 from opendatasci.communication.base import BaseCrossSessionCommunicationManager
 from opendatasci.sandbox.base import BaseSandbox
 from opendatasci.streaming import AgentStreamEvent
@@ -51,7 +51,7 @@ class OpenDataSciTuiService:
     @property
     def cross_session_manager(self) -> BaseCrossSessionCommunicationManager | None:
         """How the agent reaches other agents in the workspace, if it can."""
-        return self._agent.cross_session_manager if isinstance(self._agent, Agent) else None
+        return self._agent.cross_session_manager
 
     async def astream(
         self, invocation: Invocation | list[Invocation]

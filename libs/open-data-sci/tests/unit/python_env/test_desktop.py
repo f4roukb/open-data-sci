@@ -15,14 +15,10 @@ from opendatasci.python_env.desktop import (
     create_desktop_python_env,
     run_command,
 )
-from opendatasci.python_env.requirements import (
-    BASE_REQUIREMENTS,
-    DEEP_LEARNING_REQUIREMENTS,
-    UntrustedRequirementError,
-    default_base_requirements,
-)
+from opendatasci.python_env.requirements import UntrustedRequirementError, lock_file
 
 UV = Path("/fake/uv")
+LOCK = Path("/locks/base.txt")
 
 
 class FakeRunner:
@@ -57,7 +53,7 @@ def _env(tmp_path: Path, runner: FakeRunner, **kwargs: object) -> DesktopPythonE
     return DesktopPythonEnv(
         tmp_path / "env",
         uv_bin=UV,
-        base_requirements=["numpy", "pandas"],
+        requirements_file=LOCK,
         python="/usr/bin/python3",
         run=runner,
         **kwargs,  # type: ignore[arg-type]
@@ -65,7 +61,7 @@ def _env(tmp_path: Path, runner: FakeRunner, **kwargs: object) -> DesktopPythonE
 
 
 class TestEnsure:
-    async def test_creates_venv_then_installs_base_requirements(self, tmp_path: Path) -> None:
+    async def test_creates_venv_then_installs_the_locked_requirements(self, tmp_path: Path) -> None:
         runner = FakeRunner()
         env = _env(tmp_path, runner)
 
@@ -76,7 +72,7 @@ class TestEnsure:
         assert install_cmd[:4] == [str(UV), "pip", "install", "--python"]
         assert install_cmd[4] == str(env.python_executable)
         assert "--only-binary" in install_cmd and ":all:" in install_cmd
-        assert install_cmd[-2:] == ["numpy", "pandas"]
+        assert install_cmd[-2:] == ["-r", str(LOCK)]
 
     async def test_is_a_no_op_once_ready(self, tmp_path: Path) -> None:
         runner = FakeRunner()
@@ -217,7 +213,7 @@ class TestInstall:
             return CommandResult(0, "ok")
 
         python_env = DesktopPythonEnv(
-            tmp_path / "env", uv_bin=UV, base_requirements=["numpy"], run=run
+            tmp_path / "env", uv_bin=UV, requirements_file=LOCK, run=run
         )
         await python_env.ensure()
         await asyncio.gather(python_env.install(["mlflow"]), python_env.install(["optuna"]))
@@ -250,17 +246,6 @@ def test_python_executable_lives_inside_the_environment(tmp_path: Path) -> None:
     assert env.python_executable == tmp_path / "env" / "bin" / "python"
 
 
-class TestDefaultBaseRequirements:
-    def test_core_stack_only_by_default(self) -> None:
-        assert default_base_requirements(deep_learning=False) == list(BASE_REQUIREMENTS)
-
-    def test_deep_learning_adds_the_framework_stack(self) -> None:
-        assert default_base_requirements(deep_learning=True) == [
-            *BASE_REQUIREMENTS,
-            *DEEP_LEARNING_REQUIREMENTS,
-        ]
-
-
 class TestCreateDesktopPythonEnv:
     def test_lives_outside_any_workspace_by_default(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -271,7 +256,7 @@ class TestCreateDesktopPythonEnv:
 
         assert (
             env.python_executable
-            == tmp_path / ".opendatasci" / "envs" / "default" / "bin" / "python"
+            == tmp_path / ".opendatasci" / "pyenvs" / "default" / "bin" / "python"
         )
 
     def test_uses_the_bundled_uv(self, tmp_path: Path) -> None:
@@ -279,12 +264,12 @@ class TestCreateDesktopPythonEnv:
 
         assert Path(env._uv) == Path(uv.find_uv_bin())
 
-    def test_deep_learning_flag_selects_the_base_packages(self, tmp_path: Path) -> None:
+    def test_deep_learning_flag_selects_the_lock_file(self, tmp_path: Path) -> None:
         plain = create_desktop_python_env(deep_learning=False, root=tmp_path / "a")
         gpu = create_desktop_python_env(deep_learning=True, root=tmp_path / "b")
 
-        assert "torch" not in plain._base_requirements
-        assert "torch" in gpu._base_requirements
+        assert plain._requirements_file == lock_file(deep_learning=False)
+        assert gpu._requirements_file == lock_file(deep_learning=True)
 
     def test_deep_learning_frameworks_are_installable_only_with_the_extra(
         self, tmp_path: Path

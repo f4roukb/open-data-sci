@@ -8,7 +8,7 @@ import pytest
 from opendatasci._utils.frontmatter import split_frontmatter
 from opendatasci.configs import BUILTIN_SKILLS_DIRECTORY, OpenDataSciMode
 from opendatasci.skills import Skill, SkillFile
-from opendatasci.skills.desktop_store import SKILL_LABELS, DesktopSkillStore
+from opendatasci.skills.desktop_store import DesktopSkillStore
 
 # Built-in skills and the reference files each one bundles.
 _BUILTIN_REFERENCES: dict[str, set[str]] = {
@@ -244,10 +244,6 @@ class TestBuiltinSkills:
         references = BUILTIN_SKILLS_DIRECTORY / name / "references"
         assert {p.stem for p in references.glob("*.md")} == _BUILTIN_REFERENCES[name]
 
-    async def test_every_builtin_has_a_label(self) -> None:
-        assert set(await _builtin_skills()) <= set(SKILL_LABELS)
-        assert all(SKILL_LABELS.values())
-
     async def test_contents_are_meaningful(self) -> None:
         for name, skill in (await _builtin_skills()).items():
             assert len(skill.content) > 200, f"'{name}' content is suspiciously short"
@@ -326,9 +322,6 @@ class TestPythonEnvironmentSkill:
             "python-environment"
             not in await DesktopSkillStore(mode=OpenDataSciMode.CLOUD).list_skills()
         )
-
-    async def test_has_a_label(self) -> None:
-        assert SKILL_LABELS["python-environment"]
 
     async def test_skill_md_and_references_point_at_each_other(self) -> None:
         store = DesktopSkillStore([BUILTIN_SKILLS_DIRECTORY])

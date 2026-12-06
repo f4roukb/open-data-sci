@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from opendatasci.workspace import DesktopWorkspace, WorkspaceConflictError
+from opendatasci.workspace import WorkspaceConflictError
+from opendatasci.workspace.desktop import DesktopWorkspace
 
 
 @pytest.fixture
@@ -18,6 +19,9 @@ def workspace(tmp_path: Path) -> DesktopWorkspace:
 class TestConstruction:
     def test_directory_is_the_workspace(self, tmp_path: Path) -> None:
         assert DesktopWorkspace(tmp_path).get_reference() == str(tmp_path.resolve())
+
+    def test_is_a_directory_on_this_machine(self, tmp_path: Path) -> None:
+        assert DesktopWorkspace(tmp_path).local_directory == tmp_path.resolve()
 
     def test_file_selects_its_parent(self, tmp_path: Path) -> None:
         (tmp_path / "data.csv").write_text("a\n")

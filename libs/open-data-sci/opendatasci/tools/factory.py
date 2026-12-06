@@ -1,7 +1,5 @@
 """Tool factory: assemble the main agent's tool set, and its subsets for each mode."""
 
-from pathlib import Path
-
 from langchain_core.tools import BaseTool
 
 from opendatasci.communication.base import BaseCrossSessionCommunicationManager
@@ -12,7 +10,6 @@ from opendatasci.python_env.base import BasePythonEnv
 from opendatasci.sandbox.base import BaseSandbox, BaseSandboxFactory
 from opendatasci.skills import BaseSkillStore
 from opendatasci.tasks.base import BackgroundTaskManagerBase
-from opendatasci.tasks.desktop_task_manager import BackgroundTaskManager, worker_outputs_dir
 from opendatasci.tools.coding import (
     create_cli_tools,
     create_code_verification_tools,
@@ -35,7 +32,6 @@ from opendatasci.tools.user_interaction import create_user_interaction_tools
 from opendatasci.tools.web import create_web_tools
 from opendatasci.tools.workspace import create_workspace_tools
 from opendatasci.workspace.base import BaseWorkspace
-from opendatasci.workspace.desktop import DesktopWorkspace
 
 
 def create_execution_mode_tools(
@@ -44,9 +40,9 @@ def create_execution_mode_tools(
     context_store: BaseContextStore | None,
     sandbox_factory: BaseSandboxFactory,
     skill_store: BaseSkillStore,
+    background_task_manager: BackgroundTaskManagerBase,
     session_id: str | None = None,
     datasci_config: OpenDataSciConfig | None = None,
-    background_task_manager: BackgroundTaskManagerBase | None = None,
     cross_session_manager: BaseCrossSessionCommunicationManager | None = None,
     python_env: BasePythonEnv | None = None,
 ) -> list[BaseTool]:
@@ -64,14 +60,10 @@ def create_execution_mode_tools(
     other agents in its workspace. With a *python_env*, it can install packages
     into it; without one, the sandbox's libraries are fixed and it can list them.
 
-    *datasci_config* and *background_task_manager* default to fresh instances
-    when the caller has none to share.
+    Tools that work on local files are offered only for a workspace with a
+    :attr:`~opendatasci.workspace.base.BaseWorkspace.local_directory`.
     """
     datasci_config = datasci_config or OpenDataSciConfig()
-    if background_task_manager is None:
-        background_task_manager = BackgroundTaskManager(
-            output_root=worker_outputs_dir(datasci_config.opendatasci_mode)
-        )
     agent_messaging = cross_session_manager is not None
     tools: list[BaseTool] = [
         *create_coding_tools(
@@ -85,11 +77,10 @@ def create_execution_mode_tools(
         *create_skill_tools(skill_store),
         *create_file_tools(workspace, agent_messaging=agent_messaging),
     ]
-    if isinstance(workspace, DesktopWorkspace):
-        workspace_path = Path(workspace.get_reference())
-        tools.extend(create_workspace_tools(workspace_path))
+    if (directory := workspace.local_directory) is not None:
+        tools.extend(create_workspace_tools(directory))
         if datasci_config.enable_image_rendering:
-            tools.extend(create_media_tools(workspace_path))
+            tools.extend(create_media_tools(directory))
     if cross_session_manager is not None:
         tools.extend(create_messaging_tools(cross_session_manager))
     if python_env is not None:

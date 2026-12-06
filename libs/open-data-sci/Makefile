@@ -1,12 +1,15 @@
-.PHONY: help install install-dev install-system-dependencies format format-check lint lint-fix type-check deadcode static-checks all clean test test-unit test-component test-integration docs docs-serve
+.PHONY: help install install-dev install-system-dependencies format format-check lint lint-fix type-check deadcode static-checks all clean test test-unit test-component test-integration docs docs-serve pyenv-lock test-pyenv
 
 PACKAGE = opendatasci
+RUFF_PATHS = $(PACKAGE) examples
 
 help:
 	@echo "Available targets:"
 	@echo "  install        Install package in production mode (EXTRAS=aws,gemini,...)"
 	@echo "  install-dev    Install package with dev dependencies (EXTRAS=aws,gemini,...)"
 	@echo "  install-system-dependencies Install system-level dependencies required by sandbox-runtime (SRT)"
+	@echo "  pyenv-lock     Re-resolve the managed Python environment's lock files"
+	@echo "  test-pyenv     Install the lock files for real (slow, needs network)"
 	@echo "  format         Run ruff formatter (writes)"
 	@echo "  format-check   Run ruff formatter in check mode (read-only)"
 	@echo "  lint           Run ruff linter"
@@ -56,16 +59,16 @@ install-system-dependencies:
 	fi
 
 format:
-	uv run ruff format $(PACKAGE)
+	uv run ruff format $(RUFF_PATHS)
 
 format-check:
-	uv run ruff format --check $(PACKAGE)
+	uv run ruff format --check $(RUFF_PATHS)
 
 lint:
-	uv run ruff check $(PACKAGE)
+	uv run ruff check $(RUFF_PATHS)
 
 lint-fix:
-	uv run ruff check --fix $(PACKAGE)
+	uv run ruff check --fix $(RUFF_PATHS)
 
 type-check:
 	uv run mypy $(PACKAGE)
@@ -74,6 +77,20 @@ deadcode:
 	uv run vulture $(PACKAGE) --min-confidence 60
 
 static-checks: format-check lint type-check
+
+# The managed Python environment's lock files, for OpenDataSci's Python on every platform.
+PYENV_PYTHON = 3.12
+PYENV_LOCKS = $(PACKAGE)/python_env/locks
+PYENV_COMPILE = uv pip compile - --universal --python-version $(PYENV_PYTHON) --only-binary :all: --upgrade --quiet --custom-compile-command "make pyenv-lock"
+PYENV_LIST = uv run python -c "import sys; from opendatasci.python_env import requirements as r; print(*[s for n in sys.argv[1:] for s in getattr(r, n)], sep='\n')"
+
+pyenv-lock:
+	@mkdir -p $(PYENV_LOCKS)
+	$(PYENV_LIST) BASE_REQUIREMENTS | $(PYENV_COMPILE) -o $(PYENV_LOCKS)/base.txt
+	$(PYENV_LIST) BASE_REQUIREMENTS DEEP_LEARNING_REQUIREMENTS | $(PYENV_COMPILE) -o $(PYENV_LOCKS)/deep-learning.txt
+
+test-pyenv:
+	uv run pytest tests/pyenv
 
 all: format lint-fix type-check
 

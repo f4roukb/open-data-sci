@@ -1,6 +1,7 @@
 """Abstract base class for workspace containers."""
 
 from abc import ABC, abstractmethod
+from pathlib import Path
 
 from opendatasci._utils.pydantic_utils import FrozenStrictBaseModel
 
@@ -43,6 +44,15 @@ class BaseWorkspace(ABC):
         backends may return a URI or a cloud bucket path.
         """
         ...
+
+    @property
+    def local_directory(self) -> Path | None:
+        """The workspace's directory on this machine, if it is one; ``None`` by default.
+
+        Tools that work on local files (listing the workspace, rendering
+        images) are offered only for a workspace with a local directory.
+        """
+        return None
 
     @abstractmethod
     async def read_file(self, path: str) -> WorkspaceFile:

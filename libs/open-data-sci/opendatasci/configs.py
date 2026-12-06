@@ -13,14 +13,13 @@ from opendatasci.tools.mcp import MCPServerSpec
 
 
 class OpenDataSciMode(StrEnum):
-    """Where OpenDataSci runs, which decides the features that are available."""
+    """Where an agent runs. A skill can be restricted to some modes
+    (``metadata.opendatasci-modes``), and a skill store built for a mode offers
+    only the skills available in it."""
 
-    # On the user's own machine (the TUI, a script, a notebook): agents in the same
-    # workspace can message each other, and code runs in a managed Python environment
-    # the agent can extend with packages.
+    # On the user's own machine (the TUI, a script, a notebook): see create_desktop_agent.
     DESKTOP = "desktop"
-    # Served to others from a hosted deployment: the sandbox brings its own packages,
-    # which the agent can list but not change.
+    # Served to others from a hosted deployment.
     CLOUD = "cloud"
 
 
@@ -74,7 +73,7 @@ class OpenDataSciConfig(BaseSettings):
     """Configuration for OpenDataSci.
 
     All fields can be set via environment variables (names shown in parentheses)
-    or a ``.env`` file.  Pass an instance to :func:`create_agent` or
+    or a ``.env`` file.  Pass an instance to :func:`create_desktop_agent` or
     :class:`Agent` to apply custom settings.
 
     Attributes:
@@ -114,10 +113,11 @@ class OpenDataSciConfig(BaseSettings):
                            ``http://localhost:8000/v1`` respectively when
                            not set.
         name:            Display name of the agent.  Defaults to ``"Sai"``.
-        mcp_servers: MCP servers the agent may connect to (``MCP_SERVERS``).
-                         Only the ``http`` and ``sse`` transports are
-                         supported; each server's tools are (re)discovered
-                         regularly rather than once at startup.
+        mcp_servers:     MCP servers a desktop agent may connect to
+                         (``MCP_SERVERS``); other agents get theirs from an
+                         injected ``BaseMCPServerStore``.  Only the ``http``
+                         and ``sse`` transports are supported; each server's
+                         tools are (re)discovered every turn.
         skills_directory: Path to a directory of custom skills in the
                          Agent Skills format, one ``<name>/SKILL.md`` folder
                          per skill (``SKILLS_DIRECTORY``).  Loaded in addition
@@ -208,11 +208,6 @@ class OpenDataSciConfig(BaseSettings):
     # inline pixel rendering vs. a clickable link is then chosen per-image by
     # ImageBlock, based on the terminal's actual graphics-protocol support.
     enable_image_rendering: bool = Field(default=False, alias="ENABLE_IMAGE_RENDERING")
-    # Where OpenDataSci runs; see ``OpenDataSciMode``. Set "cloud" when serving
-    # agents to others.
-    opendatasci_mode: OpenDataSciMode = Field(
-        default=OpenDataSciMode.DESKTOP, alias="OPENDATASCI_MODE"
-    )
     # Include the deep-learning frameworks (PyTorch, JAX, ...) in the desktop Python
     # environment, and let sandboxed code use the machine's GPU. Large download.
     deep_learning: bool = Field(default=False, alias="DEEP_LEARNING")

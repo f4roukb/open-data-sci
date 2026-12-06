@@ -11,7 +11,7 @@ from moto import mock_aws
 
 from opendatasci._utils.frontmatter import join_frontmatter, split_frontmatter
 from opendatasci.context import okf
-from opendatasci.context.dynamodb import DynamoDBContextStore, create_table
+from opendatasci.context.aws_context_store import DynamoDBContextStore, create_table
 from opendatasci.workspace.desktop import DesktopWorkspace
 
 _TABLE = "context"

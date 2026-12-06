@@ -45,7 +45,6 @@ class TestModelPicker:
 _NOT_IN_PANEL = {
     "mcp_servers",  # has its own editor leaf, driven separately
     "enable_image_rendering",  # detected from the terminal at startup
-    "opendatasci_mode",  # the TUI always runs on the desktop
     "deep_learning",  # chosen in the environment setup step, or set in the config file
     "builtin_skills_directory",  # internal: the bundled skills
 }
@@ -77,6 +76,19 @@ class TestConfigCoverage:
 
     def test_credentials_are_all_config_fields(self) -> None:
         assert CREDENTIAL_FIELDS <= set(OpenDataSciConfig.model_fields)
+
+    def test_credentials_are_what_onboarding_collects_plus_the_server_url(self) -> None:
+        assert CREDENTIAL_FIELDS == {
+            "anthropic_api_key",
+            "openai_api_key",
+            "google_api_key",
+            "azure_api_key",
+            "azure_endpoint",
+            "aws_region",
+            "google_cloud_project",
+            "google_cloud_location",
+            "llm_server_base_url",
+        }
 
     def test_initial_values_round_trip_through_coercion(self) -> None:
         cfg = OpenDataSciConfig(

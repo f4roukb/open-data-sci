@@ -1,4 +1,4 @@
-"""Unit tests for opendatasci.workspace.s3 (S3Workspace, against moto)."""
+"""Unit tests for opendatasci.workspace.aws_workspace (S3Workspace, against moto)."""
 
 from collections.abc import Iterator
 from typing import Any
@@ -9,7 +9,7 @@ from botocore.stub import Stubber
 from moto import mock_aws
 
 from opendatasci.workspace import WorkspaceConflictError
-from opendatasci.workspace.s3 import S3Workspace
+from opendatasci.workspace.aws_workspace import S3Workspace
 
 _BUCKET = "test-bucket"
 
@@ -33,6 +33,10 @@ def _put(client: Any, key: str, body: bytes) -> None:
 
 def test_reference_is_tenant_scoped_uri(workspace: S3Workspace) -> None:
     assert workspace.get_reference() == f"s3://{_BUCKET}/t1/w1/"
+
+
+def test_is_not_a_directory_on_this_machine(workspace: S3Workspace) -> None:
+    assert workspace.local_directory is None
 
 
 class TestReadFile:

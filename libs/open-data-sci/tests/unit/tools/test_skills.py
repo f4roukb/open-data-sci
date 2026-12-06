@@ -7,8 +7,9 @@ import pytest
 from langgraph.types import Command
 
 from opendatasci.agents.states import AgentState
-from opendatasci.skills import DesktopSkillStore, Skill, SkillFile
+from opendatasci.skills import Skill, SkillFile
 from opendatasci.skills.base import BaseSkillStore
+from opendatasci.skills.desktop_store import DesktopSkillStore
 from opendatasci.tools.skills import create_skill_tools
 
 _CALL_ID = "test_call_id"
@@ -77,7 +78,7 @@ class TestLoadSkill:
             Skill(name="alpha", description="Use alpha for alpha work.", content="alpha body\n")
         ]
         assert result.update["active_skill_files"] == []
-        assert "Alpha skill loaded." in _text(result)
+        assert "Skill 'alpha' loaded." in _text(result)
 
     async def test_tool_message_carries_call_id(self, store: BaseSkillStore) -> None:
         result = await _load(store, skill_name="alpha")
@@ -147,4 +148,4 @@ class TestLoadSkill:
         )
         assert result.update["active_skills"][0].name == "kaggle-com"
         assert result.update["active_skill_files"][0].content.strip()
-        assert "Kaggle skill loaded." in _text(result)
+        assert "Skill 'kaggle-com' loaded." in _text(result)

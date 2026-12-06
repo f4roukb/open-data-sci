@@ -2,7 +2,7 @@
 
 A **workspace** is the data container the agent operates on. It provides a backend-agnostic reference that the agent uses to locate datasets and derive store paths.
 
-The only built-in implementation is `DesktopWorkspace`, which is backed by a directory on the desktop's filesystem.
+`DesktopWorkspace` is backed by a directory on the desktop's filesystem; `S3Workspace` by an S3 prefix ([Deploying on AWS](cloud.md)).
 
 ## DesktopWorkspace
 
@@ -23,16 +23,7 @@ ws = DesktopWorkspace("data/")
 # Both raise FileNotFoundError if the path does not exist
 ```
 
-`DesktopWorkspace` is passed to `Agent` directly when building a custom agent setup. `create_agent()` creates one automatically from the `path` argument.
-
-```python
-from opendatasci.agents.agents import Agent
-from opendatasci import DesktopWorkspace, OpenDataSciConfig
-
-workspace = DesktopWorkspace("./project/")
-async with Agent(workspace=workspace, config=OpenDataSciConfig()) as agent:
-    ...
-```
+`create_desktop_agent()` creates one from its `path` argument; when [constructing `Agent` directly](agent.md#lifecycle), pass one as `workspace`.
 
 ## Reading and changing files
 
@@ -42,7 +33,7 @@ This lets the tools refuse to change a file the agent hasn't read since it last 
 
 ## Custom workspaces
 
-Subclass `BaseWorkspace` to implement a custom backend (S3, GCS, a database, etc.). Implement `get_reference()`, a string identifier that the rest of the stack understands, and the two file methods; `write_file` must check `expected_version` and write atomically (e.g. an S3 conditional write).
+Subclass `BaseWorkspace` to implement a custom backend (S3, GCS, a database, etc.). Implement `get_reference()`, a string identifier that the rest of the stack understands, and the two file methods; `write_file` must check `expected_version` and write atomically (e.g. an S3 conditional write). Override `local_directory` only if the workspace is a directory on this machine: the agent then also gets the tools that work on local files (listing the workspace, rendering images).
 
 ```python
 from opendatasci.workspace.base import BaseWorkspace, WorkspaceFile

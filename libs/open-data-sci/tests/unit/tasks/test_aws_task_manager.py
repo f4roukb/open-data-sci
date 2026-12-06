@@ -13,7 +13,6 @@ import pytest
 from moto import mock_aws
 
 from opendatasci.tasks.aws_task_manager import (
-    _MAX_ACTIVITY_BYTES,
     DynamoDBBackgroundTaskManager,
     create_table,
 )
@@ -338,7 +337,7 @@ class TestPushActivity:
 
         record = await manager.get_task(task_id)
         assert record is not None
-        assert sum(len(e.encode()) for e in record.activity) <= _MAX_ACTIVITY_BYTES
+        assert sum(len(e.encode()) for e in record.activity) <= 256 * 1024
         assert record.activity[-1].startswith("19:")
         assert record.activity[-1].endswith("... (truncated)")
 

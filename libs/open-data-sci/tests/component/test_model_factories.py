@@ -385,7 +385,7 @@ class TestBedrockFactory:
         assert model.kwargs["max_tokens"] == 4000
         assert model.kwargs["additional_model_request_fields"] == {
             "thinking": {"type": "adaptive", "display": "omitted"},
-            "output_config": {"effort": "low"},
+            "output_config": {"effort": "medium"},
         }
 
     def test_stream_strips_list_valued_usage_fields(

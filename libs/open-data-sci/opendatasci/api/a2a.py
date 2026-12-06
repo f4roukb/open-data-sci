@@ -11,17 +11,23 @@ context id as the session id) and conversations continue across requests and
 replicas. A2A does not authenticate the tenant: check in your app that the
 caller may act for it before the request reaches these routes.
 
+A2A task records are kept per tenant, whatever the task store, so a task id
+from one tenant finds nothing in another.
+
 When the agent asks a question or needs approval for a command, the task moves
 to ``input-required``; the client's next message on the task is the answer
 ("yes"/"no" for approvals).
 """
 
+import json
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager
 from typing import override
 
+from a2a.auth.user import User
 from a2a.helpers import new_task, new_text_part
 from a2a.server.agent_execution import AgentExecutor, RequestContext
+from a2a.server.context import ServerCallContext
 from a2a.server.events import EventQueue
 from a2a.server.request_handlers import DefaultRequestHandler
 from a2a.server.routes import (
@@ -35,7 +41,10 @@ from a2a.types import (
     AgentCard,
     AgentInterface,
     AgentSkill,
+    ListTasksRequest,
+    ListTasksResponse,
     Message,
+    Task,
     TaskState,
 )
 from starlette.routing import Route
@@ -96,17 +105,68 @@ def create_a2a_routes(
     *task_store* holds A2A task records; the in-memory default suits a single
     process — pass a shared store (e.g. the SDK's ``DatabaseTaskStore``) when
     running several replicas. *context_builder* lets your app put the
-    authenticated user and tenant on each request.
+    authenticated user and tenant on each request.    Whatever the store, tasks are kept per tenant: it sees each request's user
+    named after the tenant too, and the SDK's stores keep tasks per user.
     """
     handler = DefaultRequestHandler(
         agent_executor=_AgentExecutor(agent_factory),
-        task_store=task_store or InMemoryTaskStore(),
+        task_store=_TenantTaskStore(task_store or InMemoryTaskStore()),
         agent_card=card,
     )
     return [
         *create_agent_card_routes(card),
         *create_jsonrpc_routes(handler, rpc_url, context_builder=context_builder),
     ]
+
+
+class _TenantUser(User):
+    """The request's user, named after its tenant too, so stores that keep tasks
+    per user (the SDK's default) keep them per tenant."""
+
+    def __init__(self, tenant: str, user: User) -> None:
+        self._tenant = tenant
+        self._user = user
+
+    @property
+    @override
+    def is_authenticated(self) -> bool:
+        return self._user.is_authenticated
+
+    @property
+    @override
+    def user_name(self) -> str:
+        return json.dumps([self._tenant, self._user.user_name])
+
+
+class _TenantTaskStore(TaskStore):
+    """Passes each call to *store* with the request's user scoped to its tenant.
+
+    The tenant is known only once the request is parsed, so it is applied here,
+    on every call, rather than when the call context is built.
+    """
+
+    def __init__(self, store: TaskStore) -> None:
+        self._store = store
+
+    @staticmethod
+    def _scoped(context: ServerCallContext) -> ServerCallContext:
+        return context.model_copy(update={"user": _TenantUser(context.tenant, context.user)})
+
+    @override
+    async def save(self, task: Task, context: ServerCallContext) -> None:
+        await self._store.save(task, self._scoped(context))
+
+    @override
+    async def get(self, task_id: str, context: ServerCallContext) -> Task | None:
+        return await self._store.get(task_id, self._scoped(context))
+
+    @override
+    async def list(self, params: ListTasksRequest, context: ServerCallContext) -> ListTasksResponse:
+        return await self._store.list(params, self._scoped(context))
+
+    @override
+    async def delete(self, task_id: str, context: ServerCallContext) -> None:
+        await self._store.delete(task_id, self._scoped(context))
 
 
 class _AgentExecutor(AgentExecutor):

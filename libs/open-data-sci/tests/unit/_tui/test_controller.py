@@ -666,11 +666,6 @@ class TestApprovalFlow:
         action, _ = await controller.on_submit("/exit")
         assert action == "quit"
 
-    async def test_reset_clears_awaiting_approval(self, loaded_controller: CLIController) -> None:
-        loaded_controller._awaiting_approval = True
-        await loaded_controller.reset()
-        assert loaded_controller.awaiting_approval is False
-
     async def test_clear_conv_clears_awaiting_approval(
         self, loaded_controller: CLIController
     ) -> None:
@@ -682,31 +677,6 @@ class TestApprovalFlow:
 # ---------------------------------------------------------------------------
 # CLIController — actions
 # ---------------------------------------------------------------------------
-
-
-class TestReset:
-    async def test_reset_with_no_service_still_clears_and_shows_command(
-        self, controller: CLIController, mock_ui: MagicMock
-    ) -> None:
-        await controller.reset()
-        mock_ui.clear_messages.assert_called_once()
-        mock_ui.add_message.assert_called_once_with("user", "/reset")
-
-    async def test_reset_with_service_resets(
-        self, loaded_controller: CLIController, mock_service: MagicMock, mock_ui: MagicMock
-    ) -> None:
-        await loaded_controller.reset()
-        mock_service.clear_context.assert_awaited_once()
-        mock_ui.clear_messages.assert_called_once()
-        mock_ui.add_message.assert_called_once_with("user", "/reset")
-
-    async def test_reset_failure_still_clears_and_shows_command(
-        self, loaded_controller: CLIController, mock_service: MagicMock, mock_ui: MagicMock
-    ) -> None:
-        mock_service.clear_context.side_effect = RuntimeError("disk full")
-        await loaded_controller.reset()  # should not raise
-        mock_ui.clear_messages.assert_called_once()
-        mock_ui.add_message.assert_called_once_with("user", "/reset")
 
 
 class TestClearConv:
@@ -791,9 +761,9 @@ class TestShowHelp:
             "/config",
             "/settings",
             "/exit",
-            "/reset",
         ]:
             assert cmd in content
+        assert "/reset" not in content
 
 
 class TestLsWorkspace:
@@ -1421,7 +1391,7 @@ class TestSessionId:
         self, mock_ui: MagicMock
     ) -> None:
         # boot() now delegates agent construction (including the session context
-        # store) to create_agent(), enters it as an async context manager, and
+        # store) to create_desktop_agent(), enters it as an async context manager, and
         # wraps the agent + its sandbox in the TUI service.
         ctrl = CLIController(
             ui=mock_ui,
@@ -1449,7 +1419,7 @@ class TestSessionId:
         with (
             patch("pathlib.Path.is_file", return_value=True),
             patch("pathlib.Path.is_dir", return_value=False),
-            patch("opendatasci._tui.controller.create_agent", mock_create_agent),
+            patch("opendatasci._tui.controller.create_desktop_agent", mock_create_agent),
             patch("opendatasci._tui.controller.OpenDataSciTuiService", mock_service_cls),
             patch("opendatasci._tui.session.CLISessionInfo.from_path", return_value=fake_info),
             patch("opendatasci._tui.controller.load_global_mcp_servers", return_value=[]),
@@ -1457,7 +1427,7 @@ class TestSessionId:
         ):
             await ctrl.boot()
 
-        # create_agent was invoked for the workspace, and the resulting agent +
+        # create_desktop_agent was invoked for the workspace, and the resulting agent +
         # its sandbox were handed to the service.
         mock_create_agent.assert_called_once()
         _, svc_kwargs = mock_service_cls.call_args
@@ -1492,7 +1462,9 @@ class TestBootFailures:
         with (
             patch("pathlib.Path.is_file", return_value=False),
             patch("pathlib.Path.is_dir", return_value=False),
-            patch("opendatasci._tui.controller.create_agent", side_effect=FileNotFoundError()),
+            patch(
+                "opendatasci._tui.controller.create_desktop_agent", side_effect=FileNotFoundError()
+            ),
             patch("opendatasci._tui.controller.OpenDataSciTuiService"),
             patch("opendatasci._tui.session.CLISessionInfo.from_path"),
             patch("opendatasci._tui.controller.load_global_mcp_servers", return_value=[]),
@@ -1517,7 +1489,9 @@ class TestBootFailures:
         with (
             patch("pathlib.Path.is_file", return_value=False),
             patch("pathlib.Path.is_dir", return_value=False),
-            patch("opendatasci._tui.controller.create_agent", side_effect=FileNotFoundError()),
+            patch(
+                "opendatasci._tui.controller.create_desktop_agent", side_effect=FileNotFoundError()
+            ),
             patch("opendatasci._tui.controller.OpenDataSciTuiService"),
             patch("opendatasci._tui.session.CLISessionInfo.from_path"),
             patch("opendatasci._tui.controller.load_global_mcp_servers", return_value=[]),
@@ -1539,7 +1513,9 @@ class TestBootFailures:
         with (
             patch("pathlib.Path.is_file", return_value=False),
             patch("pathlib.Path.is_dir", return_value=False),
-            patch("opendatasci._tui.controller.create_agent", side_effect=FileNotFoundError()),
+            patch(
+                "opendatasci._tui.controller.create_desktop_agent", side_effect=FileNotFoundError()
+            ),
             patch("opendatasci._tui.controller.OpenDataSciTuiService"),
             patch("opendatasci._tui.session.CLISessionInfo.from_path"),
             patch("opendatasci._tui.controller.load_global_mcp_servers", return_value=[]),
@@ -1555,7 +1531,9 @@ class TestBootFailures:
         with (
             patch("pathlib.Path.is_file", return_value=True),
             patch("pathlib.Path.is_dir", return_value=False),
-            patch("opendatasci._tui.controller.create_agent", side_effect=PermissionError()),
+            patch(
+                "opendatasci._tui.controller.create_desktop_agent", side_effect=PermissionError()
+            ),
             patch("opendatasci._tui.controller.OpenDataSciTuiService"),
             patch("opendatasci._tui.session.CLISessionInfo.from_path"),
             patch("opendatasci._tui.controller.load_global_mcp_servers", return_value=[]),
@@ -1574,7 +1552,7 @@ class TestBootFailures:
             patch("pathlib.Path.is_file", return_value=True),
             patch("pathlib.Path.is_dir", return_value=False),
             patch(
-                "opendatasci._tui.controller.create_agent",
+                "opendatasci._tui.controller.create_desktop_agent",
                 side_effect=ValueError("bad key"),
             ),
             patch("opendatasci._tui.controller.OpenDataSciTuiService"),
@@ -1596,7 +1574,7 @@ class TestBootFailures:
             patch("pathlib.Path.is_file", return_value=True),
             patch("pathlib.Path.is_dir", return_value=False),
             patch(
-                "opendatasci._tui.controller.create_agent",
+                "opendatasci._tui.controller.create_desktop_agent",
                 side_effect=RuntimeError("something unexpected"),
             ),
             patch("opendatasci._tui.controller.OpenDataSciTuiService"),
@@ -1685,12 +1663,6 @@ class TestRunAgentSkipsNonStreamEvent:
 
 
 class TestSlashDispatch:
-    async def test_slash_reset_invokes_reset(
-        self, loaded_controller: CLIController, mock_service: MagicMock
-    ) -> None:
-        await loaded_controller.on_submit("/reset")
-        mock_service.clear_context.assert_awaited_once()
-
     async def test_slash_compact_invokes_compact(
         self, loaded_controller: CLIController, mock_service: MagicMock
     ) -> None:
@@ -1814,7 +1786,9 @@ class TestBootFailedState:
         with (
             patch("pathlib.Path.is_file", return_value=False),
             patch("pathlib.Path.is_dir", return_value=False),
-            patch("opendatasci._tui.controller.create_agent", side_effect=FileNotFoundError()),
+            patch(
+                "opendatasci._tui.controller.create_desktop_agent", side_effect=FileNotFoundError()
+            ),
             patch("opendatasci._tui.controller.OpenDataSciTuiService"),
             patch("opendatasci._tui.session.CLISessionInfo.from_path"),
             patch("opendatasci._tui.controller.load_global_mcp_servers", return_value=[]),
@@ -1987,7 +1961,9 @@ class TestApplyConfigChangesModelProvider:
         with (
             patch("pathlib.Path.is_file", return_value=True),
             patch("pathlib.Path.is_dir", return_value=False),
-            patch("opendatasci._tui.controller.create_agent", side_effect=_fake_create_agent),
+            patch(
+                "opendatasci._tui.controller.create_desktop_agent", side_effect=_fake_create_agent
+            ),
             patch("opendatasci._tui.controller.load_global_mcp_servers", return_value=[]),
             patch("pathlib.Path.resolve", return_value=Path("/fake/data.csv")),
             patch("opendatasci._tui.controller.OpenDataSciTuiService"),
@@ -2012,7 +1988,7 @@ class TestApplyConfigChangesModelProvider:
             patch("pathlib.Path.is_file", return_value=True),
             patch("pathlib.Path.is_dir", return_value=False),
             patch(
-                "opendatasci._tui.controller.create_agent",
+                "opendatasci._tui.controller.create_desktop_agent",
                 side_effect=RuntimeError("boom"),
             ),
             patch("opendatasci._tui.controller.load_global_mcp_servers", return_value=[]),
@@ -2044,7 +2020,9 @@ class TestApplyConfigChangesExtendedFields:
         with (
             patch("pathlib.Path.is_file", return_value=True),
             patch("pathlib.Path.is_dir", return_value=False),
-            patch("opendatasci._tui.controller.create_agent", side_effect=_fake_create_agent),
+            patch(
+                "opendatasci._tui.controller.create_desktop_agent", side_effect=_fake_create_agent
+            ),
             patch("opendatasci._tui.controller.load_global_mcp_servers", return_value=[]),
             patch("pathlib.Path.resolve", return_value=Path("/fake/data.csv")),
             patch("opendatasci._tui.controller.OpenDataSciTuiService"),

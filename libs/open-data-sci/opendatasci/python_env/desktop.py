@@ -17,7 +17,7 @@ from opendatasci._utils.fs_utils import opendatasci_home_dir
 from opendatasci.python_env.base import NOT_SET_UP_MESSAGE, BasePythonEnv, PythonEnvSetupError
 from opendatasci.python_env.requirements import (
     TRUSTED_PACKAGES,
-    default_base_requirements,
+    lock_file,
     trusted_packages,
     validate_requirements,
 )
@@ -90,7 +90,7 @@ class DesktopPythonEnv(BasePythonEnv):
             workspace the sandbox can write to, so sandboxed code can't alter
             the installed packages.
         uv_bin: Path to the ``uv`` executable.
-        base_requirements: Packages installed when the environment is created.
+        requirements_file: The pinned packages installed when the environment is created.
         trusted: Names of the packages :meth:`install` accepts.
         python: Interpreter the environment is created from.
         run: Executes the ``uv`` commands; injectable for testing.
@@ -101,14 +101,14 @@ class DesktopPythonEnv(BasePythonEnv):
         root: Path,
         *,
         uv_bin: Path,
-        base_requirements: Sequence[str],
+        requirements_file: Path,
         trusted: frozenset[str] = TRUSTED_PACKAGES,
         python: str | None = None,
         run: CommandRunner = run_command,
     ) -> None:
         self._root = root
         self._uv = str(uv_bin)
-        self._base_requirements = list(base_requirements)
+        self._requirements_file = requirements_file
         self._trusted = trusted
         self._python = python or sys.executable
         self._run = run
@@ -145,7 +145,7 @@ class DesktopPythonEnv(BasePythonEnv):
                 "create environment",
                 on_output,
             )
-            await self._pip_install(self._base_requirements, on_output)
+            await self._pip_install(["-r", str(self._requirements_file)], on_output)
             (self._root / _READY_MARKER).touch()
 
     @override
@@ -185,12 +185,12 @@ def create_desktop_python_env(*, deep_learning: bool, root: Path | None = None) 
 
     Args:
         deep_learning: Include the deep-learning frameworks among the base packages.
-        root: Where to create it. Defaults to ``~/.opendatasci/envs/default``,
+        root: Where to create it. Defaults to ``~/.opendatasci/pyenvs/default``,
             outside every workspace, so sandboxed code can read but not alter it.
     """
     return DesktopPythonEnv(
-        root or opendatasci_home_dir() / "envs" / "default",
+        root or opendatasci_home_dir() / "pyenvs" / "default",
         uv_bin=Path(uv.find_uv_bin()),
-        base_requirements=default_base_requirements(deep_learning=deep_learning),
+        requirements_file=lock_file(deep_learning=deep_learning),
         trusted=trusted_packages(deep_learning=deep_learning),
     )

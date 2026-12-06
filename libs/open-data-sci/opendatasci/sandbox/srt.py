@@ -337,8 +337,8 @@ class SRTSandbox(BaseSandbox):
         self._runner_path = self._session_dir / "runner.py"
         self._working_dir = workspace_path or self._session_dir
 
-        self._sandbox_config: SandboxRuntimeConfig | None = None
-        self._cli_sandbox_config: SandboxRuntimeConfig | None = None
+        # Runtime config per kind of execution (see _make_config), built on first use.
+        self._configs: dict[bool, SandboxRuntimeConfig] = {}
         self._initialized = False
         self._init_lock = asyncio.Lock()
 
@@ -386,19 +386,13 @@ class SRTSandbox(BaseSandbox):
             await self._ensure_initialized()
 
             wrapped = await SandboxManager.wrap_with_sandbox(
-                command, custom_config=self._make_cli_config()
+                command, custom_config=self._make_config(cli=True)
             )
-            stdout_str, stderr_str, exit_code = await self._run_subprocess(
+            stdout, stderr, exit_code = await self._run_subprocess(
                 wrapped, env=_base_sandbox_env(), cwd=str(self._working_dir)
             )
-
-            combined = "\n".join(filter(None, [stdout_str, stderr_str]))
-            success = exit_code == 0
-            return SandboxExecResult(
-                success=success,
-                stdout=combined,
-                error=None if success else f"Command failed (exit {exit_code})",
-                code=command,
+            return SandboxExecResult.from_cli(
+                command, stdout=stdout, stderr=stderr, exit_code=exit_code
             )
         except TimeoutError:
             error = f"TimeoutError: command timed out after {self._command_timeout}s"
@@ -430,32 +424,19 @@ class SRTSandbox(BaseSandbox):
             shutil.copy2(RUNNER_SCRIPT, self._runner_path)
             self._initialized = True
 
-    def _make_config(self) -> SandboxRuntimeConfig:
-        if self._sandbox_config is None:
-            self._sandbox_config = SandboxRuntimeConfig(
-                network={"allowed_domains": [], "denied_domains": []},
-                filesystem=self._filesystem_rules(),
-            )
-        return self._sandbox_config
+    def _make_config(self, *, cli: bool = False) -> SandboxRuntimeConfig:
+        """The runtime config for :meth:`execute`, or for :meth:`execute_cli` when *cli*.
 
-    def _make_cli_config(self) -> SandboxRuntimeConfig:
-        """Config for :meth:`execute_cli`: identical to :meth:`_make_config` except
-        network access is scoped to GitHub's hosts, for the ``gh`` CLI.
-
-        Kept separate from ``_make_config`` (used by :meth:`execute`) so Python
-        code execution remains fully network-isolated; only CLI commands (which
-        pass through the ``ALLOWED_CLI_COMMANDS`` allowlist) get this narrower
-        network exception.
+        Python code runs fully network-isolated. CLI commands, which pass the
+        ``ALLOWED_CLI_COMMANDS`` allowlist, may reach GitHub's hosts, for ``gh``.
         """
-        if self._cli_sandbox_config is None:
-            self._cli_sandbox_config = SandboxRuntimeConfig(
-                network={
-                    "allowed_domains": list(_CLI_ALLOWED_NETWORK_DOMAINS),
-                    "denied_domains": [],
-                },
+        if cli not in self._configs:
+            domains = list(_CLI_ALLOWED_NETWORK_DOMAINS) if cli else []
+            self._configs[cli] = SandboxRuntimeConfig(
+                network={"allowed_domains": domains, "denied_domains": []},
                 filesystem=self._filesystem_rules(),
             )
-        return self._cli_sandbox_config
+        return self._configs[cli]
 
     def _filesystem_rules(self) -> dict[str, list[str]]:
         """Writable: the workspace and this sandbox's session dir, except ``.opendatasci/``.

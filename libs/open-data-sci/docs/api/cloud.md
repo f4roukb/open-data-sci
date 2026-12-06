@@ -10,12 +10,13 @@ Each implementation is independent — use one, several, or mix them with deskto
 
 | Interface | AWS implementation | Storage |
 |---|---|---|
-| `BaseWorkspace` | `opendatasci.workspace.s3.S3Workspace` | `s3://<bucket>/<tenant_id>/<workspace_id>/` |
-| `BaseSkillStore` | `opendatasci.skills.s3_store.S3SkillStore` | `s3://<bucket>/<tenant_id>/skills/<name>/SKILL.md` |
+| `BaseWorkspace` | `opendatasci.workspace.aws_workspace.S3Workspace` | `s3://<bucket>/<tenant_id>/<workspace_id>/` |
+| `BaseSkillStore` | `opendatasci.skills.aws_skill_store.S3SkillStore` | `s3://<bucket>/<tenant_id>/skills/<name>/SKILL.md` |
 | `BaseSessionManager` | `opendatasci.session.aws_session_manager.DynamoDBSessionManager` | DynamoDB table |
-| `BaseContextStore` | `opendatasci.context.dynamodb.DynamoDBContextStore` | DynamoDB table |
+| `BaseContextStore` | `opendatasci.context.aws_context_store.DynamoDBContextStore` | DynamoDB table |
 | `BackgroundTaskManagerBase` | `opendatasci.tasks.aws_task_manager.DynamoDBBackgroundTaskManager` | DynamoDB table |
-| `BaseSandboxFactory` | `opendatasci.sandbox.agentcore.AgentCoreSandboxFactory` | Bedrock AgentCore Code Interpreter |
+| `BaseMCPServerStore` | `opendatasci.integrations.aws_mcp_server_store.S3MCPServerStore` | `s3://<bucket>/<tenant_id>/integrations/mcp.json` + Secrets Manager |
+| `BaseSandboxFactory` | `opendatasci.sandbox.aws_sandbox.AgentCoreSandboxFactory` | Bedrock AgentCore Code Interpreter |
 | `BaseCheckpointSaver` | `langgraph_checkpoint_aws.DynamoDBSaver` (third-party) | DynamoDB table (+ optional S3) |
 
 ## Wiring an agent for one tenant
@@ -25,29 +26,30 @@ import boto3
 from langgraph_checkpoint_aws import DynamoDBSaver
 
 from opendatasci import Agent
+from opendatasci.aws_credentials import assume_role_session
 from opendatasci.configs import OpenDataSciMode
-from opendatasci.context.dynamodb import DynamoDBContextStore
-from opendatasci.sandbox.agentcore import AgentCoreSandboxFactory
+from opendatasci.context.aws_context_store import DynamoDBContextStore
+from opendatasci.integrations.aws_mcp_server_store import S3MCPServerStore
+from opendatasci.sandbox.aws_sandbox import AgentCoreSandboxFactory
 from opendatasci.session.aws_session_manager import DynamoDBSessionManager
 from opendatasci.skills.desktop_store import DesktopSkillStore
-from opendatasci.skills.s3_store import S3SkillStore
+from opendatasci.skills.aws_skill_store import S3SkillStore
 from opendatasci.tasks.aws_task_manager import DynamoDBBackgroundTaskManager
-from opendatasci.workspace.s3 import S3Workspace
+from opendatasci.workspace.aws_workspace import S3Workspace
 
-s3 = boto3.client("s3")
-ddb = boto3.client("dynamodb")
+ddb = boto3.client("dynamodb")  # the service's own tables
 checkpointer = DynamoDBSaver(table_name="ods-checkpoints", consistent_read=True)  # shared
-# Shared too: each sandbox syncs the workspace the agent passes to create().
-sandbox_factory = AgentCoreSandboxFactory(
-    code_interpreter_identifier="ods_interpreter-abc123"  # custom interpreter, see below
-)
 
 
 def build_agent(tenant_id: str, session_id: str) -> Agent:
+    # The tenant's data is reached as the tenant's role (see "Tenant permissions").
+    tenant = assume_role_session(f"arn:aws:iam::123456789012:role/ods-tenant-{tenant_id}", tenant_id)
+    s3 = tenant.client("s3")
     workspace = S3Workspace(bucket="ods-data", tenant_id=tenant_id, workspace_id="default", client=s3)
     return Agent(
         workspace=workspace,
         session_id=session_id,
+        tenant_id=tenant_id,
         session_manager=DynamoDBSessionManager(
             table_name="ods-sessions", tenant_id=tenant_id, session_id=session_id, client=ddb
         ),
@@ -58,25 +60,46 @@ def build_agent(tenant_id: str, session_id: str) -> Agent:
             bucket="ods-skills", tenant_id=tenant_id, client=s3, fallback=DesktopSkillStore(),
             mode=OpenDataSciMode.CLOUD,  # hides desktop-only skills, the fallback's included
         ),
-        sandbox_factory=sandbox_factory,
+        sandbox_factory=AgentCoreSandboxFactory(
+            code_interpreter_identifier="ods_interpreter-abc123",  # custom interpreter, see below
+            session=tenant,
+        ),
         background_task_manager=DynamoDBBackgroundTaskManager(
             table_name="ods-tasks", tenant_id=tenant_id, session_id=session_id, client=ddb,
             outputs_bucket="ods-outputs", s3_client=s3,  # optional
         ),
         checkpointer=checkpointer,
+        mcp_server_store=S3MCPServerStore(
+            bucket="ods-config", tenant_id=tenant_id, client=s3,
+            secrets_client=tenant.client("secretsmanager"),
+        ),
     )
 ```
 
 `build_agent` fits [`create_a2a_routes`](a2a.md) directly: the A2A `tenant` and `contextId` become `tenant_id` and `session_id`.
 
+In a real service, cache each tenant's session and clients rather than building them per request, as the example below does.
+
 Keep skills and workspaces in separate buckets (or give workspaces an id other than `skills`): both live under `<tenant_id>/`.
+
+[`examples/api/041_fastapi_a2a_aws.py`](https://github.com/f4roukb/open-data-sci/blob/main/libs/open-data-sci/examples/api/041_fastapi_a2a_aws.py) is this wiring as a runnable FastAPI service.
+
+## Tenant permissions
+
+The agent runs code the model wrote, so the prefixes in the code above only keep honest code apart: isolation comes from credentials. Each tenant (a user, a group...) gets an IAM role allowing what it may reach, and the service builds what touches that tenant's data from `assume_role_session(role_arn, session_name)`, a boto3 session whose credentials renew themselves. How a tenant maps to a role is up to the service: one role per tenant, or one shared role given session `tags` that its policies match on (`aws:PrincipalTag`).
+
+- The tenant's role: its own S3 prefixes (and secrets), plus whatever else it may use. Its trust policy lets the service's role assume it.
+- The service's role: `sts:AssumeRole` on the tenants' roles, its own tables, and the AgentCore and Bedrock calls.
+- The code interpreter's execution role: **nothing**, since any code in a session can reach it.
+
+The sandbox's sync and every execution run with the tenant's credentials, renewed before each call. The service's own tables (sessions, context, tasks, checkpoints) stay on the service's credentials.
 
 ## Tables
 
 Every OpenDataSci table has a string partition key `pk` and a string sort key `sk`. Each module has a `create_table(client, table_name)` helper for development and tests; in production create them with your infrastructure-as-code tool. Use one table per component.
 
 ```python
-from opendatasci.context.dynamodb import create_table as create_context_table
+from opendatasci.context.aws_context_store import create_table as create_context_table
 from opendatasci.session.aws_session_manager import create_table as create_session_table
 
 from opendatasci.tasks.aws_task_manager import create_table as create_task_table
@@ -110,13 +133,26 @@ Background work (workers, long-running tools) still runs as asyncio tasks in the
 
 Limits: `cancel_task` only stops tasks running in the calling process; activity is trimmed to keep a record under DynamoDB's 400 KB item limit, but a very large task result (over about 140 KB) fails to save; old items are not expired.
 
+### MCP servers — `S3MCPServerStore`
+
+Each tenant's MCP servers, in the desktop's `mcp.json` format at `s3://<bucket>/<tenant_id>/integrations/mcp.json`, read at the start of every turn. Credentials stay out of the file: a header given as `{"secret": "<name>"}` takes the value of the Secrets Manager secret `opendatasci/<tenant_id>/<name>` (`secret_prefix` changes `opendatasci/`). A name cannot contain `/`, so a tenant's file can only use its own tenant's secrets.
+
+```json
+{"mcpServers": {"github": {
+    "url": "https://api.githubcopilot.com/mcp/",
+    "headers": {"Authorization": {"secret": "github"}}
+}}}
+```
+
+A server whose secret cannot be read is left out, and a missing or malformed file lists none; both are logged. The service needs `s3:GetObject` on the file and `secretsmanager:GetSecretValue` on `arn:aws:secretsmanager:<region>:<account>:secret:opendatasci/*`. An `Agent` without a `mcp_server_store` uses no MCP servers: `OpenDataSciConfig.mcp_servers` is read only by `create_desktop_agent()`. For another backend, implement `BaseMCPServerStore.list_servers()`.
+
 ### Code execution — `AgentCoreSandboxFactory`
 
-Runs the agent's Python and allow-listed CLI commands in an [Amazon Bedrock AgentCore Code Interpreter](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/code-interpreter-tool.html) session (one per agent), returning the same results as the desktop sandbox. The agent passes its workspace to the factory when it creates its sandbox, so one factory serves every tenant: for an `S3Workspace` (`s3://` reference), the session downloads the workspace prefix before the first execution and uploads new and changed files after each one (never `.opendatasci/`). A desktop workspace is refused, since the session can't see the desktop's files.
+Runs the agent's Python and allow-listed CLI commands in an [Amazon Bedrock AgentCore Code Interpreter](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/code-interpreter-tool.html) session (one per agent), returning the same results as the desktop sandbox. It runs as the tenant's role when given the tenant's `session` (see [Tenant permissions](#tenant-permissions)), so build one factory per tenant. For an `S3Workspace` (`s3://` reference), the session downloads the workspace prefix before the first execution and uploads new and changed files after each one (never `.opendatasci/`). A desktop workspace is refused, since the session can't see the desktop's files.
 
 Requirements and limits:
 
-- S3 sync needs a **custom code interpreter** (not `aws.codeinterpreter.v1`) whose execution role allows `s3:ListBucket` on the bucket for the prefix and `s3:GetObject` / `s3:PutObject` on `arn:aws:s3:::<bucket>/<prefix>/*`, with network access to S3. The service calling it needs `bedrock-agentcore:StartCodeInterpreterSession`, `InvokeCodeInterpreter` and `StopCodeInterpreterSession`.
+- S3 sync needs a **custom code interpreter** (not `aws.codeinterpreter.v1`) with network access to S3. The tenant's role needs `s3:ListBucket` on the bucket for its prefix and `s3:GetObject` / `s3:PutObject` on `arn:aws:s3:::<bucket>/<prefix>/*`. The service calling it needs `bedrock-agentcore:StartCodeInterpreterSession`, `InvokeCodeInterpreter` and `StopCodeInterpreterSession`.
 - The whole prefix is downloaded on first use — not suited to very large datasets. Deleted files are not removed from S3.
 - One code snippet is limited to about 96 KB, and printed output arrives when the execution ends rather than line by line.
 
@@ -124,4 +160,4 @@ Requirements and limits:
 
 Conversation state is checkpointed by LangGraph; `langgraph-checkpoint-aws` (included in the `aws` extra) provides a DynamoDB saver. It does not create its table: create one with **upper-case** string keys `PK` (partition) and `SK` (sort), and enable TTL on the `ttl` attribute if you pass `ttl_seconds`. Pass `consistent_read=True` so a replica sees a checkpoint another just wrote, and `s3_offload_config={"bucket_name": ...}` for checkpoints over 350 KB.
 
-The saver's keys hold the thread id but no tenant. Tenants stay apart because thread ids are random UUIDs handed out by the tenant-partitioned session manager — never accept a thread id from a client. Deleting threads needs `dynamodb:DeleteItem` in addition to the read/write permissions in the package's README.
+The agent's thread ids start with its `tenant_id` (`<tenant_id>/<thread uuid>`), so one tenant's agent can never read another's checkpoints, even with a thread id that leaked or was guessed. Deleting threads needs `dynamodb:DeleteItem` in addition to the read/write permissions in the package's README.

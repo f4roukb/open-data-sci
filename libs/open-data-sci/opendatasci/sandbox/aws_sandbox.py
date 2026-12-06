@@ -8,10 +8,27 @@ match the desktop sandbox.
 Workspace: when ``workspace_uri`` (``s3://bucket/prefix/``) is given, the
 prefix is copied into the session's workspace directory before the first
 execution and new/changed files are copied back after every execution. The
-copy runs *inside* the interpreter with its own ``boto3``, so the code
-interpreter must be a **custom** one (not ``aws.codeinterpreter.v1``) whose
-execution role allows ``s3:ListBucket`` on the bucket (for the prefix) and
-``s3:GetObject``/``s3:PutObject`` on ``prefix/*``, with network access to S3.
+copy runs *inside* the interpreter with ``boto3``, so the code interpreter must
+be a **custom** one (not ``aws.codeinterpreter.v1``) with network access to S3.
+
+Permissions: the code that runs here is written by the model, so it can do
+anything the credentials in the session allow, whatever prefix the agent was
+given. Give the sandbox a ``session`` holding the tenant's credentials (see
+:func:`~opendatasci.aws_credentials.assume_role_session`): the sync and every
+execution then run as the tenant's role, with its credentials renewed before
+each call. What needs setting up:
+
+    * The tenant's role allows what the tenant may reach: at least
+      ``s3:ListBucket`` on the bucket for its prefix and ``s3:GetObject`` /
+      ``s3:PutObject`` on ``<prefix>*``, plus anything else that tenant may use.
+      Its trust policy lets the service's role assume it.
+    * The interpreter's execution role allows **nothing**. Code in the session
+      can always reach that role's credentials, so any permission it holds is
+      open to every tenant.
+    * The service's role may ``sts:AssumeRole`` the tenants' roles.
+
+Without a ``session``, the sync and the code use the interpreter's execution
+role, which is then shared by every tenant: only for a single tenant.
 
 Limitations:
     * The whole prefix is downloaded on first use: unsuitable for very large
@@ -25,10 +42,12 @@ Limitations:
 
 import asyncio
 import base64
+import shlex
 import traceback
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Awaitable, Callable
 
+from opendatasci._utils.aws_utils import aws_call, aws_client
 from opendatasci.sandbox.base import (
     RUNNER_SCRIPT,
     BaseSandbox,
@@ -43,6 +62,8 @@ from opendatasci.workspace.base import OPENDATASCI_DIRNAME
 # AWS's built-in code interpreter. Workspace sync needs a custom one instead
 # (see the module docstring).
 DEFAULT_CODE_INTERPRETER = "aws.codeinterpreter.v1"
+
+_CREDENTIAL_VARIABLES = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN")
 
 # Paths inside the remote interpreter session.
 _SESSION_DIR = "/tmp/opendatasci"
@@ -68,8 +89,8 @@ print(_ods.stdout + _ods.stderr)
 
 _SYNC_SNIPPET = """\
 import json, os, boto3
-bucket, prefix, root, state, internal, mode = {args!r}
-s3 = boto3.client("s3")
+bucket, prefix, root, state, internal, mode, creds = {args!r}
+s3 = boto3.client("s3", **creds)
 seen = json.load(open(state)) if os.path.exists(state) else {{}}
 
 def sig(path):
@@ -101,9 +122,16 @@ with open(state, "w") as f:
 """
 
 
-def _sync_snippet(mode: str, bucket: str, prefix: str, root: str, state: str) -> str:
-    """Python source that pulls (``mode="pull"``) or pushes (``"push"``) the workspace."""
-    return _SYNC_SNIPPET.format(args=(bucket, prefix, root, state, OPENDATASCI_DIRNAME, mode))
+def _sync_snippet(
+    mode: str, bucket: str, prefix: str, root: str, state: str, creds: dict[str, str] | None = None
+) -> str:
+    """Python source that pulls (``mode="pull"``) or pushes (``"push"``) the workspace.
+
+    *creds* are ``boto3.client`` keyword arguments; without them the
+    interpreter's own role is used.
+    """
+    args = (bucket, prefix, root, state, OPENDATASCI_DIRNAME, mode, creds or {})
+    return _SYNC_SNIPPET.format(args=args)
 
 
 def _parse_s3_uri(uri: str) -> tuple[str, str]:
@@ -133,15 +161,15 @@ class AgentCoreSandbox(BaseSandbox):
         session_timeout_seconds: int | None = None,
         client: Any | None = None,
         workspace_uri: str | None = None,
+        session: Any | None = None,
     ) -> None:
         if client is None:
-            import boto3
-
-            client = boto3.client("bedrock-agentcore", region_name=region_name)
+            client = aws_client("bedrock-agentcore", region_name=region_name)
         self._client = client
         self._identifier = code_interpreter_identifier
         self._session_timeout = session_timeout_seconds
         self._s3 = _parse_s3_uri(workspace_uri) if workspace_uri else None
+        self._session = session
 
         self._workspace = f"{_SESSION_DIR}/workspace"
         self._runner = f"{_SESSION_DIR}/runner.py"
@@ -156,7 +184,7 @@ class AgentCoreSandbox(BaseSandbox):
         kwargs: dict[str, Any] = {"codeInterpreterIdentifier": self._identifier}
         if self._session_timeout is not None:
             kwargs["sessionTimeoutSeconds"] = self._session_timeout
-        response = await asyncio.to_thread(self._client.start_code_interpreter_session, **kwargs)
+        response = await aws_call(self._client.start_code_interpreter_session, **kwargs)
         self._session_id = response["sessionId"]
 
     async def close(self) -> None:
@@ -164,7 +192,7 @@ class AgentCoreSandbox(BaseSandbox):
         if self._session_id is None:
             return
         session_id, self._session_id = self._session_id, None
-        await asyncio.to_thread(
+        await aws_call(
             self._client.stop_code_interpreter_session,
             codeInterpreterIdentifier=self._identifier,
             sessionId=session_id,
@@ -181,7 +209,7 @@ class AgentCoreSandbox(BaseSandbox):
                 _RUN_SNIPPET.format(
                     runner=self._runner,
                     workspace=self._workspace,
-                    env=runner_env(code, self._workspace),
+                    env={**runner_env(code, self._workspace), **await self._aws_env()},
                 )
             )
             await self._sync("push")
@@ -201,20 +229,19 @@ class AgentCoreSandbox(BaseSandbox):
 
         try:
             await self._ensure_initialized()
+            exports = "".join(
+                f"export {name}={shlex.quote(value)}; "
+                for name, value in (await self._aws_env()).items()
+            )
             text, structured, _ = await self._invoke(
-                "executeCommand", {"command": f"cd {self._workspace} && {command}"}
+                "executeCommand", {"command": f"{exports}cd {self._workspace} && {command}"}
             )
             await self._sync("push")
-            exit_code = structured.get("exitCode", 0)
-            combined = "\n".join(
-                filter(None, [structured.get("stdout", text), structured.get("stderr", "")])
-            )
-            success = exit_code == 0
-            return SandboxExecResult(
-                success=success,
-                stdout=combined,
-                error=None if success else f"Command failed (exit {exit_code})",
-                code=command,
+            return SandboxExecResult.from_cli(
+                command,
+                stdout=structured.get("stdout", text),
+                stderr=structured.get("stderr", ""),
+                exit_code=structured.get("exitCode", 0),
             )
         except Exception as exc:
             return SandboxExecResult(success=False, error=f"AgentCoreCLIError: {exc}", code=command)
@@ -242,9 +269,22 @@ class AgentCoreSandbox(BaseSandbox):
     async def _sync(self, mode: str) -> None:
         if self._s3 is not None:
             bucket, prefix = self._s3
+            env = await self._aws_env()
+            creds = {name.lower(): env[name] for name in _CREDENTIAL_VARIABLES if name in env}
             await self._python(
-                _sync_snippet(mode, bucket, prefix, self._workspace, self._sync_state)
+                _sync_snippet(mode, bucket, prefix, self._workspace, self._sync_state, creds)
             )
+
+    async def _aws_env(self) -> dict[str, str]:
+        """The session's current credentials as ``AWS_*`` variables, read afresh every call."""
+        session = self._session
+        if session is None:
+            return {}
+        frozen = await aws_call(lambda: session.get_credentials().get_frozen_credentials())
+        env = dict(zip(_CREDENTIAL_VARIABLES, (frozen.access_key, frozen.secret_key, frozen.token)))
+        if session.region_name:
+            env["AWS_DEFAULT_REGION"] = env["AWS_REGION"] = session.region_name
+        return env
 
     async def _python(self, code: str) -> str:
         """Run *code* in the interpreter and return its output; raise on error."""
@@ -286,7 +326,7 @@ class AgentCoreSandbox(BaseSandbox):
                 is_error = is_error or bool(result.get("isError"))
             return "".join(texts), structured, is_error
 
-        return await asyncio.to_thread(call)
+        return await aws_call(call)
 
 
 class AgentCoreSandboxFactory(BaseSandboxFactory):
@@ -297,13 +337,16 @@ class AgentCoreSandboxFactory(BaseSandboxFactory):
         factory = AgentCoreSandboxFactory(
             region_name="us-east-1",
             code_interpreter_identifier="my-custom-interpreter-id",
+            session=assume_role_session(tenant_role_arn, tenant_id),
         )
         async with factory.create(workspace="s3://bucket/tenant/workspace/") as sandbox:
             result = await sandbox.execute(code)
         # session stopped here
 
-    Arguments are forwarded to :class:`AgentCoreSandbox`. The workspace is
-    given per :meth:`create` call, so one factory serves many tenants: an
+    Arguments are forwarded to :class:`AgentCoreSandbox`; ``session`` is the
+    tenant's boto3 session, so build one factory per tenant (it holds no
+    connection, only these settings). See the module docstring for the
+    permissions this needs. The workspace is given per :meth:`create` call: an
     ``s3://`` URI (``S3Workspace.get_reference()``) is synced into the session;
     a local path is refused, as the session cannot see the local filesystem.
     """
@@ -315,12 +358,14 @@ class AgentCoreSandboxFactory(BaseSandboxFactory):
         code_interpreter_identifier: str = DEFAULT_CODE_INTERPRETER,
         session_timeout_seconds: int | None = None,
         client: Any | None = None,
+        session: Any | None = None,
     ) -> None:
         self._kwargs: dict[str, Any] = {
             "region_name": region_name,
             "code_interpreter_identifier": code_interpreter_identifier,
             "session_timeout_seconds": session_timeout_seconds,
             "client": client,
+            "session": session,
         }
 
     @asynccontextmanager

@@ -29,6 +29,21 @@ class TestSandboxExecResultDefaults:
         assert SandboxExecResult(success=True).code == ""
 
 
+class TestFromCli:
+    def test_success_combines_stdout_and_stderr(self) -> None:
+        r = SandboxExecResult.from_cli("ls", stdout="a", stderr="warn", exit_code=0)
+        assert r == SandboxExecResult(success=True, stdout="a\nwarn", code="ls")
+
+    def test_skips_empty_streams(self) -> None:
+        assert SandboxExecResult.from_cli("ls", stdout="", stderr="e", exit_code=0).stdout == "e"
+
+    def test_nonzero_exit_fails(self) -> None:
+        r = SandboxExecResult.from_cli("ls", stdout="", stderr="no", exit_code=2)
+        assert r == SandboxExecResult(
+            success=False, stdout="no", error="Command failed (exit 2)", code="ls"
+        )
+
+
 class TestFromRunnerPayload:
     def test_success_carries_result_and_stdout(self) -> None:
         r = SandboxExecResult.from_runner_payload(

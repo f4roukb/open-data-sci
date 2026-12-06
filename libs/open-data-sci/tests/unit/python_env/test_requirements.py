@@ -1,5 +1,7 @@
 """Unit tests for opendatasci.python_env.requirements — the trusted-package gate."""
 
+from pathlib import Path
+
 import pytest
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
@@ -10,6 +12,7 @@ from opendatasci.python_env.requirements import (
     DEEP_LEARNING_REQUIREMENTS,
     TRUSTED_PACKAGES,
     UntrustedRequirementError,
+    lock_file,
     trusted_packages,
     validate_requirements,
 )
@@ -99,3 +102,42 @@ def test_deep_learning_packages_are_canonical_names_of_the_deep_learning_require
     assert DEEP_LEARNING_PACKAGES == {
         canonicalize_name(Requirement(spec).name) for spec in DEEP_LEARNING_REQUIREMENTS
     }
+
+
+def _pins(path: Path) -> dict[str, str]:
+    """``{name: version}`` of a ``uv pip compile`` output, markers ignored."""
+    pins: dict[str, str] = {}
+    for line in path.read_text().splitlines():
+        if not line.strip() or line.startswith(("#", " ")):
+            continue
+        requirement = Requirement(line)
+        (specifier,) = requirement.specifier
+        assert specifier.operator == "==", line
+        pins[canonicalize_name(requirement.name)] = specifier.version
+    return pins
+
+
+def _names_of(requirements: tuple[str, ...]) -> set[str]:
+    return {canonicalize_name(Requirement(spec).name) for spec in requirements}
+
+
+class TestLockFiles:
+    """The shipped lock files match the lists above; ``make pyenv-lock`` regenerates them."""
+
+    def test_the_base_lock_pins_the_base_requirements_only(self) -> None:
+        pins = _pins(lock_file(deep_learning=False))
+        assert _names_of(BASE_REQUIREMENTS) <= pins.keys()
+        assert not _names_of(DEEP_LEARNING_REQUIREMENTS) & pins.keys()
+
+    def test_the_deep_learning_lock_pins_both(self) -> None:
+        pins = _pins(lock_file(deep_learning=True))
+        assert _names_of((*BASE_REQUIREMENTS, *DEEP_LEARNING_REQUIREMENTS)) <= pins.keys()
+
+    def test_both_locks_pin_the_base_requirements_alike(self) -> None:
+        base, deep = _pins(lock_file(deep_learning=False)), _pins(lock_file(deep_learning=True))
+        for name in _names_of(BASE_REQUIREMENTS):
+            assert base[name] == deep[name], name
+
+    def test_no_requirement_needs_a_source_build(self) -> None:
+        # odfpy (pandas[excel]) only ships an sdist, and the environment installs wheels only.
+        assert "odfpy" not in _pins(lock_file(deep_learning=True))

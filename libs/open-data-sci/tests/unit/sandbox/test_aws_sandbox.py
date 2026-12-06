@@ -16,8 +16,8 @@ from typing import Any, Callable
 
 import pytest
 
-from opendatasci.sandbox import agentcore
-from opendatasci.sandbox.agentcore import AgentCoreSandbox, AgentCoreSandboxFactory
+from opendatasci.sandbox import aws_sandbox
+from opendatasci.sandbox.aws_sandbox import AgentCoreSandbox, AgentCoreSandboxFactory
 from opendatasci.sandbox.base import PAYLOAD_SENTINEL
 
 
@@ -27,9 +27,9 @@ def _kind(arguments: dict[str, Any]) -> str:
     code = arguments["code"]
     if "OPENDATASCI_CODE_B64" in code:
         return "run"
-    if "'pull')" in code:
+    if "'pull', {" in code:
         return "pull"
-    if "'push')" in code:
+    if "'push', {" in code:
         return "push"
     return "setup"
 
@@ -179,7 +179,7 @@ async def test_run_snippet_executes_runner_in_workspace(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Execute the generated snippet locally, as the interpreter would."""
-    monkeypatch.setattr(agentcore, "_SESSION_DIR", str(tmp_path))
+    monkeypatch.setattr(aws_sandbox, "_SESSION_DIR", str(tmp_path))
 
     def run_locally(kind: str, kwargs: dict[str, Any]) -> dict[str, Any]:
         out = io.StringIO()
@@ -319,6 +319,11 @@ class _FakeS3:
     def __init__(self, objects: dict[str, bytes]) -> None:
         self.objects = objects
         self.uploads: list[str] = []
+        self.client_kwargs: dict[str, Any] = {}
+
+    def with_client_kwargs(self, kwargs: dict[str, Any]) -> "_FakeS3":
+        self.client_kwargs = kwargs
+        return self
 
     def get_paginator(self, name: str) -> Any:
         assert name == "list_objects_v2"
@@ -349,7 +354,7 @@ def fake_s3(monkeypatch: pytest.MonkeyPatch) -> _FakeS3:
         }
     )
     boto3 = ModuleType("boto3")
-    boto3.client = lambda name: s3  # type: ignore[attr-defined]
+    boto3.client = lambda name, **kwargs: s3.with_client_kwargs(kwargs)  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "boto3", boto3)
     return s3
 
@@ -357,7 +362,7 @@ def fake_s3(monkeypatch: pytest.MonkeyPatch) -> _FakeS3:
 def test_sync_snippet_pull_skips_opendatasci(tmp_path: Path, fake_s3: _FakeS3) -> None:
     root, state = tmp_path / "ws", str(tmp_path / "sync.json")
     root.mkdir()
-    exec(agentcore._sync_snippet("pull", "b", "t/ws/", str(root), state), {})  # noqa: S102
+    exec(aws_sandbox._sync_snippet("pull", "b", "t/ws/", str(root), state), {})  # noqa: S102
     assert (root / "data.csv").read_bytes() == b"a,b\n"
     assert (root / "sub" / "x.txt").read_bytes() == b"x"
     assert not (root / ".opendatasci").exists()
@@ -368,12 +373,90 @@ def test_sync_snippet_push_uploads_only_changed_and_skips_opendatasci(
 ) -> None:
     root, state = tmp_path / "ws", str(tmp_path / "sync.json")
     root.mkdir()
-    exec(agentcore._sync_snippet("pull", "b", "t/ws/", str(root), state), {})  # noqa: S102
+    exec(aws_sandbox._sync_snippet("pull", "b", "t/ws/", str(root), state), {})  # noqa: S102
     (root / "new.txt").write_text("new")
     (root / ".opendatasci").mkdir()
     (root / ".opendatasci" / "secret.json").write_text("{}")
-    exec(agentcore._sync_snippet("push", "b", "t/ws/", str(root), state), {})  # noqa: S102
+    exec(aws_sandbox._sync_snippet("push", "b", "t/ws/", str(root), state), {})  # noqa: S102
     assert fake_s3.uploads == ["t/ws/new.txt"]
     # Nothing changed since: a second push uploads nothing.
-    exec(agentcore._sync_snippet("push", "b", "t/ws/", str(root), state), {})  # noqa: S102
+    exec(aws_sandbox._sync_snippet("push", "b", "t/ws/", str(root), state), {})  # noqa: S102
     assert fake_s3.uploads == ["t/ws/new.txt"]
+
+
+def test_sync_snippet_uses_the_credentials_it_is_given(tmp_path: Path, fake_s3: _FakeS3) -> None:
+    root = tmp_path / "ws"
+    root.mkdir()
+    creds = {"aws_access_key_id": "AKIA1"}
+    snippet = aws_sandbox._sync_snippet("pull", "b", "t/ws/", str(root), str(tmp_path / "s"), creds)
+    exec(snippet, {})  # noqa: S102
+    assert fake_s3.client_kwargs == creds
+
+
+# ---------------------------------------------------------------------------
+# Tenant credentials
+# ---------------------------------------------------------------------------
+
+
+class _Frozen:
+    def __init__(self, n: int) -> None:
+        self.access_key, self.secret_key, self.token = f"AKIA{n}", f"secret{n}", f"token{n}"
+
+
+class FakeSession:
+    """A boto3 session whose credentials change every time they are read, as on refresh."""
+
+    region_name = "eu-west-1"
+
+    def __init__(self) -> None:
+        self.reads = 0
+
+    def get_credentials(self) -> Any:
+        session = self
+
+        class _Credentials:
+            def get_frozen_credentials(self) -> _Frozen:
+                session.reads += 1
+                return _Frozen(session.reads)
+
+        return _Credentials()
+
+
+def _ok(kind: str, kw: dict[str, Any]) -> dict[str, Any]:
+    if kind == "command":
+        return _result("", stdout="", stderr="", exitCode=0)
+    return _result(_payload(success=True))
+
+
+async def test_code_runs_with_the_sessions_credentials() -> None:
+    client = FakeClient(_ok)
+    factory = AgentCoreSandboxFactory(client=client, session=FakeSession())
+    async with factory.create(workspace="s3://bkt/tenant/ws/") as sandbox:
+        await sandbox.execute("a = 1")
+        await sandbox.execute_cli("ls")
+    code = {kind: kw["arguments"] for kind, kw in client.calls if kind not in ("start", "stop")}
+    for kind in ("pull", "run", "push"):
+        assert "AKIA" in code[kind]["code"], kind
+        assert "token" in code[kind]["code"], kind
+    assert "export AWS_ACCESS_KEY_ID=AKIA" in code["command"]["command"]
+    assert "AWS_DEFAULT_REGION" in code["run"]["code"]
+
+
+async def test_credentials_are_read_again_for_every_call() -> None:
+    # A long session never runs on credentials that have since expired.
+    client = FakeClient(_ok)
+    async with AgentCoreSandboxFactory(client=client, session=FakeSession()).create() as sandbox:
+        await sandbox.execute("a = 1")
+        await sandbox.execute("b = 2")
+    runs = [kw["arguments"]["code"] for kind, kw in client.calls if kind == "run"]
+    assert "'AKIA1'" in runs[0] and "'AKIA2'" in runs[1]
+
+
+async def test_without_a_session_the_interpreters_own_role_is_used() -> None:
+    client = FakeClient(_ok)
+    async with AgentCoreSandboxFactory(client=client).create(workspace="s3://b/t/ws/") as sandbox:
+        await sandbox.execute("a = 1")
+    for kind, kw in client.calls:
+        if kind not in ("start", "stop"):
+            assert "AWS_ACCESS_KEY_ID" not in str(kw["arguments"])
+            assert "aws_access_key_id" not in str(kw["arguments"])

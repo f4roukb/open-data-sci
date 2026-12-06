@@ -79,8 +79,8 @@ def create_bedrock_secondary_model(config: OpenDataSciConfig) -> BaseChatModel:
     """Instantiate a cheap Bedrock model for auxiliary tasks.
 
     Thinking cannot be turned off on current Claude models, so the secondary
-    model runs adaptive thinking at ``low`` effort, with ``max_tokens`` leaving
-    headroom for it on top of the short auxiliary answer.
+    model runs adaptive thinking at ``medium`` effort, like every model, with
+    ``max_tokens`` leaving headroom for it on top of the short auxiliary answer.
     """
     if _CustomBedrockConverse is None:
         raise ValueError("langchain-aws is not installed.")
@@ -91,7 +91,7 @@ def create_bedrock_secondary_model(config: OpenDataSciConfig) -> BaseChatModel:
         disable_streaming=False,  # see create_bedrock_model
         additional_model_request_fields={
             "thinking": ADAPTIVE_THINKING_NO_DISPLAY,
-            "output_config": {"effort": "low"},
+            "output_config": {"effort": "medium"},
         },
     )
 

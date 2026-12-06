@@ -6,7 +6,7 @@ import pytest
 from langchain_core.tools import BaseTool
 
 from opendatasci.tools.files import create_file_tools
-from opendatasci.workspace import DesktopWorkspace
+from opendatasci.workspace.desktop import DesktopWorkspace
 
 
 class Agent:

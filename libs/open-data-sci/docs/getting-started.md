@@ -67,7 +67,7 @@ The default installation includes the Anthropic and OpenAI clients. Install addi
 
 On your own machine, the agent's code runs in a Python environment of its own, created once at `~/.opendatasci/envs/default` with the core data science libraries (pandas, polars, DuckDB, scikit-learn, statsmodels, matplotlib, ...). The first launch sets it up behind a progress bar. The environment lives outside your workspace, so executed code can use it but not alter it, and code execution itself stays offline.
 
-The agent can add more from an allowlist of trusted packages (MLflow, LightGBM, XGBoost, Optuna, SHAP, ...) with its `install_python_packages` tool. Only plain PyPI requirements are accepted, installed as prebuilt wheels with your API keys withheld from the installer. The built-in **`python-environment`** skill documents the environment and the installable libraries, including MLflow experiment tracking. This applies in `desktop` mode (the default); with `OPENDATASCI_MODE=cloud` the sandbox brings its own packages, which the agent can list with `list_python_libs` but not change.
+The agent can add more from an allowlist of trusted packages (MLflow, LightGBM, XGBoost, Optuna, SHAP, ...) with its `install_python_packages` tool. Only plain PyPI requirements are accepted, installed as prebuilt wheels with your API keys withheld from the installer. The built-in **`python-environment`** skill documents the environment and the installable libraries, including MLflow experiment tracking. This applies on the desktop; an agent served from the cloud runs code in a sandbox that brings its own packages, which the agent can list with `list_python_libs` but not change.
 
 **Deep learning** (PyTorch, JAX, Flax, Transformers, Sentence-Transformers) is off by default because it adds several gigabytes. The first launch asks whether to include it; or set `DEEP_LEARNING=true` (or `deep_learning: true` in a config file). It is required for the built-in **Deep Learning** skill.
 
@@ -209,7 +209,6 @@ later from `/config` (or `/settings`) without relaunching.
 | Key | Action |
 |-----|--------|
 | `Ctrl+C` | Stop the running agent turn; press again while idle to quit |
-| `Ctrl+R` | Reset session |
 | `Ctrl+L` | Clear conversation |
 | `Escape` | Focus input box; step back a level in `/config` |
 | `Tab` | Cycle `@file` and `/command` completions |
@@ -238,10 +237,10 @@ The Python API is async-first. Every public method that touches the network is a
 
 ```python
 import asyncio
-from opendatasci import create_agent, Invocation
+from opendatasci import create_desktop_agent, Invocation
 
 async def main() -> None:
-    async with create_agent("sales.csv") as agent:
+    async with create_desktop_agent("sales.csv") as agent:
         invocation = Invocation.from_text("What is the average revenue by region?")
         async for event in agent.astream(invocation):
             if event.type == "token":
@@ -255,7 +254,7 @@ asyncio.run(main())
 ### With a custom provider
 
 ```python
-from opendatasci import create_agent, Invocation, OpenDataSciConfig
+from opendatasci import create_desktop_agent, Invocation, OpenDataSciConfig
 
 config = OpenDataSciConfig(
     provider="openai",
@@ -263,7 +262,7 @@ config = OpenDataSciConfig(
     openai_api_key="sk-...",
 )
 
-async with create_agent("data.parquet", config=config) as agent:
+async with create_desktop_agent("data.parquet", config=config) as agent:
     async for event in agent.astream(Invocation.from_text("Train a gradient-boosting model on the target column.")):
         ...
 ```

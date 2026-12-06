@@ -1,6 +1,6 @@
 # OpenDataSciConfig
 
-`OpenDataSciConfig` is the single configuration object accepted by `create_agent` and `Agent`. Every field can be set via:
+`OpenDataSciConfig` is the single configuration object accepted by `create_desktop_agent` and `Agent`. Every field can be set via:
 
 1. Direct constructor argument
 2. Environment variable (see the alias column below)
@@ -85,14 +85,13 @@ config = OpenDataSciConfig.from_yaml("opendatasci_config.yaml")
 |-------|---------|---------|-------------|
 | `desktop_code_exec_timeout` | `CODE_EXEC_TIMEOUT` | `1800` | Max seconds for a single execution in the desktop sandbox |
 | `enable_image_rendering` | `ENABLE_IMAGE_RENDERING` | `False` | Whether the `render_image` tool is offered to the agent. Set internally by the TUI based on terminal graphics-protocol support — not typically set by hand |
-| `opendatasci_mode` | `OPENDATASCI_MODE` | `desktop` | Where OpenDataSci runs: `desktop` (the TUI, a script or a notebook on the user's machine) or `cloud` (served to others). In `desktop` mode `create_agent()` lets agents in the same workspace message each other, runs code in a managed Python environment the agent can extend with `install_python_packages`, and offers the `python-environment` skill. In `cloud` mode none of that exists; the sandbox brings its own packages and the agent lists them with `list_python_libs` |
 | `deep_learning` | `DEEP_LEARNING` | `False` | Include the deep-learning frameworks (PyTorch, JAX, ...) in the desktop Python environment, and let sandboxed code use the machine's GPU. A large download; the TUI asks on first launch when this is unset. Desktop mode only |
 
 ### MCP
 
 | Field | Env var | Default | Description |
 |-------|---------|---------|-------------|
-| `mcp_servers` | `MCP_SERVERS` | `[]` | MCP tool server URLs |
+| `mcp_servers` | `MCP_SERVERS` | `[]` | MCP servers for a desktop agent (`create_desktop_agent`); an `Agent` you wire yourself gets them from its `mcp_server_store` ([Deploying on AWS](cloud.md#mcp-servers)) |
 
 ---
 

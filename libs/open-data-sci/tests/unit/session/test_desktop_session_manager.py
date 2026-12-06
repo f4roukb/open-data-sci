@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from opendatasci.session import DesktopSessionManager, SessionThread
+from opendatasci.session import SessionThread
+from opendatasci.session.desktop_session_manager import DesktopSessionManager
 from opendatasci.workspace.base import OPENDATASCI_DIRNAME
 
 # ---------------------------------------------------------------------------

@@ -7,31 +7,51 @@
 The agent must be used as an async context manager. The sandbox is created on entry and closed on exit:
 
 ```python
-from opendatasci import Invocation, create_agent
+from opendatasci import Invocation, create_desktop_agent
 
-async with create_agent("data.csv") as agent:
+async with create_desktop_agent("data.csv") as agent:
     async for event in agent.astream(Invocation.from_text("Describe this dataset")):
         print(event)
 ```
 
-For advanced use cases where you need to control each dependency explicitly, construct the agent directly:
+To choose each dependency yourself, for example to serve agents from the cloud ([Deploying on AWS](cloud.md)), construct `Agent` directly. Every dependency that holds state is required, and `Agent` has no desktop defaults. This is roughly what `create_desktop_agent()` does, without messaging and the managed Python environment:
 
 ```python
-from opendatasci.agents.agents import Agent
+from pathlib import Path
+
+from langgraph.checkpoint.memory import MemorySaver
+
+from opendatasci import Agent, Invocation, OpenDataSciConfig
+from opendatasci.configs import OpenDataSciMode
+from opendatasci.context.desktop import DesktopContextStore
+from opendatasci.sandbox.srt import SRTSandboxFactory
+from opendatasci.session.desktop_session_manager import DesktopSessionManager
+from opendatasci.skills.desktop_store import DesktopSkillStore
+from opendatasci.tasks.desktop_task_manager import DesktopBackgroundTaskManager, worker_outputs_dir
 from opendatasci.workspace.desktop import DesktopWorkspace
-from opendatasci import Invocation, OpenDataSciConfig
 
-workspace = DesktopWorkspace("./data/")
-config = OpenDataSciConfig(provider="anthropic")
-
-async with Agent(workspace=workspace, config=config) as agent:
+path = Path("./data").resolve()
+async with Agent(
+    workspace=DesktopWorkspace(path),
+    session_id="s1",
+    tenant_id="me",  # who the agent works for: create_desktop_agent uses the OS user
+    session_manager=DesktopSessionManager(path, "s1"),
+    context_store=DesktopContextStore(path),
+    skill_store=DesktopSkillStore(mode=OpenDataSciMode.DESKTOP),  # the built-in skills
+    background_task_manager=DesktopBackgroundTaskManager(output_root=worker_outputs_dir()),
+    sandbox_factory=SRTSandboxFactory(),
+    checkpointer=MemorySaver(),  # in memory: use a shared one with several replicas
+    config=OpenDataSciConfig(provider="anthropic"),
+) as agent:
     async for event in agent.astream(Invocation.from_text("Analyse sales trends")):
         ...
 ```
 
+The skill store's `mode` decides which skills are offered: `CLOUD` hides the desktop-only ones (see [Skills](skills.md)).
+
 ## Agent ID and messaging
 
-Each agent has an `agent_id`, set on creation (`Agent(agent_id=...)`, a new short ID by default), separate from its session ID. Other agents working in the same workspace address it by that ID. Pass a `cross_session_manager` to let the agent list and message them; `create_agent()` does this on the desktop. See [Agent Messaging](communication.md).
+Each agent has an `agent_id`, set on creation (`Agent(agent_id=...)`, a new short ID by default), separate from its session ID. Other agents working in the same workspace address it by that ID. Pass a `cross_session_manager` to let the agent list and message them; `create_desktop_agent()` does this on the desktop. See [Agent Messaging](communication.md).
 
 ## Streaming events
 
@@ -93,24 +113,25 @@ print("Compacted:", summary)
 
 A session manager tracks the mapping from a session to its conversation threads in the graph checkpointer. Clearing the conversation (`clear_chat_history`) creates a new thread, so no prior state is visible to the LLM on the next turn.
 
-The default `DesktopSessionManager` persists this mapping to `.opendatasci/session.json` inside the workspace. For cloud or multi-process deployments — where two agent instances must share a conversation — replace it with a custom `BaseSessionManager` backed by shared storage:
+`create_desktop_agent()` uses `DesktopSessionManager`, which persists this mapping to `.opendatasci/session.json` inside the workspace. For cloud or multi-process deployments — where two agent instances must share a conversation — replace it with a custom `BaseSessionManager` backed by shared storage:
 
 ```python
 import uuid
-from opendatasci.session import BaseSessionManager
+from opendatasci.session.base import BaseSessionManager
 
 class RedisSessionManager(BaseSessionManager):
     async def get_or_create_thread(self) -> uuid.UUID: ...
     async def create_thread(self) -> uuid.UUID: ...
     async def get_current_thread(self) -> uuid.UUID: ...
 
-from opendatasci.agents.agents import Agent
-from opendatasci import DesktopWorkspace, OpenDataSciConfig
+from opendatasci import Agent
 
 async with Agent(
-    workspace=DesktopWorkspace("data/"),
+    workspace=workspace,
+    session_id="s1",
+    tenant_id="me",
     session_manager=RedisSessionManager(),
-    config=OpenDataSciConfig(),
+    # ...and the other dependencies, as in Agent
 ) as agent:
     ...
 ```

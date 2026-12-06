@@ -131,11 +131,12 @@ Full installation and configuration instructions are in the [library README](lib
 
 ## Examples
 
-The [examples directory](libs/open-data-sci/examples/README.md) covers every supported provider across three usage patterns:
+The [examples directory](libs/open-data-sci/examples/README.md) covers every supported provider across four usage patterns:
 
 - **TUI walkthroughs**: interactive sessions with slash commands, file attachments, and keyboard shortcuts
 - **Batch scripts**: run the agent autonomously with no human in the loop
 - **Jupyter notebooks**: end-to-end ML workflows with the agent kept alive across cells
+- **A2A service**: a FastAPI app serving the agent over HTTP, locally or stateless on AWS
 - **YAML config files**: annotated provider configurations ready to drop in
 
 ---

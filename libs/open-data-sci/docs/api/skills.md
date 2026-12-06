@@ -25,15 +25,15 @@ metadata:
 ---
 ```
 
-A store built with a `mode` (the agent's default store uses the configured `opendatasci_mode`) offers only the skills available in that mode.
+A store built with a `mode` offers only the skills available in that mode: `create_desktop_agent()` builds one for `DESKTOP`; a service serving agents to others builds its store for `CLOUD` ([Deploying on AWS](cloud.md)).
 
 ## Built-in skills
 
-The library ships with built-in skills covering data science, machine learning, deep learning, competitive data science, quantitative analysis, data science education, and curated entry points into specific external sites (`kaggle-com`, `arxiv-org`, `huggingface-co`, `github-com`, `paperswithcode-com`, `finance-yahoo-com`). In `desktop` mode there is one more, `python-environment`, which explains the agent's managed Python environment, MLflow experiment tracking and the installable libraries. They are loaded automatically; no configuration is needed.
+The library ships with built-in skills covering data science, machine learning, deep learning, competitive data science, quantitative analysis, data science education, and curated entry points into specific external sites (`kaggle-com`, `arxiv-org`, `huggingface-co`, `github-com`, `paperswithcode-com`, `finance-yahoo-com`). On the desktop there is one more, `python-environment`, which explains the agent's managed Python environment, MLflow experiment tracking and the installable libraries. They are loaded automatically; no configuration is needed.
 
 ## Custom skills
 
-`create_agent()` scans skills in three layers, in increasing order of precedence: the
+`create_desktop_agent()` scans skills in three layers, in increasing order of precedence: the
 bundled built-ins, then the current workspace's own `.opendatasci/skills/` directory, then an
 explicit `OpenDataSciConfig.skills_directory` (or the `SKILLS_DIRECTORY` env var) override if
 set. A name that exists at more than one layer resolves to the highest-precedence one.
@@ -61,11 +61,11 @@ my_skills/
 ```
 
 ```python
-from opendatasci import create_agent, OpenDataSciConfig
+from opendatasci import create_desktop_agent, OpenDataSciConfig
 
 config = OpenDataSciConfig(skills_directory="my_skills/")
 
-async with create_agent("data.csv", config=config) as agent:
+async with create_desktop_agent("data.csv", config=config) as agent:
     ...
 ```
 
@@ -75,22 +75,21 @@ in its own sandbox.
 
 ## Custom skill store
 
-Subclass `BaseSkillStore` to load skills from any source (a database, remote store, etc.) and pass the instance to `Agent`.:
+Subclass `BaseSkillStore` to load skills from any source (a database, remote store, etc.) and pass the instance to `Agent`. Implement the three storage methods below; the public `list_skills`, `load` and `load_file` call them and leave out the skills not available in the store's `mode`.
 
 ```python
 from opendatasci.skills.base import BaseSkillStore, Skill, SkillFile
-from opendatasci.agents.agents import Agent
-from opendatasci import DesktopWorkspace, OpenDataSciConfig
+from opendatasci import Agent
 
 class RemoteSkillStore(BaseSkillStore):
-    async def list_skills(self) -> dict[str, Skill]: ...
-    async def load(self, name: str) -> Skill | None: ...
-    async def load_file(self, skill: str, path: str) -> SkillFile | None: ...
+    async def _list_skills(self) -> dict[str, Skill]: ...
+    async def _load(self, name: str) -> Skill | None: ...
+    async def _load_file(self, skill: str, path: str) -> SkillFile | None: ...
 
 async with Agent(
-    workspace=DesktopWorkspace("data.csv"),
+    workspace=workspace,
     skill_store=RemoteSkillStore(),
-    config=OpenDataSciConfig(),
+    # ...and the other dependencies, as in Agent
 ) as agent:
     ...
 ```

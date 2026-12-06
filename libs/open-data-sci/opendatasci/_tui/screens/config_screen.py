@@ -31,12 +31,8 @@ from textual.widgets.option_list import Option
 
 from opendatasci._tui.config.config_tree import ConfigLeaf, ConfigNode, diff_values
 from opendatasci._tui.style.theme import active as theme
-from opendatasci.tools.mcp import (
-    MCPServerSpec,
-    MCPTransport,
-    check_mcp_server,
-    load_named_mcp_servers,
-)
+from opendatasci.integrations.desktop import load_named_mcp_servers
+from opendatasci.tools.mcp import MCPServerSpec, MCPTransport, check_mcp_server
 
 _SAVE = "Save changes"
 _DISCARD = "Discard changes"

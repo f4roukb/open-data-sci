@@ -131,6 +131,8 @@ ignore = ["E501"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+# tests/pyenv installs packages for real: run it explicitly (make test-pyenv).
+norecursedirs = [".*", "*.egg", "_darcs", "build", "CVS", "dist", "node_modules", "venv", "{arch}", "pyenv"]
 
 [tool.mypy]
 python_version = "3.12"

@@ -1,14 +1,13 @@
 """DesktopWorkspace — filesystem-backed workspace container."""
 
 import asyncio
-import fcntl
 import os
-import tempfile
 from pathlib import Path
 from typing import override
 
 import xxhash
 
+from opendatasci._utils.fs_utils import atomic_write, locked
 from opendatasci._utils.hash_utils import hash_path
 from opendatasci.workspace.base import (
     OPENDATASCI_DIRNAME,
@@ -53,6 +52,11 @@ class DesktopWorkspace(BaseWorkspace):
             raise FileNotFoundError(f"Path not found: {p}")
         self._directory: Path = (p.parent if p.is_file() else p).resolve()
 
+    @property
+    @override
+    def local_directory(self) -> Path:
+        return self._directory
+
     @override
     def get_reference(self) -> str:
         return str(self._directory)
@@ -88,32 +92,9 @@ class DesktopWorkspace(BaseWorkspace):
         return file
 
     def _write_if_unchanged(self, file: Path, content: bytes, expected_version: str | None) -> str:
-        state_dir = self._directory / OPENDATASCI_DIRNAME
-        state_dir.mkdir(exist_ok=True)
-        with open(state_dir / _WRITE_LOCK_FILE, "a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            try:
-                current = _version(file.read_bytes()) if file.exists() else None
-                if current != expected_version:
-                    raise WorkspaceConflictError(
-                        f"'{file.relative_to(self._directory)}' has changed."
-                    )
-                _replace_atomically(file, content)
-            finally:
-                fcntl.flock(lock, fcntl.LOCK_UN)
+        with locked(self._directory / OPENDATASCI_DIRNAME / _WRITE_LOCK_FILE):
+            current = _version(file.read_bytes()) if file.exists() else None
+            if current != expected_version:
+                raise WorkspaceConflictError(f"'{file.relative_to(self._directory)}' has changed.")
+            atomic_write(file, content, new_file_mode=0o666 & ~_UMASK)
         return _version(content)
-
-
-def _replace_atomically(file: Path, content: bytes) -> None:
-    """Write *content* to *file* via a temp file, keeping the file's permissions."""
-    file.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=file.parent, prefix=f".{file.name}.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(content)
-        mode = file.stat().st_mode & 0o7777 if file.exists() else 0o666 & ~_UMASK
-        os.chmod(tmp, mode)
-        os.replace(tmp, file)
-    except BaseException:
-        os.unlink(tmp)
-        raise

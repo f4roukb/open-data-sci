@@ -81,6 +81,20 @@ class SandboxExecResult(MutableStrictBaseModel):
         error = payload.get("error", "Unknown execution error")
         return cls(success=False, error=error, stdout=stdout, code=code)
 
+    @classmethod
+    def from_cli(
+        cls, command: str, *, stdout: str, stderr: str, exit_code: int
+    ) -> "SandboxExecResult":
+        """The result of running CLI *command*: its output streams combined, failed
+        unless *exit_code* is 0."""
+        success = exit_code == 0
+        return cls(
+            success=success,
+            stdout="\n".join(filter(None, [stdout, stderr])),
+            error=None if success else f"Command failed (exit {exit_code})",
+            code=command,
+        )
+
 
 ALLOWED_CLI_COMMANDS: frozenset[str] = frozenset(
     {
@@ -130,7 +144,7 @@ ALLOWED_CLI_COMMANDS: frozenset[str] = frozenset(
         "tar",
         "zip",
         # GitHub CLI — network scoped to GitHub's hosts only (see
-        # SRTSandbox._make_cli_config); intended for read-oriented subcommands
+        # SRTSandbox._make_config); intended for read-oriented subcommands
         # (view/list/diff/search/api GET). Only the binary name is checked
         # here, so this trusts callers to stick to that contract rather than
         # write subcommands (create/merge/delete), same as the existing trust

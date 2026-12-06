@@ -9,13 +9,13 @@ from pathlib import Path
 
 import pytest
 
-from opendatasci.communication import DesktopCrossSessionCommunicationManager
 from opendatasci.communication.base import (
     AgentType,
     InterAgentMessage,
     new_agent_id,
     to_agent_to_agent_message,
 )
+from opendatasci.communication.desktop import DesktopCrossSessionCommunicationManager
 
 Manager = DesktopCrossSessionCommunicationManager
 
@@ -110,6 +110,7 @@ class TestMessaging:
         metadata, text = to_agent_to_agent_message(message).render().content
         assert metadata["text"].startswith("<message_metadata><origin>agent</origin>")
         assert text["text"] == "Agent 3f9c2a7e messaged you:\n\nDone with sales.csv."
+        assert text["text"] == message.for_recipient()
 
     async def test_receive_drains_the_inbox(self, tmp_path: Path) -> None:
         async with _manager(tmp_path, "a") as a, _manager(tmp_path, "b") as b:

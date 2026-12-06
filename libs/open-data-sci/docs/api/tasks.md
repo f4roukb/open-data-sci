@@ -30,7 +30,7 @@ This background-scheduling layer is backed by `opendatasci.tasks`.
 
 While a turn is already in progress, the agent drains its own task manager automatically as work completes, so a result can change what it does next within the same turn rather than sitting unused until the turn ends. Starting a *new* turn to deliver a result — when the agent is otherwise idle, or once the current turn wraps up — is the driving caller's job: the bundled TUI does this for you by watching `listen_task_updates()` and kicking off a turn as soon as one is warranted, so if you're using the TUI you never need to think about this at all.
 
-**Bringing your own task tracking.** `BackgroundTaskManagerBase` is an abstract interface, not a hardwired implementation. The bundled **`BackgroundTaskManager`** runs tasks in-process via `asyncio` (pass `output_root` to its constructor to also persist each result to `<output_root>/<task_id>.md`), but a deployment that already tracks work elsewhere — a database, a job queue, a message broker — can back `agent.task_manager` with its own implementation instead, as long as it satisfies the same interface. Driving a turn's start is always the caller's job regardless of implementation: build an `Invocation` tagged `origin=MessageOrigin.TASK` for a finished task's result and pass it to `astream()` alongside (or instead of) user text — see [Agent](agent.md).
+**Bringing your own task tracking.** `BackgroundTaskManagerBase` is an abstract interface, not a hardwired implementation. The bundled **`DesktopBackgroundTaskManager`** runs tasks in-process via `asyncio` (pass `output_root` to its constructor to also persist each result to `<output_root>/<task_id>.md`), but a deployment that already tracks work elsewhere — a database, a job queue, a message broker — can back `agent.task_manager` with its own implementation instead, as long as it satisfies the same interface. Driving a turn's start is always the caller's job regardless of implementation: build an `Invocation` tagged `origin=MessageOrigin.TASK` for a finished task's result and pass it to `astream()` alongside (or instead of) user text — see [Agent](agent.md).
 
 ## Activity log
 
@@ -87,7 +87,7 @@ This is exposed to the agent as the `monitor_task` tool, alongside `check_task`/
 
 ---
 
-::: opendatasci.tasks.desktop_task_manager.BackgroundTaskManager
+::: opendatasci.tasks.desktop_task_manager.DesktopBackgroundTaskManager
     options:
       show_root_heading: true
       show_source: false

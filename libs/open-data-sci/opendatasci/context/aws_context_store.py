@@ -3,23 +3,17 @@
 Requires the ``aws`` extra (``boto3``).
 """
 
-import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
 from typing import Any, AsyncGenerator, Self
 
-import boto3
-
+from opendatasci._utils.aws_utils import aws_call, aws_client
 from opendatasci._utils.dynamodb_utils import create_table as create_table
 from opendatasci._utils.frontmatter import join_frontmatter, split_frontmatter
-from opendatasci.context import okf
-from opendatasci.context.base import BaseContextStore, Concept, append_notes, render_dataset_info
+from opendatasci.context.base import BaseContextStore, Concept, ConceptKind
 from opendatasci.context.plans import Plan
 from opendatasci.workspace.base import BaseWorkspace
-
-_NOTES = "notes"
-_PROFILE = "profile"
 
 
 class DynamoDBContextStore(BaseContextStore):
@@ -59,81 +53,47 @@ class DynamoDBContextStore(BaseContextStore):
         self._table_name = table_name
         self._tenant_id = tenant_id
         self._workspace = workspace
-        self._client = client if client is not None else boto3.client("dynamodb")
+        self._client = client if client is not None else aws_client("dynamodb")
 
     @asynccontextmanager
     async def session(self) -> AsyncGenerator[Self, None]:
         yield self
 
-    # ── Datasets ─────────────────────────────────────────────────────────────
-
-    async def read_dataset_info(self, dataset_path: str) -> str:
-        path, hash_hex = await self._resolve(dataset_path)
-        return render_dataset_info(
-            PurePosixPath(path).name,
-            notes=await self._read_concept(hash_hex, _NOTES),
-            profile=await self._read_concept(hash_hex, _PROFILE),
-        )
-
-    async def update_dataset_info(self, dataset_path: str, update: str, merge: bool = True) -> str:
-        path, hash_hex = await self._resolve(dataset_path)
-        existing = await self._read_concept(hash_hex, _NOTES) if merge else None
-        content = append_notes(existing[1] if existing else None, update)
-        name = PurePosixPath(path).name
-        await self._save_concept(
-            path, hash_hex, _NOTES, okf.NOTES_TYPE, f"Notes on {name}", content
-        )
-        return f"dynamodb://{self._table_name}/{self._dataset_pk(hash_hex)}/{_NOTES}"
-
-    async def get_profile_info(self, dataset_path: str) -> tuple[str, str, str | None]:
-        path, hash_hex = await self._resolve(dataset_path)
-        profile = await self._read_concept(hash_hex, _PROFILE)
-        return path, hash_hex, profile[1] if profile else None
-
-    async def save_dataset_profile(self, dataset_path: str, hash_hex: str, content: str) -> None:
-        name = PurePosixPath(dataset_path).name
-        await self._save_concept(
-            dataset_path, hash_hex, _PROFILE, okf.PROFILE_TYPE, f"Profile of {name}", content
-        )
+    # ── Dataset storage ──────────────────────────────────────────────────────
 
     async def _resolve(self, dataset_path: str) -> tuple[str, str]:
         path = PurePosixPath(dataset_path).as_posix()
         return path, await self._workspace.get_version(path)
 
+    def _resource(self, path: str) -> str:
+        return path
+
     def _dataset_pk(self, hash_hex: str) -> str:
         return f"{self._tenant_id}#dataset#{hash_hex}"
 
-    async def _read_concept(self, hash_hex: str, sk: str) -> Concept | None:
-        response = await asyncio.to_thread(
+    async def _read_concept(self, hash_hex: str, kind: ConceptKind) -> Concept | None:
+        response = await aws_call(
             self._client.get_item,
             TableName=self._table_name,
-            Key={"pk": {"S": self._dataset_pk(hash_hex)}, "sk": {"S": sk}},
+            Key={"pk": {"S": self._dataset_pk(hash_hex)}, "sk": {"S": kind}},
             ConsistentRead=True,
         )
         item = response.get("Item")
         return split_frontmatter(item["document"]["S"]) if item else None
 
-    async def _save_concept(
-        self, resource: str, hash_hex: str, sk: str, type: str, title: str, body: str
-    ) -> None:
-        existing = await self._read_concept(hash_hex, sk)
-        meta = okf.concept(
-            existing[0] if existing else {},
-            type=type,
-            title=title,
-            resource=resource,
-            content_hash=hash_hex,
-            now=datetime.now(timezone.utc),
-        )
-        await asyncio.to_thread(
+    async def _write_concept(
+        self, hash_hex: str, kind: ConceptKind, meta: dict[str, Any], body: str
+    ) -> str:
+        await aws_call(
             self._client.put_item,
             TableName=self._table_name,
             Item={
                 "pk": {"S": self._dataset_pk(hash_hex)},
-                "sk": {"S": sk},
+                "sk": {"S": kind},
                 "document": {"S": join_frontmatter(meta, body)},
             },
         )
+        return f"dynamodb://{self._table_name}/{self._dataset_pk(hash_hex)}/{kind}"
 
     # ── Plans ────────────────────────────────────────────────────────────────
 
@@ -146,7 +106,7 @@ class DynamoDBContextStore(BaseContextStore):
 
     async def save_plan(self, session_id: str, content: str) -> None:
         created_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
-        await asyncio.to_thread(
+        await aws_call(
             self._client.put_item,
             TableName=self._table_name,
             Item={
@@ -177,12 +137,12 @@ class DynamoDBContextStore(BaseContextStore):
         }
         if newest_only:
             query["Limit"] = 1
-        response = await asyncio.to_thread(self._client.query, **query)
+        response = await aws_call(self._client.query, **query)
         items: list[dict[str, Any]] = response["Items"]
         return items
 
     async def _delete(self, item: dict[str, Any]) -> None:
-        await asyncio.to_thread(
+        await aws_call(
             self._client.delete_item,
             TableName=self._table_name,
             Key={"pk": item["pk"], "sk": item["sk"]},

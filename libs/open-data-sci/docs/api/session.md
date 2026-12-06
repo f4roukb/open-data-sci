@@ -76,13 +76,12 @@ class MyRemoteSandboxFactory(BaseSandboxFactory):
 Pass the factory to `Agent`:
 
 ```python
-from opendatasci.agents.agents import Agent
-from opendatasci import DesktopWorkspace, OpenDataSciConfig
+from opendatasci import Agent
 
 async with Agent(
-    workspace=DesktopWorkspace("data.csv"),
+    workspace=workspace,
     sandbox_factory=MyRemoteSandboxFactory(),
-    config=OpenDataSciConfig(),
+    # ...and the other dependencies, as in Agent
 ) as agent:
     ...
 ```

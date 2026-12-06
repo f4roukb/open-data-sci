@@ -517,15 +517,27 @@ class TestInternalStateIsReadOnly:
     """``sandbox_runtime`` is stubbed in unit tests, so read the config's arguments."""
 
     @staticmethod
-    def _filesystem(sandbox: SRTSandbox, make_config: str = "_make_config") -> dict:
+    def _config(sandbox: SRTSandbox, cli: bool = False) -> dict:
         with patch("opendatasci.sandbox.srt.SandboxRuntimeConfig", side_effect=dict):
-            return getattr(sandbox, make_config)()["filesystem"]
+            return sandbox._make_config(cli=cli)  # type: ignore[return-value]
 
-    @pytest.mark.parametrize("make_config", ["_make_config", "_make_cli_config"])
-    def test_config_denies_writes_to_opendatasci(self, tmp_path: Path, make_config: str) -> None:
+    @classmethod
+    def _filesystem(cls, sandbox: SRTSandbox, cli: bool = False) -> dict:
+        return cls._config(sandbox, cli)["filesystem"]
+
+    def test_only_cli_commands_reach_the_network(self, tmp_path: Path) -> None:
         sandbox = SRTSandbox(workspace_path=tmp_path)
         try:
-            filesystem = self._filesystem(sandbox, make_config)
+            assert self._config(sandbox)["network"]["allowed_domains"] == []
+            assert "github.com" in self._config(sandbox, cli=True)["network"]["allowed_domains"]
+        finally:
+            shutil.rmtree(sandbox._session_dir, ignore_errors=True)
+
+    @pytest.mark.parametrize("cli", [False, True])
+    def test_config_denies_writes_to_opendatasci(self, tmp_path: Path, cli: bool) -> None:
+        sandbox = SRTSandbox(workspace_path=tmp_path)
+        try:
+            filesystem = self._filesystem(sandbox, cli)
             assert filesystem["deny_write"] == [
                 str(tmp_path / ".opendatasci"),
                 str(_agent_messaging_dir()),

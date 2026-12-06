@@ -5,7 +5,7 @@ Concerns deliberately kept here:
   - Input routing (on_input_changed, on_submit)
   - Slash-command dispatch
   - Choice-prompt state machine
-  - Action methods (reset, clear, compact, show_help, stop, ls_workspace)
+  - Action methods (clear, compact, show_help, stop, ls_workspace)
   - The /config (alias /settings), /models config panel (open_config_panel + _apply_config_changes)
 
 Everything else has been extracted into focused sibling modules:
@@ -68,9 +68,9 @@ from opendatasci._tui.style import theme as _theme
 from opendatasci._tui.style.theme import active as theme
 from opendatasci._utils.background_tasks_utils import merge_task_updates
 from opendatasci.agents.agents import Invocation
-from opendatasci.agents.agents_factory import create_agent
-from opendatasci.communication.base import to_agent_to_agent_message
+from opendatasci.agents.agents_factory import create_desktop_agent
 from opendatasci.configs import PROVIDER_KEY_FIELD, OpenDataSciConfig
+from opendatasci.integrations.desktop import load_global_mcp_servers, save_global_mcp_servers
 from opendatasci.memory.messages import MessageOrigin
 from opendatasci.models.providers import Provider
 from opendatasci.streaming import AgentStreamEvent, BaseAgentStreamEvent
@@ -90,11 +90,7 @@ from opendatasci.streaming.events import (
     UsageEvent,
 )
 from opendatasci.tasks.base import BackgroundTaskStatus, BackgroundTaskUpdate
-from opendatasci.tools.mcp import (
-    MCPServerSpec,
-    load_global_mcp_servers,
-    save_global_mcp_servers,
-)
+from opendatasci.tools.mcp import MCPServerSpec
 
 logger = logging.getLogger(__name__)
 
@@ -247,7 +243,7 @@ class CLIController:
             self._cfg = cfg
 
             agent = await self._exit_stack.enter_async_context(
-                create_agent(self._workspace_path, config=cfg)
+                create_desktop_agent(self._workspace_path, config=cfg)
             )
             workspace_path = Path(agent._workspace.get_reference())
             self._service = OpenDataSciTuiService(
@@ -374,7 +370,7 @@ class CLIController:
         if self._awaiting_choice:
             if not raw:
                 return SubmitAction.NONE, ""
-            if raw.split()[0] in {"/exit", "/reset", "/clear"}:
+            if raw.split()[0] in {"/exit", "/clear"}:
                 self._exit_choice_mode()
                 should_quit = await self._handle_slash(raw)
                 return (SubmitAction.QUIT if should_quit else SubmitAction.NONE), ""
@@ -537,10 +533,8 @@ class CLIController:
         if manager is None or not manager.has_messages():
             return []
         return [
-            Invocation(
-                content=(msg := to_agent_to_agent_message(message)).content,
-                created_at=msg.created_at,
-                origin=MessageOrigin.AGENT,
+            Invocation.from_text(
+                message.for_recipient(), origin=MessageOrigin.AGENT, created_at=message.sent_at
             )
             for message in await manager.receive()
         ]
@@ -806,8 +800,6 @@ class CLIController:
             return True
         elif cmd == "/clear":
             await self.clear_conv()
-        elif cmd == "/reset":
-            await self.reset()
         elif cmd == "/compact":
             await self.compact()
         elif cmd == "/ls-workspace":
@@ -836,28 +828,12 @@ class CLIController:
 
     # ── Actions ───────────────────────────────────────────────────────────────
 
-    async def reset(self) -> None:
-        """Reset agent session and reload data from disk.
-
-        No confirmation output: the conversation is cleared and the sole
-        remaining message is the "/reset" the user just entered, so they can
-        see what they ran without it competing with the (now-empty) chat.
-        """
-        self._awaiting_approval = False  # the prompt widget is removed with the messages
-        self._clear_pending_queue()
-        if self._service is not None:
-            try:
-                await self._service.clear_context()
-            except Exception:
-                logger.exception("Failed to reset session")
-        self._ui.clear_messages()
-        self._ui.clear_turn_status()
-        await self._ui.add_message("user", "/reset").finish()
-
     async def clear_conv(self) -> None:
         """Clear all conversation context.
 
-        No confirmation output — same rationale as ``reset()``.
+        No confirmation output: the conversation is cleared and the sole
+        remaining message is the "/clear" the user just entered, so they can
+        see what they ran without it competing with the (now-empty) chat.
         """
         if self._agent_running:
             # A still-running turn would write the cleared conversation back
@@ -992,7 +968,7 @@ class CLIController:
                 mcp_servers = load_global_mcp_servers()
             cfg = new_base_config.model_copy(update={"mcp_servers": mcp_servers})
             agent = await exit_stack.enter_async_context(
-                create_agent(self._workspace_path, config=cfg)
+                create_desktop_agent(self._workspace_path, config=cfg)
             )
             workspace_path = Path(agent._workspace.get_reference())
             service = OpenDataSciTuiService(
@@ -1047,7 +1023,7 @@ class CLIController:
             handle.remove()
 
     def _clear_pending_queue(self) -> None:
-        """Silently drop all queued messages (used by /reset and /clear)."""
+        """Silently drop all queued messages (used by /clear)."""
         for message in self._pending_queue.cancel_all():
             self._discard_pending_handle(message.id)
 

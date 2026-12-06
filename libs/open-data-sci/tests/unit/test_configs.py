@@ -273,23 +273,14 @@ class TestSkillsDirectoryConfig:
 
 
 class TestOpenDataSciMode:
-    def test_defaults_to_desktop(self) -> None:
-        assert OpenDataSciConfig().opendatasci_mode is OpenDataSciMode.DESKTOP
-
     def test_values_are_the_plain_words(self) -> None:
         assert [mode.value for mode in OpenDataSciMode] == ["desktop", "cloud"]
 
-    def test_accepts_the_mode_by_name_or_value(self) -> None:
-        assert OpenDataSciConfig(opendatasci_mode="cloud").opendatasci_mode is OpenDataSciMode.CLOUD
-        assert OpenDataSciConfig(OPENDATASCI_MODE="cloud").opendatasci_mode is OpenDataSciMode.CLOUD
-
-    def test_reads_the_environment_variable(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv("OPENDATASCI_MODE", "cloud")
-        assert OpenDataSciConfig().opendatasci_mode is OpenDataSciMode.CLOUD
-
-    def test_rejects_unknown_modes(self) -> None:
-        with pytest.raises(ValidationError):
-            OpenDataSciConfig(opendatasci_mode="server")
+    def test_is_not_a_config_setting(self, tmp_path) -> None:
+        # The skill store says which mode it serves; old config files still load.
+        f = tmp_path / "cfg.yaml"
+        f.write_text("opendatasci_mode: cloud\n")
+        assert not hasattr(OpenDataSciConfig.from_yaml(f), "opendatasci_mode")
 
 
 class TestDeepLearning:

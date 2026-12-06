@@ -4,7 +4,6 @@ import asyncio
 import json
 import os
 import shutil
-import tempfile
 import time
 import uuid
 from datetime import datetime
@@ -12,7 +11,11 @@ from pathlib import Path
 from typing import Any, override
 
 from opendatasci._utils.datetime_utils import datetime_now
-from opendatasci._utils.fs_utils import AGENT_MESSAGING_DIR, opendatasci_temp_dir
+from opendatasci._utils.fs_utils import (
+    AGENT_MESSAGING_DIR,
+    atomic_write,
+    opendatasci_temp_dir,
+)
 from opendatasci.communication.base import (
     AgentInfo,
     AgentType,
@@ -31,16 +34,8 @@ def agent_messaging_dir() -> Path:
     return path
 
 
-def _write_atomically(path: Path, data: dict[str, Any]) -> None:
-    # Dot-prefixed temporary names are ignored by readers until the rename.
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f)
-        os.replace(tmp, path)
-    except BaseException:
-        os.unlink(tmp)
-        raise
+def _write_json(path: Path, data: dict[str, Any]) -> None:
+    atomic_write(path, json.dumps(data).encode("utf-8"))
 
 
 def _is_running(pid: int) -> bool:
@@ -99,7 +94,7 @@ class DesktopCrossSessionCommunicationManager(BaseCrossSessionCommunicationManag
     @override
     async def start(self) -> None:
         self._inbox.mkdir(parents=True, exist_ok=True)
-        _write_atomically(
+        _write_json(
             self._own_dir / _PRESENCE_FILE,
             {
                 "pid": os.getpid(),
@@ -125,18 +120,18 @@ class DesktopCrossSessionCommunicationManager(BaseCrossSessionCommunicationManag
         if agent_id is not None and agent_id not in running:
             raise LookupError(f"No running agent with ID '{agent_id}'.")
         recipients = [agent_id] if agent_id is not None else running
-        message_id = uuid.uuid4().hex
-        message = {
-            "message_id": message_id,
-            "sender_id": self.agent_id,
-            "content": content,
-            "sent_at": datetime_now().isoformat(),
-        }
+        message = InterAgentMessage(
+            message_id=uuid.uuid4().hex,
+            sender_id=self.agent_id,
+            content=content,
+            sent_at=datetime_now(),
+        )
+        data = message.model_dump_json().encode("utf-8")
         delivered = []
         for recipient in recipients:
             inbox = self._agents_dir / recipient / _INBOX_DIRNAME
             try:
-                _write_atomically(inbox / f"{time.time_ns():020d}-{message_id}.json", message)
+                atomic_write(inbox / f"{time.time_ns():020d}-{message.message_id}.json", data)
             except FileNotFoundError:  # the recipient stopped meanwhile
                 continue
             delivered.append(recipient)
@@ -146,16 +141,8 @@ class DesktopCrossSessionCommunicationManager(BaseCrossSessionCommunicationManag
     async def receive(self) -> list[InterAgentMessage]:
         messages = []
         for path in self._pending():
-            data = json.loads(path.read_text(encoding="utf-8"))
+            messages.append(InterAgentMessage.model_validate_json(path.read_bytes()))
             path.unlink()
-            messages.append(
-                InterAgentMessage(
-                    message_id=data["message_id"],
-                    sender_id=data["sender_id"],
-                    content=data["content"],
-                    sent_at=datetime.fromisoformat(data["sent_at"]),
-                )
-            )
         return messages
 
     @override

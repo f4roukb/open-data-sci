@@ -31,9 +31,9 @@
 === "Python SDK"
 
     ```python
-    from opendatasci import create_agent, Invocation
+    from opendatasci import create_desktop_agent, Invocation
 
-    async with create_agent("data.csv") as agent:
+    async with create_desktop_agent("data.csv") as agent:
         invocation = Invocation.from_text("Summarise this dataset.")
         async for event in agent.astream(invocation):
             if event.type == "token":

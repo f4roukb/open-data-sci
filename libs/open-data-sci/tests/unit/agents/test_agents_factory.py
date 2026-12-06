@@ -1,15 +1,18 @@
 """Unit tests for opendatasci.agents.agents_factory."""
 
+import getpass
 from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 
-class TestCreateAgent:
-    async def test_create_agent_constructs_components_from_path(self, tmp_path: Path) -> None:
-        """`create_agent` builds an Agent on the workspace at *path*, usable as an
+class TestCreateDesktopAgent:
+    async def test_create_desktop_agent_constructs_components_from_path(
+        self, tmp_path: Path
+    ) -> None:
+        """`create_desktop_agent` builds an Agent on the workspace at *path*, usable as an
         async context manager."""
-        from opendatasci.agents.agents_factory import create_agent
+        from opendatasci.agents.agents_factory import create_desktop_agent
         from opendatasci.context.desktop import DesktopContextStore
 
         sandbox_stub = MagicMock()
@@ -20,7 +23,7 @@ class TestCreateAgent:
 
         data = tmp_path / "data.csv"
         data.write_text("a\n1\n")
-        agent = create_agent(str(data))
+        agent = create_desktop_agent(str(data))
         agent._sandbox_factory.create = _fake_create  # type: ignore[method-assign]
 
         with (
@@ -41,92 +44,114 @@ class TestCreateAgent:
                 assert isinstance(agent._context_store, DesktopContextStore)
 
     def test_sandbox_honours_the_code_execution_timeout(self, tmp_path: Path) -> None:
-        from opendatasci.agents.agents_factory import create_agent
+        from opendatasci.agents.agents_factory import create_desktop_agent
         from opendatasci.configs import OpenDataSciConfig
 
         config = OpenDataSciConfig(desktop_code_exec_timeout=42)
-        agent = create_agent(str(tmp_path), config=config)
+        agent = create_desktop_agent(str(tmp_path), config=config)
 
         assert agent._sandbox_factory._command_timeout == 42
 
+    def test_wires_the_desktop_implementations(self, tmp_path: Path) -> None:
+        from langgraph.checkpoint.memory import MemorySaver
 
-class TestCreateAgentCrossSessionCommunication:
+        from opendatasci.agents.agents_factory import create_desktop_agent
+        from opendatasci.context.desktop import DesktopContextStore
+        from opendatasci.session.desktop_session_manager import DesktopSessionManager
+        from opendatasci.tasks.desktop_task_manager import (
+            DesktopBackgroundTaskManager,
+            worker_outputs_dir,
+        )
+
+        agent = create_desktop_agent(str(tmp_path), session_id="s1")
+
+        assert agent._session_id == "s1"
+        assert isinstance(agent._context_store, DesktopContextStore)
+        assert isinstance(agent._session_manager, DesktopSessionManager)
+        assert isinstance(agent._background_task_manager, DesktopBackgroundTaskManager)
+        assert agent._background_task_manager._output_root == worker_outputs_dir()
+        assert isinstance(agent._checkpointer, MemorySaver)
+        assert agent.tenant_id == getpass.getuser()
+
+    async def test_mcp_servers_come_from_the_config(self, tmp_path: Path) -> None:
+        from opendatasci.agents.agents_factory import create_desktop_agent
+        from opendatasci.configs import OpenDataSciConfig
+        from opendatasci.integrations.base import StaticMCPServerStore
+        from opendatasci.tools.mcp import MCPServerSpec
+
+        servers = [MCPServerSpec(name="a", url="http://a")]
+        agent = create_desktop_agent(str(tmp_path), config=OpenDataSciConfig(mcp_servers=servers))
+
+        assert isinstance(agent._mcp_server_store, StaticMCPServerStore)
+        assert await agent._mcp_server_store.list_servers() == servers
+
+
+class TestDesktopTenantId:
+    def test_is_the_os_user(self) -> None:
+        from opendatasci.agents.agents_factory import desktop_tenant_id
+
+        assert desktop_tenant_id() == getpass.getuser()
+
+    def test_falls_back_when_the_user_is_unknown(self) -> None:
+        from opendatasci.agents.agents_factory import desktop_tenant_id
+
+        with patch("getpass.getuser", side_effect=OSError):
+            assert desktop_tenant_id() == "desktop"
+
+
+class TestCreateDesktopAgentCrossSessionCommunication:
     def test_desktop_by_default(self, tmp_path: Path) -> None:
-        from opendatasci.agents.agents_factory import create_agent
-        from opendatasci.communication import DesktopCrossSessionCommunicationManager
+        from opendatasci.agents.agents_factory import create_desktop_agent
+        from opendatasci.communication.desktop import DesktopCrossSessionCommunicationManager
 
-        agent = create_agent(str(tmp_path), session_id="s1")
+        agent = create_desktop_agent(str(tmp_path), session_id="s1")
         manager = agent._cross_session_manager
         assert isinstance(manager, DesktopCrossSessionCommunicationManager)
         assert len(manager.agent_id) == 8  # short, unlike session IDs
 
-    def test_disabled_in_cloud_mode(self, tmp_path: Path) -> None:
-        from opendatasci.agents.agents_factory import create_agent
-        from opendatasci.configs import OpenDataSciConfig
 
-        agent = create_agent(str(tmp_path), config=OpenDataSciConfig(opendatasci_mode="cloud"))
-        assert agent._cross_session_manager is None
-
-
-class TestCreateAgentPythonEnv:
+class TestCreateDesktopAgentPythonEnv:
     def test_desktop_agents_get_a_desktop_environment(self, tmp_path: Path) -> None:
-        from opendatasci.agents.agents_factory import create_agent
+        from opendatasci.agents.agents_factory import create_desktop_agent
         from opendatasci.python_env.desktop import DesktopPythonEnv
 
-        agent = create_agent(str(tmp_path))
+        agent = create_desktop_agent(str(tmp_path))
 
         assert isinstance(agent._python_env, DesktopPythonEnv)
         assert agent._sandbox_factory._python_env is agent._python_env
 
-    def test_no_environment_in_cloud_mode(self, tmp_path: Path) -> None:
-        from opendatasci.agents.agents_factory import create_agent
-        from opendatasci.configs import OpenDataSciConfig
-
-        agent = create_agent(str(tmp_path), config=OpenDataSciConfig(opendatasci_mode="cloud"))
-
-        assert agent._python_env is None
-        assert agent._sandbox_factory._python_env is None
-
     def test_deep_learning_frameworks_follow_the_config(self, tmp_path: Path) -> None:
-        from opendatasci.agents.agents_factory import create_agent
+        from opendatasci.agents.agents_factory import create_desktop_agent
         from opendatasci.configs import OpenDataSciConfig
 
-        plain = create_agent(str(tmp_path))
-        gpu = create_agent(str(tmp_path), config=OpenDataSciConfig(deep_learning=True))
+        plain = create_desktop_agent(str(tmp_path))
+        gpu = create_desktop_agent(str(tmp_path), config=OpenDataSciConfig(deep_learning=True))
 
         assert "torch" not in plain._python_env._trusted
         assert "torch" in gpu._python_env._trusted
 
 
-class TestCreateAgentSkills:
+class TestCreateDesktopAgentSkills:
     async def test_desktop_agents_can_load_the_environment_skill(self, tmp_path: Path) -> None:
-        from opendatasci.agents.agents_factory import create_agent
+        from opendatasci.agents.agents_factory import create_desktop_agent
 
-        agent = create_agent(str(tmp_path))
+        agent = create_desktop_agent(str(tmp_path))
 
         assert "python-environment" in await agent._skill_store.list_skills()
 
-    async def test_cloud_agents_cannot(self, tmp_path: Path) -> None:
-        from opendatasci.agents.agents_factory import create_agent
-        from opendatasci.configs import OpenDataSciConfig
-
-        agent = create_agent(str(tmp_path), config=OpenDataSciConfig(opendatasci_mode="cloud"))
-
-        assert "python-environment" not in await agent._skill_store.list_skills()
-
     async def test_workspace_skills_are_loadable(self, tmp_path: Path) -> None:
-        from opendatasci.agents.agents_factory import create_agent
+        from opendatasci.agents.agents_factory import create_desktop_agent
 
         skill = tmp_path / ".opendatasci" / "skills" / "mine"
         skill.mkdir(parents=True)
         (skill / "SKILL.md").write_text("---\nname: mine\ndescription: d\n---\nBody")
 
-        names = await create_agent(str(tmp_path))._skill_store.list_skills()
+        names = await create_desktop_agent(str(tmp_path))._skill_store.list_skills()
 
         assert {"mine", "data-science"} <= set(names)
 
     async def test_skills_directory_overrides_are_loadable(self, tmp_path: Path) -> None:
-        from opendatasci.agents.agents_factory import create_agent
+        from opendatasci.agents.agents_factory import create_desktop_agent
         from opendatasci.configs import OpenDataSciConfig
 
         skill = tmp_path / "extra" / "theirs"
@@ -134,6 +159,6 @@ class TestCreateAgentSkills:
         (skill / "SKILL.md").write_text("---\nname: theirs\ndescription: d\n---\nBody")
         config = OpenDataSciConfig(skills_directory=tmp_path / "extra")
 
-        names = await create_agent(str(tmp_path), config=config)._skill_store.list_skills()
+        names = await create_desktop_agent(str(tmp_path), config=config)._skill_store.list_skills()
 
         assert "theirs" in names

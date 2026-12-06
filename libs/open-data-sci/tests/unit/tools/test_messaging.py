@@ -6,7 +6,8 @@ from pathlib import Path
 
 from langchain_core.tools import BaseTool
 
-from opendatasci.communication import AgentType, DesktopCrossSessionCommunicationManager
+from opendatasci.communication import AgentType
+from opendatasci.communication.desktop import DesktopCrossSessionCommunicationManager
 from opendatasci.tools.messaging import create_messaging_tools
 
 

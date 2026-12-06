@@ -53,7 +53,7 @@ from opendatasci._tui.screens.startup_wizard_screen import StartupWizardScreen
 from opendatasci._tui.screens.system_dependencies_screen import SystemDependenciesScreen
 from opendatasci._tui.style import theme as _theme
 from opendatasci._utils.version import package_version
-from opendatasci.configs import OpenDataSciConfig, OpenDataSciMode
+from opendatasci.configs import OpenDataSciConfig
 from opendatasci.python_env.base import BasePythonEnv
 from opendatasci.python_env.desktop import create_desktop_python_env
 from opendatasci.sandbox.srt import get_system_dependency_status
@@ -86,8 +86,7 @@ class OpenDataSciApp(App[None]):
 
     BINDINGS = [
         Binding("ctrl+c", "request_quit", "Stop/Quit"),
-        Binding("ctrl+r", "reset", "Reset"),
-        Binding("ctrl+l", "clear_conv", "Clear", show=False),
+        Binding("ctrl+l", "clear_conv", "Clear"),
         Binding("escape", "focus_input", "Focus", show=False),
     ]
 
@@ -148,7 +147,6 @@ class OpenDataSciApp(App[None]):
         config = self._initial_datasci_config
         if (
             self._create_python_env is None
-            or config.opendatasci_mode is not OpenDataSciMode.DESKTOP
             or self._create_python_env(config.deep_learning).is_ready()
         ):
             self._start_wizard()
@@ -437,9 +435,6 @@ class OpenDataSciApp(App[None]):
     def _reset_quit_request(self) -> None:
         self._quit_requested = False
         self._quit_timer = None
-
-    async def action_reset(self) -> None:
-        await self._controller.reset()
 
     async def action_clear_conv(self) -> None:
         await self._controller.clear_conv()

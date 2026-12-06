@@ -1,5 +1,6 @@
 """Unit tests for opendatasci.tools.factory."""
 
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -13,6 +14,7 @@ from opendatasci.human_inputs.human_approval import HumanApprovalBaseManager
 from opendatasci.python_env.base import BasePythonEnv
 from opendatasci.sandbox.base import BaseSandbox, BaseSandboxFactory
 from opendatasci.skills.base import BaseSkillStore
+from opendatasci.tasks.desktop_task_manager import DesktopBackgroundTaskManager
 from opendatasci.tools.coding import ExecuteCliCommandTool
 from opendatasci.tools.factory import (
     create_execution_mode_tools,
@@ -20,7 +22,6 @@ from opendatasci.tools.factory import (
     create_self_review_mode_tools,
 )
 from opendatasci.workspace.base import BaseWorkspace
-from opendatasci.workspace.desktop import DesktopWorkspace
 
 # ---------------------------------------------------------------------------
 # helpers
@@ -28,10 +29,10 @@ from opendatasci.workspace.desktop import DesktopWorkspace
 
 
 def _make_workspace(has_workspace: bool = False) -> MagicMock:
-    # Workspace tools are gated on isinstance(workspace, DesktopWorkspace), so a
-    # DesktopWorkspace-spec'd mock opts in and a plain mock opts out.
-    wb = MagicMock(spec=DesktopWorkspace) if has_workspace else MagicMock(spec=BaseWorkspace)
-    wb.get_reference.return_value = "/tmp/workspace" if has_workspace else None
+    # Workspace tools need a directory on this machine (``local_directory``).
+    wb = MagicMock(spec=BaseWorkspace)
+    wb.get_reference.return_value = "/tmp/workspace" if has_workspace else "s3://b/w/"
+    wb.local_directory = Path("/tmp/workspace") if has_workspace else None
     return wb
 
 
@@ -53,6 +54,7 @@ def _tools(
 ) -> list[BaseTool]:
     """``create_execution_mode_tools`` with stub dependencies, overridable by keyword."""
     kwargs.setdefault("skill_store", MagicMock(spec=BaseSkillStore))
+    kwargs.setdefault("background_task_manager", DesktopBackgroundTaskManager())
     return create_execution_mode_tools(
         workspace or _make_workspace(),
         _make_sandbox(),
@@ -82,16 +84,6 @@ class TestCreateMainAgentTools:
             patch("opendatasci.tools.factory.create_code_verification_tools", return_value=[]),
         ):
             yield
-
-    def test_default_task_manager_keeps_outputs_in_the_temp_dir(self, tmp_path) -> None:
-        from opendatasci.configs import OpenDataSciMode
-        from opendatasci.tasks.desktop_task_manager import worker_outputs_dir
-
-        tools = _tools(DesktopWorkspace(tmp_path))
-        manager = next(
-            t for t in tools if hasattr(t, "background_task_manager")
-        ).background_task_manager
-        assert manager._output_root == worker_outputs_dir(OpenDataSciMode.DESKTOP)
 
     def test_includes_core_tools(self) -> None:
         assert {

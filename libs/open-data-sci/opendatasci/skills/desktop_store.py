@@ -4,22 +4,6 @@ from typing import override
 from opendatasci.configs import BUILTIN_SKILLS_DIRECTORY, OpenDataSciMode
 from opendatasci.skills.base import SKILL_FILE, BaseSkillStore, Skill, SkillFile
 
-SKILL_LABELS: dict[str, str] = {
-    "data-science": "Data Scientist",
-    "competitive-data-science": "Competitive Data Scientist",
-    "machine-learning": "Machine Learning Eng.",
-    "quantitative-analysis": "Quantitative Analyst",
-    "data-science-education": "Data Science Educator",
-    "deep-learning": "Deep Learning Eng.",
-    "python-environment": "Python Environment",
-    "kaggle-com": "Kaggle",
-    "arxiv-org": "arXiv",
-    "huggingface-co": "Hugging Face",
-    "github-com": "GitHub",
-    "paperswithcode-com": "Papers with Code",
-    "finance-yahoo-com": "Yahoo Finance",
-}
-
 
 class DesktopSkillStore(BaseSkillStore):
     """Loads Agent Skills from directories on the desktop's filesystem.

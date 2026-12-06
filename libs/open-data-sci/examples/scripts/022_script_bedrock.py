@@ -19,7 +19,6 @@ The script generates three synthetic monthly sales CSVs, processes each with
 OpenDataSci, and writes reports to ./reports/.
 """
 
-
 import asyncio
 import logging
 from datetime import datetime
@@ -28,7 +27,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from opendatasci import Invocation, OpenDataSciConfig, create_agent
+from opendatasci import Invocation, OpenDataSciConfig, create_desktop_agent
 
 # ── Logging ───────────────────────────────────────────────────────────────────
 
@@ -42,17 +41,20 @@ log = logging.getLogger(__name__)
 
 # ── Synthetic data ─────────────────────────────────────────────────────────────
 
+
 def _write_sales_csv(path: Path, month: str, rng: np.random.Generator) -> None:
     """Write a plausible monthly sales CSV to *path*."""
     n = int(rng.integers(300, 600))
-    df = pd.DataFrame({
-        "date":     pd.date_range(f"2025-{month}-01", periods=n, freq="h").strftime("%Y-%m-%d"),
-        "product":  rng.choice(["Widget A", "Widget B", "Gadget Pro", "Service Plan"], n),
-        "region":   rng.choice(["EMEA", "APAC", "AMER"], n, p=[0.4, 0.35, 0.25]),
-        "revenue":  rng.uniform(50, 5_000, n).round(2),
-        "units":    rng.integers(1, 50, n),
-        "returned": rng.choice([0, 1], n, p=[0.9, 0.1]),
-    })
+    df = pd.DataFrame(
+        {
+            "date": pd.date_range(f"2025-{month}-01", periods=n, freq="h").strftime("%Y-%m-%d"),
+            "product": rng.choice(["Widget A", "Widget B", "Gadget Pro", "Service Plan"], n),
+            "region": rng.choice(["EMEA", "APAC", "AMER"], n, p=[0.4, 0.35, 0.25]),
+            "revenue": rng.uniform(50, 5_000, n).round(2),
+            "units": rng.integers(1, 50, n),
+            "returned": rng.choice([0, 1], n, p=[0.9, 0.1]),
+        }
+    )
     path.write_text(df.to_csv(index=False))
 
 
@@ -74,16 +76,29 @@ async def analyse(csv_path: Path, config: OpenDataSciConfig, output_dir: Path) -
     report_path = output_dir / csv_path.with_suffix(".report.txt").name
 
     final = ""
-    async with create_agent(str(csv_path), config=config) as agent:
-        async for event in agent.astream(Invocation.from_text(_PROMPT)):
-            if event.type == "token":
-                print(event.content, end="", flush=True)
-            elif event.type == "response":
-                final = event.content
-                print()
-            elif event.type == "error":
-                log.error("Agent error for %s: %s", csv_path.name, event.content)
-                return
+    async with create_desktop_agent(str(csv_path), config=config) as agent:
+        events = agent.astream(Invocation.from_text(_PROMPT))
+        while True:
+            async for event in events:
+                if event.type == "token":
+                    print(event.content, end="", flush=True)
+                elif event.type == "response":
+                    final = event.content
+                    print()
+                elif event.type == "error":
+                    log.error("Agent error for %s: %s", csv_path.name, event.content)
+                    return
+            # The agent can pause mid-turn to ask a question or to get a command
+            # approved. Nobody is watching a batch run, so refuse approvals and
+            # tell the agent to carry on alone; otherwise the turn would end here.
+            if agent.is_approval_required():
+                log.warning("   denied a command the agent asked to run")
+                events = agent.resume_with_approval(False)
+            elif agent.is_user_input_required():
+                log.warning("   the agent asked a question; telling it to use its judgment")
+                events = agent.resume_with_input("No one is available. Use your best judgment.")
+            else:
+                break
 
     if final:
         header = f"# {csv_path.stem}  —  generated {datetime.now():%Y-%m-%d %H:%M}\n\n"
@@ -93,8 +108,9 @@ async def analyse(csv_path: Path, config: OpenDataSciConfig, output_dir: Path) -
 
 # ── Entry point ────────────────────────────────────────────────────────────────
 
+
 async def main() -> None:
-    data_dir   = Path("data")
+    data_dir = Path("data")
     output_dir = Path("reports")
     data_dir.mkdir(exist_ok=True)
     output_dir.mkdir(exist_ok=True)

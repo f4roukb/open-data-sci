@@ -1,8 +1,11 @@
+import fcntl
 import glob
 import os
 import sys
 import tempfile
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from functools import cache
 from pathlib import Path
 
@@ -95,6 +98,39 @@ def find_maybe_sensitive_paths() -> list[str]:
             maybe_sensitive_paths.append(resolved)
 
     return maybe_sensitive_paths
+
+
+def atomic_write(path: Path, content: bytes, *, new_file_mode: int = 0o600) -> None:
+    """Replace *path* with *content*, so readers never see a partial write.
+
+    The content goes to a dot-prefixed temporary file next to *path* first
+    (readers listing the folder can skip names starting with a dot), which is
+    then renamed over it. An existing file keeps its permissions; a new one
+    gets *new_file_mode*. Missing parent folders are created.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    mode = path.stat().st_mode & 0o7777 if path.exists() else new_file_mode
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(content)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+@contextmanager
+def locked(lock_file: Path) -> Iterator[None]:
+    """Hold an exclusive lock on *lock_file*, across processes, for the block."""
+    lock_file.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock_file, "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
 
 
 def opendatasci_home_dir() -> Path:

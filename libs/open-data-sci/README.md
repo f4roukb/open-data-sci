@@ -132,9 +132,9 @@ An annotated config file ships for every supported provider.
 ### Quick start with the Python SDK
 
 ```python
-from opendatasci import create_agent, Invocation
+from opendatasci import create_desktop_agent, Invocation
 
-async with create_agent("data.csv") as agent:
+async with create_desktop_agent("data.csv") as agent:
     invocation = Invocation.from_text("Summarise this dataset and train a model on the target column.")
     async for event in agent.astream(invocation):
         print(event)
@@ -216,7 +216,6 @@ Type `/` in the input box to trigger autocomplete. All commands are available at
 | `/help` | Show all available commands |
 | `/ls-workspace` | List all files currently in the workspace |
 | `/models` | Jump straight into `/config`'s Models section (primary/secondary provider and model) |
-| `/reset` | Reset the agent session and reload data from disk |
 | `/exit` | Quit OpenDataSci |
 
 Switching provider or model from `/config` rebuilds the agent in the background; if the new provider/model fails to start (e.g. a missing API key), the error is reported and your current session keeps running untouched.
@@ -265,9 +264,9 @@ The async-first Python API gives full programmatic control over the agent, indep
 ### Basic usage
 
 ```python
-from opendatasci import Invocation, create_agent
+from opendatasci import Invocation, create_desktop_agent
 
-async with create_agent("sales.xlsx") as agent:
+async with create_desktop_agent("sales.xlsx") as agent:
     async for event in agent.astream(Invocation.from_text("What is the average revenue by region?")):
         print(event)
 ```
@@ -275,7 +274,7 @@ async with create_agent("sales.xlsx") as agent:
 ### Custom provider and model
 
 ```python
-from opendatasci import Invocation, OpenDataSciConfig, create_agent
+from opendatasci import Invocation, OpenDataSciConfig, create_desktop_agent
 
 config = OpenDataSciConfig(
     provider="openai",
@@ -283,7 +282,7 @@ config = OpenDataSciConfig(
     openai_api_key="sk-...",
 )
 
-async with create_agent("data.parquet", config=config) as agent:
+async with create_desktop_agent("data.parquet", config=config) as agent:
     async for event in agent.astream(Invocation.from_text("Train a gradient boosting model on the target column.")):
         print(event)
 ```
@@ -330,7 +329,7 @@ Tools are (re)discovered from every configured server at the start of each turn,
 ### Via the SDK
 
 ```python
-from opendatasci import OpenDataSciConfig, create_agent
+from opendatasci import OpenDataSciConfig, create_desktop_agent
 from opendatasci.tools.mcp import MCPServerSpec, MCPTransport
 
 config = OpenDataSciConfig(
@@ -339,7 +338,7 @@ config = OpenDataSciConfig(
     ]
 )
 
-async with create_agent("data.csv", config=config) as agent:
+async with create_desktop_agent("data.csv", config=config) as agent:
     ...
 ```
 
@@ -390,11 +389,11 @@ This directory is scanned *in addition to* the workspace `.opendatasci/skills/` 
 You can also pass `skills_directory` directly when using the Python SDK:
 
 ```python
-from opendatasci import OpenDataSciConfig, create_agent
+from opendatasci import OpenDataSciConfig, create_desktop_agent
 
 config = OpenDataSciConfig(skills_directory="/home/user/my-skills")
 
-async with create_agent("data.csv", config=config) as agent:
+async with create_desktop_agent("data.csv", config=config) as agent:
     ...
 ```
 

@@ -19,7 +19,7 @@ ADAPTIVE_THINKING_NO_DISPLAY = {"type": "adaptive", "display": "omitted"}
 
 
 def create_anthropic_model(config: OpenDataSciConfig) -> BaseChatModel:
-    """Instantiate a ``ChatAnthropic`` model with adaptive thinking."""
+    """Instantiate a ``ChatAnthropic`` model with adaptive thinking at ``medium`` effort."""
     try:
         from langchain_anthropic import ChatAnthropic
     except ImportError as exc:
@@ -29,6 +29,7 @@ def create_anthropic_model(config: OpenDataSciConfig) -> BaseChatModel:
         api_key=config.anthropic_api_key,
         max_tokens=16000,
         thinking=ADAPTIVE_THINKING_NO_DISPLAY,
+        effort="medium",
     )
 
 
@@ -36,9 +37,9 @@ def create_anthropic_secondary_model(config: OpenDataSciConfig) -> BaseChatModel
     """Instantiate a cheap ``ChatAnthropic`` model for auxiliary tasks.
 
     Thinking cannot be turned off on current Claude models, so the secondary
-    model runs adaptive thinking at ``low`` effort: the model skips thinking on
-    most simple requests and keeps it short otherwise.  ``max_tokens`` leaves
-    headroom for that thinking on top of the short auxiliary answer.
+    model runs adaptive thinking at ``medium`` effort, like every model.
+    ``max_tokens`` leaves headroom for that thinking on top of the short
+    auxiliary answer.
     """
     try:
         from langchain_anthropic import ChatAnthropic
@@ -49,7 +50,7 @@ def create_anthropic_secondary_model(config: OpenDataSciConfig) -> BaseChatModel
         api_key=config.anthropic_api_key,
         max_tokens=4000,
         thinking=ADAPTIVE_THINKING_NO_DISPLAY,
-        effort="low",
+        effort="medium",
     )
 
 

@@ -12,6 +12,7 @@ from typing import Callable, Literal
 
 from opendatasci._tui import tips as _tips
 from opendatasci._tui.chat.commands import _PROVIDER_DISPLAY
+from opendatasci._tui.config.onboarding import PROVIDER_REQUIRED_FIELDS
 from opendatasci._tui.style import theme as _theme
 from opendatasci.configs import (
     DEFAULT_MODEL,
@@ -49,21 +50,12 @@ FIELD_KINDS: dict[str, FieldKind] = {
     "desktop_code_exec_timeout": "positive_int",
 }
 
-# Provider credentials and endpoints.  /config persists these to the secrets
-# store (alongside what onboarding collects), not to the plain settings file.
+# Provider credentials and endpoints: what onboarding collects, plus the
+# self-hosted server URL.  /config persists these to the secrets store, not to
+# the plain settings file.
 CREDENTIAL_FIELDS: frozenset[str] = frozenset(
-    {
-        "anthropic_api_key",
-        "openai_api_key",
-        "google_api_key",
-        "azure_api_key",
-        "azure_endpoint",
-        "aws_region",
-        "google_cloud_project",
-        "google_cloud_location",
-        "llm_server_base_url",
-    }
-)
+    {f.field for fields in PROVIDER_REQUIRED_FIELDS.values() for f in fields}
+) | {"llm_server_base_url"}
 
 
 def coerce_value(field_name: str, raw: str) -> object:

@@ -30,6 +30,12 @@ def ctx(workspace: Path) -> DesktopContextStore:
     return DesktopContextStore(workspace)
 
 
+def _stored(store: DesktopContextStore, kind: str, hash_hex: str) -> str | None:
+    """The body of the dataset's stored *kind* ("notes" or "profile") concept, if any."""
+    path = store.root / _KNOWLEDGE_DIR / "datasets" / hash_hex / f"{kind}.md"
+    return split_frontmatter(path.read_text(encoding="utf-8"))[1] if path.exists() else None
+
+
 def _write_dataset(workspace: Path, name: str = "data.csv", content: str = "a,b\n1,2\n") -> Path:
     """Write a dummy dataset file and return its absolute path."""
     p = workspace / name
@@ -246,14 +252,14 @@ class TestUpdateDatasetInfo:
     ) -> None:
         p = _write_dataset(workspace)
         await ctx.update_dataset_info(str(p), "  padded  ", merge=False)
-        notes = ctx._load_notes(await hash_path(p))
+        notes = _stored(ctx, "notes", await hash_path(p))
         assert notes == "padded\n"
 
     async def test_saves_with_correct_hash(self, ctx: DesktopContextStore, workspace: Path) -> None:
         p = _write_dataset(workspace)
         await ctx.update_dataset_info(str(p), "note")
         hash_hex = await hash_path(p)
-        assert ctx._load_notes(hash_hex) is not None
+        assert _stored(ctx, "notes", hash_hex) is not None
 
     async def test_does_not_write_profile(self, ctx: DesktopContextStore, workspace: Path) -> None:
         p = _write_dataset(workspace)
@@ -343,7 +349,7 @@ class TestSaveDatasetProfile:
         self, ctx: DesktopContextStore, workspace: Path
     ) -> None:
         await ctx.save_dataset_profile(str(workspace / "data.csv"), "abc", "content")
-        assert ctx._load_profile("abc") == "content"
+        assert _stored(ctx, "profile", "abc") == "content"
 
     async def test_save_profile_persists_to_disk(
         self, ctx: DesktopContextStore, workspace: Path
@@ -357,15 +363,15 @@ class TestSaveDatasetProfile:
     ) -> None:
         await ctx.save_dataset_profile(str(workspace / "data.csv"), "h", "v1")
         await ctx.save_dataset_profile(str(workspace / "data.csv"), "h", "v2")
-        assert ctx._load_profile("h") == "v2"
+        assert _stored(ctx, "profile", "h") == "v2"
 
     async def test_different_hashes_stored_independently(
         self, ctx: DesktopContextStore, workspace: Path
     ) -> None:
         await ctx.save_dataset_profile(str(workspace / "a.csv"), "h1", "first")
         await ctx.save_dataset_profile(str(workspace / "b.csv"), "h2", "second")
-        assert ctx._load_profile("h1") == "first"
-        assert ctx._load_profile("h2") == "second"
+        assert _stored(ctx, "profile", "h1") == "first"
+        assert _stored(ctx, "profile", "h2") == "second"
 
 
 # ---------------------------------------------------------------------------
@@ -452,8 +458,8 @@ class TestOkfLayout:
         _, hash_hex, _ = await store.get_profile_info(str(dataset))
         await store.update_dataset_info(str(dataset), "note")
         await store.save_dataset_profile(str(dataset), hash_hex, "profile")
-        assert store._load_notes(hash_hex) == "note\n"
-        assert store._load_profile(hash_hex) == "profile"
+        assert _stored(store, "notes", hash_hex) == "note\n"
+        assert _stored(store, "profile", hash_hex) == "profile"
 
     async def test_bodies_are_returned_without_frontmatter(
         self, store: DesktopContextStore, dataset: Path

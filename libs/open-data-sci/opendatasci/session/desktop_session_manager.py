@@ -1,17 +1,13 @@
 """File-backed session manager for desktop runs."""
 
-import fcntl
 import json
 import logging
-import os
-import tempfile
 import uuid
-from collections.abc import Iterator
-from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from opendatasci._utils.fs_utils import atomic_write, locked
 from opendatasci.session.base import BaseSessionManager
 from opendatasci.session.threads import SessionThread
 from opendatasci.workspace.base import OPENDATASCI_DIRNAME
@@ -53,7 +49,7 @@ class DesktopSessionManager(BaseSessionManager):
     async def create_thread(self) -> uuid.UUID:
         now = datetime.now(timezone.utc)
         thread = SessionThread(thread_id=uuid.uuid4(), created_at=now)
-        with self._locked():
+        with locked(self._session_file.with_name(_SESSION_FILE + ".lock")):
             sessions = self._load()
             session = sessions.setdefault(self._session_id, {})
             session.setdefault("created_at", now.isoformat())
@@ -78,25 +74,5 @@ class DesktopSessionManager(BaseSessionManager):
             return {}
         return data if isinstance(data, dict) else {}
 
-    @contextmanager
-    def _locked(self) -> Iterator[None]:
-        """Hold an exclusive, cross-process lock for a read-modify-write."""
-        self._session_file.parent.mkdir(parents=True, exist_ok=True)
-        lock_file = self._session_file.with_name(_SESSION_FILE + ".lock")
-        with open(lock_file, "a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                fcntl.flock(lock, fcntl.LOCK_UN)
-
     def _save(self, sessions: dict[str, Any]) -> None:
-        directory = self._session_file.parent
-        fd, tmp = tempfile.mkstemp(dir=directory, prefix=".session-", suffix=".tmp")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(sessions, f, indent=2)
-            os.replace(tmp, self._session_file)
-        except BaseException:
-            os.unlink(tmp)
-            raise
+        atomic_write(self._session_file, json.dumps(sessions, indent=2).encode("utf-8"))

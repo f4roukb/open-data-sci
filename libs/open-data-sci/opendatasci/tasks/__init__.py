@@ -3,11 +3,9 @@ from opendatasci.tasks.base import (
     BackgroundTaskRecord,
     BackgroundTaskStatus,
 )
-from opendatasci.tasks.desktop_task_manager import BackgroundTaskManager
 
 __all__ = [
     "BackgroundTaskManagerBase",
     "BackgroundTaskRecord",
     "BackgroundTaskStatus",
-    "BackgroundTaskManager",
 ]

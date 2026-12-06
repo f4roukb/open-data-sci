@@ -8,12 +8,12 @@ You do not normally instantiate this class directly — the TUI creates it for y
 
 ```python
 from opendatasci._tui.service import OpenDataSciTuiService
-from opendatasci import create_agent, Invocation, OpenDataSciConfig
+from opendatasci import create_desktop_agent, Invocation, OpenDataSciConfig
 from pathlib import Path
 
 config = OpenDataSciConfig()
 
-async with create_agent("data.csv", config=config) as agent:
+async with create_desktop_agent("data.csv", config=config) as agent:
     service = OpenDataSciTuiService(
         agent=agent,
         sandbox=agent._sandbox,

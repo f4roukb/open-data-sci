@@ -73,13 +73,13 @@ class TestCreateBedrockSecondaryModel:
         )
         assert model.temperature is None
 
-    def test_adaptive_thinking_at_low_effort(self) -> None:
+    def test_adaptive_thinking_at_medium_effort(self) -> None:
         model = aws_module.create_bedrock_secondary_model(
             OpenDataSciConfig(provider="bedrock")  # type: ignore[arg-type]
         )
         assert model.additional_model_request_fields == {
             "thinking": {"type": "adaptive", "display": "omitted"},
-            "output_config": {"effort": "low"},
+            "output_config": {"effort": "medium"},
         }
 
     def test_max_tokens_leaves_room_for_thinking(self) -> None:

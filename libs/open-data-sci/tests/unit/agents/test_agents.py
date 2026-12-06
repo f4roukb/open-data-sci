@@ -22,6 +22,7 @@ from opendatasci.agents.workers import SUBAGENT_TAG, WorkerAgent
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.context.base import BaseContextStore
 from opendatasci.context.desktop import DesktopContextStore
+from opendatasci.integrations.base import BaseMCPServerStore
 from opendatasci.memory.chat_memory import ChatTurnSummary
 from opendatasci.memory.messages import (
     AgentMessage,
@@ -34,6 +35,8 @@ from opendatasci.sandbox.base import BaseSandboxFactory
 from opendatasci.session import BaseSessionManager
 from opendatasci.skills import BaseSkillStore
 from opendatasci.skills.base import Skill
+from opendatasci.tasks.desktop_task_manager import DesktopBackgroundTaskManager
+from opendatasci.tools.mcp import MCPServerSpec, MCPTool
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -132,6 +135,9 @@ async def _make_agent_ctx(
             context_store=context_store or DesktopContextStore(Path("/tmp/fake_workspace")),
             skill_store=skill_store or MagicMock(spec=BaseSkillStore),
             session_manager=_InMemorySessionManager(),
+            background_task_manager=DesktopBackgroundTaskManager(),
+            session_id="test-session",
+            tenant_id="test-tenant",
             config=OpenDataSciConfig(),
             checkpointer=MemorySaver(),
         )
@@ -162,8 +168,13 @@ async def _agent_with_overrides_ctx(**kwargs: object) -> AsyncIterator[Agent]:
             ),
             skill_store=kwargs.pop("skill_store", MagicMock(spec=BaseSkillStore)),
             session_manager=kwargs.pop("session_manager", _InMemorySessionManager()),  # type: ignore[arg-type]
+            background_task_manager=kwargs.pop(  # type: ignore[arg-type]
+                "background_task_manager", DesktopBackgroundTaskManager()
+            ),
+            session_id=kwargs.pop("session_id", "test-session"),  # type: ignore[arg-type]
+            tenant_id=kwargs.pop("tenant_id", "test-tenant"),  # type: ignore[arg-type]
             config=kwargs.pop("config", OpenDataSciConfig()),  # type: ignore[arg-type]
-            checkpointer=MemorySaver(),
+            checkpointer=kwargs.pop("checkpointer", MemorySaver()),  # type: ignore[arg-type]
             **kwargs,
         )
         async with agent:
@@ -191,7 +202,8 @@ class TestAgentInit:
             assert agent.agent_id == "a1b2c3d4"
 
     async def test_messaging_uses_the_agents_id(self, tmp_path: Path) -> None:
-        from opendatasci.communication import AgentType, DesktopCrossSessionCommunicationManager
+        from opendatasci.communication import AgentType
+        from opendatasci.communication.desktop import DesktopCrossSessionCommunicationManager
 
         workspace = DesktopCrossSessionCommunicationManager(tmp_path)
         async with (
@@ -223,21 +235,10 @@ class TestAgentInit:
             assert isinstance(agent.task_manager, BackgroundTaskManagerBase)
             assert agent.task_manager is agent._background_task_manager
 
-    @pytest.mark.parametrize("mode", ["desktop", "cloud"])
-    async def test_default_task_manager_keeps_outputs_in_the_modes_temp_dir(self, mode) -> None:
-        from opendatasci.configs import OpenDataSciMode
-        from opendatasci.tasks.desktop_task_manager import worker_outputs_dir
-
-        config = OpenDataSciConfig(opendatasci_mode=mode)
-        async with _agent_with_overrides_ctx(config=config) as agent:
-            assert agent.task_manager._output_root == worker_outputs_dir(  # type: ignore[attr-defined]
-                OpenDataSciMode(mode)
-            )
-
     async def test_task_manager_property_returns_explicit_override(self) -> None:
-        from opendatasci.tasks.desktop_task_manager import BackgroundTaskManager
+        from opendatasci.tasks.desktop_task_manager import DesktopBackgroundTaskManager
 
-        explicit_manager = BackgroundTaskManager()
+        explicit_manager = DesktopBackgroundTaskManager()
         async with _agent_with_overrides_ctx(background_task_manager=explicit_manager) as agent:
             assert agent.task_manager is explicit_manager
 
@@ -678,7 +679,17 @@ class TestAgentAstream:
             thread_id = await agent._session_manager.get_current_thread()
 
         config = agent._astream_captured[0]["config"]
-        assert config["configurable"]["thread_id"] == str(thread_id)
+        assert config["configurable"]["thread_id"] == f"test-tenant/{thread_id}"
+
+    async def test_checkpoints_of_one_thread_are_kept_per_tenant(self) -> None:
+        # A thread id that reached another tenant (a bug, a guess) finds nothing there.
+        thread = uuid.uuid4()
+        async with (
+            _agent_with_overrides_ctx(tenant_id="a") as a,
+            _agent_with_overrides_ctx(tenant_id="b") as b,
+        ):
+            keys = {agent._thread_config(thread)["configurable"]["thread_id"] for agent in (a, b)}
+        assert keys == {f"a/{thread}", f"b/{thread}"}
 
     async def test_astream_schedules_summarization_at_end(self) -> None:
         from opendatasci.streaming.events import TokenEvent
@@ -877,9 +888,9 @@ class TestAstreamDoesNotAutoDrainTaskManagerAtTurnStart:
     async def test_pending_task_updates_are_left_untouched(self) -> None:
         from opendatasci.streaming.events import TokenEvent
         from opendatasci.tasks.base import BackgroundTaskStatus, BackgroundTaskUpdateKind
-        from opendatasci.tasks.desktop_task_manager import BackgroundTaskManager
+        from opendatasci.tasks.desktop_task_manager import DesktopBackgroundTaskManager
 
-        manager = BackgroundTaskManager()
+        manager = DesktopBackgroundTaskManager()
         await manager.record_task_update(
             uuid.uuid4(),
             BackgroundTaskUpdateKind.COMPLETED,
@@ -1039,7 +1050,8 @@ class TestWorkerAgentIdentity:
             assert WorkerAgent(tools=[], llm=MagicMock(), agent_id="w1").agent_id == "w1"
 
     async def test_listed_as_a_worker_and_messageable_while_it_runs(self, tmp_path: Path) -> None:
-        from opendatasci.communication import AgentType, DesktopCrossSessionCommunicationManager
+        from opendatasci.communication import AgentType
+        from opendatasci.communication.desktop import DesktopCrossSessionCommunicationManager
 
         seen: dict[str, object] = {}
         async with DesktopCrossSessionCommunicationManager(tmp_path).for_agent("main") as main:
@@ -1059,7 +1071,7 @@ class TestWorkerAgentIdentity:
             assert await main.list_agents() == []  # withdrawn once it finishes
 
     async def test_system_prompt_names_the_worker_and_its_parent(self, tmp_path: Path) -> None:
-        from opendatasci.communication import DesktopCrossSessionCommunicationManager
+        from opendatasci.communication.desktop import DesktopCrossSessionCommunicationManager
 
         async with DesktopCrossSessionCommunicationManager(tmp_path).for_agent("main") as main:
             mock_llm = MagicMock()
@@ -1510,3 +1522,55 @@ class TestWorkerAgentSystemPromptCaching:
         assert isinstance(messages_out[0].content, str)
         assert isinstance(messages_out[1].content, str)
         assert messages_out[1].content == "skill body"
+
+
+# ---------------------------------------------------------------------------
+# MCP servers
+# ---------------------------------------------------------------------------
+
+
+class _Servers(BaseMCPServerStore):
+    def __init__(self, *servers: MCPServerSpec, error: Exception | None = None) -> None:
+        self.servers = list(servers)
+        self.error = error
+
+    async def list_servers(self) -> list[MCPServerSpec]:
+        if self.error is not None:
+            raise self.error
+        return list(self.servers)
+
+
+class TestMCPServers:
+    async def test_tools_come_from_the_injected_store(self) -> None:
+        store = _Servers(MCPServerSpec(name="a", url="http://a"))
+        with patch(
+            "opendatasci.agents.agents.discover_mcp_tools", AsyncMock(return_value=[])
+        ) as discover:
+            async with _agent_with_overrides_ctx(mcp_server_store=store):
+                pass
+        discover.assert_awaited_once_with(store.servers)
+
+    async def test_the_store_is_asked_again_every_turn(self) -> None:
+        store = _Servers(MCPServerSpec(name="a", url="http://a"))
+        with patch(
+            "opendatasci.agents.agents.discover_mcp_tools", AsyncMock(return_value=[])
+        ) as discover:
+            async with _agent_with_overrides_ctx(mcp_server_store=store) as agent:
+                store.servers.append(MCPServerSpec(name="b", url="http://b"))
+                await agent._discover_mcp_tools()
+        assert discover.await_args_list[-1].args == (store.servers,)
+
+    async def test_a_failing_store_leaves_the_agent_without_mcp_tools(self) -> None:
+        store = _Servers(error=RuntimeError("S3 down"))
+        with patch("opendatasci.agents.agents.discover_mcp_tools", AsyncMock()) as discover:
+            async with _agent_with_overrides_ctx(mcp_server_store=store) as agent:
+                await agent._discover_mcp_tools()
+                assert not any(isinstance(t, MCPTool) for t in agent._tools or [])
+        discover.assert_not_awaited()
+
+    async def test_config_servers_alone_are_not_used(self) -> None:
+        config = OpenDataSciConfig(mcp_servers=[MCPServerSpec(name="a", url="http://a")])
+        with patch("opendatasci.agents.agents.discover_mcp_tools", AsyncMock()) as discover:
+            async with _agent_with_overrides_ctx(config=config):
+                pass
+        discover.assert_not_awaited()

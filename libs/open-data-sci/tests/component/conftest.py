@@ -58,14 +58,16 @@ from unittest.mock import patch
 import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
+from langgraph.checkpoint.memory import MemorySaver
 
 from opendatasci._tui.service import OpenDataSciTuiService
 from opendatasci.agents.agents import Agent
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.context.desktop import DesktopContextStore
 from opendatasci.sandbox.base import BaseSandbox, BaseSandboxFactory, SandboxExecResult
+from opendatasci.session.desktop_session_manager import DesktopSessionManager
 from opendatasci.skills.desktop_store import DesktopSkillStore
-from opendatasci.tasks.desktop_task_manager import BackgroundTaskManager
+from opendatasci.tasks.desktop_task_manager import DesktopBackgroundTaskManager
 from opendatasci.tools.factory import create_execution_mode_tools
 from opendatasci.workspace.desktop import DesktopWorkspace
 
@@ -239,7 +241,7 @@ async def _build_entered_service(
     factory = _StubSandboxFactory(sandbox)
     context_store = DesktopContextStore(workspace_path)
     skill_store = DesktopSkillStore()
-    task_manager = BackgroundTaskManager()
+    task_manager = DesktopBackgroundTaskManager()
     session_id = "testsess"
 
     coding_llm = MagicMock()
@@ -272,10 +274,13 @@ async def _build_entered_service(
         agent = Agent(
             workspace=workspace,
             session_id=session_id,
+            tenant_id="test-tenant",
             context_store=context_store,
             skill_store=skill_store,
             sandbox_factory=factory,
             background_task_manager=task_manager,
+            session_manager=DesktopSessionManager(workspace_path, session_id),
+            checkpointer=MemorySaver(),
             config=config,
             tools=tools,
         )
