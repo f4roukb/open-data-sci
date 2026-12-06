@@ -88,7 +88,7 @@ change a file you have not read since it last changed. Line numbers are for
 reference only — they are not part of the file.
 
 For data files (CSV, Parquet, Excel, ...) and anything large or binary, use
-execute_python_code instead.
+execute instead.
 
 Args:
     path:          File path, relative to the workspace root.
@@ -115,11 +115,11 @@ Args:
         except OSError as exc:
             return self._error(path, exc)
         if len(file.content) > _MAX_READ_BYTES:
-            return f"'{path}' is too large for read_file; use execute_python_code."
+            return f"'{path}' is too large for read_file; use execute."
         try:
             text = file.content.decode("utf-8")
         except UnicodeDecodeError:
-            return f"'{path}' is not a text file; use execute_python_code to inspect it."
+            return f"'{path}' is not a text file; use execute to inspect it."
         self.read_versions.set(path, file.version)
 
         lines = text.splitlines()

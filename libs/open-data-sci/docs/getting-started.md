@@ -29,7 +29,7 @@ sudo dnf install -y bubblewrap socat ripgrep
 sudo pacman -S --noconfirm bubblewrap socat ripgrep
 ```
 
-Additionally, install the [GitHub CLI](https://cli.github.com) (`gh`) to use the built-in **`github-com`** skill (`execute_cli_command` shells out to it for read-oriented GitHub lookups):
+Additionally, install the [GitHub CLI](https://cli.github.com) (`gh`) to use the built-in **`github-com`** skill (the `execute` tool runs it as a shell command for read-oriented GitHub lookups):
 
 ```bash
 # macOS

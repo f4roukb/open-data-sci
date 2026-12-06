@@ -177,6 +177,18 @@ class TestFindMaybeSensitivePaths:
 
         assert os.path.realpath(str(_fake_home / ".ssh")) in denied
 
+    def test_python_env_under_a_dotdir_stays_readable(self, _fake_home: Path) -> None:
+        # The desktop Python environment lives in ~/.opendatasci/pyenvs/default.
+        env = _fake_home / ".opendatasci" / "pyenvs" / "default"
+        (env / "bin").mkdir(parents=True)
+        secrets = _fake_home / ".opendatasci" / "secrets"
+        secrets.mkdir()
+
+        denied = find_maybe_sensitive_paths(env / "bin" / "python")
+
+        assert not any(fs_utils._is_within(path, str(env.resolve())) for path in denied)
+        assert os.path.realpath(str(secrets)) in denied
+
 
 class TestOpendatasciTempDir:
     def test_is_opendatasci_under_the_system_temp_dir(self) -> None:

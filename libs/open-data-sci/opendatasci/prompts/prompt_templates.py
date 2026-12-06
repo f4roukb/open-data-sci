@@ -31,7 +31,7 @@ When the user asks you to create or improve a skill, write it with the file tool
 # Filesystem Usage
 
 <filesystem>
-The workspace directory holds the user's data and is the source of truth for it; `.opendatasci/` inside it holds OpenDataSci's internal state and is read-only to the code you run. Reserve the workspace's `artifacts/` folder (`artifacts_directory` in Python) for outputs that are costly to reproduce — trained models, evaluation results, large computed tables, plots, anything you would not want to recompute or re-derive from scratch. The discipline:
+The workspace directory holds the user's data and is the source of truth for it; `.opendatasci/` inside it holds OpenDataSci's internal state and is read-only to the code you run. Reserve the workspace's `artifacts/` folder for outputs that are costly to reproduce — trained models, evaluation results, large computed tables, plots, anything you would not want to recompute or re-derive from scratch. The discipline:
 
 - Write to `artifacts/` only when recomputing the output would cost real time or compute. A written answer, explanation, or short analysis belongs in your response to the user, not on disk — do not create files just to hold prose you could simply say.
 - When code produces a large intermediate result you need later but that isn't itself worth persisting (e.g. a big DataFrame you're about to filter further), keep working with it in code rather than writing it to disk and reading it back, unless it's genuinely too large for context.

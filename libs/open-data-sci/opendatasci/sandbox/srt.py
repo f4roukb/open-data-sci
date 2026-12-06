@@ -53,7 +53,6 @@ from opendatasci.sandbox.base import (
     SandboxExecResult,
     parse_runner_payload,
     runner_env,
-    validate_cli_command,
 )
 from opendatasci.workspace.base import OPENDATASCI_DIRNAME
 
@@ -161,9 +160,9 @@ def build_auto_install_command(platform: str) -> list[str] | None:
     return None
 
 
-# Domains the sandboxed ``gh`` CLI (see ``execute_cli_command``) is permitted to
-# reach. Scoped narrowly to GitHub's own hosts rather than opening network
-# access generally; every other sandboxed command remains fully offline.
+# The only hosts commands (see the ``execute`` tool) may reach, for ``gh``.
+# Scoped narrowly to GitHub's own hosts rather than opening network access
+# generally; Python code run by SRTSandbox.execute stays fully offline.
 _CLI_ALLOWED_NETWORK_DOMAINS: tuple[str, ...] = (
     "github.com",
     "api.github.com",
@@ -302,7 +301,7 @@ def _base_sandbox_env() -> dict[str, str]:
 class SRTSandbox(BaseSandbox):
     """Session-scoped sandbox powered by Anthropic's Sandbox Runtime (SRT).
 
-    Executes Python snippets and allowlisted TUI commands in an OS-level
+    Executes Python snippets and shell commands in an OS-level
     sandbox — no Docker or remote container is required. Every :meth:`execute`
     spins up a fresh interpreter with an empty namespace: no Python-level
     state (variables, results) carries over from one call to the next, even
@@ -377,19 +376,24 @@ class SRTSandbox(BaseSandbox):
             error = f"SRTError: {exc}\n{traceback.format_exc()}"
         return SandboxExecResult(success=False, error=error, code=code)
 
-    async def execute_cli(self, command: str) -> SandboxExecResult:
-        error = validate_cli_command(command)
-        if error:
-            return SandboxExecResult(success=False, error=f"Error: {error}", code=command)
-
+    async def execute_cli(
+        self,
+        command: str,
+        on_stdout_line: Callable[[str], Awaitable[None]] | None = None,
+    ) -> SandboxExecResult:
         try:
             await self._ensure_initialized()
 
             wrapped = await SandboxManager.wrap_with_sandbox(
                 command, custom_config=self._make_config(cli=True)
             )
+            # Like an activated virtual environment: ``python3`` is the one execute() runs.
+            env = _base_sandbox_env()
+            env["PATH"] = os.pathsep.join(
+                filter(None, [str(self._python_executable.parent), env.get("PATH")])
+            )
             stdout, stderr, exit_code = await self._run_subprocess(
-                wrapped, env=_base_sandbox_env(), cwd=str(self._working_dir)
+                wrapped, env=env, cwd=str(self._working_dir), on_stdout_line=on_stdout_line
             )
             return SandboxExecResult.from_cli(
                 command, stdout=stdout, stderr=stderr, exit_code=exit_code
@@ -399,6 +403,10 @@ class SRTSandbox(BaseSandbox):
         except Exception as exc:
             error = f"SRTCLIError: {exc}"
         return SandboxExecResult(success=False, error=error, code=command)
+
+    @property
+    def platform(self) -> str:
+        return "macOS" if sys.platform == "darwin" else "Linux"
 
     async def close(self) -> None:
         # The SandboxManager is a process-global singleton shared with every
@@ -427,8 +435,9 @@ class SRTSandbox(BaseSandbox):
     def _make_config(self, *, cli: bool = False) -> SandboxRuntimeConfig:
         """The runtime config for :meth:`execute`, or for :meth:`execute_cli` when *cli*.
 
-        Python code runs fully network-isolated. CLI commands, which pass the
-        ``ALLOWED_CLI_COMMANDS`` allowlist, may reach GitHub's hosts, for ``gh``.
+        Python code run by :meth:`execute` (the host's own tools, such as
+        dataset profiling) runs fully network-isolated. Commands may reach
+        GitHub's hosts, for ``gh``.
         """
         if cli not in self._configs:
             domains = list(_CLI_ALLOWED_NETWORK_DOMAINS) if cli else []
@@ -455,7 +464,7 @@ class SRTSandbox(BaseSandbox):
         messaging = str(agent_messaging_dir())
         deny_write.append(messaging)
         return {
-            "deny_read": [*find_maybe_sensitive_paths(), messaging],
+            "deny_read": [*find_maybe_sensitive_paths(self._python_executable), messaging],
             "allow_write": [str(self._working_dir), str(self._session_dir)],
             "deny_write": deny_write,
         }

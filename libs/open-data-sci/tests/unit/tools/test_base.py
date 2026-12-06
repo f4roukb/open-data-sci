@@ -36,8 +36,7 @@ class TestToolName:
     def test_every_tool_class_has_a_name(self) -> None:
         names = {cls.TOOL_NAME for cls in opendatasci_tool_classes()}
         assert names == {
-            "execute_python_code",
-            "execute_cli_command",
+            "execute",
             "load_skill",
             "list_skills",
             "switch_agentic_mode",

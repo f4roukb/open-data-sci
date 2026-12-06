@@ -11,7 +11,6 @@ from opendatasci.sandbox.base import BaseSandbox, BaseSandboxFactory
 from opendatasci.skills import BaseSkillStore
 from opendatasci.tasks.base import BackgroundTaskManagerBase
 from opendatasci.tools.coding import (
-    create_cli_tools,
     create_code_verification_tools,
     create_coding_tools,
 )
@@ -69,10 +68,9 @@ def create_execution_mode_tools(
         *create_coding_tools(
             sandbox,
             background_task_manager=background_task_manager,
+            approval_manager=HumanApprovalManager(datasci_config),
             list_packages=python_env is None,
         ),
-        # A single manager instance is shared by every tool that supports human approval.
-        *create_cli_tools(sandbox, approval_manager=HumanApprovalManager(datasci_config)),
         *create_data_context_tools(context_store, sandbox),
         *create_skill_tools(skill_store),
         *create_file_tools(workspace, agent_messaging=agent_messaging),

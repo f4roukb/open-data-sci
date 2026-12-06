@@ -1,6 +1,6 @@
 # Python Environment — Workflow
 
-- Code from `execute_python_code` runs in one shared virtual environment with no network access, so a package that is not installed cannot be fetched from inside the code; install it first with `install_python_packages`, then import it in a later execution
+- `python3` in `execute` runs one shared virtual environment with no network access, so a package that is not installed cannot be fetched from inside the code; install it first with `install_python_packages`, then import it in a later execution
 - The environment starts with the core stack — numpy, pandas, polars, duckdb, scipy, scikit-learn, statsmodels, matplotlib, seaborn, plotly, lxml — and, when the deep-learning extra is in use, torch, jax, flax, optax, transformers and sentence-transformers; other trusted packages are installed on demand; the deep-learning frameworks cannot be installed on demand
 - Check what is installed from code rather than guessing: `importlib.metadata.version("mlflow")` raises `PackageNotFoundError` when absent, and `importlib.metadata.distributions()` lists everything
 - Install what the whole task needs in one call before starting, rather than discovering gaps one failed import at a time; each install changes the shared environment for every later execution and for any worker agents

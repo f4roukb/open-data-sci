@@ -38,6 +38,7 @@ Limitations:
     * Code is passed to the runner via an environment variable, capping a
       single snippet at roughly 96 KB (Linux's 128 KB per-string limit).
     * ``on_stdout_line`` is called after the run completes, not live.
+    * Commands find Python as ``python3`` on the interpreter's ``PATH``.
 """
 
 import asyncio
@@ -55,7 +56,6 @@ from opendatasci.sandbox.base import (
     SandboxExecResult,
     parse_runner_payload,
     runner_env,
-    validate_cli_command,
 )
 from opendatasci.workspace.base import OPENDATASCI_DIRNAME
 
@@ -222,11 +222,11 @@ class AgentCoreSandbox(BaseSandbox):
             error = f"AgentCoreError: {exc}\n{traceback.format_exc()}"
             return SandboxExecResult(success=False, error=error, code=code)
 
-    async def execute_cli(self, command: str) -> SandboxExecResult:
-        error = validate_cli_command(command)
-        if error:
-            return SandboxExecResult(success=False, error=f"Error: {error}", code=command)
-
+    async def execute_cli(
+        self,
+        command: str,
+        on_stdout_line: Callable[[str], Awaitable[None]] | None = None,
+    ) -> SandboxExecResult:
         try:
             await self._ensure_initialized()
             exports = "".join(
@@ -237,14 +237,22 @@ class AgentCoreSandbox(BaseSandbox):
                 "executeCommand", {"command": f"{exports}cd {self._workspace} && {command}"}
             )
             await self._sync("push")
+            stdout = structured.get("stdout", text)
+            if on_stdout_line is not None:
+                for line in stdout.splitlines():
+                    await on_stdout_line(line)
             return SandboxExecResult.from_cli(
                 command,
-                stdout=structured.get("stdout", text),
+                stdout=stdout,
                 stderr=structured.get("stderr", ""),
                 exit_code=structured.get("exitCode", 0),
             )
         except Exception as exc:
             return SandboxExecResult(success=False, error=f"AgentCoreCLIError: {exc}", code=command)
+
+    @property
+    def platform(self) -> str:
+        return "Linux"
 
     # ------------------------------------------------------------------
     # Internal helpers

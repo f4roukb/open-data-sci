@@ -15,7 +15,7 @@ from opendatasci.python_env.base import BasePythonEnv
 from opendatasci.sandbox.base import BaseSandbox, BaseSandboxFactory
 from opendatasci.skills.base import BaseSkillStore
 from opendatasci.tasks.desktop_task_manager import DesktopBackgroundTaskManager
-from opendatasci.tools.coding import ExecuteCliCommandTool
+from opendatasci.tools.coding import ExecuteTool
 from opendatasci.tools.factory import (
     create_execution_mode_tools,
     create_plan_mode_tools,
@@ -87,8 +87,7 @@ class TestCreateMainAgentTools:
 
     def test_includes_core_tools(self) -> None:
         assert {
-            "execute_python_code",
-            "execute_cli_command",
+            "execute",
             "read_dataset_info",
             "update_dataset_info",
             "profile_dataset",
@@ -173,7 +172,7 @@ class TestCreateMainAgentTools:
     def test_excludes_mcp_tools_when_config_has_no_urls(self) -> None:
         assert "mcp" not in " ".join(_names(datasci_config=OpenDataSciConfig())).lower()
 
-    def test_cli_tool_has_request_approval_arg(self) -> None:
+    def test_execute_has_run_mode_and_request_approval_args(self) -> None:
         config = OpenDataSciConfig()
         with patch(
             "opendatasci.tools.factory.HumanApprovalManager",
@@ -181,8 +180,8 @@ class TestCreateMainAgentTools:
         ) as mock_manager_cls:
             tools = _tools(datasci_config=config)
         mock_manager_cls.assert_called_once_with(config)
-        cli_tool = next(t for t in tools if t.name == ExecuteCliCommandTool.TOOL_NAME)
-        assert "request_approval" in cli_tool.args
+        execute = next(t for t in tools if t.name == ExecuteTool.TOOL_NAME)
+        assert {"run_mode", "request_approval"} <= set(execute.args)
 
     def test_includes_mode_tools_unconditionally(self) -> None:
         names = _names()
@@ -205,7 +204,7 @@ def _fake_tools(*names: str) -> list[MagicMock]:
 
 
 _FULL_TOOL_SET = _fake_tools(
-    "execute_python_code",
+    "execute",
     "task",
     "switch_agentic_mode",
     "exit_plan_mode",
@@ -216,7 +215,7 @@ _FULL_TOOL_SET = _fake_tools(
 class TestCreatePlanModeTools:
     def test_keeps_execution_and_exit_plan_mode_tools(self) -> None:
         names = {t.name for t in create_plan_mode_tools(_FULL_TOOL_SET)}
-        assert names == {"execute_python_code", "exit_plan_mode"}
+        assert names == {"execute", "exit_plan_mode"}
 
     def test_excludes_task(self) -> None:
         names = {t.name for t in create_plan_mode_tools(_FULL_TOOL_SET)}
@@ -232,7 +231,7 @@ class TestCreatePlanModeTools:
 
     def test_absent_exit_plan_mode_stays_absent(self) -> None:
         """If plan mode was never wired up (no context store), there is nothing to add back in."""
-        tools = _fake_tools("execute_python_code", "task", "switch_agentic_mode")
+        tools = _fake_tools("execute", "task", "switch_agentic_mode")
         names = {t.name for t in create_plan_mode_tools(tools)}
         assert "exit_plan_mode" not in names
 
@@ -240,7 +239,7 @@ class TestCreatePlanModeTools:
 class TestCreateSelfReviewModeTools:
     def test_keeps_execution_and_exit_self_review_mode_tools(self) -> None:
         names = {t.name for t in create_self_review_mode_tools(_FULL_TOOL_SET)}
-        assert names == {"execute_python_code", "exit_self_review_mode"}
+        assert names == {"execute", "exit_self_review_mode"}
 
     def test_excludes_task(self) -> None:
         names = {t.name for t in create_self_review_mode_tools(_FULL_TOOL_SET)}

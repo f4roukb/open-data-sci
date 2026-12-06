@@ -8,7 +8,7 @@ Usage::
 
     from opendatasci._tui.tools_display import REGISTRY, ToolDisplay
 
-    display = REGISTRY.get(ExecutePythonCodeTool.TOOL_NAME, ToolDisplay(label="Code"))
+    display = REGISTRY.get(ExecuteTool.TOOL_NAME, ToolDisplay(label="Code"))
     print(display.label)  # Code
 """
 
@@ -16,8 +16,7 @@ import types
 
 from opendatasci._utils.pydantic_utils import FrozenStrictBaseModel
 from opendatasci.tools.coding import (
-    ExecuteCliCommandTool,
-    ExecutePythonCodeTool,
+    ExecuteTool,
     ListPythonLibsTool,
     VerifyPythonCodeTool,
 )
@@ -79,8 +78,7 @@ def register(tool_name: str, display: ToolDisplay) -> None:
 
 # ── Registrations ─────────────────────────────────────────────────────────────
 
-register(ExecutePythonCodeTool.TOOL_NAME, ToolDisplay(label="Code", summary_arg="summary"))
-register(ExecuteCliCommandTool.TOOL_NAME, ToolDisplay(label="Command", summary_arg="summary"))
+register(ExecuteTool.TOOL_NAME, ToolDisplay(label="Code", summary_arg="summary"))
 register(
     ListPythonLibsTool.TOOL_NAME,
     ToolDisplay(label="Checking available libraries", summary_arg="summary"),

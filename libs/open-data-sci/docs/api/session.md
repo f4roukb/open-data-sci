@@ -56,8 +56,15 @@ class MyRemoteSandbox(BaseSandbox):
         # line of stdout as it's produced if streaming progress is supported …
         ...
 
-    async def execute_cli(self, command: str) -> SandboxExecResult: ...
-    def reset(self) -> None: ...
+    async def execute_cli(
+        self, command: str, on_stdout_line: Callable[[str], Awaitable[None]] | None = None
+    ) -> SandboxExecResult:
+        # run any shell command in the workspace, with ``python3`` on the PATH …
+        ...
+
+    @property
+    def platform(self) -> str:
+        return "Linux"  # named in the execute tool's description
     # close() is optional — override it to release external resources
     # (e.g. a remote connection); the default implementation is a no-op.
 
@@ -107,12 +114,6 @@ async with Agent(
       show_root_heading: true
       show_source: false
 
----
-
-::: opendatasci.sandbox.base.validate_cli_command
-    options:
-      show_root_heading: true
-      show_source: false
 
 ---
 

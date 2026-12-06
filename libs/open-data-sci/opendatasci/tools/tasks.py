@@ -29,7 +29,7 @@ from opendatasci.tasks.base import (
     RunMode,
 )
 from opendatasci.tools.base import OpenDataSciBaseTool
-from opendatasci.tools.coding import create_cli_tools, create_coding_tools
+from opendatasci.tools.coding import create_coding_tools
 from opendatasci.tools.files import create_file_tools
 from opendatasci.tools.skills import create_skill_tools
 from opendatasci.workspace.base import BaseWorkspace
@@ -180,7 +180,6 @@ Args:
         ) as worker_sandbox:
             tools: list[BaseTool] = [
                 *create_coding_tools(worker_sandbox),
-                *create_cli_tools(worker_sandbox),
                 *create_skill_tools(self.skill_store),
                 *create_file_tools(
                     self.workspace, agent_messaging=self.cross_session_manager is not None

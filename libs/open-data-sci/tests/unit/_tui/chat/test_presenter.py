@@ -56,7 +56,7 @@ class TestThinkingBlockSpinner:
         p = _TurnPresenter(ui)
         await p.handle_tool_call(
             ToolCallEvent(
-                tool="execute_python_code",
+                tool="execute",
                 tool_call_id="tc1",
                 summary="",
             )
@@ -172,7 +172,7 @@ def _hidden_tool_call(tool_call_id: str = "h1") -> ToolCallEvent:
 
 def _visible_tool_call(tool_call_id: str = "v1") -> ToolCallEvent:
     return ToolCallEvent(
-        tool="execute_python_code",
+        tool="execute",
         tool_call_id=tool_call_id,
         summary="Training model",
     )
@@ -325,7 +325,7 @@ def _tool_comm(
     return ToolCommunicationEvent(
         content=content,
         tool_call_id=tool_call_id,
-        tool_name="execute_python_code",
+        tool_name="execute",
     )
 
 
@@ -454,7 +454,7 @@ def _task_done(task_idx: int, success: bool = True) -> TaskDoneEvent:
 
 def _subagent_event(
     task_idx: int,
-    tool_name: str = "execute_python_code",
+    tool_name: str = "execute",
     summary: str = "Running",
 ) -> SubagentEvent:
     return SubagentEvent(
@@ -495,7 +495,7 @@ class TestSpawnWorkers:
     async def test_subagent_event_updates_task_activity(self) -> None:
         p, _, wb = self._setup()
         await p.handle_tool_call(_task_call("sw1"))
-        p.handle_subagent_event(_subagent_event(0, "execute_python_code", "Training model"))
+        p.handle_subagent_event(_subagent_event(0, "execute", "Training model"))
         wb.update_task_activity.assert_called_once()
         idx, activity = wb.update_task_activity.call_args.args
         assert idx == 0
@@ -515,7 +515,7 @@ class TestSpawnWorkers:
         p, _, wb = self._setup()
         await p.handle_tool_call(_task_call("sw1"))
         await p.handle_tool_call(_visible_tool_call("v1"))
-        p.handle_subagent_event(_subagent_event(1, "execute_python_code", "Fitting"))
+        p.handle_subagent_event(_subagent_event(1, "execute", "Fitting"))
         wb.update_task_activity.assert_called_once()
 
     async def test_tool_result_for_task_marks_block_done(self) -> None:
@@ -549,7 +549,7 @@ class TestSpawnWorkers:
         p, _, wb = self._setup()
         await p.handle_tool_call(_task_call("sw1"))
         result_event = SubagentEvent(
-            content="execute_python_code",
+            content="execute",
             task_idx=0,
             event_type="task_tool_result",
             success=True,
@@ -681,9 +681,9 @@ class TestSubagentEventActivityFallbacks:
 
 class TestMakeLabel:
     def test_unregistered_tool_title_cases_snake_name(self) -> None:
-        event = ToolCallEvent(tool="execute_python_code", tool_call_id="tc1", summary="")
+        event = ToolCallEvent(tool="fetch_weather_data", tool_call_id="tc1", summary="")
         label = _TurnPresenter._make_label(None, event)
-        assert label == "Execute Python Code"
+        assert label == "Fetch Weather Data"
 
     def test_unregistered_tool_no_underscores_in_label(self) -> None:
         event = ToolCallEvent(tool="my_mcp_tool_name", tool_call_id="tc1", summary="")
@@ -695,7 +695,7 @@ class TestMakeLabel:
         from opendatasci._tui.chat.tools_display import ToolDisplay
 
         td = ToolDisplay(label="Run Code")
-        event = ToolCallEvent(tool="execute_python_code", tool_call_id="tc1", summary="")
+        event = ToolCallEvent(tool="execute", tool_call_id="tc1", summary="")
         label = _TurnPresenter._make_label(td, event)
         assert label == "Run Code"
 

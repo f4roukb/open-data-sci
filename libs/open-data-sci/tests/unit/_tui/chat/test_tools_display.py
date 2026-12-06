@@ -105,20 +105,14 @@ class TestRegistryType:
 class TestRegistryContents:
     # ── Code execution ────────────────────────────────────────────────────────
 
-    def test_execute_python_label(self) -> None:
-        assert REGISTRY["execute_python_code"].label == "Code"
+    def test_execute_label(self) -> None:
+        assert REGISTRY["execute"].label == "Code"
 
-    def test_execute_python_summary_arg(self) -> None:
-        assert REGISTRY["execute_python_code"].summary_arg == "summary"
+    def test_execute_summary_arg(self) -> None:
+        assert REGISTRY["execute"].summary_arg == "summary"
 
-    def test_execute_python_display_status_true(self) -> None:
-        assert REGISTRY["execute_python_code"].display_status is True
-
-    def test_execute_cli_label(self) -> None:
-        assert REGISTRY["execute_cli_command"].label == "Command"
-
-    def test_execute_cli_summary_arg(self) -> None:
-        assert REGISTRY["execute_cli_command"].summary_arg == "summary"
+    def test_execute_display_status_true(self) -> None:
+        assert REGISTRY["execute"].display_status is True
 
     def test_list_python_libs_label(self) -> None:
         assert REGISTRY["list_python_libs"].label == "Checking available libraries"

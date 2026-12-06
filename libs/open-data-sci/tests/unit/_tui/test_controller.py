@@ -1132,7 +1132,7 @@ class TestRunAgent:
     async def test_run_agent_tool_call_creates_ephemeral(
         self, loaded_controller: CLIController, mock_service: MagicMock, mock_ui: MagicMock
     ) -> None:
-        event = ToolCallEvent(tool="execute_python_code", tool_call_id="tc1", summary="sum")
+        event = ToolCallEvent(tool="execute", tool_call_id="tc1", summary="sum")
         mock_service.astream.return_value = _aiter(event)
         await loaded_controller.run_agent("q")
         mock_ui.add_ephemeral_block.assert_called()
@@ -1142,7 +1142,7 @@ class TestRunAgent:
     ) -> None:
         eph = mock_ui.add_ephemeral_block.return_value
         events = [
-            ToolCallEvent(tool="execute_python_code", tool_call_id="tc1"),
+            ToolCallEvent(tool="execute", tool_call_id="tc1"),
             ToolResultEvent(tool_call_id="tc1"),
         ]
         mock_service.astream.return_value = _aiter(*events)
@@ -1209,7 +1209,7 @@ class TestRunAgent:
         # Simulate: Tool A and task called in parallel.
         # Tool A's tool_result arrives BEFORE the task_done events (Tool A was faster).
         events = [
-            ToolCallEvent(tool="execute_python_code", tool_call_id="tc_a"),
+            ToolCallEvent(tool="execute", tool_call_id="tc_a"),
             ToolCallEvent(tool="task", tool_call_id="sw1", task_summaries=["Task A", "Task B"]),
             # Tool A finishes first — its tool_result arrives before task_done
             ToolResultEvent(content="result", tool_call_id="tc_a"),

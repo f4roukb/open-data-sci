@@ -215,13 +215,30 @@ def _exec_setup_too(
 # ---------------------------------------------------------------------------
 
 
-async def test_execute_cli_rejects_disallowed_command() -> None:
-    client = FakeClient()
+async def test_execute_cli_runs_any_command() -> None:
+    client = FakeClient(lambda kind, kw: _result("True\n", stdout="True\n", exitCode=0))
     async with AgentCoreSandboxFactory(client=client).create() as sandbox:
-        result = await sandbox.execute_cli("rm -rf /")
-    assert result.success is False
-    assert result.error is not None and "not allowed" in result.error
-    assert client.kinds() == ["start", "stop"]
+        result = await sandbox.execute_cli("python3 -c 'import sys; print(1 > 0)'")
+    assert result.success is True
+    _, cmd = next(c for c in client.calls if c[0] == "command")
+    assert cmd["arguments"]["command"].endswith("&& python3 -c 'import sys; print(1 > 0)'")
+
+
+async def test_execute_cli_reports_output_lines_after_the_run() -> None:
+    client = FakeClient(lambda kind, kw: _result("", stdout="a\nb\n", exitCode=0))
+    lines: list[str] = []
+
+    async def on_line(line: str) -> None:
+        lines.append(line)
+
+    async with AgentCoreSandboxFactory(client=client).create() as sandbox:
+        await sandbox.execute_cli("ls", on_stdout_line=on_line)
+    assert lines == ["a", "b"]
+
+
+async def test_runs_on_linux() -> None:
+    async with AgentCoreSandboxFactory(client=FakeClient()).create() as sandbox:
+        assert sandbox.platform == "Linux"
 
 
 async def test_execute_cli_runs_command_in_workspace() -> None:

@@ -595,7 +595,7 @@ class TestStreamingAllEventTypes:
                 task_summaries=["w1", "w2"],
             ),
             SubagentEvent(
-                content="execute_python_code",
+                content="execute",
                 task_idx=0,
                 event_type="task_tool_call",
                 summary="compute mean",

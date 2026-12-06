@@ -54,7 +54,7 @@ def _corridor_deny_paths(root: str, keep_paths: list[str]) -> list[str]:
     return deny_paths
 
 
-def find_maybe_sensitive_paths() -> list[str]:
+def find_maybe_sensitive_paths(python_executable: Path | None = None) -> list[str]:
     """Host locations that might be sensitive, identified heuristically by
     naming convention — not a confirmed or exhaustive list of credential
     stores.
@@ -70,7 +70,10 @@ def find_maybe_sensitive_paths() -> list[str]:
     Never denies a path the sandboxed Python interpreter needs to start up
     (see :func:`_interpreter_startup_paths`), even one living under an
     otherwise-denied dotdir (pyenv/uv/rye commonly install interpreters
-    under e.g. ``~/.local`` or ``~/.pyenv``).
+    under e.g. ``~/.local`` or ``~/.pyenv``), nor the virtual environment of
+    *python_executable* (``<env>/bin/python``), the interpreter the sandbox
+    runs instead of the host's, such as the desktop Python environment in
+    ``~/.opendatasci``.
     """
     home = os.path.realpath(os.path.expanduser("~"))
     candidate_paths: list[str] = []
@@ -85,7 +88,10 @@ def find_maybe_sensitive_paths() -> list[str]:
     candidate_paths.append(os.path.join(home, "Library", "Cookies"))
     candidate_paths.append(os.path.join(home, "Library", "HTTPStorages"))
 
-    interpreter_paths = [os.path.realpath(path) for path in _interpreter_startup_paths()]
+    startup_paths = _interpreter_startup_paths()
+    if python_executable is not None:
+        startup_paths.append(str(Path(python_executable).parent.parent))
+    interpreter_paths = [os.path.realpath(path) for path in startup_paths]
 
     maybe_sensitive_paths: list[str] = []
     for candidate in candidate_paths:

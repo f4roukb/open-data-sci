@@ -78,7 +78,7 @@ class CommandImpactAssessment(FrozenStrictBaseModel):
 
 _ASSESSMENT_SYSTEM_PROMPT = """\
 You are a safety reviewer for an AI data-science agent that runs on the user's \
-own machine. The agent wants to execute a CLI command inside the user's active \
+own machine. The agent wants to run a shell command inside the user's active \
 workspace directory and needs the user's explicit approval first.
 
 Your job is to brief the user so they can make an informed yes/no decision: \

@@ -59,7 +59,7 @@ class TestReadFile:
 
     async def test_binary_file_points_to_python(self, agent: Agent, tmp_path: Path) -> None:
         (tmp_path / "data.parquet").write_bytes(b"PAR1\xff\xfe\x00")
-        assert "execute_python_code" in await agent.read("data.parquet")
+        assert "execute" in await agent.read("data.parquet")
 
     async def test_path_outside_workspace_is_refused(self, agent: Agent) -> None:
         assert "outside the workspace" in await agent.read("../x.txt")

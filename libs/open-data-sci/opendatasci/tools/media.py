@@ -37,7 +37,7 @@ Display a static image file from the workspace inline in the conversation.
 
 # How to use this tool
 - Point at an image file already saved to the workspace (e.g. a chart saved
-  with ``execute_python_code``).
+  with ``execute``).
 - Any static image format is supported (PNG, JPEG, BMP, WEBP, TIFF, ...).
 
 # How NOT to use this tool

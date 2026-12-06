@@ -3,6 +3,7 @@ and its wiring into SRTSandboxFactory.create()."""
 
 import asyncio
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -268,6 +269,48 @@ class TestPythonExecutable:
 # ---------------------------------------------------------------------------
 # SRTSandbox._run_subprocess: cancellation must not orphan the spawned process
 # ---------------------------------------------------------------------------
+
+
+class TestCommands:
+    async def _run(self, command: str, **kwargs: object) -> tuple[SRTSandbox, AsyncMock]:
+        sandbox = SRTSandbox(workspace_path=None, python_executable=Path("/envs/x/bin/python"))
+        run = AsyncMock(return_value=("out", "", 0))
+        with (
+            patch.object(sandbox, "_ensure_initialized", AsyncMock()),
+            patch.object(sandbox, "_run_subprocess", run),
+            patch(
+                "opendatasci.sandbox.srt.SandboxManager.wrap_with_sandbox",
+                AsyncMock(side_effect=lambda command, **_: command),
+            ),
+        ):
+            result = await sandbox.execute_cli(command, **kwargs)  # type: ignore[arg-type]
+        shutil.rmtree(sandbox._session_dir, ignore_errors=True)
+        assert result.success
+        return sandbox, run
+
+    async def test_any_command_runs_including_python_code(self) -> None:
+        command = "python3 -c 'import sys; print(1 > 0)' && cat < data.csv"
+        _, run = await self._run(command)
+        assert run.await_args.args[0] == command
+
+    async def test_python_finds_the_environments_interpreter_first(self) -> None:
+        _, run = await self._run("python3 --version")
+        path = run.await_args.kwargs["env"]["PATH"]
+        assert path.split(os.pathsep)[0] == "/envs/x/bin"
+
+    async def test_output_lines_can_be_streamed(self) -> None:
+        on_line = AsyncMock()
+        _, run = await self._run("ls", on_stdout_line=on_line)
+        assert run.await_args.kwargs["on_stdout_line"] is on_line
+
+    @pytest.mark.parametrize(("platform", "name"), [("darwin", "macOS"), ("linux", "Linux")])
+    def test_names_its_platform(self, platform: str, name: str) -> None:
+        sandbox = SRTSandbox(workspace_path=None)
+        try:
+            with patch.object(sys, "platform", platform):
+                assert sandbox.platform == name
+        finally:
+            shutil.rmtree(sandbox._session_dir, ignore_errors=True)
 
 
 class TestRunSubprocessCancellation:
@@ -567,6 +610,19 @@ class TestInternalStateIsReadOnly:
         try:
             assert str(_agent_messaging_dir()) in self._filesystem(sandbox)["deny_read"]
             assert _agent_messaging_dir().is_dir()  # deny rules need the path to exist
+        finally:
+            shutil.rmtree(sandbox._session_dir, ignore_errors=True)
+
+    def test_its_python_env_is_readable_even_under_a_home_dotdir(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("HOME", str(tmp_path))
+        env = tmp_path / ".opendatasci" / "pyenvs" / "default"
+        (env / "bin").mkdir(parents=True)
+        sandbox = SRTSandbox(workspace_path=None, python_executable=env / "bin" / "python")
+        try:
+            deny_read = self._filesystem(sandbox)["deny_read"]
+            assert not any(str(env).startswith(path) for path in deny_read)
         finally:
             shutil.rmtree(sandbox._session_dir, ignore_errors=True)
 

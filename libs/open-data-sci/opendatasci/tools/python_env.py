@@ -11,7 +11,7 @@ from opendatasci.tools.base import OpenDataSciBaseTool
 
 
 class InstallPythonPackagesTool(OpenDataSciBaseTool):
-    """Install trusted packages into the environment ``execute_python_code`` runs in."""
+    """Install trusted packages into the environment ``execute`` runs in."""
 
     class CallArgs(BaseModel):
         packages: list[str]
@@ -21,7 +21,7 @@ class InstallPythonPackagesTool(OpenDataSciBaseTool):
     TOOL_NAME: ClassVar[str] = "install_python_packages"
     name: str = TOOL_NAME
     description: str = (
-        "Install Python packages into the environment that execute_python_code runs in.\n\n"
+        "Install Python packages into the environment that execute runs in.\n\n"
         "Code execution itself has no network access, so install what the task needs "
         "before importing it. Use one shared environment for the whole task rather than "
         "installing the same packages repeatedly. Requirements are plain PyPI names with "

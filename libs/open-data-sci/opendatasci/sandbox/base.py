@@ -1,9 +1,7 @@
-"""Abstract sandbox interface for Python and TUI code execution."""
+"""Abstract sandbox interface for running Python code and shell commands."""
 
 import base64
 import json
-import re
-import shlex
 from abc import ABC, abstractmethod
 from contextlib import AbstractAsyncContextManager
 from pathlib import Path
@@ -96,105 +94,6 @@ class SandboxExecResult(MutableStrictBaseModel):
         )
 
 
-ALLOWED_CLI_COMMANDS: frozenset[str] = frozenset(
-    {
-        # Directory listing & navigation
-        "ls",
-        "dir",
-        "pwd",
-        "tree",
-        # File viewing
-        "cat",
-        "head",
-        "tail",
-        "file",
-        "stat",
-        # Text search & discovery
-        "grep",
-        "find",
-        "which",
-        # Text processing (read-oriented)
-        "cut",
-        "sort",
-        "uniq",
-        "wc",
-        "awk",
-        "sed",
-        "tr",
-        "strings",
-        # File comparison & checksums
-        "diff",
-        "cmp",
-        "md5sum",
-        "sha256sum",
-        "shasum",
-        # Structured data / binary inspection
-        "jq",
-        "xxd",
-        "od",
-        # General output & info
-        "echo",
-        "printf",
-        "date",
-        "uname",
-        "printenv",
-        "env",
-        # Archive inspection (listing only)
-        "unzip",
-        "tar",
-        "zip",
-        # GitHub CLI — network scoped to GitHub's hosts only (see
-        # SRTSandbox._make_config); intended for read-oriented subcommands
-        # (view/list/diff/search/api GET). Only the binary name is checked
-        # here, so this trusts callers to stick to that contract rather than
-        # write subcommands (create/merge/delete), same as the existing trust
-        # placed in e.g. `tar`/`zip` being used for inspection only.
-        "gh",
-    }
-)
-
-_FORBIDDEN_CLI_OPERATORS: tuple[str, ...] = ("||", ";", "`", "$(", ">", "<")
-_ALLOWED_CLI_SHELL_OPERATORS: frozenset[str] = frozenset({"|", "&&"})
-
-
-def validate_cli_command(command: str) -> str | None:
-    """Validate *command* against the TUI allowlist.
-
-    Returns an error string describing the first violation found, or ``None``
-    if the command is valid. This function is pure (no side effects) and can
-    be called from tests directly.
-    """
-    command = command.strip()
-    if not command:
-        return "Empty command."
-
-    for op in _FORBIDDEN_CLI_OPERATORS:
-        if op in command:
-            return f"Shell operator '{op}' is not allowed."
-
-    use_shell = any(op in command for op in _ALLOWED_CLI_SHELL_OPERATORS)
-    segments = re.split(r"&&|\|(?!\|)", command) if use_shell else [command]
-
-    for seg in segments:
-        seg = seg.strip()
-        if not seg:
-            return "Empty pipeline segment."
-        try:
-            parts = shlex.split(seg)
-        except ValueError as exc:
-            return f"Invalid command syntax: {exc}"
-        cmd_name = Path(parts[0]).name.lower()
-        if cmd_name not in ALLOWED_CLI_COMMANDS:
-            sample = sorted(ALLOWED_CLI_COMMANDS)
-            return (
-                f"Command '{cmd_name}' is not allowed. "
-                f"Permitted commands include: {', '.join(sample)}, … "
-                f"({len(ALLOWED_CLI_COMMANDS)} total)"
-            )
-
-    return None
-
-
 # Prints one ``name==version`` line per installed distribution. Runs inside the
 # sandbox, so it reports exactly what code executed there can import.
 _LIST_PACKAGES_CODE = """\
@@ -208,7 +107,7 @@ print("\\n".join(sorted(names, key=str.lower)))
 class BaseSandbox(ABC):
     """Code execution sandbox scoped to a single agent session.
 
-    Responsible for running Python code and TUI commands and capturing
+    Responsible for running Python code and shell commands and capturing
     output. Each :meth:`execute` call is independent — no Python-level state
     (variables, results) carries over from one call to the next; only the
     workspace filesystem persists across turns within the same conversation.
@@ -231,12 +130,22 @@ class BaseSandbox(ABC):
         """
 
     @abstractmethod
-    async def execute_cli(self, command: str) -> SandboxExecResult:
-        """Execute a TUI *command* and return the result.
+    async def execute_cli(
+        self,
+        command: str,
+        on_stdout_line: Callable[[str], Awaitable[None]] | None = None,
+    ) -> SandboxExecResult:
+        """Run shell *command* in the workspace directory and return the result.
 
-        Implementations must validate *command* against ``validate_cli_command``
-        before running it and return a failed ``SandboxExecResult`` on violation.
+        Any command may run: the sandbox itself limits what it can reach.
+        ``python3`` must run this sandbox's Python (the one :meth:`execute`
+        uses). *on_stdout_line* works as for :meth:`execute`.
         """
+
+    @property
+    @abstractmethod
+    def platform(self) -> str:
+        """The operating system commands run on, e.g. ``"Linux"`` or ``"macOS"``."""
 
     async def list_packages(self) -> list[str]:
         """The ``name==version`` of every package code run by this sandbox can import.
