@@ -40,6 +40,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **BREAKING:** MCP servers come from `Agent(mcp_server_store=...)` instead of `config.mcp_servers`.
 - **BREAKING:** `runs_locally` / `RUNS_LOCALLY` is gone; the `[deep-learning]` extra is gone (use `deep_learning` config).
 - **BREAKING:** `/reset` and Ctrl+R merged into `/clear` (Ctrl+L).
+- **BREAKING:** `execute_python_code` and `execute_cli_command` merged into one `execute` tool that runs any shell command, Python included (`python3 -c ...`); the command allowlist (`validate_cli_command`) is gone, as the sandbox already limits what commands can reach. `create_cli_tools()` is gone, `create_coding_tools()` takes the `approval_manager`, and custom sandboxes need `platform` and `execute_cli(command, on_stdout_line)`.
 - **BREAKING:** custom `BaseWorkspace`, `BaseSandboxFactory`, `BaseSessionManager`, `BaseContextStore`, `BaseCrossSessionCommunicationManager` and `BackgroundTaskManagerBase` subclasses need updating (new methods, async APIs, `create(workspace=...)`).
 - **BREAKING:** `list_agents` returns JSON, and `agent_id` is now an `Agent` and `WorkerAgent` argument.
 - **BREAKING:** desktop-only tools follow `BaseWorkspace.local_directory`; `create_execution_mode_tools()` requires `background_task_manager`.
