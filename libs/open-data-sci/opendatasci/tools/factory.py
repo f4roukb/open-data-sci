@@ -11,17 +11,21 @@ from opendatasci.sandbox.base import BaseSandbox, BaseSandboxFactory
 from opendatasci.skills import BaseSkillStore
 from opendatasci.tasks.base import BackgroundTaskManagerBase
 from opendatasci.tools.coding import (
-    create_code_verification_tools,
     create_coding_tools,
 )
-from opendatasci.tools.dataset_info import create_data_context_tools
+from opendatasci.tools.databases import create_database_tools
+from opendatasci.tools.dataset_info import (
+    create_profile_dataset_tools,
+    create_read_dataset_info_tools,
+    create_update_dataset_info_tools,
+)
 from opendatasci.tools.files import create_file_tools
 from opendatasci.tools.media import create_media_tools
 from opendatasci.tools.messaging import create_messaging_tools
 from opendatasci.tools.modes import (
     ExitPlanModeTool,
     ExitSelfReviewModeTool,
-    SwitchAgentModeTool,
+    SwitchModeTool,
     create_mode_tools,
 )
 from opendatasci.tools.python_env import create_python_env_tools
@@ -71,19 +75,29 @@ def create_execution_mode_tools(
             approval_manager=HumanApprovalManager(datasci_config),
             list_packages=python_env is None,
         ),
-        *create_data_context_tools(context_store, sandbox),
+        *create_read_dataset_info_tools(context_store),
+        *create_update_dataset_info_tools(context_store),
         *create_skill_tools(skill_store),
         *create_file_tools(workspace, agent_messaging=agent_messaging),
     ]
     if (directory := workspace.local_directory) is not None:
         tools.extend(create_workspace_tools(directory))
+        tools.extend(create_profile_dataset_tools(context_store, sandbox))
         if datasci_config.enable_image_rendering:
             tools.extend(create_media_tools(directory))
     if cross_session_manager is not None:
         tools.extend(create_messaging_tools(cross_session_manager))
     if python_env is not None:
         tools.extend(create_python_env_tools(python_env))
-    tools.extend(create_code_verification_tools(datasci_config))
+        if directory is not None:
+            tools.extend(
+                create_database_tools(
+                    datasci_config.database_connections,
+                    workspace_dir=directory,
+                    python_env=python_env,
+                    timeout=datasci_config.desktop_code_exec_timeout,
+                )
+            )
     tools.extend(create_mode_tools(skill_store, context_store, session_id))
     tools.extend(
         create_task_tools(
@@ -106,12 +120,12 @@ def create_plan_mode_tools(execution_tools: list[BaseTool]) -> list[BaseTool]:
 
     Derived from *execution_tools* (see ``create_execution_mode_tools``):
     drops ``task`` (no delegating out of plan mode) and
-    ``switch_agentic_mode``/``exit_self_review_mode`` (only ``exit_plan_mode``
+    ``switch_mode``/``exit_self_review_mode`` (only ``exit_plan_mode``
     is a legal way out of this mode).
     """
     excluded = {
         TaskTool.TOOL_NAME,
-        SwitchAgentModeTool.TOOL_NAME,
+        SwitchModeTool.TOOL_NAME,
         ExitSelfReviewModeTool.TOOL_NAME,
     }
     return [tool for tool in execution_tools if tool.name not in excluded]
@@ -121,8 +135,8 @@ def create_self_review_mode_tools(execution_tools: list[BaseTool]) -> list[BaseT
     """Return the tool subset the LLM should see while in Self-Review Mode.
 
     Derived from *execution_tools* (see ``create_execution_mode_tools``):
-    drops ``task`` and ``switch_agentic_mode``/``exit_plan_mode``
+    drops ``task`` and ``switch_mode``/``exit_plan_mode``
     (only ``exit_self_review_mode`` is a legal way out of this mode).
     """
-    excluded = {TaskTool.TOOL_NAME, SwitchAgentModeTool.TOOL_NAME, ExitPlanModeTool.TOOL_NAME}
+    excluded = {TaskTool.TOOL_NAME, SwitchModeTool.TOOL_NAME, ExitPlanModeTool.TOOL_NAME}
     return [tool for tool in execution_tools if tool.name not in excluded]

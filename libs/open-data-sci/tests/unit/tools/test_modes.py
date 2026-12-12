@@ -13,7 +13,7 @@ from opendatasci.tools.modes import (
     AgentMode,
     ExitPlanModeTool,
     ExitSelfReviewModeTool,
-    SwitchAgentModeTool,
+    SwitchModeTool,
     create_mode_tools,
 )
 
@@ -33,14 +33,12 @@ def _make_context_store() -> MagicMock:
 
 def _switch_tool(
     *, context_store: MagicMock | None = None, session_id: str | None = _SESSION_ID
-) -> SwitchAgentModeTool:
-    return SwitchAgentModeTool(
-        skill_store=_STORE, context_store=context_store, session_id=session_id
-    )
+) -> SwitchModeTool:
+    return SwitchModeTool(skill_store=_STORE, context_store=context_store, session_id=session_id)
 
 
 async def _invoke_switch(
-    tool: SwitchAgentModeTool,
+    tool: SwitchModeTool,
     *,
     mode: AgentMode,
     skill: str | None = None,
@@ -94,21 +92,21 @@ class TestCreateModeToolsStructure:
     def test_returns_three_tools_with_context_and_session(self) -> None:
         tools = create_mode_tools(_STORE, _make_context_store(), _SESSION_ID)
         names = {t.name for t in tools}
-        assert names == {"switch_agentic_mode", "exit_self_review_mode", "exit_plan_mode"}
+        assert names == {"switch_mode", "exit_self_review_mode", "exit_plan_mode"}
 
     def test_omits_exit_plan_mode_without_context_store(self) -> None:
         tools = create_mode_tools(_STORE, None, _SESSION_ID)
         names = {t.name for t in tools}
-        assert names == {"switch_agentic_mode", "exit_self_review_mode"}
+        assert names == {"switch_mode", "exit_self_review_mode"}
 
     def test_omits_exit_plan_mode_without_session_id(self) -> None:
         tools = create_mode_tools(_STORE, _make_context_store(), None)
         names = {t.name for t in tools}
-        assert names == {"switch_agentic_mode", "exit_self_review_mode"}
+        assert names == {"switch_mode", "exit_self_review_mode"}
 
 
 # ---------------------------------------------------------------------------
-# switch_agentic_mode – plan
+# switch_mode – plan
 # ---------------------------------------------------------------------------
 
 
@@ -185,7 +183,7 @@ class TestSwitchToPlanMode:
 
 
 # ---------------------------------------------------------------------------
-# switch_agentic_mode – self_review
+# switch_mode – self_review
 # ---------------------------------------------------------------------------
 
 

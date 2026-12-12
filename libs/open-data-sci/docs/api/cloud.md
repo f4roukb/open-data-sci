@@ -148,7 +148,7 @@ A server whose secret cannot be read is left out, and a missing or malformed fil
 
 ### Code execution — `AgentCoreSandboxFactory`
 
-Runs the agent's Python and allow-listed CLI commands in an [Amazon Bedrock AgentCore Code Interpreter](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/code-interpreter-tool.html) session (one per agent), returning the same results as the desktop sandbox. It runs as the tenant's role when given the tenant's `session` (see [Tenant permissions](#tenant-permissions)), so build one factory per tenant. For an `S3Workspace` (`s3://` reference), the session downloads the workspace prefix before the first execution and uploads new and changed files after each one (never `.opendatasci/`). A desktop workspace is refused, since the session can't see the desktop's files.
+Runs the agent's shell commands, Python included, in an [Amazon Bedrock AgentCore Code Interpreter](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/code-interpreter-tool.html) session (one per agent), returning the same results as the desktop sandbox. It runs as the tenant's role when given the tenant's `session` (see [Tenant permissions](#tenant-permissions)), so build one factory per tenant. For an `S3Workspace` (`s3://` reference), the session downloads the workspace prefix before the first execution and uploads new and changed files after each one (never `.opendatasci/`). A desktop workspace is refused, since the session can't see the desktop's files.
 
 Requirements and limits:
 

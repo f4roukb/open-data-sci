@@ -15,11 +15,7 @@ Provider extras (only needed for non-default providers):
 
 ```bash
 pip install "open-data-sci[aws]"      # Bedrock, and the AWS backends (S3, DynamoDB, AgentCore)
-pip install "open-data-sci[a2a]"      # Serving the agent over A2A
-pip install "open-data-sci[gemini]"   # Gemini AI Studio
 pip install "open-data-sci[gcp]"      # Vertex AI
-pip install "open-data-sci[azure]"    # Azure OpenAI
-pip install "open-data-sci[ollama]"   # Ollama
 ```
 
 ---

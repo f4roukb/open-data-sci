@@ -275,7 +275,8 @@ re-check stale or deprecated content before relying on it.
 Args:
     path:          Absolute or relative path to the dataset file or directory.
     summary:       3-4 word status label (e.g. "Reading train.csv info").
-    communication: Brief message to the user about what you're doing
+    communication: Brief update to the user that follows on from your previous ones:
+                   what you're doing next, given what you've done so far
                    (e.g. "Let me read existing notes about the dataset.").\
 """
     args_schema: type[BaseModel] = CallArgs
@@ -321,8 +322,9 @@ data-quality flags, and inferred schema.
 Args:
     path:          Absolute or relative path to the dataset file or directory.
     summary:       3-4 word status label (e.g. "Profiling train.csv").
-    communication: Brief message to the user about what you're doing
-                   (e.g. "Let me profile the dataset to understand its structure.").\
+    communication: Brief update to the user that follows on from your previous ones:
+                   what you're doing next, given what you've done so far
+                   (e.g. "Before any modelling, let me profile the dataset to understand its structure.").\
 """
     args_schema: type[BaseModel] = CallArgs
 
@@ -390,8 +392,9 @@ Args:
     path:          Absolute or relative path to the dataset file or directory.
     update:        Markdown content to write or append. Make it structured.
     summary:       3-4 word status label (e.g. "Saving dataset notes").
-    communication: Brief message to the user about what you're doing
-                   (e.g. "Let me save these findings for future sessions.").
+    communication: Brief update to the user that follows on from your previous ones:
+                   what you're doing next, given what you've done so far
+                   (e.g. "That settles the date format; let me save it for future sessions.").
     merge:         ``True`` to append to existing notes (default);
                    ``False`` to overwrite all prior notes.\
 """
@@ -434,19 +437,3 @@ def create_profile_dataset_tools(
 def create_update_dataset_info_tools(context_store: BaseContextStore | None) -> list[BaseTool]:
     """Return the ``update_dataset_info`` tool bound to *context_store*."""
     return [UpdateDatasetInfoTool(context_store=context_store)]
-
-
-def create_data_context_tools(
-    context_store: BaseContextStore | None, sandbox: BaseSandbox
-) -> list[BaseTool]:
-    """Return dataset-context tools bound to *context_store* and *sandbox*.
-
-    Args:
-        context_store: I/O boundary for dataset notes and profiles.
-        sandbox:      Execution sandbox used by ``profile_dataset``.
-    """
-    return [
-        *create_read_dataset_info_tools(context_store),
-        *create_profile_dataset_tools(context_store, sandbox),
-        *create_update_dataset_info_tools(context_store),
-    ]

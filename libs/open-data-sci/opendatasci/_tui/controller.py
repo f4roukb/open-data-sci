@@ -142,8 +142,11 @@ class CLIController:
         datasci_config: OpenDataSciConfig,
         session_id: str,
         completion: CompletionState | None = None,
+        show_tool_calls: bool = False,
     ) -> None:
         self._ui = ui
+        # Show each tool call's status line, not just its communication (/config > Display).
+        self._show_tool_calls = show_tool_calls
         self._workspace_path = workspace_path
         self._base_config = datasci_config
         self._session_id = session_id
@@ -627,7 +630,7 @@ class CLIController:
 
     async def _run_turn(self, stream: AsyncIterator[AgentStreamEvent]) -> None:
         self._agent_running = True
-        presenter = _TurnPresenter(self._ui)
+        presenter = _TurnPresenter(self._ui, show_tool_calls=self._show_tool_calls)
         try:
             async for event in stream:
                 if not isinstance(event, BaseAgentStreamEvent):
@@ -884,6 +887,7 @@ class CLIController:
         cfg = self._cfg or self._base_config
         root = build_config_tree()
         values = build_initial_values(cfg, _theme.active_name)
+        values["show_tool_calls"] = "on" if self._show_tool_calls else "off"
         initial_mcp_servers = load_global_mcp_servers()
         self._ui.open_config_panel(
             root, values, start_path or [], self._apply_config_changes, initial_mcp_servers
@@ -903,7 +907,13 @@ class CLIController:
             self._ui.refresh_tips()
             save_settings_values({"tips": changes["tips"]})
 
-        raw_changes = {k: v for k, v in changes.items() if k not in ("theme", "tips")}
+        if "show_tool_calls" in changes:
+            self._show_tool_calls = changes["show_tool_calls"] == "on"
+            save_settings_values({"show_tool_calls": self._show_tool_calls})
+
+        raw_changes = {
+            k: v for k, v in changes.items() if k not in ("theme", "tips", "show_tool_calls")
+        }
         config_changes, coerce_error = _coerce_config_values(raw_changes)
         if coerce_error is not None:
             return coerce_error

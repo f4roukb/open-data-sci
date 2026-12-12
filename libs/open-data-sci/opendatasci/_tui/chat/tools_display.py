@@ -8,8 +8,8 @@ Usage::
 
     from opendatasci._tui.tools_display import REGISTRY, ToolDisplay
 
-    display = REGISTRY.get(ExecuteTool.TOOL_NAME, ToolDisplay(label="Code"))
-    print(display.label)  # Code
+    display = REGISTRY.get(ExecuteTool.TOOL_NAME, ToolDisplay(label="Command"))
+    print(display.label)  # Command
 """
 
 import types
@@ -17,9 +17,9 @@ import types
 from opendatasci._utils.pydantic_utils import FrozenStrictBaseModel
 from opendatasci.tools.coding import (
     ExecuteTool,
-    ListPythonLibsTool,
-    VerifyPythonCodeTool,
+    ListPythonPackagesTool,
 )
+from opendatasci.tools.databases import QueryDatabaseTool
 from opendatasci.tools.dataset_info import (
     ProfileDatasetTool,
     ReadDatasetInfoTool,
@@ -28,8 +28,8 @@ from opendatasci.tools.dataset_info import (
 from opendatasci.tools.files import EditFileTool, ReadFileTool, WriteFileTool
 from opendatasci.tools.media import RenderImageTool
 from opendatasci.tools.messaging import ListAgentsTool, MessageAgentTool
-from opendatasci.tools.modes import ExitPlanModeTool, ExitSelfReviewModeTool, SwitchAgentModeTool
-from opendatasci.tools.python_env import InstallPythonPackagesTool
+from opendatasci.tools.modes import ExitPlanModeTool, ExitSelfReviewModeTool, SwitchModeTool
+from opendatasci.tools.python_env import InstallFromPyPITool
 from opendatasci.tools.skills import ListSkillsTool, LoadSkillTool
 from opendatasci.tools.tasks import (
     CheckTaskTool,
@@ -40,7 +40,7 @@ from opendatasci.tools.tasks import (
 )
 from opendatasci.tools.user_interaction import AskUserMcqTool
 from opendatasci.tools.web import FetchUrlTool, WebSearchTool
-from opendatasci.tools.workspace import ListWorkspaceFilesTool
+from opendatasci.tools.workspace import GrepTool, ListWorkspaceFilesTool
 
 
 class ToolDisplay(FrozenStrictBaseModel):
@@ -53,16 +53,16 @@ class ToolDisplay(FrozenStrictBaseModel):
                         short summary line in the ephemeral block.  ``None``
                         means no summary (the block shows only the label and
                         communication).
-        display_status: When ``True`` (default) a tool-status line is shown
-                        while the tool runs and kept as a breadcrumb afterwards.
-                        Set to ``False`` for internal tools: only their
-                        streamed ``communication`` (if any) is surfaced, never
-                        the tool identity/status line.
+        show_tool_call: When ``True`` (default) a tool-status line is shown
+                        while the tool runs and kept as a breadcrumb afterwards,
+                        if the user shows tool calls (/config > Display > Tool
+                        calls). ``False`` never shows it: only the tool's
+                        streamed ``communication`` (if any) is surfaced.
     """
 
     label: str
     summary_arg: str | None = None
-    display_status: bool = True
+    show_tool_call: bool = True
 
 
 # Global registry: canonical tool name → ToolDisplay.
@@ -78,17 +78,18 @@ def register(tool_name: str, display: ToolDisplay) -> None:
 
 # ── Registrations ─────────────────────────────────────────────────────────────
 
-register(ExecuteTool.TOOL_NAME, ToolDisplay(label="Code", summary_arg="summary"))
+register(ExecuteTool.TOOL_NAME, ToolDisplay(label="Command", summary_arg="summary"))
 register(
-    ListPythonLibsTool.TOOL_NAME,
+    ListPythonPackagesTool.TOOL_NAME,
     ToolDisplay(label="Checking available libraries", summary_arg="summary"),
 )
 register(
-    InstallPythonPackagesTool.TOOL_NAME,
+    InstallFromPyPITool.TOOL_NAME,
     ToolDisplay(label="Installing packages", summary_arg="summary"),
 )
+register(QueryDatabaseTool.TOOL_NAME, ToolDisplay(label="Querying database", summary_arg="summary"))
 register(
-    SwitchAgentModeTool.TOOL_NAME,
+    SwitchModeTool.TOOL_NAME,
     ToolDisplay(label="Switching mode", summary_arg="summary"),
 )
 register(ExitPlanModeTool.TOOL_NAME, ToolDisplay(label="Planning complete", summary_arg="summary"))
@@ -135,6 +136,7 @@ register(
     ListWorkspaceFilesTool.TOOL_NAME,
     ToolDisplay(label="Listing workspace files", summary_arg="summary"),
 )
+register(GrepTool.TOOL_NAME, ToolDisplay(label="Searching files", summary_arg="summary"))
 register(
     RenderImageTool.TOOL_NAME,
     ToolDisplay(label="Displaying image", summary_arg="summary"),
@@ -149,13 +151,9 @@ register(
 )
 register(
     AskUserMcqTool.TOOL_NAME,
-    ToolDisplay(label="Question", summary_arg="summary", display_status=False),
+    ToolDisplay(label="Question", summary_arg="summary", show_tool_call=False),
 )
 register(
     ExitSelfReviewModeTool.TOOL_NAME,
     ToolDisplay(label="Done reviewing progress", summary_arg="summary"),
-)
-register(
-    VerifyPythonCodeTool.TOOL_NAME,
-    ToolDisplay(label="Reviewing code", summary_arg="summary"),
 )

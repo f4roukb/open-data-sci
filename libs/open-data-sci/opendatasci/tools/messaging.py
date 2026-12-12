@@ -35,7 +35,8 @@ because the file changed since you read it) to find out who else is working here
 
 Args:
     summary:       3-4 word status label (e.g. "Listing other agents").
-    communication: Brief message to the user about what you're doing
+    communication: Brief update to the user that follows on from your previous ones:
+                   what you're doing next, given what you've done so far
                    (e.g. "Let me check whether another session is editing this file.").\
 """
     args_schema: type[BaseModel] = CallArgs
@@ -73,7 +74,8 @@ Args:
     agent_id:      ID of the recipient (from list_agents). Omit to broadcast
                    to every other agent in the workspace.
     summary:       3-4 word status label (e.g. "Messaging other agent").
-    communication: Brief message to the user about what you're doing
+    communication: Brief update to the user that follows on from your previous ones:
+                   what you're doing next, given what you've done so far
                    (e.g. "Let me ask the other session to tell me when it's done.").\
 """
     args_schema: type[BaseModel] = CallArgs

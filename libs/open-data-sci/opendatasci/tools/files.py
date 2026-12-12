@@ -95,7 +95,8 @@ Args:
     offset:        First line to return (1-based). Defaults to 1.
     limit:         Maximum number of lines to return. Defaults to {_DEFAULT_LINE_LIMIT}.
     summary:       3-4 word status label (e.g. "Reading train script").
-    communication: Brief message to the user about what you're doing
+    communication: Brief update to the user that follows on from your previous ones:
+                   what you're doing next, given what you've done so far
                    (e.g. "Let me look at the training script.").\
 """
     args_schema: type[BaseModel] = CallArgs
@@ -162,7 +163,8 @@ Args:
     new_text:      Replacement text.
     replace_all:   Replace every occurrence of old_text. Defaults to false.
     summary:       3-4 word status label (e.g. "Fixing loader path").
-    communication: Brief message to the user about what you're doing
+    communication: Brief update to the user that follows on from your previous ones:
+                   what you're doing next, given what you've done so far
                    (e.g. "Let me fix the data path in the loader.").\
 """
     args_schema: type[BaseModel] = CallArgs
@@ -230,7 +232,8 @@ Args:
                    directories are created.
     content:       The full file content.
     summary:       3-4 word status label (e.g. "Writing report").
-    communication: Brief message to the user about what you're doing
+    communication: Brief update to the user that follows on from your previous ones:
+                   what you're doing next, given what you've done so far
                    (e.g. "Let me write up the findings.").\
 """
     args_schema: type[BaseModel] = CallArgs

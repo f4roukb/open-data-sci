@@ -231,8 +231,7 @@ async def _build_entered_service(
 
     The agent's external boundaries are mocked: ``create_model`` returns *llm*,
     ``create_secondary_model`` returns ``None`` (no summarizer), ``with_retry``
-    is identity, and ``tools.coding.create_model`` returns a structured-output
-    capable stub for the ``verify_python_code`` tool.  Tools are built explicitly
+    is identity, and the command-approval model is a stub.  Tools are built explicitly
     (with a sandbox factory, context store, and session id) so worker spawning
     and plan-mode persistence work end-to-end.
     """
@@ -248,7 +247,6 @@ async def _build_entered_service(
     coding_llm.with_structured_output = MagicMock(return_value=AsyncMock())
 
     with (
-        patch("opendatasci.tools.coding.create_model", return_value=coding_llm),
         patch(
             "opendatasci.human_inputs.human_approval.create_secondary_model",
             return_value=coding_llm,
@@ -269,7 +267,6 @@ async def _build_entered_service(
         patch("opendatasci.agents.agents.create_model", return_value=llm),
         patch("opendatasci.agents.agents.create_secondary_model", return_value=None),
         patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x),
-        patch("opendatasci.tools.coding.create_model", return_value=coding_llm),
     ):
         agent = Agent(
             workspace=workspace,

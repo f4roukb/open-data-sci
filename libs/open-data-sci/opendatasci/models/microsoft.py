@@ -46,7 +46,7 @@ def _resolve_credential(config: OpenDataSciConfig) -> str | Callable[[], str]:
     except ImportError as exc:
         raise ValueError(
             "No Azure OpenAI API key is configured. Set AZURE_OPENAI_API_KEY, or "
-            "install 'open-data-sci[azure]' to authenticate with a service principal "
+            "install azure-identity to authenticate with a service principal "
             "(AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET)."
         ) from exc
     token_provider: Callable[[], str] = get_bearer_token_provider(

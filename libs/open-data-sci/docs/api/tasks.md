@@ -1,6 +1,6 @@
 # Background Tasks
 
-The agent can delegate work to concurrent sub-agents via its internal `task` tool. Each spawned worker runs in its own sandbox, so code and CLI-command executions across workers are genuinely parallelized, not just interleaved. By default (`run_mode="foreground"`) this blocks until every subtask finishes and returns the combined result — visible in the stream as [`ToolCallEvent`/`SubagentEvent`/`TaskDoneEvent`](types.md). For long-running subtasks (heavy training runs, large-scale processing) the agent can instead schedule work in the background (`run_mode="background"`): each subtask becomes its own tracked task and the tool call returns immediately with a task ID, so the agent can keep the conversation moving and check back on it later.
+The agent can delegate work to concurrent sub-agents via its internal `task` tool. Each spawned worker runs in its own sandbox, so commands across workers are genuinely parallelized, not just interleaved. By default (`run_mode="foreground"`) this blocks until every subtask finishes and returns the combined result — visible in the stream as [`ToolCallEvent`/`SubagentEvent`/`TaskDoneEvent`](types.md). For long-running subtasks (heavy training runs, large-scale processing) the agent can instead schedule work in the background (`run_mode="background"`): each subtask becomes its own tracked task and the tool call returns immediately with a task ID, so the agent can keep the conversation moving and check back on it later.
 
 This background-scheduling layer is backed by `opendatasci.tasks`.
 

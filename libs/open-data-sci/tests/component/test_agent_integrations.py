@@ -4,8 +4,8 @@ Each test mocks at the LLM/sandbox boundary and exercises an end-to-end flow
 that involves several real subsystems wired together:
 
 * ``task`` → ``WorkerAgent`` lifecycle (queues, sub-agent events, redactor)
-* Plan-mode round-trip (``switch_agentic_mode`` → ``exit_plan_mode``, ``DesktopContextStore``)
-* Self-review-mode round-trip (``switch_agentic_mode`` → ``exit_self_review_mode``)
+* Plan-mode round-trip (``switch_mode`` → ``exit_plan_mode``, ``DesktopContextStore``)
+* Self-review-mode round-trip (``switch_mode`` → ``exit_self_review_mode``)
 * Turn summarization (``TurnSummarizer`` writing to ``ChatMemory``)
 """
 
@@ -109,7 +109,7 @@ class TestSpawnWorkersFlow:
 
 
 class TestPlanModeFlow:
-    """switch_agentic_mode(mode="plan") → exit_plan_mode round-trip.
+    """switch_mode(mode="plan") → exit_plan_mode round-trip.
 
     Exercises tools/modes.py, context/desktop.py (DesktopContextStore), and the
     plan-mode branch of SystemPromptBuilder via mode flag mutation.
@@ -119,7 +119,7 @@ class TestPlanModeFlow:
         svc = await loaded_scripted_service(
             [
                 _ai_with_tool_call(
-                    "switch_agentic_mode",
+                    "switch_mode",
                     {
                         "mode": "plan",
                         "summary": "Planning task",
@@ -153,7 +153,7 @@ class TestPlanModeFlow:
         # Two tool_call events fired (switch + exit).
         tool_calls = [e for e in events if e.type == "tool_call"]
         assert {e.tool for e in tool_calls} == {
-            "switch_agentic_mode",
+            "switch_mode",
             "exit_plan_mode",
         }
 
@@ -199,13 +199,13 @@ class TestPlanModeFlow:
 
 
 class TestSelfReviewModeFlow:
-    """switch_agentic_mode(mode="self_review") → exit_self_review_mode round-trip."""
+    """switch_mode(mode="self_review") → exit_self_review_mode round-trip."""
 
     async def test_self_review_round_trip_fires_tool_events(self, loaded_scripted_service):
         svc = await loaded_scripted_service(
             [
                 _ai_with_tool_call(
-                    "switch_agentic_mode",
+                    "switch_mode",
                     {
                         "mode": "self_review",
                         "summary": "Reviewing work",
@@ -232,26 +232,26 @@ class TestSelfReviewModeFlow:
 
         tool_calls = [e for e in events if e.type == "tool_call"]
         assert {e.tool for e in tool_calls} == {
-            "switch_agentic_mode",
+            "switch_mode",
             "exit_self_review_mode",
         }
 
     async def test_self_review_blocked_while_in_plan_mode(self, loaded_scripted_service):
-        """switch_agentic_mode refuses to enter self-review while plan mode is active.
+        """switch_mode refuses to enter self-review while plan mode is active.
 
-        Plan mode is established by scripting a first switch_agentic_mode call
+        Plan mode is established by scripting a first switch_mode call
         so the is_plan_mode flag is set in LangGraph state before the second
-        switch_agentic_mode(mode="self_review") call runs.
+        switch_mode(mode="self_review") call runs.
         """
         svc = await loaded_scripted_service(
             [
                 _ai_with_tool_call(
-                    "switch_agentic_mode",
+                    "switch_mode",
                     {"mode": "plan", "summary": "Planning task", "communication": "planning first"},
                     call_id="ep1",
                 ),
                 _ai_with_tool_call(
-                    "switch_agentic_mode",
+                    "switch_mode",
                     {
                         "mode": "self_review",
                         "summary": "Reviewing work",
@@ -268,7 +268,7 @@ class TestSelfReviewModeFlow:
         await asyncio.sleep(0)
 
         tool_results = [e for e in events if e.type == "tool_result"]
-        # The second switch_agentic_mode call is the one that gets blocked.
+        # The second switch_mode call is the one that gets blocked.
         blocked = tool_results[1]
         assert "already in plan mode" in blocked.content.lower()
 

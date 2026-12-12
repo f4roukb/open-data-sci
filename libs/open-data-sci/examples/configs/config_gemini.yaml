@@ -4,7 +4,7 @@
 #   opendatasci data.csv --config examples/configs/config_gemini.yaml
 #
 # Prerequisites:
-#   pip install "open-data-sci[gemini]"
+#   pip install open-data-sci
 #
 # Set your API key:
 #   export GOOGLE_API_KEY=AIza...

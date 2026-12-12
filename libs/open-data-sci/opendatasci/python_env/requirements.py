@@ -38,9 +38,11 @@ _ON_DEMAND_PACKAGES: tuple[str, ...] = (
     "yfinance",
     "interpret",
     "pyarrow",
-    # Database and cloud clients: code execution has no network on the desktop,
-    # so these serve code meant to run where the deployment allows it.
+    # Database and cloud clients. On the desktop, query_database runs the SQLAlchemy
+    # ones outside the sandbox; sandboxed code has no network to use them.
     "sqlalchemy",
+    "sqlalchemy-bigquery",
+    "snowflake-sqlalchemy",
     "psycopg",
     "pymysql",
     "snowflake-connector-python",

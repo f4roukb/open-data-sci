@@ -10,9 +10,7 @@ def create_gemini_model(config: OpenDataSciConfig) -> BaseChatModel:
     try:
         from langchain_google_genai import ChatGoogleGenerativeAI
     except ImportError as exc:
-        raise ValueError(
-            "langchain-google-genai is not installed. Run: pip install 'open-data-sci[gemini]'"
-        ) from exc
+        raise ValueError("langchain-google-genai is not installed.") from exc
     return cast(
         BaseChatModel,
         ChatGoogleGenerativeAI(
@@ -27,9 +25,7 @@ def create_gemini_secondary_model(config: OpenDataSciConfig) -> BaseChatModel:
     try:
         from langchain_google_genai import ChatGoogleGenerativeAI
     except ImportError as exc:
-        raise ValueError(
-            "langchain-google-genai is not installed. Run: pip install 'open-data-sci[gemini]'"
-        ) from exc
+        raise ValueError("langchain-google-genai is not installed.") from exc
     return cast(
         BaseChatModel,
         ChatGoogleGenerativeAI(

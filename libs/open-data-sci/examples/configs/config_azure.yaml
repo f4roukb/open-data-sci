@@ -3,16 +3,13 @@
 # Usage:
 #   opendatasci data.csv --config examples/configs/config_azure.yaml
 #
-# Prerequisites:
-#   pip install "open-data-sci[azure]"
-#
 # Authentication — API key OR service principal (not both):
 #
 #   API key:
 #     export AZURE_OPENAI_ENDPOINT=https://my-resource.openai.azure.com
 #     export AZURE_OPENAI_API_KEY=...
 #
-#   Service principal (requires [azure] extra):
+#   Service principal:
 #     export AZURE_OPENAI_ENDPOINT=https://my-resource.openai.azure.com
 #     export AZURE_TENANT_ID=...
 #     export AZURE_CLIENT_ID=...

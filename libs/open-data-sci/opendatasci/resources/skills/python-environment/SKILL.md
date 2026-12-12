@@ -1,12 +1,12 @@
 ---
 name: python-environment
-description: 'How the Python environment behind code execution works and how to extend it: code runs offline in one shared environment, so packages beyond the preinstalled core stack are added up front with install_python_packages (only trusted packages are allowed). Sections, one per area — cloud services, data science core, visualisation, database connectivity, deep learning, explainability, finance, graphs, machine learning, time series — list each installable library with when to use it, its package and import names, its documentation and its popular extras. Load before importing anything that may not be installed, when choosing a library for a task, or when setting up experiment tracking.'
+description: 'How the Python environment behind code execution works and how to extend it: code runs offline in one shared environment, so packages beyond the preinstalled core stack are added up front with install_from_pypi (only trusted packages are allowed). Sections, one per area — cloud services, data science core, visualisation, database connectivity, deep learning, explainability, finance, graphs, machine learning, time series — list each installable library with when to use it, its package and import names, its documentation and its popular extras. Load before importing anything that may not be installed, when choosing a library for a task, or when setting up experiment tracking.'
 metadata:
   opendatasci-modes: desktop
 ---
 # Python Environment Skill
 
-How the Python environment behind code execution works and how to extend it: code runs offline in one shared environment, so packages beyond the preinstalled core stack are added up front with `install_python_packages` (only trusted packages are allowed). Each library section below lists, per library, when it is useful, its package and import names, a link to its latest documentation and its popular extras (install an extra as `"package[extra]"`). Load the section for the area you are working in.
+How the Python environment behind code execution works and how to extend it: code runs offline in one shared environment, so packages beyond the preinstalled core stack are added up front with `install_from_pypi` (only trusted packages are allowed). Each library section below lists, per library, when it is useful, its package and import names, a link to its latest documentation and its popular extras (install an extra as `"package[extra]"`). Load the section for the area you are working in.
 
 ## Cloud Services (AWS)
 

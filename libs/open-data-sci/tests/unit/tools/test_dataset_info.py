@@ -9,9 +9,9 @@ from opendatasci.context.base import BaseContextStore
 from opendatasci.sandbox.base import BaseSandbox, SandboxExecResult
 from opendatasci.tools.dataset_info import (
     build_profile_code,
-    create_data_context_tools,
     create_profile_dataset_tools,
     create_read_dataset_info_tools,
+    create_update_dataset_info_tools,
 )
 
 # ---------------------------------------------------------------------------
@@ -338,8 +338,7 @@ class TestProfileDatasetTool:
 
 class TestUpdateDatasetInfoTool:
     def _get_update_tool(self, context, sandbox=None):
-        tools = create_data_context_tools(context, sandbox or _make_sandbox())
-        return next(t for t in tools if t.name == "update_dataset_info")
+        return create_update_dataset_info_tools(context)[0]
 
     @pytest.mark.asyncio
     async def test_no_context_returns_error(self) -> None:
@@ -407,18 +406,3 @@ class TestUpdateDatasetInfoTool:
         )
         assert "Error updating dataset info" in result
         assert "OSError" in result
-
-
-# ---------------------------------------------------------------------------
-# create_data_context_tools – structure
-# ---------------------------------------------------------------------------
-
-
-class TestGetContextTools:
-    def test_returns_three_tools(self) -> None:
-        tools = create_data_context_tools(_make_context(), _make_sandbox())
-        assert len(tools) == 3
-
-    def test_tool_names(self) -> None:
-        names = {t.name for t in create_data_context_tools(_make_context(), _make_sandbox())}
-        assert names == {"read_dataset_info", "profile_dataset", "update_dataset_info"}

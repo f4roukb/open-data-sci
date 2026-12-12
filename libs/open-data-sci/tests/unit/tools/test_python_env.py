@@ -1,4 +1,4 @@
-"""Unit tests for opendatasci.tools.python_env — the install_python_packages tool."""
+"""Unit tests for opendatasci.tools.python_env — the install_from_pypi tool."""
 
 from collections.abc import Sequence
 from unittest.mock import AsyncMock, MagicMock
@@ -23,7 +23,7 @@ async def _invoke(python_env: BasePythonEnv, packages: Sequence[str]) -> str:
 
 def test_exposes_a_single_install_tool() -> None:
     (tool,) = create_python_env_tools(_python_env(AsyncMock()))
-    assert tool.name == "install_python_packages"
+    assert tool.name == "install_from_pypi"
 
 
 async def test_installs_the_requested_packages() -> None:

@@ -141,8 +141,9 @@ Returns titles, URLs, and short snippets. Follow up with ``fetch_url`` to retrie
 Args:
     query:         Search query (natural language or keywords).
     summary:       3-4 word status label (e.g. "Searching BLS data").
-    communication: Brief message to the user about what you're doing
-                   (e.g. "Let me search for data sources that could be useful for this task.").
+    communication: Brief update to the user that follows on from your previous ones:
+                   what you're doing next, given what you've done so far
+                   (e.g. "The workspace has no prices yet, so let me search for a data source.").
     limit:         Number of results to return.\
 """
     args_schema: type[BaseModel] = CallArgs
@@ -174,7 +175,8 @@ Fetch the full plain-text content of a URL.
 Args:
     url:           Full URL to fetch.
     summary:       3-4 word status label (e.g. "Fetching BLS report").
-    communication: Brief message to the user about what you're doing
+    communication: Brief update to the user that follows on from your previous ones:
+                   what you're doing next, given what you've done so far
                    (e.g. "Let me fetch this research paper.").\
 """
     args_schema: type[BaseModel] = CallArgs

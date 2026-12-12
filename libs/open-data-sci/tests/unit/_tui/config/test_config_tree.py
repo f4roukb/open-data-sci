@@ -47,6 +47,7 @@ _NOT_IN_PANEL = {
     "enable_image_rendering",  # detected from the terminal at startup
     "deep_learning",  # chosen in the environment setup step, or set in the config file
     "builtin_skills_directory",  # internal: the bundled skills
+    "database_connections",  # credentials: set in the secrets file, env or config file
 }
 
 
@@ -163,3 +164,12 @@ class TestValidators:
         assert leaf.validate("0") is not None  # type: ignore[misc]
         assert leaf.validate("120") is None  # type: ignore[misc]
         assert not leaf.allow_empty
+
+
+def test_tool_calls_can_be_shown_from_the_display_settings() -> None:
+    from opendatasci._tui.config.config_tree import build_config_tree
+
+    display = next(node for node in build_config_tree().children if node.key == "display")
+    leaf = next(node for node in display.children if node.key == "show_tool_calls").leaf
+    assert leaf is not None
+    assert [option.value for option in leaf.options({})] == ["on", "off"]

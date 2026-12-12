@@ -4,7 +4,7 @@
 #   opendatasci data.csv --config examples/configs/config_ollama.yaml
 #
 # Prerequisites:
-#   pip install "open-data-sci[ollama]"
+#   pip install open-data-sci
 #   Install Ollama: https://ollama.com
 #
 # Pull a model and start the server before launching OpenDataSci:

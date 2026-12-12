@@ -1,10 +1,10 @@
 ---
 name: finance-yahoo-com
-description: Curated entry point into pulling market data via `finance.yahoo.com` — in practice this means the `yfinance` Python library, which wraps Yahoo Finance's unofficial API. Requires the `[finance]` extra (`pip install "open-data-sci[finance]"`). Load the reference here before writing any code that fetches prices or fundamentals for a ticker.
+description: Curated entry point into pulling market data via `finance.yahoo.com` — in practice this means the `yfinance` Python library, which wraps Yahoo Finance's unofficial API. Install `yfinance` with `install_from_pypi` first when that tool is available; it needs network access, so use it only where code can reach Yahoo Finance. Load the reference here before writing any code that fetches prices or fundamentals for a ticker.
 ---
 # finance.yahoo.com Skill
 
-Curated entry point into pulling market data via `finance.yahoo.com` — in practice this means the `yfinance` Python library, which wraps Yahoo Finance's unofficial API. Requires the `[finance]` extra (`pip install "open-data-sci[finance]"`). Load the reference here before writing any code that fetches prices or fundamentals for a ticker.
+Curated entry point into pulling market data via `finance.yahoo.com` — in practice this means the `yfinance` Python library, which wraps Yahoo Finance's unofficial API. Install `yfinance` with `install_from_pypi` first when that tool is available; it needs network access, so use it only where code can reach Yahoo Finance. Load the reference here before writing any code that fetches prices or fundamentals for a ticker.
 
 ## yfinance Basics
 

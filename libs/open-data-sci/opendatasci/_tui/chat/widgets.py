@@ -1124,7 +1124,7 @@ class ToolCallBlock(Static):
     Worker rows can be individually marked done (green ✓) or error (red ✗).
 
     When both ``label`` and ``summary`` are empty the block is
-    *communication-only* (used for hidden ``display_status=False`` tools): the
+    *communication-only* (used for hidden ``show_tool_call=False`` tools): the
     narration is the whole block — spinner-prefixed while running, plain text
     once finished — and no tool-status line ever appears.
     """

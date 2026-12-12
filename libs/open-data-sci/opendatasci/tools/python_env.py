@@ -10,7 +10,7 @@ from opendatasci.python_env.requirements import UntrustedRequirementError
 from opendatasci.tools.base import OpenDataSciBaseTool
 
 
-class InstallPythonPackagesTool(OpenDataSciBaseTool):
+class InstallFromPyPITool(OpenDataSciBaseTool):
     """Install trusted packages into the environment ``execute`` runs in."""
 
     class CallArgs(BaseModel):
@@ -18,7 +18,7 @@ class InstallPythonPackagesTool(OpenDataSciBaseTool):
         summary: str
         communication: str
 
-    TOOL_NAME: ClassVar[str] = "install_python_packages"
+    TOOL_NAME: ClassVar[str] = "install_from_pypi"
     name: str = TOOL_NAME
     description: str = (
         "Install Python packages into the environment that execute runs in.\n\n"
@@ -30,7 +30,8 @@ class InstallPythonPackagesTool(OpenDataSciBaseTool):
         "Args:\n"
         "    packages:      Requirements to install.\n"
         '    summary:       3-4 word status label (e.g. "Installing mlflow").\n'
-        "    communication: Brief message to the user about what you're doing."
+        "    communication: Brief update to the user that follows on from your previous ones:\n"
+        "                   what you're doing next, given what you've done so far."
     )
     args_schema: type[BaseModel] = CallArgs
 
@@ -48,4 +49,4 @@ class InstallPythonPackagesTool(OpenDataSciBaseTool):
 
 def create_python_env_tools(python_env: BasePythonEnv) -> list[BaseTool]:
     """Return the tools that install packages into *python_env*."""
-    return [InstallPythonPackagesTool(python_env=python_env)]
+    return [InstallFromPyPITool(python_env=python_env)]

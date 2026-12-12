@@ -97,6 +97,7 @@ class OpenDataSciApp(App[None]):
         datasci_config: OpenDataSciConfig,
         missing_selection: list[str] | None = None,
         create_python_env: Callable[[bool], BasePythonEnv] | None = None,
+        show_tool_calls: bool = False,
     ) -> None:
         super().__init__()
         self._initial_datasci_config = datasci_config
@@ -108,6 +109,7 @@ class OpenDataSciApp(App[None]):
             workspace_path=workspace_path,
             datasci_config=datasci_config,
             session_id=session_id,
+            show_tool_calls=show_tool_calls,
         )
         self._missing_selection = missing_selection or []
 
@@ -542,6 +544,7 @@ Examples:
         create_python_env=lambda deep_learning: create_desktop_python_env(
             deep_learning=deep_learning
         ),
+        show_tool_calls=settings.get("show_tool_calls") is True,
     ).run()
 
 

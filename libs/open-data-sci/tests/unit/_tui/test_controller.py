@@ -1132,6 +1132,7 @@ class TestRunAgent:
     async def test_run_agent_tool_call_creates_ephemeral(
         self, loaded_controller: CLIController, mock_service: MagicMock, mock_ui: MagicMock
     ) -> None:
+        loaded_controller._show_tool_calls = True
         event = ToolCallEvent(tool="execute", tool_call_id="tc1", summary="sum")
         mock_service.astream.return_value = _aiter(event)
         await loaded_controller.run_agent("q")
@@ -1140,6 +1141,7 @@ class TestRunAgent:
     async def test_run_agent_tool_result_marks_ephemeral_done(
         self, loaded_controller: CLIController, mock_service: MagicMock, mock_ui: MagicMock
     ) -> None:
+        loaded_controller._show_tool_calls = True
         eph = mock_ui.add_ephemeral_block.return_value
         events = [
             ToolCallEvent(tool="execute", tool_call_id="tc1"),
@@ -1914,6 +1916,33 @@ class TestApplyConfigChangesTheme:
         finally:
             _theme.active_name = "dark (colorblind)"
         assert controller._service is None  # never rebuilt
+
+
+class TestShowToolCalls:
+    async def _presenter_flag(self, controller: CLIController) -> bool:
+        with patch("opendatasci._tui.controller._TurnPresenter") as presenter_cls:
+            presenter_cls.return_value.cleanup = AsyncMock()
+            await controller._run_turn(_aiter())
+        return presenter_cls.call_args.kwargs["show_tool_calls"]
+
+    async def test_tool_calls_are_hidden_by_default(self, controller: CLIController) -> None:
+        assert await self._presenter_flag(controller) is False
+
+    def test_config_panel_shows_the_current_choice(
+        self, controller: CLIController, mock_ui: MagicMock
+    ) -> None:
+        controller.open_config_panel()
+        assert mock_ui.open_config_panel.call_args[0][1]["show_tool_calls"] == "off"
+
+    async def test_turning_them_on_applies_to_the_next_turn_and_is_saved(
+        self, controller: CLIController
+    ) -> None:
+        with patch("opendatasci._tui.controller.save_settings_values") as save:
+            error = await controller._apply_config_changes({"show_tool_calls": "on"})
+        assert error is None
+        save.assert_called_once_with({"show_tool_calls": True})
+        assert await self._presenter_flag(controller) is True
+        assert controller._service is None  # the agent is not rebuilt
 
 
 class TestApplyConfigChangesModelProvider:

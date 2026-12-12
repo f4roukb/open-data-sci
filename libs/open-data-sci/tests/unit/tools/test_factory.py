@@ -81,7 +81,6 @@ class TestCreateMainAgentTools:
                 "opendatasci.tools.factory.HumanApprovalManager",
                 return_value=MagicMock(spec=HumanApprovalBaseManager),
             ),
-            patch("opendatasci.tools.factory.create_code_verification_tools", return_value=[]),
         ):
             yield
 
@@ -90,7 +89,6 @@ class TestCreateMainAgentTools:
             "execute",
             "read_dataset_info",
             "update_dataset_info",
-            "profile_dataset",
             "load_skill",
             "list_skills",
             "read_file",
@@ -106,15 +104,22 @@ class TestCreateMainAgentTools:
         } <= _names()
 
     def test_includes_workspace_tools_for_a_desktop_workspace(self) -> None:
-        assert "list_workspace_files" in _names(workspace=_make_workspace(has_workspace=True))
+        names = _names(workspace=_make_workspace(has_workspace=True))
+        assert {"list_workspace_files", "grep"} <= names
 
     def test_excludes_workspace_tools_for_other_workspaces(self) -> None:
-        assert "list_workspace_files" not in _names()
+        names = _names()
+        assert "list_workspace_files" not in names
+        assert "grep" not in names
 
     def test_excludes_render_image_by_default(self) -> None:
         """enable_image_rendering defaults to False — the tool is only offered
         when the TUI has detected real terminal graphics support."""
         assert "render_image" not in _names(workspace=_make_workspace(has_workspace=True))
+
+    def test_profiles_datasets_only_on_the_desktop(self) -> None:
+        assert "profile_dataset" in _names(workspace=_make_workspace(has_workspace=True))
+        assert "profile_dataset" not in _names()
 
     def test_includes_render_image_when_enabled_for_a_desktop_workspace(self) -> None:
         names = _names(
@@ -129,17 +134,17 @@ class TestCreateMainAgentTools:
 
     def test_includes_exit_plan_mode_when_context_and_session_id_provided(self) -> None:
         names = _names(context_store=MagicMock(spec=BaseContextStore), session_id="sess1")
-        assert "switch_agentic_mode" in names
+        assert "switch_mode" in names
         assert "exit_plan_mode" in names
 
     def test_excludes_exit_plan_mode_when_no_context(self) -> None:
         names = _names(session_id="sess1")
-        assert "switch_agentic_mode" in names
+        assert "switch_mode" in names
         assert "exit_plan_mode" not in names
 
     def test_excludes_exit_plan_mode_when_no_session_id(self) -> None:
         names = _names(context_store=MagicMock(spec=BaseContextStore))
-        assert "switch_agentic_mode" in names
+        assert "switch_mode" in names
         assert "exit_plan_mode" not in names
 
     def test_excludes_agent_messaging_without_a_manager(self) -> None:
@@ -161,13 +166,34 @@ class TestCreateMainAgentTools:
 
     def test_with_an_environment_installs_rather_than_lists_packages(self) -> None:
         names = _names(python_env=MagicMock(spec=BasePythonEnv))
-        assert "install_python_packages" in names
-        assert "list_python_libs" not in names
+        assert "install_from_pypi" in names
+        assert "list_python_packages" not in names
 
     def test_without_an_environment_lists_rather_than_installs_packages(self) -> None:
         names = _names()
-        assert "list_python_libs" in names
-        assert "install_python_packages" not in names
+        assert "list_python_packages" in names
+        assert "install_from_pypi" not in names
+
+    def test_queries_configured_databases_on_the_desktop(self) -> None:
+        names = _names(
+            workspace=_make_workspace(has_workspace=True),
+            python_env=MagicMock(spec=BasePythonEnv),
+            datasci_config=OpenDataSciConfig(database_connections={"sales": "postgresql://h/db"}),
+        )
+        assert "query_database" in names
+
+    def test_no_database_tool_without_connections(self) -> None:
+        names = _names(
+            workspace=_make_workspace(has_workspace=True), python_env=MagicMock(spec=BasePythonEnv)
+        )
+        assert "query_database" not in names
+
+    def test_no_database_tool_without_an_environment_to_run_queries(self) -> None:
+        names = _names(
+            workspace=_make_workspace(has_workspace=True),
+            datasci_config=OpenDataSciConfig(database_connections={"sales": "postgresql://h/db"}),
+        )
+        assert "query_database" not in names
 
     def test_excludes_mcp_tools_when_config_has_no_urls(self) -> None:
         assert "mcp" not in " ".join(_names(datasci_config=OpenDataSciConfig())).lower()
@@ -185,7 +211,7 @@ class TestCreateMainAgentTools:
 
     def test_includes_mode_tools_unconditionally(self) -> None:
         names = _names()
-        assert "switch_agentic_mode" in names
+        assert "switch_mode" in names
         assert "exit_self_review_mode" in names
 
 
@@ -206,7 +232,7 @@ def _fake_tools(*names: str) -> list[MagicMock]:
 _FULL_TOOL_SET = _fake_tools(
     "execute",
     "task",
-    "switch_agentic_mode",
+    "switch_mode",
     "exit_plan_mode",
     "exit_self_review_mode",
 )
@@ -221,9 +247,9 @@ class TestCreatePlanModeTools:
         names = {t.name for t in create_plan_mode_tools(_FULL_TOOL_SET)}
         assert "task" not in names
 
-    def test_excludes_switch_agentic_mode(self) -> None:
+    def test_excludes_switch_mode(self) -> None:
         names = {t.name for t in create_plan_mode_tools(_FULL_TOOL_SET)}
-        assert "switch_agentic_mode" not in names
+        assert "switch_mode" not in names
 
     def test_excludes_exit_self_review_mode(self) -> None:
         names = {t.name for t in create_plan_mode_tools(_FULL_TOOL_SET)}
@@ -231,7 +257,7 @@ class TestCreatePlanModeTools:
 
     def test_absent_exit_plan_mode_stays_absent(self) -> None:
         """If plan mode was never wired up (no context store), there is nothing to add back in."""
-        tools = _fake_tools("execute", "task", "switch_agentic_mode")
+        tools = _fake_tools("execute", "task", "switch_mode")
         names = {t.name for t in create_plan_mode_tools(tools)}
         assert "exit_plan_mode" not in names
 
@@ -245,9 +271,9 @@ class TestCreateSelfReviewModeTools:
         names = {t.name for t in create_self_review_mode_tools(_FULL_TOOL_SET)}
         assert "task" not in names
 
-    def test_excludes_switch_agentic_mode(self) -> None:
+    def test_excludes_switch_mode(self) -> None:
         names = {t.name for t in create_self_review_mode_tools(_FULL_TOOL_SET)}
-        assert "switch_agentic_mode" not in names
+        assert "switch_mode" not in names
 
     def test_excludes_exit_plan_mode(self) -> None:
         names = {t.name for t in create_self_review_mode_tools(_FULL_TOOL_SET)}

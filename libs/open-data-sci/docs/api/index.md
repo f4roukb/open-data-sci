@@ -42,7 +42,7 @@ from opendatasci import (
 | [Memory](memory.md) | `ChatTurnContext`, `ChatTurnSummary`, `ChatHistoryCompaction`, message provenance tagging |
 | [Workspace](workbench.md) | `BaseWorkspace`, `DesktopWorkspace` |
 | [Skills](skills.md) | `Skill`, `SkillFile`, `BaseSkillStore`, `DesktopSkillStore` |
-| [Sandbox & Execution](session.md) | `BaseSandbox`, `SandboxExecResult`, TUI command allowlist |
+| [Sandbox & Execution](session.md) | `BaseSandbox`, `SandboxExecResult`, shell commands |
 | [Background Tasks](tasks.md) | `BackgroundTaskManagerBase`, `DesktopBackgroundTaskManager`, `BackgroundTaskRecord`, `BackgroundTaskStatus` — the data model behind background-scheduled worker subtasks |
 | [Agent Messaging](communication.md) | `BaseCrossSessionCommunicationManager`, `DesktopCrossSessionCommunicationManager`, `AgentInfo`, `AgentType`, `InterAgentMessage`, `new_agent_id` — how agents and workers in a workspace find and message each other |
 | [Python Environment](python_env.md) | `BasePythonEnv`, `DesktopPythonEnv`, `create_desktop_python_env`, `trusted_packages` — the desktop environment the agent's code runs in and installs into |
@@ -57,13 +57,14 @@ OpenDataSci runs both on the desktop and in the AWS cloud. Every stateful depend
 | Dependency | Utility | Abstraction | Desktop (shipped) | AWS (shipped) | Other open-source option | Other cloud option |
 |---|---|---|---|---|---|---|
 | Workspace | The dataset files and other workspace artifacts | `BaseWorkspace` | Directory on disk | `S3Workspace` (S3) | Object store (e.g., Ceph, MinIO) | GCS or Azure Blob Storage |
-| Code execution | Running the agent's sandboxed Python and CLI executions | `BaseSandbox` | OS sandbox | `AgentCoreSandboxFactory` (Bedrock AgentCore) | gVisor | Fargate |
+| Code execution | Running the agent's sandboxed shell commands, Python included | `BaseSandbox` | OS sandbox | `AgentCoreSandboxFactory` (Bedrock AgentCore) | gVisor | Fargate |
 | Python environment | The interpreter and packages the agent's code runs with | `BasePythonEnv` | `uv` virtual environment | Provided by the sandbox | Conda | Container image |
 | Project memory | Dataset profiles, notes, and session plans | `BaseContextStore` | The workspace's `.opendatasci/` directory | `DynamoDBContextStore` (DynamoDB) | MongoDB | MongoDB Atlas |
 | Session-to-thread mapping | The session-to-thread mapping | `BaseSessionManager` | Session file | `DynamoDBSessionManager` (DynamoDB) | Valkey | ElastiCache |
 | Conversation checkpoints | Conversation checkpoint state | `BaseCheckpointSaver` (LangGraph) | In-memory saver | `DynamoDBSaver` (third-party, DynamoDB) | MongoDB | MongoDB Atlas |
 | Background tasks | Running and tracking background tasks | `BackgroundTaskManagerBase` | In-process async tasks | `DynamoDBBackgroundTaskManager` (DynamoDB) | Celery + Valkey | Celery + SQS |
-| Skill store | Skill and skill-domain files shared across an agent fleet | `BaseSkillStore` | Skill folders on disk | `S3SkillStore` (S3) | Object store (e.g., Ceph, MinIO) | GCS or Azure Blob Storage |
+| Skill store | Skill folders shared across an agent fleet | `BaseSkillStore` | Skill folders on disk | `S3SkillStore` (S3) | Object store (e.g., Ceph, MinIO) | GCS or Azure Blob Storage |
+| MCP servers | The MCP servers whose tools the agent discovers every turn | `BaseMCPServerStore` | `StaticMCPServerStore` (config, or the TUI's `mcp.json`) | `S3MCPServerStore` (S3) | | |
 | Agent messaging | Agents and workers in a workspace finding and messaging each other | `BaseCrossSessionCommunicationManager` | Files in the temp directory | | Valkey | SQS |
 | Human approval channel | Collecting the user's approve/reject decision for guarded actions | `HumanApprovalBaseManager` | TUI prompt | A2A `input-required` (`opendatasci.api.a2a`) | | |
 

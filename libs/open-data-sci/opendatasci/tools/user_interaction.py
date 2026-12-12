@@ -52,7 +52,8 @@ Args:
     choice_b:      Text for option B.
     choice_c:      Text for option C.
     summary:       3-4 word status label (e.g. "Asking user a question").
-    communication: Brief message to the user about what you're doing
+    communication: Brief update to the user that follows on from your previous ones:
+                   what you're doing next, given what you've done so far
                    (e.g. "I need your input before I can continue.").\
 """
     args_schema: type[BaseModel] = CallArgs

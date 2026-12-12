@@ -28,7 +28,7 @@ matplotlib==3.11.2
     # via
     #   -r opendatasci/python_env/locks/base.in
     #   seaborn
-narwhals==2.30.0
+narwhals==2.31.0
     # via
     #   formulaic
     #   plotly
@@ -81,7 +81,7 @@ python-dateutil==4.0.0
     #   pandas
 pyxlsb==1.0.10
     # via -r opendatasci/python_env/locks/base.in
-scikit-learn==1.9.1
+scikit-learn==1.10.0
     # via -r opendatasci/python_env/locks/base.in
 scipy==1.18.1
     # via

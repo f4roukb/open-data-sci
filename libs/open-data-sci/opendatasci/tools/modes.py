@@ -2,7 +2,7 @@
 
 Centralises every tool that mutates ``AgentState.is_plan_mode`` /
 ``is_self_review_mode`` so the mode lifecycle lives in one place. Entry is a
-single tool (``switch_agentic_mode``) that picks the target mode via
+single tool (``switch_mode``) that picks the target mode via
 :class:`AgentMode`; exit stays mode-specific (``exit_plan_mode`` records the
 plan, ``exit_self_review_mode`` records the review) since each returns
 different data.
@@ -25,7 +25,7 @@ from opendatasci.tools.base import OpenDataSciBaseTool
 
 
 class AgentMode(str, Enum):
-    """Modes ``switch_agentic_mode`` can enter."""
+    """Modes ``switch_mode`` can enter."""
 
     PLAN = "plan"
     SELF_REVIEW = "self_review"
@@ -39,7 +39,7 @@ def _active_mode(state: AgentState) -> AgentMode | None:
     return None
 
 
-class SwitchAgentModeTool(OpenDataSciBaseTool):
+class SwitchModeTool(OpenDataSciBaseTool):
     """Switch into Plan Mode or Self-Review Mode."""
 
     class CallArgs(BaseModel):
@@ -52,7 +52,7 @@ class SwitchAgentModeTool(OpenDataSciBaseTool):
         tool_call_id: Annotated[str, InjectedToolCallId]
         skill: str | None = None
 
-    TOOL_NAME: ClassVar[str] = "switch_agentic_mode"
+    TOOL_NAME: ClassVar[str] = "switch_mode"
     name: str = TOOL_NAME
     description: str = """\
 Switch into Plan Mode or Self-Review Mode. See the "Modes" section of your \
@@ -63,7 +63,8 @@ to execution.
 Args:
     mode:          Which mode to enter: "plan" or "self_review".
     summary:       3-4 word status label (e.g. "Planning next steps").
-    communication: Brief message to the user about what you're doing
+    communication: Brief update to the user that follows on from your previous ones:
+                   what you're doing next, given what you've done so far
                    (e.g. "This task has several interdependent steps — let me plan it first.").
     skill:         Optional skill profile to load before reviewing, only used
                    when mode is "self_review" (e.g. "data-science"). Omit to
@@ -194,7 +195,8 @@ feeds naturally into the next.
 Args:
     final_plan:    The complete, ordered plan.
     summary:       3-4 word status label (e.g. "Plan ready").
-    communication: Brief message to the user about what you're doing
+    communication: Brief update to the user that follows on from your previous ones:
+                   what you're doing next, given what you've done so far
                    (e.g. "Plan complete — starting execution.").\
 """
     args_schema: type[BaseModel] = CallArgs
@@ -248,7 +250,8 @@ Args:
                    Describe any missteps, incorrect assumptions, or missed steps — or
                    confirm that your progress is sound.
     summary:       3-4 word status label (e.g. "Review complete").
-    communication: Brief message to the user about what you're doing
+    communication: Brief update to the user that follows on from your previous ones:
+                   what you're doing next, given what you've done so far
                    (e.g. "Review done — continuing execution.").\
 """
     args_schema: type[BaseModel] = CallArgs
@@ -283,7 +286,7 @@ def create_mode_tools(
 ) -> list[BaseTool]:
     """Return the mode-switching tools for a session.
 
-    ``switch_agentic_mode`` and ``exit_self_review_mode`` are always
+    ``switch_mode`` and ``exit_self_review_mode`` are always
     available. ``exit_plan_mode`` (and therefore plan mode itself) requires
     both *context_store* and *session_id*, since the plan must be persisted
     somewhere.
@@ -294,9 +297,7 @@ def create_mode_tools(
         session_id:    Current session id, used as the plan's storage key.
     """
     tools: list[BaseTool] = [
-        SwitchAgentModeTool(
-            skill_store=skill_store, context_store=context_store, session_id=session_id
-        ),
+        SwitchModeTool(skill_store=skill_store, context_store=context_store, session_id=session_id),
         ExitSelfReviewModeTool(),
     ]
     if context_store is not None and session_id is not None:

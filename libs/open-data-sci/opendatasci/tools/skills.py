@@ -67,7 +67,8 @@ Args:
     file:          Path of a file bundled with the skill, relative to the
                    skill (e.g. ``"references/exploratory_analysis.md"``).
     summary:       3-4 word status label (e.g. "Loading data science skill").
-    communication: Brief message to the user about what you're doing
+    communication: Brief update to the user that follows on from your previous ones:
+                   what you're doing next, given what you've done so far
                    (e.g. "Let me load the data science skill for this task.").\
 """
     args_schema: type[BaseModel] = CallArgs
@@ -145,7 +146,8 @@ Returns a JSON object with ``skills``: a list of ``{name, description}``.
 
 Args:
     summary:       3-4 word status label (e.g. "Checking available skills").
-    communication: Brief message to the user about what you're doing
+    communication: Brief update to the user that follows on from your previous ones:
+                   what you're doing next, given what you've done so far
                    (e.g. "Let me check what skills are available.").\
 """
     args_schema: type[BaseModel] = CallArgs

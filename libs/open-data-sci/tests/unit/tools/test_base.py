@@ -39,7 +39,7 @@ class TestToolName:
             "execute",
             "load_skill",
             "list_skills",
-            "switch_agentic_mode",
+            "switch_mode",
             "exit_plan_mode",
             "exit_self_review_mode",
             "task",
@@ -51,16 +51,31 @@ class TestToolName:
             "update_dataset_info",
             "profile_dataset",
             "list_workspace_files",
+            "grep",
             "render_image",
-            "list_python_libs",
-            "install_python_packages",
+            "list_python_packages",
+            "install_from_pypi",
+            "query_database",
             "web_search",
             "fetch_url",
             "ask_user_mcq",
-            "verify_python_code",
             "read_file",
             "edit_file",
             "write_file",
             "list_agents",
             "message_agent",
         }
+
+
+def test_every_communication_follows_on_from_the_previous_ones() -> None:
+    """Updates read as one story, not as independent messages (see the TUI's
+    Display > Tool calls setting, which shows only these by default)."""
+    undescribed = [
+        cls.TOOL_NAME
+        for cls in opendatasci_tool_classes()
+        if hasattr(cls, "CallArgs")
+        and "communication" in cls.CallArgs.model_fields
+        and cls.model_fields["description"].default  # execute builds its own (test_coding)
+        and "follows on from your previous ones" not in cls.model_fields["description"].default
+    ]
+    assert undescribed == []

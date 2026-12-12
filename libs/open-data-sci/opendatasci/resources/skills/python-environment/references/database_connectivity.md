@@ -1,6 +1,16 @@
 # Python Environment — Database Connectivity
 
-Code execution on this machine has **no network access**: only DuckDB (and SQLite, built into Python) work here, on database files in the workspace. The server clients below are for code that will run where the deployment allows network access; otherwise ask the user to export the tables into the workspace (Parquet preferred) and query those with DuckDB.
+Code execution on this machine has **no network access**: in `execute`, only DuckDB (and SQLite, built into Python) work, on database files in the workspace.
+
+To query a database server, use the `query_database` tool when it is offered: it runs your SQL against a connection the user configured, outside the sandbox, and saves the result as Parquet in the workspace for DuckDB, polars or pandas. It needs `sqlalchemy` plus the connection's driver, installed with `install_from_pypi`:
+
+- PostgreSQL (Redshift, Aurora, Neon): `sqlalchemy`, `psycopg[binary]`
+- MySQL / MariaDB: `sqlalchemy`, `pymysql`
+- Snowflake: `sqlalchemy`, `snowflake-sqlalchemy`
+- BigQuery: `sqlalchemy`, `sqlalchemy-bigquery`
+- ClickHouse: `sqlalchemy`, `clickhouse-connect`
+
+Without the tool (no connection configured), ask the user to configure one, or to export the tables into the workspace (Parquet preferred) and query those with DuckDB.
 
 ### DuckDB
 - When: SQL over local files — query CSV, Parquet and JSON in place, join them, and aggregate tables larger than memory; also queries pandas and polars DataFrames by name
@@ -13,6 +23,18 @@ Code execution on this machine has **no network access**: only DuckDB (and SQLit
 - Package: `sqlalchemy` (import `sqlalchemy`)
 - Docs: https://docs.sqlalchemy.org/en/latest/
 - Popular extras: `postgresql-psycopg` (PostgreSQL via psycopg 3), `pymysql` (MySQL), `asyncio`, `mssql-pyodbc` (SQL Server), `oracle-oracledb` (Oracle)
+
+### snowflake-sqlalchemy
+- When: the SQLAlchemy dialect for Snowflake (`snowflake://` URLs), e.g. for `query_database`
+- Package: `snowflake-sqlalchemy` (import `snowflake.sqlalchemy`)
+- Docs: https://docs.snowflake.com/en/developer-guide/python-connector/sqlalchemy
+- Popular extras: `pandas` (bulk `write_pandas` uploads)
+
+### sqlalchemy-bigquery
+- When: the SQLAlchemy dialect for BigQuery (`bigquery://` URLs), e.g. for `query_database`
+- Package: `sqlalchemy-bigquery` (import `sqlalchemy_bigquery`)
+- Docs: https://googleapis.dev/python/sqlalchemy-bigquery/latest/
+- Popular extras: `bqstorage` (fast Storage API reads for large results), `geography`
 
 ### psycopg
 - When: PostgreSQL (and Postgres-compatible: Redshift, Aurora, Neon) — direct queries, server-side cursors, fast `COPY` bulk loads

@@ -45,7 +45,7 @@ def _reasoning(content: str = "let me think") -> ReasoningEvent:
 class TestThinkingBlockSpinner:
     def test_spinner_shown_on_init(self) -> None:
         ui = _make_ui()
-        _TurnPresenter(ui)
+        _TurnPresenter(ui, show_tool_calls=True)
         ui.add_thinking_block.assert_called_once()
 
     async def test_spinner_reshown_after_tool_result(self) -> None:
@@ -53,7 +53,7 @@ class TestThinkingBlockSpinner:
         ui = _make_ui()
         eph = MagicMock()
         ui.add_ephemeral_block.return_value = eph
-        p = _TurnPresenter(ui)
+        p = _TurnPresenter(ui, show_tool_calls=True)
         await p.handle_tool_call(
             ToolCallEvent(
                 tool="execute",
@@ -74,21 +74,21 @@ class TestThinkingBlockSpinner:
 class TestHandleReasoning:
     def test_does_not_create_thinking_message_bubble(self) -> None:
         ui = _make_ui()
-        p = _TurnPresenter(ui)
+        p = _TurnPresenter(ui, show_tool_calls=True)
         p.handle_reasoning(_reasoning("I am thinking hard"))
         thinking_calls = [c for c in ui.add_message.call_args_list if c.args[0] == "thinking"]
         assert len(thinking_calls) == 0
 
     def test_thinking_block_not_dismissed_on_reasoning(self) -> None:
         ui = _make_ui()
-        p = _TurnPresenter(ui)
+        p = _TurnPresenter(ui, show_tool_calls=True)
         block = ui.add_thinking_block.return_value
         p.handle_reasoning(_reasoning("x"))
         block.dismiss.assert_not_called()
 
     def test_thinking_start_recorded_only_on_first_chunk(self) -> None:
         ui = _make_ui()
-        p = _TurnPresenter(ui)
+        p = _TurnPresenter(ui, show_tool_calls=True)
         p.handle_reasoning(_reasoning("a"))
         first_start = p._thinking_start
         p.handle_reasoning(_reasoning("b"))
@@ -103,7 +103,7 @@ class TestHandleReasoning:
 class TestCleanup:
     async def test_cleanup_finalises_thinking_block_with_summary(self) -> None:
         ui = _make_ui()
-        p = _TurnPresenter(ui)
+        p = _TurnPresenter(ui, show_tool_calls=True)
         block = ui.add_thinking_block.return_value
         p.handle_reasoning(_reasoning("pondering"))
         await p.cleanup()
@@ -113,7 +113,7 @@ class TestCleanup:
 
     async def test_cleanup_dismisses_thinking_block_when_no_reasoning(self) -> None:
         ui = _make_ui()
-        p = _TurnPresenter(ui)
+        p = _TurnPresenter(ui, show_tool_calls=True)
         block = ui.add_thinking_block.return_value
         await p.cleanup()
         block.dismiss.assert_called_once()
@@ -157,12 +157,12 @@ class TestApplyUsageEvent:
 
 
 # ---------------------------------------------------------------------------
-# display_status=False — tool calls must be invisible to the user
+# show_tool_call=False — tool calls must be invisible to the user
 # ---------------------------------------------------------------------------
 
 
 def _hidden_tool_call(tool_call_id: str = "h1") -> ToolCallEvent:
-    # ask_user_mcq is registered with display_status=False in _tui/tools_display.py
+    # ask_user_mcq is registered with show_tool_call=False in _tui/tools_display.py
     return ToolCallEvent(
         tool="ask_user_mcq",
         tool_call_id=tool_call_id,
@@ -184,7 +184,7 @@ class TestDisplayFalse:
         eph = MagicMock()
         eph.is_running.return_value = True
         ui.add_ephemeral_block.return_value = eph
-        return _TurnPresenter(ui), ui
+        return _TurnPresenter(ui, show_tool_calls=True), ui
 
     async def test_no_ephemeral_block_created_for_hidden_tool(self) -> None:
         p, ui = self._setup()
@@ -232,7 +232,7 @@ class TestDisplayFalse:
             )
         )
         assert ui.add_ephemeral_block.call_count == 1
-        # tool_call fires with display_status=False — block survives without a status line
+        # tool_call fires with show_tool_call=False — block survives without a status line
         await p.handle_tool_call(_hidden_tool_call("h1"))
         comm_block.dismiss.assert_not_called()
         comm_block.upgrade.assert_called_once_with("", "")
@@ -264,7 +264,7 @@ class TestDisplayFalse:
             ToolCommunicationEvent(
                 content="Reading dataset notes…",
                 tool_call_id="h1",
-                tool_name="ask_user_mcq",  # display_status=False in tools_display.py
+                tool_name="ask_user_mcq",  # show_tool_call=False in tools_display.py
             )
         )
         ui.add_ephemeral_block.assert_called_once_with("Reading dataset notes…", "", "")
@@ -285,7 +285,7 @@ class TestDisplayFalse:
             ToolCommunicationEvent(
                 content="Profiling…",
                 tool_call_id="h1",
-                tool_name="ask_user_mcq",  # display_status=False in tools_display.py
+                tool_name="ask_user_mcq",  # show_tool_call=False in tools_display.py
             )
         )
         await p.handle_tool_call(ToolCallEvent(tool="ask_user_mcq", tool_call_id="h1", summary=""))
@@ -315,6 +315,43 @@ class TestDisplayFalse:
 
 
 # ---------------------------------------------------------------------------
+# show_tool_calls=False (the default) — only communications are shown
+# ---------------------------------------------------------------------------
+
+
+class TestToolCallsHidden:
+    def _setup(self) -> tuple[_TurnPresenter, MagicMock, MagicMock]:
+        ui = _make_ui()
+        block = MagicMock()
+        block.is_running.return_value = True
+        ui.add_ephemeral_block.return_value = block
+        return _TurnPresenter(ui), ui, block
+
+    async def test_a_tools_communication_is_shown_without_its_status_line(self) -> None:
+        p, ui, block = self._setup()
+        p.handle_tool_communication(_tool_comm("tc1", "Now checking for missing values…"))
+        await p.handle_tool_call(_visible_tool_call("tc1"))
+        p.handle_tool_result(ToolResultEvent(tool_call_id="tc1"))
+
+        ui.add_ephemeral_block.assert_called_once_with("Now checking for missing values…", "", "")
+        block.upgrade.assert_called_once_with("", "")
+        block.set_done.assert_called_once()
+
+    async def test_a_tool_without_communication_shows_nothing(self) -> None:
+        p, ui, _ = self._setup()
+        await p.handle_tool_call(_visible_tool_call("tc1"))
+        p.handle_tool_result(ToolResultEvent(tool_call_id="tc1"))
+        ui.add_ephemeral_block.assert_not_called()
+
+    async def test_workers_progress_is_still_shown(self) -> None:
+        p, ui, _ = self._setup()
+        await p.handle_tool_call(
+            ToolCallEvent(tool="task", tool_call_id="t1", task_summaries=["Clean the data"])
+        )
+        ui.add_task_block.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
 # communication suppressed when narration precedes the tool call
 # ---------------------------------------------------------------------------
 
@@ -339,7 +376,7 @@ class TestCommunicationSuppressedByNarration:
         eph = MagicMock()
         eph.is_running.return_value = True
         ui.add_ephemeral_block.return_value = eph
-        return _TurnPresenter(ui), ui
+        return _TurnPresenter(ui, show_tool_calls=True), ui
 
     async def test_communication_shown_when_no_narration(self) -> None:
         p, ui = self._setup()
@@ -398,7 +435,7 @@ class TestToolResultErrorHandling:
         eph = MagicMock()
         eph.is_running.return_value = True
         ui.add_ephemeral_block.return_value = eph
-        return _TurnPresenter(ui), ui
+        return _TurnPresenter(ui, show_tool_calls=True), ui
 
     async def test_successful_result_calls_set_done(self) -> None:
         p, ui = self._setup()
@@ -473,7 +510,7 @@ class TestSpawnWorkers:
         eph = MagicMock()
         eph.is_running.return_value = True
         ui.add_ephemeral_block.return_value = eph
-        return _TurnPresenter(ui), ui, task_block
+        return _TurnPresenter(ui, show_tool_calls=True), ui, task_block
 
     async def test_task_creates_task_block_with_summaries(self) -> None:
         p, ui, _ = self._setup()
@@ -567,7 +604,7 @@ class TestSpawnWorkers:
         task_block = MagicMock()
         ui.add_ephemeral_block.return_value = pre_mount
         ui.add_task_block.return_value = task_block
-        p = _TurnPresenter(ui)
+        p = _TurnPresenter(ui, show_tool_calls=True)
 
         p.handle_tool_communication(_tool_comm("sw1", "Preparing…"))
         assert pre_mount in p._ephemerals
@@ -592,7 +629,7 @@ class TestToolCommunicationToRunningBlock:
         running_block = MagicMock()
         running_block.is_running.return_value = True
         ui.add_ephemeral_block.return_value = running_block
-        p = _TurnPresenter(ui)
+        p = _TurnPresenter(ui, show_tool_calls=True)
 
         # Pre-mount the ephemeral by first sending a comm so the block is registered.
         p.handle_tool_communication(_tool_comm("tc1", "first"))
@@ -607,7 +644,7 @@ class TestToolCommunicationToRunningBlock:
         finished_block = MagicMock()
         finished_block.is_running.return_value = False
         ui.add_ephemeral_block.return_value = finished_block
-        p = _TurnPresenter(ui)
+        p = _TurnPresenter(ui, show_tool_calls=True)
 
         p.handle_tool_communication(_tool_comm("tc1", "first"))
         p.handle_tool_communication(_tool_comm("tc1", "second"))
@@ -626,7 +663,7 @@ class TestSubagentEventActivityFallbacks:
         task_block = MagicMock()
         ui.add_task_block.return_value = task_block
         ui.add_ephemeral_block.return_value = MagicMock(is_running=MagicMock(return_value=True))
-        p = _TurnPresenter(ui)
+        p = _TurnPresenter(ui, show_tool_calls=True)
         await p.handle_tool_call(_task_call("sw1"))
         return p, task_block
 
@@ -711,7 +748,7 @@ class TestToolCommunicationFinishesThinking:
         eph = MagicMock()
         eph.is_running.return_value = True
         ui.add_ephemeral_block.return_value = eph
-        p = _TurnPresenter(ui)
+        p = _TurnPresenter(ui, show_tool_calls=True)
         block = ui.add_thinking_block.return_value
         return p, ui, block
 
@@ -761,7 +798,7 @@ class TestUncorrelatedToolResult:
         import logging
 
         ui = _make_ui()
-        p = _TurnPresenter(ui)
+        p = _TurnPresenter(ui, show_tool_calls=True)
         with caplog.at_level(logging.WARNING, logger="opendatasci._tui.chat.presenter"):
             p.handle_tool_result(ToolResultEvent(tool_call_id="ghost-id"))
         assert any("uncorrelated" in r.message for r in caplog.records)
@@ -775,7 +812,7 @@ class TestUncorrelatedToolResult:
 class TestHandleImageRender:
     def test_delegates_path_and_caption_to_ui(self) -> None:
         ui = _make_ui()
-        p = _TurnPresenter(ui)
+        p = _TurnPresenter(ui, show_tool_calls=True)
         p.handle_image_render(
             ImageRenderEvent(path="/ws/chart.png", caption="Revenue", tool_call_id="tc1")
         )
@@ -783,6 +820,6 @@ class TestHandleImageRender:
 
     def test_empty_caption_forwarded_as_is(self) -> None:
         ui = _make_ui()
-        p = _TurnPresenter(ui)
+        p = _TurnPresenter(ui, show_tool_calls=True)
         p.handle_image_render(ImageRenderEvent(path="/ws/chart.png", caption=""))
         ui.add_image_block.assert_called_once_with("/ws/chart.png", "")

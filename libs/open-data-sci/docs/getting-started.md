@@ -53,36 +53,27 @@ Sandboxed code can write only inside the active workspace. For reads, the sandbo
 
 ### Provider extras
 
-The default installation includes the Anthropic and OpenAI clients. Install additional extras to unlock other providers:
+The default installation covers Anthropic, OpenAI, Google Gemini (AI Studio), Azure OpenAI, Ollama and OpenAI-compatible servers, and serving over A2A. Two providers need an extra, as their clients are large:
 
 | Extra | Provider |
 |-------|----------|
-| `open-data-sci[aws]` | AWS Bedrock |
-| `open-data-sci[gemini]` | Google Gemini (AI Studio) |
+| `open-data-sci[aws]` | AWS Bedrock, and the AWS backends (S3, DynamoDB, AgentCore) |
 | `open-data-sci[gcp]` | Google Vertex AI |
-| `open-data-sci[azure]` | Azure OpenAI |
-| `open-data-sci[ollama]` | Ollama (local models) |
 
 ### Python environment
 
-On your own machine, the agent's code runs in a Python environment of its own, created once at `~/.opendatasci/pyenvs/default` with the core data science libraries (pandas, polars, DuckDB, scikit-learn, statsmodels, matplotlib, ...). The first launch sets it up behind a progress bar. The environment lives outside your workspace, so executed code can use it but not alter it, and code execution itself stays offline.
+On your own machine, the agent's code runs in a Python environment of its own, created once at `~/.opendatasci/pyenvs/default` with the core data science libraries (pandas, polars, DuckDB, scikit-learn, statsmodels, matplotlib, ...). The first launch sets it up behind a progress bar. The environment lives outside your workspace, so executed code can use it but not alter it. The agent runs it as `python3` in its shell commands, which reach no network except GitHub's own hosts (for `gh`).
 
-The agent can add more from an allowlist of trusted packages (MLflow, LightGBM, XGBoost, Optuna, SHAP, ...) with its `install_python_packages` tool. Only plain PyPI requirements are accepted, installed as prebuilt wheels with your API keys withheld from the installer. The built-in **`python-environment`** skill documents the environment and the installable libraries, including MLflow experiment tracking. This applies on the desktop; an agent served from the cloud runs code in a sandbox that brings its own packages, which the agent can list with `list_python_libs` but not change.
+The agent can add more from an allowlist of trusted packages (MLflow, LightGBM, XGBoost, Optuna, SHAP, ...) with its `install_from_pypi` tool. Only plain PyPI requirements are accepted, installed as prebuilt wheels with your API keys withheld from the installer. The built-in **`python-environment`** skill documents the environment and the installable libraries, including MLflow experiment tracking. This applies on the desktop; an agent served from the cloud runs code in a sandbox that brings its own packages, which the agent can list with `list_python_packages` but not change.
 
 **Deep learning** (PyTorch, JAX, Flax, Transformers, Sentence-Transformers) is off by default because it adds several gigabytes. The first launch asks whether to include it; or set `DEEP_LEARNING=true` (or `deep_learning: true` in a config file). It is required for the built-in **Deep Learning** skill. It needs Linux, or macOS 14+ on Apple Silicon: PyTorch has no wheels for Intel Macs.
 
 > **GPU access inside the sandbox is opt-in, and it's a real host-kernel exposure.** When the environment contains a deep-learning framework (`torch`, `jax`, `transformers`, `sentence-transformers`), the sandbox bind-mounts the host's accelerator device nodes (`/dev/nvidia*`, `/dev/dri/renderD*`, `/dev/dxg` for WSL2, and `/dev/accel/*` for NPUs on Linux) so those frameworks can actually use the hardware — otherwise sandboxed code has no path to accelerator hardware at all. This is a materially different risk than the sandbox's filesystem/network isolation: it hands sandboxed code direct `ioctl` access to the host kernel's GPU driver (GPU driver ioctl surfaces have a real CVE history), and there's no GPU-equivalent of the CPU/memory resource limits the sandbox otherwise enforces. A warning is logged whenever this activates. See the module docstring in `opendatasci/sandbox/srt.py` for the full detail — deep learning on macOS runs on CPU only, with no accelerator passthrough. Leave deep learning off to disable this entirely.
 
-### Capability extras
+Libraries the agent's code needs (e.g. `yfinance` for the built-in **`finance-yahoo-com`** skill) are not extras: the agent installs them into its own Python environment when needed. Combine extras freely:
 
 ```bash
-pip install "open-data-sci[finance]" # Finance data — yfinance
-```
-
-The `[finance]` extra is for the built-in **`finance-yahoo-com`** skill. Combine extras freely:
-
-```bash
-pip install "open-data-sci[aws,gemini,finance]"
+pip install "open-data-sci[aws,gcp]"
 ```
 
 ---

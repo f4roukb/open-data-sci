@@ -528,6 +528,7 @@ class TestRunAgent:
         ]
         svc = _make_service_stub(astream_events=events)
         ctrl, ui = _make_controller(service=svc)
+        ctrl._show_tool_calls = True
         await ctrl.run_agent("ls")
         assert ctrl._agent_running is False
         assert len(ui.ephemerals) == 1
@@ -620,7 +621,7 @@ class TestStreamingAllEventTypes:
         assert ctrl._agent_running is False
 
     async def test_hidden_tool_call_skips_block(self):
-        """Tools with display_status=False emit tool_result without a paired ephemeral; no crash."""
+        """Tools with show_tool_call=False emit tool_result without a paired ephemeral; no crash."""
         events = [
             ToolCallEvent(
                 content="{}",

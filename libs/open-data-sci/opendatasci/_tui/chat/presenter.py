@@ -84,10 +84,15 @@ class _TurnPresenter:
     ``cleanup``) are async, since ``MessageHandle.append/set_content/finish``
     are async (they await Textual's ``MarkdownStream``). The rest stay
     synchronous.
+
+    With *show_tool_calls* off, every tool is shown like a ``show_tool_call=False``
+    one (see ``ToolDisplay``): its ``communication`` only, never a status line. Workers' progress
+    (the ``task`` block) is always shown.
     """
 
-    def __init__(self, ui: UIAdapter) -> None:
+    def __init__(self, ui: UIAdapter, *, show_tool_calls: bool = False) -> None:
         self._ui = ui
+        self._show_tool_calls = show_tool_calls
         self._agent_msg: MessageHandle | None = None
         self._thinking_start: float = 0.0
         self._had_reasoning: bool = False
@@ -99,7 +104,7 @@ class _TurnPresenter:
         self._task_block: EphemeralHandle | None = None
         # tool_call_id → latest communication text (buffered until block is ready)
         self._comm_buffers: dict[str, str] = {}
-        # tool_call_ids for tools with display_status=False — no UI created, result silently ignored
+        # tool_call_ids for tools with show_tool_call=False — no UI created, result silently ignored
         self._hidden_tool_call_ids: set[str] = set()
         # Ephemeral "Thinking..." spinner shown while the LLM is processing
         self._thinking_block: ThinkingHandle | None = None
@@ -126,6 +131,15 @@ class _TurnPresenter:
         else:
             self._thinking_block.dismiss()
         self._thinking_block = None
+
+    def _hides_status(self, tool_name: str | None) -> bool:
+        """True when *tool_name*'s calls show only their communication."""
+        if tool_name == TaskTool.TOOL_NAME:
+            return False
+        if not self._show_tool_calls:
+            return True
+        tool_display = REGISTRY.get(tool_name) if tool_name else None
+        return tool_display is not None and not tool_display.show_tool_call
 
     @staticmethod
     def _make_label(tool_display: ToolDisplay | None, event: ToolCallEvent) -> str:
@@ -154,8 +168,7 @@ class _TurnPresenter:
         await self._agent_msg.append(event.content)
 
     def handle_tool_communication(self, event: ToolCommunicationEvent) -> None:
-        tool_display = REGISTRY.get(event.tool_name) if event.tool_name else None
-        hidden = tool_display is not None and not tool_display.display_status
+        hidden = self._hides_status(event.tool_name)
         self._finish_thinking()
         tc_id = event.tool_call_id
         comm = event.content
@@ -167,7 +180,7 @@ class _TurnPresenter:
                 target.set_communication(comm)
         elif tc_id and tc_id not in self._ephemerals_by_id:
             # First comm token — pre-mount a placeholder ephemeral.  Hidden
-            # tools (display_status=False) get a communication-only block (empty
+            # tools (show_tool_call=False) get a communication-only block (empty
             # label): the narration is shown so the user still gets updates,
             # but no tool-status line ever appears for them.
             block = self._ui.add_ephemeral_block(comm, "" if hidden else "…", "")
@@ -180,7 +193,7 @@ class _TurnPresenter:
         existing = self._pending_ephemerals.pop(tool_call_id, None) if tool_call_id else None
         tool_display = REGISTRY.get(str(event.tool))
 
-        if tool_display is not None and not tool_display.display_status:
+        if self._hides_status(str(event.tool)):
             # Hidden tool — never show a tool-status line, but keep its
             # communication on screen (communication-only block) so the user
             # still gets updates while the tool runs.  The block stays

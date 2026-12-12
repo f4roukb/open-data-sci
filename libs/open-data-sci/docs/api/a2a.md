@@ -1,10 +1,6 @@
 # Serving over A2A
 
-`opendatasci.api.a2a` exposes an agent over the [A2A protocol](https://a2a-protocol.org), so other agents and A2A clients can send it work. It returns Starlette routes to mount in **your own** ASGI app — Starlette, FastAPI, or anything that accepts Starlette routes — rather than running a server of its own. Install the `a2a` extra:
-
-```bash
-pip install "open-data-sci[a2a]"
-```
+`opendatasci.api.a2a` exposes an agent over the [A2A protocol](https://a2a-protocol.org), so other agents and A2A clients can send it work. It returns Starlette routes to mount in **your own** ASGI app — Starlette, FastAPI, or anything that accepts Starlette routes — rather than running a server of its own.
 
 The routes serve the Agent Card at `/.well-known/agent-card.json` and the JSON-RPC binding (`SendMessage`, `SendStreamingMessage`, `GetTask`, `CancelTask`, ...) at `rpc_url`.
 

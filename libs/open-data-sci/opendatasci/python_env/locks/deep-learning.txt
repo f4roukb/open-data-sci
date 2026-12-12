@@ -38,7 +38,7 @@ contourpy==1.4.0
     # via matplotlib
 cryptography==51.0.1
     # via google-auth
-cuda-bindings==13.5.0 ; python_full_version < '3.15' and sys_platform == 'linux'
+cuda-bindings==13.5.1 ; python_full_version < '3.15' and sys_platform == 'linux'
     # via torch
 cuda-pathfinder==1.9.1 ; python_full_version < '3.15' and sys_platform == 'linux'
     # via cuda-bindings
@@ -56,7 +56,7 @@ etils==1.15.0
     # via orbax-checkpoint
 fastexcel==0.22.0
     # via polars
-filelock==4.3.3
+filelock==4.5.1
     # via
     #   huggingface-hub
     #   torch
@@ -76,14 +76,14 @@ fsspec==2026.9.0
     #   gcsfs
     #   huggingface-hub
     #   torch
-gcsfs==2026.10.1
+gcsfs==2026.12.0
     # via etils
-google-api-core==2.45.0
+google-api-core==2.46.1
     # via
     #   google-cloud-core
     #   google-cloud-storage
     #   google-cloud-storage-control
-google-auth==2.63.3
+google-auth==2.63.5
     # via
     #   gcsfs
     #   google-api-core
@@ -93,9 +93,9 @@ google-auth==2.63.3
     #   google-cloud-storage-control
 google-auth-oauthlib==1.5.0
     # via gcsfs
-google-cloud-core==2.8.0
+google-cloud-core==2.9.1
     # via google-cloud-storage
-google-cloud-storage==3.17.3
+google-cloud-storage==3.18.1
     # via gcsfs
 google-cloud-storage-control==1.17.0
     # via gcsfs
@@ -123,15 +123,15 @@ grpcio-status==1.86.0
     # via google-api-core
 h11==0.16.0 ; sys_platform != 'emscripten'
     # via httpcore2
-hf-xet==1.8.0 ; platform_machine == 'AMD64' or platform_machine == 'ARM64' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'
+hf-xet==1.8.2 ; platform_machine == 'AMD64' or platform_machine == 'ARM64' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'
     # via huggingface-hub
-httpcore2==2.18.0 ; sys_platform != 'emscripten'
+httpcore2==2.18.1 ; sys_platform != 'emscripten'
     # via httpx2
-httpx2==2.18.0
+httpx2==2.18.1
     # via huggingface-hub
 httpx2-jsfetch==1.0 ; sys_platform == 'emscripten'
     # via httpx2
-huggingface-hub==2.6.0
+huggingface-hub==2.7.0
     # via
     #   kernels
     #   sentence-transformers
@@ -139,7 +139,7 @@ huggingface-hub==2.6.0
     #   transformers
 humanize==4.17.0
     # via orbax-checkpoint
-idna==3.21
+idna==3.22
     # via
     #   anyio
     #   httpx2
@@ -192,7 +192,7 @@ multidict==7.2.1
     # via
     #   aiohttp
     #   yarl
-narwhals==2.30.0
+narwhals==2.31.0
     # via
     #   formulaic
     #   plotly
@@ -254,7 +254,7 @@ nvidia-cusparselt-cu13==0.8.1 ; sys_platform == 'linux'
     # via torch
 nvidia-nccl-cu13==2.30.7 ; sys_platform == 'linux'
     # via torch
-nvidia-nvjitlink==13.5.37 ; (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')
+nvidia-nvjitlink==13.5.79 ; (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')
     # via
     #   cuda-toolkit
     #   nvidia-cufft
@@ -311,9 +311,10 @@ propcache==0.5.4
     #   yarl
 proto-plus==1.29.0
     # via
+    #   gcsfs
     #   google-api-core
     #   google-cloud-storage-control
-protobuf==7.36.2
+protobuf==7.37.0
     # via
     #   google-api-core
     #   google-cloud-storage-control
@@ -355,7 +356,7 @@ pyyaml==6.0.4
     #   kernels
     #   orbax-checkpoint
     #   transformers
-regex==2026.12.2
+regex==2026.12.10
     # via transformers
 requests==2.34.2
     # via
@@ -371,7 +372,7 @@ rich==15.0.0
     #   typer
 safetensors==0.8.0
     # via transformers
-scikit-learn==1.9.1
+scikit-learn==1.10.0
     # via
     #   -r opendatasci/python_env/locks/base.in
     #   sentence-transformers
@@ -419,7 +420,7 @@ tqdm==4.70.1
     #   huggingface-hub
     #   sentence-transformers
     #   transformers
-transformers==5.26.0
+transformers==5.27.1
     # via
     #   -r opendatasci/python_env/locks/deep-learning.in
     #   sentence-transformers
@@ -459,7 +460,7 @@ tzdata==2026.6
     #   python-dateutil
 urllib3==2.8.0
     # via requests
-uvloop==0.23.0 ; sys_platform != 'win32'
+uvloop==0.24.0 ; sys_platform != 'win32'
     # via orbax-checkpoint
 wrapt==2.5.2
     # via formulaic

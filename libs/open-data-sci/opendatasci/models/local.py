@@ -12,9 +12,7 @@ def create_ollama_model(config: OpenDataSciConfig) -> BaseChatModel:
     try:
         from langchain_ollama import ChatOllama
     except ImportError as exc:
-        raise ValueError(
-            "langchain-ollama is not installed. Run: pip install 'open-data-sci[ollama]'"
-        ) from exc
+        raise ValueError("langchain-ollama is not installed.") from exc
     model: BaseChatModel = ChatOllama(
         model=config.model,
         base_url=config.llm_server_base_url or _OLLAMA_DEFAULT_BASE_URL,
@@ -27,9 +25,7 @@ def create_ollama_secondary_model(config: OpenDataSciConfig) -> BaseChatModel:
     try:
         from langchain_ollama import ChatOllama
     except ImportError as exc:
-        raise ValueError(
-            "langchain-ollama is not installed. Run: pip install 'open-data-sci[ollama]'"
-        ) from exc
+        raise ValueError("langchain-ollama is not installed.") from exc
     model: BaseChatModel = ChatOllama(
         model=config.secondary_model,
         base_url=config.llm_server_base_url or _OLLAMA_DEFAULT_BASE_URL,

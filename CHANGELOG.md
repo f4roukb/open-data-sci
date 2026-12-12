@@ -8,8 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- `query_database` tool: on the desktop, the agent queries your databases (`database_connections`, name → SQLAlchemy URL) outside the sandbox and gets results as Parquet in the workspace; it never sees the credentials.
 - Managed `uv` Python environment for desktop runs, built on first launch with the core data science stack and optional deep-learning frameworks (`deep_learning` config, off by default).
-- `install_python_packages` tool to add packages from a trusted allowlist, and a `python-environment` skill (desktop only) describing the environment.
+- `install_from_pypi` tool to add packages from a trusted allowlist, and a `python-environment` skill (desktop only) describing the environment.
 - `read_file`, `edit_file` and `write_file` tools, which refuse to overwrite changes the agent hasn't read.
 - Agents in the same workspace can find and message each other with `list_agents` and `message_agent`, and workers can too.
 - AWS backends for stateless, multi-tenant deployments (`aws` extra): S3 workspace, skill store and MCP server store, DynamoDB sessions, context, and background tasks, and an AgentCore sandbox.
@@ -20,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Model API rejections and refusals are logged at ERROR level.
 - Local models: Qwen 3.5 up to Qwen 4 on `ollama` and `openai_compatible_server`.
 - Most settings are now editable in `/config`, including API keys and provider settings.
+- The TUI shows only what the agent says it is doing, not each tool call; turn tool calls back on in `/config` > Display > Tool calls. Tools ask for updates that follow on from the previous ones.
 - `Agent.is_approval_required()` tells whether the pending request is a command approval.
 
 ### Changed
@@ -32,13 +34,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Code the agent runs can no longer write to `.opendatasci/`; keep outputs in `artifacts/` (`artifacts_directory` replaces `opendatasci_directory`).
 - Temporary data now lives in the system temp directory.
 - The host no longer installs the data science libraries; the agent's environment provides them.
-- `list_python_libs` is cloud-only and reports what the sandbox has.
+- `list_python_packages` is cloud-only and reports what the sandbox has.
 - All dependencies raised to their latest releases.
 - **BREAKING:** `Local*` classes renamed to `Desktop*` (`LocalWorkspace` → `DesktopWorkspace`, and the others); `local_code_exec_timeout` → `desktop_code_exec_timeout`.
 - **BREAKING:** `create_agent()` → `create_desktop_agent()`, and `Agent` now requires `session_id`, `session_manager`, `context_store`, `skill_store`, `background_task_manager`, `sandbox_factory` and `checkpointer`.
 - **BREAKING:** `Agent` requires `tenant_id`, and checkpoint keys start with it; old persistent checkpoints are not found.
 - **BREAKING:** MCP servers come from `Agent(mcp_server_store=...)` instead of `config.mcp_servers`.
 - **BREAKING:** `runs_locally` / `RUNS_LOCALLY` is gone; the `[deep-learning]` extra is gone (use `deep_learning` config).
+- **BREAKING:** the `[finance]` extra is gone; the agent installs `yfinance` into its Python environment when it needs it.
+- **BREAKING:** the `[gemini]`, `[azure]`, `[ollama]` and `[a2a]` extras are gone: their few megabytes of dependencies are now installed by default. Only `[aws]` and `[gcp]` remain, as their clients are large; drop the others from your install commands.
 - **BREAKING:** `/reset` and Ctrl+R merged into `/clear` (Ctrl+L).
 - **BREAKING:** `execute_python_code` and `execute_cli_command` merged into one `execute` tool that runs any shell command, Python included (`python3 -c ...`); the command allowlist (`validate_cli_command`) is gone, as the sandbox already limits what commands can reach. `create_cli_tools()` is gone, `create_coding_tools()` takes the `approval_manager`, and custom sandboxes need `platform` and `execute_cli(command, on_stdout_line)`.
 - **BREAKING:** custom `BaseWorkspace`, `BaseSandboxFactory`, `BaseSessionManager`, `BaseContextStore`, `BaseCrossSessionCommunicationManager` and `BackgroundTaskManagerBase` subclasses need updating (new methods, async APIs, `create(workspace=...)`).

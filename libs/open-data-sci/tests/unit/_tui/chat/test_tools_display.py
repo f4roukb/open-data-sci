@@ -20,17 +20,17 @@ class TestToolDisplay:
         display = ToolDisplay(label="Tool")
         assert display.summary_arg is None
 
-    def test_display_status_defaults_to_true(self) -> None:
+    def test_show_tool_call_defaults_to_true(self) -> None:
         display = ToolDisplay(label="Tool")
-        assert display.display_status is True
+        assert display.show_tool_call is True
 
     def test_custom_summary_arg(self) -> None:
         display = ToolDisplay(label="Tool", summary_arg="summary")
         assert display.summary_arg == "summary"
 
-    def test_display_status_false(self) -> None:
-        display = ToolDisplay(label="Quiet Tool", display_status=False)
-        assert display.display_status is False
+    def test_show_tool_call_false(self) -> None:
+        display = ToolDisplay(label="Quiet Tool", show_tool_call=False)
+        assert display.show_tool_call is False
 
     def test_is_frozen_immutable(self) -> None:
         display = ToolDisplay(label="Tool")
@@ -106,24 +106,24 @@ class TestRegistryContents:
     # ── Code execution ────────────────────────────────────────────────────────
 
     def test_execute_label(self) -> None:
-        assert REGISTRY["execute"].label == "Code"
+        assert REGISTRY["execute"].label == "Command"
 
     def test_execute_summary_arg(self) -> None:
         assert REGISTRY["execute"].summary_arg == "summary"
 
-    def test_execute_display_status_true(self) -> None:
-        assert REGISTRY["execute"].display_status is True
+    def test_execute_show_tool_call_true(self) -> None:
+        assert REGISTRY["execute"].show_tool_call is True
 
-    def test_list_python_libs_label(self) -> None:
-        assert REGISTRY["list_python_libs"].label == "Checking available libraries"
+    def test_list_python_packages_label(self) -> None:
+        assert REGISTRY["list_python_packages"].label == "Checking available libraries"
 
-    def test_list_python_libs_summary_arg(self) -> None:
-        assert REGISTRY["list_python_libs"].summary_arg == "summary"
+    def test_list_python_packages_summary_arg(self) -> None:
+        assert REGISTRY["list_python_packages"].summary_arg == "summary"
 
     # ── Modes ─────────────────────────────────────────────────────────────────
 
-    def test_switch_agentic_mode_label(self) -> None:
-        assert REGISTRY["switch_agentic_mode"].label == "Switching mode"
+    def test_switch_mode_label(self) -> None:
+        assert REGISTRY["switch_mode"].label == "Switching mode"
 
     def test_exit_plan_mode_label(self) -> None:
         assert REGISTRY["exit_plan_mode"].label == "Planning complete"
@@ -202,16 +202,13 @@ class TestRegistryContents:
     def test_ask_user_mcq_label(self) -> None:
         assert REGISTRY["ask_user_mcq"].label == "Question"
 
-    def test_ask_user_mcq_display_status_false(self) -> None:
-        assert REGISTRY["ask_user_mcq"].display_status is False
+    def test_ask_user_mcq_show_tool_call_false(self) -> None:
+        assert REGISTRY["ask_user_mcq"].show_tool_call is False
 
     # ── Self-review ───────────────────────────────────────────────────────────
 
     def test_exit_self_review_mode_label(self) -> None:
         assert REGISTRY["exit_self_review_mode"].label == "Done reviewing progress"
-
-    def test_verify_python_code_label(self) -> None:
-        assert REGISTRY["verify_python_code"].label == "Reviewing code"
 
 
 # ---------------------------------------------------------------------------

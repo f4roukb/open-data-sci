@@ -99,7 +99,8 @@ other subtasks. Each subtask runs to completion independently before results are
 
 Args:
     subtasks:      1-3 subtask descriptors (see TaskDetails fields).
-    communication: Brief message to the user about what you're doing
+    communication: Brief update to the user that follows on from your previous ones:
+                   what you're doing next, given what you've done so far
                    (e.g. "Running three checks in parallel.").
     run_mode:      "foreground" to wait for and return the result; "background" to schedule
                    each subtask in the background and return its task ID immediately. Prefer

@@ -1,22 +1,18 @@
 """Unit tests for opendatasci.tools.coding."""
 
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
-import pydantic
 import pytest
-from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.tools import BaseTool
 
-from opendatasci.configs import OpenDataSciConfig
 from opendatasci.human_inputs.human_approval import HumanApprovalBaseManager
 from opendatasci.sandbox.base import BaseSandbox, SandboxExecResult
 from opendatasci.tasks.base import BackgroundTaskManagerBase
 from opendatasci.tools.coding import (
     ExecuteTool,
-    ListPythonLibsTool,
-    create_code_verification_tools,
+    ListPythonPackagesTool,
     create_coding_tools,
 )
 
@@ -115,18 +111,18 @@ class TestResultFormatting:
 
 
 # ---------------------------------------------------------------------------
-# list_python_libs
+# list_python_packages
 # ---------------------------------------------------------------------------
 
 
-class TestListPythonLibsTool:
-    def _tool(self, packages: list[str] | Exception) -> ListPythonLibsTool:
+class TestListPythonPackagesTool:
+    def _tool(self, packages: list[str] | Exception) -> ListPythonPackagesTool:
         sandbox = MagicMock(spec=BaseSandbox)
         if isinstance(packages, Exception):
             sandbox.list_packages = AsyncMock(side_effect=packages)
         else:
             sandbox.list_packages = AsyncMock(return_value=packages)
-        return ListPythonLibsTool(sandbox=sandbox)
+        return ListPythonPackagesTool(sandbox=sandbox)
 
     async def test_lists_what_the_sandbox_reports(self) -> None:
         result = await self._tool(["numpy==2.5.5", "pandas==3.1.2"]).ainvoke(
@@ -156,10 +152,10 @@ class TestCreateCodingTools:
 
     def test_lists_packages_when_the_sandbox_brings_its_own(self) -> None:
         tools = create_coding_tools(_sandbox(), list_packages=True)
-        assert [t.name for t in tools] == ["execute", "list_python_libs"]
+        assert [t.name for t in tools] == ["execute", "list_python_packages"]
 
     def test_the_execute_description_does_not_depend_on_package_listing(self) -> None:
-        assert "list_python_libs" not in _worker_execute(_sandbox()).description
+        assert "list_python_packages" not in _worker_execute(_sandbox()).description
 
     def test_the_main_agents_execute_has_the_same_name(self) -> None:
         assert _main_execute(_sandbox()).name == "execute"
@@ -180,6 +176,7 @@ class TestCreateCodingTools:
         ):
             assert f"on {platform}" in execute.description
             assert "python3 -c" in execute.description
+            assert "follows on from your previous ones" in execute.description
 
 
 class TestExecute:
@@ -286,202 +283,3 @@ class TestExecuteApproval:
         result = await _call(tool, request_approval=True, run_mode="background")
         assert result == _COMMAND_DECLINED_MESSAGE
         manager.submit_task.assert_not_awaited()
-
-
-# ---------------------------------------------------------------------------
-# get_verify_python_code_tool / verify_python_code
-# ---------------------------------------------------------------------------
-
-
-def _make_review_tool(
-    verdict: str = "LGTM",
-    correctness: str = "No issues found.",
-    optimality: str = "No issues found.",
-):
-    """Build a verify_python_code tool whose LLM chain is replaced by a mock.
-
-    ``create_model(cfg).with_structured_output(...)`` is the chain wired at
-    construction time.  We mock ``create_model`` to return a base LLM mock
-    whose ``.with_structured_output()`` returns a structured-LLM mock whose
-    ``ainvoke`` yields a mock review object with the expected attributes.
-    """
-    mock_review = MagicMock()
-    mock_review.verdict = verdict
-    mock_review.correctness = correctness
-    mock_review.optimality = optimality
-    mock_structured_llm = MagicMock()
-    mock_structured_llm.ainvoke = AsyncMock(return_value=mock_review)
-    mock_base_llm = MagicMock()
-    mock_base_llm.with_structured_output.return_value = mock_structured_llm
-    with patch("opendatasci.tools.coding.create_model", return_value=mock_base_llm):
-        tool = create_code_verification_tools(OpenDataSciConfig())[0]
-    return tool, mock_structured_llm
-
-
-class TestGetReviewTool:
-    def test_returns_tool_named_review_my_code(self) -> None:
-        with patch("opendatasci.tools.coding.create_model"):
-            tool = create_code_verification_tools(OpenDataSciConfig())[0]
-        assert tool.name == "verify_python_code"
-
-    def test_creates_model_from_agent_config(self) -> None:
-        datasci_config = OpenDataSciConfig()
-        with patch("opendatasci.tools.coding.create_model") as mock_create:
-            create_code_verification_tools(datasci_config)[0]
-        mock_create.assert_called_once_with(datasci_config)
-
-    def test_with_structured_output_called_with_code_review_schema(self) -> None:
-        mock_base_llm = MagicMock()
-        with patch("opendatasci.tools.coding.create_model", return_value=mock_base_llm):
-            create_code_verification_tools(OpenDataSciConfig())[0]
-        mock_base_llm.with_structured_output.assert_called_once()
-        schema_cls = mock_base_llm.with_structured_output.call_args[0][0]
-        assert issubclass(schema_cls, pydantic.BaseModel)
-        assert {"verdict", "correctness", "optimality"} <= schema_cls.model_fields.keys()
-
-    def test_model_created_once_not_per_invocation(self) -> None:
-        """create_model must be called at tool-creation time, not per call."""
-        with patch("opendatasci.tools.coding.create_model") as mock_create:
-            tool = create_code_verification_tools(OpenDataSciConfig())[0]
-        assert mock_create.call_count == 1
-        _ = tool
-
-
-class TestReviewMyCodeStaticChecks:
-    @pytest.mark.asyncio
-    async def test_syntax_error_returns_static_check_failure(self) -> None:
-        tool, _ = _make_review_tool()
-        result = await tool.ainvoke({"code": "def bad(", "summary": "s", "communication": "c"})
-        assert "Static check failed [SyntaxError]" in result
-
-    @pytest.mark.asyncio
-    async def test_syntax_error_includes_line_number(self) -> None:
-        tool, _ = _make_review_tool()
-        result = await tool.ainvoke(
-            {"code": "x = 1\ndef bad(", "summary": "s", "communication": "c"}
-        )
-        assert "line" in result.lower()
-
-    @pytest.mark.asyncio
-    async def test_syntax_error_does_not_call_llm(self) -> None:
-        tool, mock_structured_llm = _make_review_tool()
-        await tool.ainvoke({"code": "def bad(", "summary": "s", "communication": "c"})
-        mock_structured_llm.ainvoke.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_syntax_error_instructs_to_fix(self) -> None:
-        tool, _ = _make_review_tool()
-        result = await tool.ainvoke({"code": "def bad(", "summary": "s", "communication": "c"})
-        assert "Fix" in result or "fix" in result
-
-    @pytest.mark.asyncio
-    async def test_valid_syntax_passes_static_check(self) -> None:
-        tool, _ = _make_review_tool()
-        result = await tool.ainvoke({"code": "x = 1 + 2", "summary": "s", "communication": "c"})
-        assert "Static check failed" not in result
-
-
-class TestReviewMyCodeLlmCall:
-    @pytest.mark.asyncio
-    async def test_valid_code_calls_llm(self) -> None:
-        tool, mock_structured_llm = _make_review_tool()
-        await tool.ainvoke(
-            {"code": "x = [i**2 for i in range(100)]", "summary": "s", "communication": "c"}
-        )
-        mock_structured_llm.ainvoke.assert_awaited_once()
-
-    @pytest.mark.asyncio
-    async def test_llm_receives_system_and_human_messages(self) -> None:
-        tool, mock_structured_llm = _make_review_tool()
-        await tool.ainvoke({"code": "x = 1", "summary": "s", "communication": "c"})
-        messages = mock_structured_llm.ainvoke.call_args[0][0]
-        assert any(isinstance(m, SystemMessage) for m in messages)
-        assert any(isinstance(m, HumanMessage) for m in messages)
-
-    @pytest.mark.asyncio
-    async def test_system_prompt_mentions_correctness(self) -> None:
-        tool, mock_structured_llm = _make_review_tool()
-        await tool.ainvoke({"code": "x = 1", "summary": "s", "communication": "c"})
-        messages = mock_structured_llm.ainvoke.call_args[0][0]
-        sys_msg = next(m for m in messages if isinstance(m, SystemMessage))
-        assert "Correctness" in sys_msg.content or "correctness" in sys_msg.content.lower()
-
-    @pytest.mark.asyncio
-    async def test_system_prompt_mentions_optimality(self) -> None:
-        tool, mock_structured_llm = _make_review_tool()
-        await tool.ainvoke({"code": "x = 1", "summary": "s", "communication": "c"})
-        messages = mock_structured_llm.ainvoke.call_args[0][0]
-        sys_msg = next(m for m in messages if isinstance(m, SystemMessage))
-        assert "Optimality" in sys_msg.content or "optimality" in sys_msg.content.lower()
-
-    @pytest.mark.asyncio
-    async def test_code_is_embedded_in_human_message(self) -> None:
-        snippet = "result = df.groupby('id').sum()"
-        tool, mock_structured_llm = _make_review_tool()
-        await tool.ainvoke({"code": snippet, "summary": "s", "communication": "c"})
-        messages = mock_structured_llm.ainvoke.call_args[0][0]
-        human_msg = next(m for m in messages if isinstance(m, HumanMessage))
-        assert snippet in human_msg.content
-
-    @pytest.mark.asyncio
-    async def test_context_is_embedded_in_human_message(self) -> None:
-        tool, mock_structured_llm = _make_review_tool()
-        await tool.ainvoke(
-            {
-                "code": "x = 1",
-                "context": "Must run in under 5 s",
-                "summary": "s",
-                "communication": "c",
-            }
-        )
-        messages = mock_structured_llm.ainvoke.call_args[0][0]
-        human_msg = next(m for m in messages if isinstance(m, HumanMessage))
-        assert "Must run in under 5 s" in human_msg.content
-
-    @pytest.mark.asyncio
-    async def test_no_context_omits_context_prefix(self) -> None:
-        tool, mock_structured_llm = _make_review_tool()
-        await tool.ainvoke({"code": "x = 1", "summary": "s", "communication": "c"})
-        messages = mock_structured_llm.ainvoke.call_args[0][0]
-        human_msg = next(m for m in messages if isinstance(m, HumanMessage))
-        assert "Context:" not in human_msg.content
-
-
-class TestReviewMyCodeOutput:
-    @pytest.mark.asyncio
-    async def test_lgtm_verdict_appears_in_output(self) -> None:
-        tool, _ = _make_review_tool(verdict="LGTM")
-        result = await tool.ainvoke({"code": "x = 1", "summary": "s", "communication": "c"})
-        assert "VERDICT: LGTM" in result
-
-    @pytest.mark.asyncio
-    async def test_needs_changes_verdict_appears_in_output(self) -> None:
-        tool, _ = _make_review_tool(verdict="NEEDS CHANGES")
-        result = await tool.ainvoke({"code": "x = 1", "summary": "s", "communication": "c"})
-        assert "VERDICT: NEEDS CHANGES" in result
-
-    @pytest.mark.asyncio
-    async def test_correctness_findings_appear_under_heading(self) -> None:
-        tool, _ = _make_review_tool(correctness="Off-by-one in loop at line 3.")
-        result = await tool.ainvoke({"code": "x = 1", "summary": "s", "communication": "c"})
-        assert "### Correctness" in result
-        assert "Off-by-one in loop at line 3." in result
-
-    @pytest.mark.asyncio
-    async def test_optimality_findings_appear_under_heading(self) -> None:
-        tool, _ = _make_review_tool(optimality="Use vectorised ops instead of the for loop.")
-        result = await tool.ainvoke({"code": "x = 1", "summary": "s", "communication": "c"})
-        assert "### Optimality" in result
-        assert "Use vectorised ops instead of the for loop." in result
-
-    @pytest.mark.asyncio
-    async def test_output_format_is_stable(self) -> None:
-        tool, _ = _make_review_tool(
-            verdict="LGTM",
-            correctness="No issues found.",
-            optimality="No issues found.",
-        )
-        result = await tool.ainvoke({"code": "x = 1", "summary": "s", "communication": "c"})
-        assert result == (
-            "VERDICT: LGTM\n\n### Correctness\nNo issues found.\n\n### Optimality\nNo issues found."
-        )

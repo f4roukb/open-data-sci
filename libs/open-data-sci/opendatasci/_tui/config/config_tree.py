@@ -188,6 +188,16 @@ def build_theme_leaf() -> ConfigLeaf:
     )
 
 
+def build_tool_calls_leaf() -> ConfigLeaf:
+    return ConfigLeaf(
+        field="show_tool_calls",
+        static_options=[
+            ConfigOption("on", "On", "Show each tool the agent runs"),
+            ConfigOption("off", "Off", "Show only what the agent says it is doing"),
+        ],
+    )
+
+
 def build_tips_leaf() -> ConfigLeaf:
     return ConfigLeaf(
         field="tips",
@@ -317,6 +327,9 @@ def build_config_tree() -> ConfigNode:
                 children=[
                     ConfigNode(key="theme", label="Theme", leaf=build_theme_leaf()),
                     ConfigNode(key="tips", label="Tips", leaf=build_tips_leaf()),
+                    ConfigNode(
+                        key="show_tool_calls", label="Tool calls", leaf=build_tool_calls_leaf()
+                    ),
                 ],
             ),
             ConfigNode(

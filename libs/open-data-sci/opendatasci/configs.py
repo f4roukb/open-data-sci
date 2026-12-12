@@ -157,8 +157,7 @@ class OpenDataSciConfig(BaseSettings):
     **Azure OpenAI** — API key *or* service principal (not both):
 
     - API key: ``AZURE_OPENAI_API_KEY``
-    - Service principal (requires ``pip install 'open-data-sci[azure]'``):
-      set ``AZURE_TENANT_ID``, ``AZURE_CLIENT_ID``, and
+    - Service principal: set ``AZURE_TENANT_ID``, ``AZURE_CLIENT_ID``, and
       ``AZURE_CLIENT_SECRET``.
     """
 
@@ -200,6 +199,11 @@ class OpenDataSciConfig(BaseSettings):
 
     # ── MCP ───────────────────────────────────────────────────────────
     mcp_servers: List[MCPServerSpec] = Field(default_factory=list, alias="MCP_SERVERS")
+
+    # ── Databases ─────────────────────────────────────────────────────────────
+    # Name → SQLAlchemy URL of each database the agent may query (desktop only).
+    # Queries run outside the sandbox; the agent sees only the names.
+    database_connections: dict[str, str] = Field(default_factory=dict, alias="DATABASE_CONNECTIONS")
 
     # ── Tool capability gates ───────────────────────────────────────────────
     # Controls whether the render_image tool is offered to the agent. The TUI

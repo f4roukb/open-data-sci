@@ -7,9 +7,10 @@
 A production-grade AI agent for data science and machine learning — run it as an interactive terminal app, or embed it as an async Python SDK in your own service.
 
 - **Every major LLM provider** — Anthropic, OpenAI, AWS Bedrock, Google Gemini/Vertex AI, Azure OpenAI, Ollama, or any OpenAI-compatible server ([details](#models))
-- **Sandboxed code execution** — the agent writes and runs real Python and CLI code against your data, isolated from the host
+- **Sandboxed code execution** — the agent runs shell commands against your data, Python included, isolated from the host
 - **Zero-config first run** — point it at a file or directory and an interactive wizard handles the rest; every setting is also scriptable through YAML, environment variables, or the Python SDK
 - **Extensible** — connect [MCP servers](#mcp-servers) for extra tools, or add [custom skills](#custom-skills) to specialise the agent for a domain
+- **Serve it to other agents** — expose an agent over the [A2A protocol](#serving-over-a2a) from your own web app
 - **Desktop and AWS cloud** — every stateful dependency (workspace, sandbox, memory, sessions, background tasks) sits behind an abstract interface with desktop and AWS implementations, and other cloud providers and stacks can be added the same way, so a multi-tenant deployment is a matter of swapping implementations rather than rewriting the agent ([details](#desktop-and-aws-cloud))
 
 Full documentation, including the complete Python API reference: https://opendatasci.readthedocs.io/en/latest/
@@ -25,8 +26,10 @@ Full documentation, including the complete Python API reference: https://opendat
 - [File Attachments](#file-attachments)
 - [Python SDK](#python-sdk)
 - [Desktop and AWS Cloud](#desktop-and-aws-cloud)
+- [Serving over A2A](#serving-over-a2a)
 - [Models](#models)
 - [MCP Servers](#mcp-servers)
+- [Databases](#databases)
 - [Custom Skills](#custom-skills)
 - [Environment Variables](#environment-variables)
 
@@ -50,41 +53,26 @@ The sandbox that runs model-generated code shells out to native binaries that `p
 
 ### Provider extras
 
-Install optional extras to unlock additional LLM providers:
+Two providers need an extra, as their clients are large:
 
 ```bash
-pip install "open-data-sci[aws]"       # AWS Bedrock
-pip install "open-data-sci[gemini]"    # Google Gemini (AI Studio)
+pip install "open-data-sci[aws]"       # AWS Bedrock, and the AWS backends (S3, DynamoDB, AgentCore)
 pip install "open-data-sci[gcp]"       # Google Vertex AI
-pip install "open-data-sci[azure]"     # Azure OpenAI
-pip install "open-data-sci[ollama]"    # Ollama (local models)
 ```
 
-Anthropic, OpenAI, and any OpenAI-compatible server (e.g. vLLM) work with no extra.
+Anthropic, OpenAI, Google Gemini (AI Studio), Azure OpenAI, Ollama and any OpenAI-compatible server (e.g. vLLM) work with no extra, and so does [serving over A2A](#serving-over-a2a). Libraries the agent's code needs (e.g. `yfinance` for the **`finance-yahoo-com`** skill) are not extras either: the agent installs them into its own [Python environment](#python-environment) when needed.
 
 ### Python environment
 
-On your own machine, the agent's code runs in a Python environment of its own, created once at `~/.opendatasci/pyenvs/default` with the core data science libraries (pandas, polars, DuckDB, scikit-learn, statsmodels, matplotlib, ...). The first launch sets it up behind a progress bar, so nothing needs installing by hand. The environment lives outside your workspace, so executed code can use it but not alter it, and code execution itself stays offline.
+On your own machine, the agent's code runs in a Python environment of its own, created once at `~/.opendatasci/pyenvs/default` with the core data science libraries (pandas, polars, DuckDB, scikit-learn, statsmodels, matplotlib, ...). The first launch sets it up behind a progress bar, so nothing needs installing by hand. The environment lives outside your workspace, so executed code can use it but not alter it. The agent runs it as `python3` in its shell commands, which reach no network except GitHub's own hosts (for the `gh` CLI).
 
-The agent can add more from an allowlist of trusted packages (MLflow, LightGBM, XGBoost, Optuna, SHAP, ...) with its `install_python_packages` tool. Only plain PyPI requirements are accepted, as prebuilt wheels, with your API keys withheld from the installer; anything else is refused. The **`python-environment`** skill documents the environment and the installable libraries, including MLflow experiment tracking.
+The agent can add more from an allowlist of trusted packages (MLflow, LightGBM, XGBoost, Optuna, SHAP, ...) with its `install_from_pypi` tool. Only plain PyPI requirements are accepted, as prebuilt wheels, with your API keys withheld from the installer; anything else is refused. The **`python-environment`** skill documents the environment and the installable libraries, including MLflow experiment tracking.
 
 **Deep learning** (PyTorch, JAX, Flax, Transformers, Sentence-Transformers) is off by default because it adds several gigabytes. The first launch asks whether to include it, or set `DEEP_LEARNING=true` (or `deep_learning: true` in a config file) before launching. It is required for the **Deep Learning** skill.
 
 > **GPU access inside the sandbox is opt-in, and it's a real host-kernel exposure.** When the environment contains a deep-learning framework, the sandbox bind-mounts the host's accelerator device nodes so those frameworks can actually use the hardware — a materially different risk than the sandbox's filesystem/network isolation, since it hands sandboxed code direct access to the host kernel's GPU driver. A warning is logged whenever this activates; leave deep learning off to disable it entirely. See the documentation for the full breakdown (device nodes, per-platform coverage, and the underlying risk).
 
-### Capability extras
-
-```bash
-pip install "open-data-sci[finance]"       # Finance data — yfinance
-```
-
-The `[finance]` extra is required to use the **`finance.yahoo.com`** skill.
-
-Multiple extras can be combined:
-
-```bash
-pip install "open-data-sci[aws,gemini,finance]"
-```
+Extras can be combined: `pip install "open-data-sci[aws,gcp]"`.
 
 ---
 
@@ -233,12 +221,12 @@ Run `/config` (or `/settings` — same command, either name works) to open a nav
 | Section | What's in it |
 |---------|--------------|
 | **Context** | Autocompaction threshold (tokens after which the context is compacted mid-turn) |
-| **Display** | Theme; Tips (toggle the rotating footer hints) |
+| **Display** | Theme; Tips (toggle the rotating footer hints); Tool calls (show each tool the agent runs — off by default, so only the agent's running commentary on what it is doing is shown) |
 | **Integrations** | **MCP Servers** — add, verify, or remove [MCP servers](#mcp-servers) the agent can call, either by loading candidates from an `mcp.json` file or entering one manually (name, URL, transport, headers); **Custom skills** — point at a folder of [custom skills](#custom-skills) (applies to the current session only) |
 | **Models** | Grouped under **Primary Model** (provider, model) and **Secondary Model** (provider, model) — picking a new provider resets its paired model to that provider's default, and the model choices offered depend on whichever provider is currently selected |
 | **Personalization** | Agent display name |
 | **Providers** | Credentials and endpoints per provider: Anthropic / OpenAI / Google API keys, Azure OpenAI API key and endpoint, Bedrock region, Vertex AI project and location, and the server URL for Ollama / OpenAI-compatible servers. API keys are masked, and credentials are saved to `~/.opendatasci/secrets/api.yaml` (owner-only) |
-| **Sandbox** | Code execution timeout (max seconds for one code run in the desktop sandbox) |
+| **Sandbox** | Code execution timeout (max seconds for one command in the desktop sandbox) |
 | **Subagents** | Worker timeout (max seconds a spawned worker may run; empty for no limit) |
 
 Navigate with arrow keys and Enter, back out a level with Escape. Changing a model or provider applies immediately in the background — a failed switch (bad key, unreachable server) leaves your current session running untouched and reports the error instead.
@@ -293,7 +281,30 @@ There's no wizard here — `OpenDataSciConfig` is a plain `pydantic-settings` mo
 
 ## Desktop and AWS Cloud
 
-OpenDataSci runs both on the desktop and in the AWS cloud. Every stateful dependency it relies on — where it stores data, where it runs code, where it keeps memory — sits behind an abstract interface (workspace, sandbox, Python environment, project memory, session mapping, conversation checkpoints, background tasks, skill registry, agent messaging, human approval). The desktop implementations are the defaults; the AWS ones (S3 for the workspace and skills, DynamoDB for sessions, project memory and background tasks, Bedrock AgentCore for code execution) make a stateless, multi-tenant service — see [Deploying on AWS](https://opendatasci.readthedocs.io/en/latest/api/cloud/). Support for other cloud providers, technologies and stacks can be added by implementing the same interfaces, and the agent keeps working unchanged. See the documentation for the full list of interfaces and their implementations.
+OpenDataSci runs both on the desktop and in the AWS cloud. Every stateful dependency it relies on — where it stores data, where it runs code, where it keeps memory — sits behind an abstract interface (workspace, sandbox, Python environment, project memory, session mapping, conversation checkpoints, background tasks, skill registry, MCP servers, agent messaging, human approval). The desktop implementations are the defaults; the AWS ones (S3 for the workspace, skills and MCP servers, DynamoDB for sessions, project memory and background tasks, Bedrock AgentCore for code execution) make a stateless, multi-tenant service — see [Deploying on AWS](https://opendatasci.readthedocs.io/en/latest/api/cloud/). Support for other cloud providers, technologies and stacks can be added by implementing the same interfaces, and the agent keeps working unchanged. See the documentation for the full list of interfaces and their implementations.
+
+The [architecture diagram](https://github.com/f4roukb/open-data-sci/blob/main/design/architecture.png) gives a one-page overview: the agent, each dependency it is given and its desktop and AWS implementations, and the TUI, SDK and A2A entry points.
+
+---
+
+## Serving over A2A
+
+`create_a2a_routes` serves an agent to other agents over the [A2A protocol](https://a2a-protocol.org). It returns plain Starlette routes, so they mount into a web app you own, next to your own routes and middleware:
+
+```python
+from fastapi import FastAPI
+from opendatasci import Agent
+from opendatasci.api.a2a import agent_card, create_a2a_routes
+
+def build_agent(tenant: str, context_id: str) -> Agent:
+    ...  # an Agent for this tenant's data and this conversation
+
+app = FastAPI()
+card = agent_card(url="https://agents.example.com/a2a")
+app.router.routes.extend(create_a2a_routes(build_agent, card, rpc_url="/a2a"))
+```
+
+The agent is built per request, so the service holds no state of its own: the A2A `tenant` picks the data, `contextId` the session, and a question or an approval request pauses the task as `input-required` until the client answers. Runnable examples serve it locally or statelessly on AWS.
 
 ---
 
@@ -307,10 +318,10 @@ OpenDataSci supports every major LLM provider. Pass `provider`/`model` in your `
 | OpenAI | `openai` | *(none)* | `gpt-6.2-sol` |
 | OpenAI-compatible server (e.g. vLLM) | `openai_compatible_server` | *(none)* | `Qwen/Qwen3.5-4B` |
 | AWS Bedrock | `bedrock` | `open-data-sci[aws]` | `us.anthropic.claude-sonnet-5-5` |
-| Google Gemini | `gemini` | `open-data-sci[gemini]` | `gemini-4-hydrogen` |
+| Google Gemini | `gemini` | *(none)* | `gemini-4-hydrogen` |
 | Google Vertex AI | `vertexai` | `open-data-sci[gcp]` | `gemini-4-hydrogen` |
-| Azure OpenAI | `azure` | `open-data-sci[azure]` | `gpt-6.2-sol` |
-| Ollama | `ollama` | `open-data-sci[ollama]` | `qwen3.5:9b` |
+| Azure OpenAI | `azure` | *(none)* | `gpt-6.2-sol` |
+| Ollama | `ollama` | *(none)* | `qwen3.5:9b` |
 
 Local providers (`ollama`, `openai_compatible_server`) support **Qwen 3.5 up to Qwen 4** (e.g. `qwen3.5:9b`, `qwen3.5:27b`, `qwen3.8:27b` on Ollama; `Qwen/Qwen3.5-4B` on vLLM). Serve them with tool calling enabled.
 
@@ -344,9 +355,26 @@ async with create_desktop_agent("data.csv", config=config) as agent:
 
 ---
 
+## Databases
+
+On the desktop, the agent can query your databases with its `query_database` tool. Give each connection a name and a [SQLAlchemy URL](https://docs.sqlalchemy.org/en/latest/core/engines.html#database-urls), in `~/.opendatasci/secrets/api.yaml` (owner-only), a `--config` file, or the `DATABASE_CONNECTIONS` environment variable (JSON):
+
+```yaml
+# ~/.opendatasci/secrets/api.yaml
+database_connections:
+  sales: postgresql+psycopg://analyst:password@db.internal:5432/sales
+  events: bigquery://my-project/events
+```
+
+Sandboxed commands can't reach databases, so each query runs outside the sandbox, in the agent's Python environment with only that connection's URL, and its result is saved as a Parquet file in the workspace for the agent to analyse. The agent sees connection names, never URLs or passwords. The agent installs SQLAlchemy and the driver it needs (PostgreSQL, MySQL, Snowflake, BigQuery, ClickHouse) on first use.
+
+Queries are never committed, so a stray `UPDATE` or `DELETE` is rolled back, but some databases commit schema changes (`DROP`, `ALTER`) on their own: **connect as a read-only user.** Database files (SQLite, DuckDB) don't need a connection: the agent queries them in the workspace directly.
+
+---
+
 ## Custom Skills
 
-Skills use the open [Agent Skills](https://agentskills.io/specification) format, so skills written for other compatible agents plug in unchanged. OpenDataSci ships several built-in skills; you can add your own at the workspace level or point the agent at any directory you choose.
+Skills use the open [Agent Skills](https://agentskills.io/specification) format, so skills written for other compatible agents plug in unchanged. OpenDataSci ships several built-in skills; you can add your own at the workspace level or point the agent at any directory you choose. Ask the agent to write a skill and it saves one to the workspace's `.opendatasci/skills/`, ready for this session and later ones.
 
 ### Workspace skills (recommended)
 
@@ -420,10 +448,12 @@ Each variable below is also settable as a field on `OpenDataSciConfig` directly 
 | `AZURE_OPENAI_ENDPOINT` | Azure OpenAI resource endpoint URL (requests use the v1 GA API, `{endpoint}/openai/v1/`) |
 | `LLM_SERVER_BASE_URL` | Custom API base URL — used by `ollama` and `openai_compatible_server` providers |
 | `MCP_SERVERS` | MCP server definitions — see [MCP Servers](#mcp-servers) |
+| `DATABASE_CONNECTIONS` | Databases the agent may query, as JSON `{"name": "sqlalchemy-url"}` — see [Databases](#databases) |
 | `SKILLS_DIRECTORY` | Path to a directory of user-defined skill folders |
 | `BUILTIN_SKILLS_DIRECTORY` | Path to the built-in skills directory (defaults to the bundled skills) |
 | `WORKER_TIMEOUT_SECONDS` | Max seconds to wait for spawned workers (default: `300`) |
 | `AUTOCOMPACTION_THRESHOLD` | Token count at which context is compacted mid-turn (default: `250000`) |
-| `CODE_EXEC_TIMEOUT` | Max seconds for a single sandboxed code execution (default: `1800`) |
+| `CODE_EXEC_TIMEOUT` | Max seconds for a single sandboxed command (default: `1800`) |
+| `DEEP_LEARNING` | Include the deep-learning frameworks in the desktop Python environment (default: `false`) |
 
 A `.env` file in the working directory is loaded automatically at startup. A `--config` YAML file's fields take precedence over environment variables and `.env`, which in turn take precedence over whatever the setup wizard has saved to `~/.opendatasci/settings/global.yaml` and `~/.opendatasci/secrets/api.yaml`.

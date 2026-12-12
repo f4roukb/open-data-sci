@@ -20,23 +20,9 @@ result.error      # str | None — exception traceback on failure
 result.code       # str  — the code that was executed
 ```
 
-## TUI command allowlist
+## Shell commands
 
-The agent can also run read-only shell commands via `sandbox.execute_cli()`. Only the commands in the allowlist below are permitted. Shell operators `||`, `;`, backticks, `$(`, `>`, and `<` are always rejected; `|` (pipe) and `&&` are allowed.
-
-| Category | Commands |
-|----------|----------|
-| Directory | `ls`, `dir`, `pwd`, `tree` |
-| File viewing | `cat`, `head`, `tail`, `file`, `stat` |
-| Search | `grep`, `find`, `which` |
-| Text processing | `cut`, `sort`, `uniq`, `wc`, `awk`, `sed`, `tr`, `strings` |
-| Comparison / checksums | `diff`, `cmp`, `md5sum`, `sha256sum`, `shasum` |
-| Structured / binary | `jq`, `xxd`, `od` |
-| Output / info | `echo`, `printf`, `date`, `uname`, `printenv`, `env` |
-| Archive inspection | `unzip`, `tar`, `zip` |
-| GitHub CLI | `gh` |
-
-Every command above runs fully offline except `gh`, which is the sole exception: its network access is scoped to GitHub's own hosts (`github.com`, `api.github.com`, `codeload.github.com`, `objects.githubusercontent.com`, `raw.githubusercontent.com`). It also runs unauthenticated — the sandbox denies read access to `~/.config/gh`, so it can't pick up a host `gh auth login` session.
+The agent's `execute` tool runs any shell command through `sandbox.execute_cli()`, Python included (`python3 -c "..."`, `python3 script.py`): `python3` is the sandbox's own interpreter. No command allowlist applies, because the sandbox itself limits what a command can reach. On the desktop, commands may read and write the workspace (except `.opendatasci/`, which is read-only), can't read credentials and other sensitive files, and reach the network only on GitHub's own hosts (`github.com`, `api.github.com`, `codeload.github.com`, `objects.githubusercontent.com`, `raw.githubusercontent.com`), so `gh` works. `gh` runs unauthenticated: the sandbox denies read access to `~/.config/gh`, so it can't pick up a host `gh auth login` session.
 
 ## Custom sandbox
 

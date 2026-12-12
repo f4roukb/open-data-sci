@@ -184,6 +184,18 @@ class TestAgentConfigFromYaml:
         ]
         assert cfg.mcp_servers[1].transport == "sse"
 
+    def test_loads_database_connections(self, tmp_path: Path) -> None:
+        f = tmp_path / "cfg.yaml"
+        f.write_text("database_connections:\n  sales: postgresql+psycopg://u:p@h/db\n")
+        cfg = OpenDataSciConfig.from_yaml(f)
+        assert cfg.database_connections == {"sales": "postgresql+psycopg://u:p@h/db"}
+
+    def test_database_connections_from_the_environment(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DATABASE_CONNECTIONS", '{"sales": "postgresql://h/db"}')
+        assert OpenDataSciConfig().database_connections == {"sales": "postgresql://h/db"}
+
     def test_empty_yaml_yields_defaults(self, tmp_path: Path) -> None:
         f = tmp_path / "cfg.yaml"
         f.write_text("")

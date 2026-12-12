@@ -2,7 +2,7 @@
 
 :func:`create_a2a_routes` returns Starlette routes — the Agent Card and the
 JSON-RPC endpoint, with streaming — to mount in your own ASGI app (Starlette,
-FastAPI, ...). Requires the ``a2a`` extra.
+FastAPI, ...).
 
 Each request runs on a fresh agent built by your ``agent_factory`` from the
 request's A2A ``tenant`` and ``contextId``, so the service itself keeps no
