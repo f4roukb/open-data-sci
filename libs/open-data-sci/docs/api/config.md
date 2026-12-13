@@ -84,7 +84,6 @@ config = OpenDataSciConfig.from_yaml("opendatasci_config.yaml")
 | Field | Env var | Default | Description |
 |-------|---------|---------|-------------|
 | `desktop_code_exec_timeout` | `CODE_EXEC_TIMEOUT` | `1800` | Max seconds for a single execution in the desktop sandbox |
-| `enable_image_rendering` | `ENABLE_IMAGE_RENDERING` | `False` | Whether the `render_image` tool is offered to the agent. Set internally by the TUI based on terminal graphics-protocol support — not typically set by hand |
 | `deep_learning` | `DEEP_LEARNING` | `False` | Include the deep-learning frameworks (PyTorch, JAX, ...) in the desktop Python environment, and let sandboxed code use the machine's GPU. A large download; the TUI asks on first launch when this is unset. Desktop mode only |
 
 ### MCP

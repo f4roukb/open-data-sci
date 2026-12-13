@@ -63,7 +63,6 @@ class TestToolName:
             "profile_dataset",
             "list_workspace_files",
             "grep",
-            "render_image",
             "list_python_packages",
             "install_from_pypi",
             "query_database",

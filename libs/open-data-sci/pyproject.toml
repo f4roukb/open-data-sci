@@ -46,7 +46,6 @@ dependencies = [
     # TUI
     "rich>=15.0.0,<16.0.0",
     "textual>=8.2.8,<9.0.0",
-    "textual-image>=0.14.4,<1.0.0",
     # Fast hashing
     "xxhash>=4.1.0,<5.0.0",
     # Web search & fetching

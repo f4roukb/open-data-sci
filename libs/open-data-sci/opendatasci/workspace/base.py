@@ -56,8 +56,8 @@ class BaseWorkspace(ABC):
     def local_directory(self) -> Path | None:
         """The workspace's directory on this machine, if it is one; ``None`` by default.
 
-        Tools that work on local files (listing the workspace, rendering
-        images) are offered only for a workspace with a local directory.
+        Tools that work on local files (listing the workspace,
+        profiling datasets) are offered only for a workspace with a local directory.
         """
         return None
 

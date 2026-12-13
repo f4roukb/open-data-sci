@@ -213,13 +213,6 @@ class OpenDataSciConfig(BaseSettings):
     disabled_tools: list[str] = Field(default_factory=list, alias="DISABLED_TOOLS")
     enabled_tools: list[str] = Field(default_factory=list, alias="ENABLED_TOOLS")
 
-    # ── Tool capability gates ───────────────────────────────────────────────
-    # Controls whether the render_image tool is offered to the agent. The TUI
-    # detects whether it's attached to a real interactive terminal at startup
-    # and sets this via model_copy before the agent's tools are built --
-    # inline pixel rendering vs. a clickable link is then chosen per-image by
-    # ImageBlock, based on the terminal's actual graphics-protocol support.
-    enable_image_rendering: bool = Field(default=False, alias="ENABLE_IMAGE_RENDERING")
     # Include the deep-learning frameworks (PyTorch, JAX, ...) in the desktop Python
     # environment, and let sandboxed code use the machine's GPU. Large download.
     deep_learning: bool = Field(default=False, alias="DEEP_LEARNING")

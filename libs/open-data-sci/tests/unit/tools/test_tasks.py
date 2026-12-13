@@ -43,6 +43,12 @@ class TestCreateTaskManagementTools:
             "monitor_task",
         }
 
+    def test_descriptions_name_every_tool_that_starts_background_runs(self) -> None:
+        # execute and run_cell schedule background runs too, not only task.
+        for tool in create_task_management_tools(DesktopBackgroundTaskManager()):
+            for starter in ("`execute`", "`run_cell`", "`task`"):
+                assert starter in tool.description, (tool.name, starter)
+
 
 class TestCheckTaskTool:
     @pytest.mark.asyncio

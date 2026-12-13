@@ -26,7 +26,6 @@ from opendatasci.tools.dataset_info import (
     UpdateDatasetInfoTool,
 )
 from opendatasci.tools.files import EditFileTool, ReadFileTool, WriteFileTool
-from opendatasci.tools.media import RenderImageTool
 from opendatasci.tools.messaging import ListAgentsTool, MessageAgentTool
 from opendatasci.tools.modes import (
     ExitNotebookModeTool,
@@ -153,10 +152,6 @@ register(
     ToolDisplay(label="Listing workspace files", summary_arg="summary"),
 )
 register(GrepTool.TOOL_NAME, ToolDisplay(label="Searching files", summary_arg="summary"))
-register(
-    RenderImageTool.TOOL_NAME,
-    ToolDisplay(label="Displaying image", summary_arg="summary"),
-)
 register(
     WebSearchTool.TOOL_NAME,
     ToolDisplay(label="Searching the web", summary_arg="summary"),

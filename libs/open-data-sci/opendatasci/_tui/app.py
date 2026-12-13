@@ -52,7 +52,6 @@ from opendatasci._tui.config.onboarding import (
 from opendatasci._tui.config.secrets import SECRETS_PATH, load_secrets, save_secret_values
 from opendatasci._tui.config.settings import SETTINGS_PATH, load_settings, save_settings_values
 from opendatasci._tui.controller import CLIController, _coerce_config_values
-from opendatasci._tui.graphics_utils import terminal_is_interactive
 from opendatasci._tui.screens.config_screen import ConfigScreen
 from opendatasci._tui.screens.setup_screen import SetupScreen
 from opendatasci._tui.screens.startup_wizard_screen import StartupWizardScreen
@@ -403,9 +402,6 @@ class OpenDataSciApp(App[None]):
     def hide_attachment(self) -> None:
         self.query_one(ChatPane).hide_attachment()
 
-    def add_image_block(self, path: str, caption: str) -> None:
-        self.query_one(ChatPane).add_image_block(path, caption)
-
     def open_config_panel(
         self,
         root: ConfigNode,
@@ -645,7 +641,6 @@ Examples:
     overrides, coerce_error = _coerce_config_values(overrides)
     if coerce_error is not None:
         logger.warning("Dropping invalid persisted config value: %s", coerce_error)
-    overrides["enable_image_rendering"] = terminal_is_interactive()
     datasci_config = datasci_config.model_copy(update=overrides)
 
     missing_selection = compute_missing_selection_fields(yaml_data, settings)

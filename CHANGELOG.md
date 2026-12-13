@@ -77,6 +77,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **BREAKING:** `ToolName` enum (use each tool's `TOOL_NAME`), and `SKILL_LABELS`.
 - **BREAKING:** `primary_temperature`, `azure_api_version`, and the skill domain settings (`skill_domains_directory`, `builtin_skill_domains_directory`); skill domains are now ordinary skills.
 - Support for pre-5.5 Claude models.
+- **BREAKING:** the `render_image` tool and the `enable_image_rendering` setting, with the TUI's inline images and `ImageRenderEvent`; the agent shows figures in notebooks instead.
 
 ## [0.3.0] - 2026-09-08
 

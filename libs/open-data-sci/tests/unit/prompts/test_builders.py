@@ -308,6 +308,12 @@ class TestSystemPromptBuilderNotebooks:
         builder = SystemPromptBuilder(config=OpenDataSciConfig(), notebooks=True)
         assert 'switch_mode(mode="notebook")' in _all_text(builder.build())
 
+    def test_says_where_existing_notebooks_are_to_continue_one(self) -> None:
+        builder = SystemPromptBuilder(config=OpenDataSciConfig(), notebooks=True)
+        text = _all_text(builder.build())
+        assert "opendatasci/notebooks/" in text
+        assert "list_notebooks" in text
+
     def test_notebook_mode_guidance(self) -> None:
         builder = SystemPromptBuilder(config=OpenDataSciConfig(), notebooks=True)
         text = _all_text(builder.build(is_notebook_mode=True))

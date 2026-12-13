@@ -123,25 +123,9 @@ class TestCreateMainAgentTools:
         assert "list_workspace_files" not in names
         assert "grep" not in names
 
-    def test_excludes_render_image_by_default(self) -> None:
-        """enable_image_rendering defaults to False — the tool is only offered
-        when the TUI has detected real terminal graphics support."""
-        assert "render_image" not in _names(workspace=_make_workspace(has_workspace=True))
-
     def test_profiles_datasets_only_on_the_desktop(self) -> None:
         assert "profile_dataset" in _names(workspace=_make_workspace(has_workspace=True))
         assert "profile_dataset" not in _names()
-
-    def test_includes_render_image_when_enabled_for_a_desktop_workspace(self) -> None:
-        names = _names(
-            workspace=_make_workspace(has_workspace=True),
-            datasci_config=OpenDataSciConfig(enable_image_rendering=True),
-        )
-        assert "render_image" in names
-
-    def test_excludes_render_image_when_enabled_for_other_workspaces(self) -> None:
-        names = _names(datasci_config=OpenDataSciConfig(enable_image_rendering=True))
-        assert "render_image" not in names
 
     def test_plan_mode_needs_no_context_store(self) -> None:
         names = _names()

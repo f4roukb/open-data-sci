@@ -19,7 +19,6 @@ from opendatasci.tools.dataset_info import (
     create_update_dataset_info_tools,
 )
 from opendatasci.tools.files import create_file_tools
-from opendatasci.tools.media import create_media_tools
 from opendatasci.tools.messaging import create_messaging_tools
 from opendatasci.tools.modes import (
     ExitNotebookModeTool,
@@ -87,8 +86,6 @@ def create_execution_mode_tools(
     if (directory := workspace.local_directory) is not None:
         tools.extend(create_workspace_tools(directory))
         tools.extend(create_profile_dataset_tools(context_store, sandbox))
-        if datasci_config.enable_image_rendering:
-            tools.extend(create_media_tools(directory))
     if cross_session_manager is not None:
         tools.extend(create_messaging_tools(cross_session_manager))
     if python_env is not None:

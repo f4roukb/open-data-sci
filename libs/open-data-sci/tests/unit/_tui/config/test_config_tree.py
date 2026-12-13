@@ -44,7 +44,6 @@ class TestModelPicker:
 # Config fields deliberately kept out of /config.
 _NOT_IN_PANEL = {
     "mcp_servers",  # has its own editor leaf, driven separately
-    "enable_image_rendering",  # detected from the terminal at startup
     "deep_learning",  # chosen in the environment setup step, or set in the config file
     "builtin_skills_directory",  # internal: the bundled skills
     "database_connections",  # credentials: set in the secrets file, env or config file
