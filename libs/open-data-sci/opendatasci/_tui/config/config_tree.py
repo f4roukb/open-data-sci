@@ -8,7 +8,7 @@ unit-testable without a running app.
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Literal
+from typing import Callable, Literal, Mapping
 
 from opendatasci._tui import tips as _tips
 from opendatasci._tui.chat.commands import _PROVIDER_DISPLAY
@@ -23,6 +23,9 @@ from opendatasci.models.providers import Provider
 
 # Providers with no fixed model catalog — the model is whatever the user's
 # self-hosted endpoint exposes, so picking one always falls back to free text.
+# Staged-value key of a tool's Enabled row: TOOL_FIELD_PREFIX + tool name.
+TOOL_FIELD_PREFIX = "tool:"
+
 _NO_CATALOG_PROVIDERS = frozenset({Provider.OLLAMA, Provider.OPENAI_COMPATIBLE_SERVER})
 
 # The four OpenDataSciConfig fields a startup/config selection can touch.
@@ -103,9 +106,14 @@ class ConfigLeaf:
     # its paired model to that provider's default.
     linked_field: str | None = None
     linked_default: Callable[[str], str] | None = None
-    # "mcp_servers" opts this leaf out of the generic choice/text rendering —
-    # ConfigScreen instead drives its dedicated add/remove flow for it.
-    kind: Literal["choice", "mcp_servers"] = "choice"
+    # How ConfigScreen edits the value:
+    #   choice       pick from a list of the options, or type it in its row
+    #                when there are none
+    #   toggle       Enter flips between the two options, in the row
+    #   cycle        Enter starts, Left/Right step through the options, Enter
+    #                sets, Escape restores, all in the row
+    #   mcp_servers  a dedicated add/remove flow
+    kind: Literal["choice", "toggle", "cycle", "mcp_servers"] = "choice"
     # Whether submitting an empty text value stages "" (meaning "unset / use
     # the default") rather than being treated as a no-op. Only leaves with an
     # explicit null-equals-default meaning set this.
@@ -142,6 +150,8 @@ class ConfigNode:
     # "Primary Model" grouping the Model/Temperature rows that follow it) —
     # has no children and no leaf of its own.
     header: bool = False
+    # Shown above the node's rows when it is opened.
+    description: str = ""
 
 
 def _provider_options(_staged: dict[str, str]) -> list[ConfigOption]:
@@ -191,6 +201,7 @@ def build_theme_leaf() -> ConfigLeaf:
 def build_tool_calls_leaf() -> ConfigLeaf:
     return ConfigLeaf(
         field="show_tool_calls",
+        kind="toggle",
         static_options=[
             ConfigOption("on", "On", "Show each tool the agent runs"),
             ConfigOption("off", "Off", "Show only what the agent says it is doing"),
@@ -201,6 +212,7 @@ def build_tool_calls_leaf() -> ConfigLeaf:
 def build_tips_leaf() -> ConfigLeaf:
     return ConfigLeaf(
         field="tips",
+        kind="toggle",
         static_options=[
             ConfigOption("on", "On", "Show rotating tips in the footer"),
             ConfigOption("off", "Off", "Hide the footer tips"),
@@ -294,13 +306,37 @@ def _format_number(value: float) -> str:
     return str(int(value)) if value == int(value) else str(value)
 
 
-def build_config_tree() -> ConfigNode:
+def build_tool_leaf(name: str) -> ConfigLeaf:
+    return ConfigLeaf(
+        field=f"{TOOL_FIELD_PREFIX}{name}",
+        kind="cycle",
+        static_options=[
+            ConfigOption("default", "Default", "As the release ships it"),
+            ConfigOption("on", "On", "Given to the agent when it can work"),
+            ConfigOption("off", "Off", "Never given to the agent"),
+        ],
+    )
+
+
+def _tool_page(name: str, description: str) -> ConfigNode:
+    enabled = ConfigNode(key="enabled", label="Enabled", leaf=build_tool_leaf(name))
+    return ConfigNode(key=name, label=name, description=description, children=[enabled])
+
+
+def build_config_tree(tools: Mapping[str, str] | None = None) -> ConfigNode:
     """The full /config (alias /settings) menu. Sections, and entries within
     each section, are kept in lexical (alphabetical) order, except within
     "Models": provider precedes model there since the model catalog offered
     depends on whichever provider is currently staged.  "Providers" groups
     each provider's credentials under a header, in the same order as the
-    provider picker."""
+    provider picker.  "Tools" has a page for each of *tools*, the running
+    agent's built-in tools by name with their descriptions, in its order, and
+    is left out when there are none."""
+    tools_node = ConfigNode(
+        key="tools",
+        label="Tools",
+        children=[_tool_page(name, description) for name, description in (tools or {}).items()],
+    )
     return ConfigNode(
         key="root",
         label="Configure",
@@ -474,6 +510,7 @@ def build_config_tree() -> ConfigNode:
                     ),
                 ],
             ),
+            *([tools_node] if tools_node.children else []),
         ],
     )
 

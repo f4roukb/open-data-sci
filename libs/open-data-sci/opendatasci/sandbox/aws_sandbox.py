@@ -1,7 +1,7 @@
 """Sandbox backed by an Amazon Bedrock AgentCore Code Interpreter session.
 
 Python snippets run through the same ``sandbox/_runner.py`` as
-:class:`~opendatasci.sandbox.srt.SRTSandbox` (fresh subprocess per call, JSON
+:class:`~opendatasci.sandbox.desktop_sandbox.DesktopSandbox` (fresh subprocess per call, JSON
 payload after :data:`~opendatasci.sandbox.base.PAYLOAD_SENTINEL`), so results
 match the desktop sandbox.
 
@@ -51,8 +51,8 @@ from typing import Any, AsyncIterator, Awaitable, Callable
 from opendatasci._utils.aws_utils import aws_call, aws_client
 from opendatasci.sandbox.base import (
     RUNNER_SCRIPT,
-    BaseSandbox,
-    BaseSandboxFactory,
+    BaseStatelessSandbox,
+    BaseStatelessSandboxFactory,
     SandboxExecResult,
     parse_runner_payload,
     runner_env,
@@ -145,7 +145,7 @@ def _parse_s3_uri(uri: str) -> tuple[str, str]:
     return bucket, prefix
 
 
-class AgentCoreSandbox(BaseSandbox):
+class AgentCoreSandbox(BaseStatelessSandbox):
     """Sandbox running code in one AgentCore Code Interpreter session.
 
     Call :meth:`start` before use and :meth:`close` after (or acquire it via
@@ -198,7 +198,7 @@ class AgentCoreSandbox(BaseSandbox):
             sessionId=session_id,
         )
 
-    async def execute(
+    async def execute_python(
         self,
         code: str,
         on_stdout_line: Callable[[str], Awaitable[None]] | None = None,
@@ -222,7 +222,7 @@ class AgentCoreSandbox(BaseSandbox):
             error = f"AgentCoreError: {exc}\n{traceback.format_exc()}"
             return SandboxExecResult(success=False, error=error, code=code)
 
-    async def execute_cli(
+    async def execute_command(
         self,
         command: str,
         on_stdout_line: Callable[[str], Awaitable[None]] | None = None,
@@ -337,7 +337,7 @@ class AgentCoreSandbox(BaseSandbox):
         return await aws_call(call)
 
 
-class AgentCoreSandboxFactory(BaseSandboxFactory):
+class AgentCoreSandboxFactory(BaseStatelessSandboxFactory):
     """Factory yielding :class:`AgentCoreSandbox` instances, one session each.
 
     Usage::
@@ -348,7 +348,7 @@ class AgentCoreSandboxFactory(BaseSandboxFactory):
             session=assume_role_session(tenant_role_arn, tenant_id),
         )
         async with factory.create(workspace="s3://bucket/tenant/workspace/") as sandbox:
-            result = await sandbox.execute(code)
+            result = await sandbox.execute_python(code)
         # session stopped here
 
     Arguments are forwarded to :class:`AgentCoreSandbox`; ``session`` is the

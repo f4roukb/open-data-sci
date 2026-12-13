@@ -48,8 +48,8 @@ from opendatasci.python_env.requirements import DEEP_LEARNING_PACKAGES
 from opendatasci.sandbox.base import (
     PAYLOAD_SENTINEL,
     RUNNER_SCRIPT,
-    BaseSandbox,
-    BaseSandboxFactory,
+    BaseStatelessSandbox,
+    BaseStatelessSandboxFactory,
     SandboxExecResult,
     parse_runner_payload,
     runner_env,
@@ -62,10 +62,10 @@ _DEFAULT_COMMAND_TIMEOUT = 43200  # 12 hours
 
 # asyncio.StreamReader.readline()'s default 64KB-per-line buffer is fine for
 # communicate()-style whole-output reads (no line splitting involved) but
-# becomes a real constraint once execute() reads line-by-line to stream
+# becomes a real constraint once execute_python() reads line-by-line to stream
 # progress -- a single print() of an unformatted large object with no
 # embedded newline could exceed it. Raised generously here; a pathological
-# single line still longer than this degrades to an SRTError via execute()'s
+# single line still longer than this degrades to an SRTError via execute_python()'s
 # broad except-Exception fallback rather than hanging, which is an accepted
 # (documented, not silently swallowed) edge case rather than something this
 # handles specially.
@@ -162,7 +162,7 @@ def build_auto_install_command(platform: str) -> list[str] | None:
 
 # The only hosts commands (see the ``execute`` tool) may reach, for ``gh``.
 # Scoped narrowly to GitHub's own hosts rather than opening network access
-# generally; Python code run by SRTSandbox.execute stays fully offline.
+# generally; Python code run by DesktopSandbox.execute_python stays fully offline.
 _CLI_ALLOWED_NETWORK_DOMAINS: tuple[str, ...] = (
     "github.com",
     "api.github.com",
@@ -298,17 +298,138 @@ def _base_sandbox_env() -> dict[str, str]:
     return {key: os.environ[key] for key in _ENV_PASSTHROUGH if key in os.environ}
 
 
-class SRTSandbox(BaseSandbox):
+def spawn_kwargs() -> dict[str, Any]:
+    """Start a process in its own process group/session, so killing the group
+    reaches the whole tree (shell → bwrap/sandbox-exec → python), not just the
+    top-level shell, which would otherwise leak the sandbox and its python
+    child as orphans."""
+    if sys.platform != "win32":
+        return {"start_new_session": True}
+    return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+
+
+async def terminate_process_tree(proc: asyncio.subprocess.Process) -> None:
+    """Kill the process's whole group (see :func:`spawn_kwargs`) and reap it, so
+    no orphans or unreaped transports remain."""
+    try:
+        if sys.platform != "win32":
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        else:
+            proc.kill()
+    except (ProcessLookupError, PermissionError):
+        pass
+    try:
+        await proc.wait()
+    except Exception:
+        logger.exception("Failed to reap timed-out subprocess")
+
+
+class DesktopSandboxPolicy:
+    """What code in a desktop sandbox may reach, and how a command is put in it.
+
+    Shared by every desktop sandbox, stateless or stateful, so they all apply
+    the same rules: the workspace and a private session folder are writable
+    (``.opendatasci/`` excepted), sensitive files and agent messaging are not
+    readable, Python code is offline, and commands reach only GitHub's hosts.
+
+    Args:
+        workspace_path: The workspace; ``None`` works in the session folder.
+        python_executable: The interpreter code runs with; ``python3`` on the
+            ``PATH`` is this one. Defaults to the host's own.
+        expose_accelerators: Bind the machine's GPU/NPU devices into the
+            sandbox (Linux), for deep-learning frameworks.
+    """
+
+    def __init__(
+        self,
+        workspace_path: Path | None = None,
+        *,
+        python_executable: Path | None = None,
+        expose_accelerators: bool = False,
+    ) -> None:
+        self.workspace_path = workspace_path
+        self.python_executable = python_executable or Path(sys.executable)
+        self.expose_accelerators = expose_accelerators
+        sessions = desktop_session_temp_dir() / SANDBOXES_DIR
+        sessions.mkdir(exist_ok=True)
+        self.session_dir = Path(tempfile.mkdtemp(dir=sessions))
+        self.working_dir = workspace_path or self.session_dir
+        # Runtime config per kind of execution (see config), built on first use.
+        self._configs: dict[bool, SandboxRuntimeConfig] = {}
+
+    async def prepare(self) -> None:
+        """Set up the process-wide sandbox runtime, once per process."""
+        await _ensure_manager_initialized(self.config())
+
+    async def wrap(self, command: str, *, cli: bool) -> str:
+        """*command* wrapped in the sandbox, with the accelerators when exposed."""
+        wrapped = await SandboxManager.wrap_with_sandbox(
+            command, custom_config=self.config(cli=cli)
+        )
+        return _inject_accelerator_devices(wrapped) if self.expose_accelerators else wrapped
+
+    def env(self) -> dict[str, str]:
+        """The allowlisted host environment, with :attr:`python_executable`
+        first on the ``PATH``, like an activated virtual environment."""
+        env = _base_sandbox_env()
+        env["PATH"] = os.pathsep.join(
+            filter(None, [str(self.python_executable.parent), env.get("PATH")])
+        )
+        return env
+
+    def config(self, *, cli: bool = False) -> SandboxRuntimeConfig:
+        """The runtime config for Python code, or for shell commands when *cli*.
+
+        Python code runs fully network-isolated. Commands may reach GitHub's
+        hosts, for ``gh``.
+        """
+        if cli not in self._configs:
+            domains = list(_CLI_ALLOWED_NETWORK_DOMAINS) if cli else []
+            self._configs[cli] = SandboxRuntimeConfig(
+                network={"allowed_domains": domains, "denied_domains": []},
+                filesystem=self._filesystem_rules(),
+            )
+        return self._configs[cli]
+
+    def remove(self) -> None:
+        """Delete the session folder."""
+        shutil.rmtree(self.session_dir, ignore_errors=True)
+
+    def _filesystem_rules(self) -> dict[str, list[str]]:
+        """Writable: the workspace and the session folder, except ``.opendatasci/``.
+
+        The host keeps its internal state there (sessions, plans, dataset
+        knowledge), so sandboxed code must not change it. Agent messaging, in
+        the temp directory, can be neither read nor written — e.g. to read
+        another agent's messages or fake one. Denied folders exist first
+        because the runtime ignores deny rules for paths that don't exist.
+        """
+        deny_write = []
+        if self.workspace_path is not None:
+            internal = self.workspace_path / OPENDATASCI_DIRNAME
+            internal.mkdir(parents=True, exist_ok=True)
+            deny_write.append(str(internal))
+        messaging = str(agent_messaging_dir())
+        deny_write.append(messaging)
+        return {
+            "deny_read": [*find_maybe_sensitive_paths(self.python_executable), messaging],
+            "allow_write": [str(self.working_dir), str(self.session_dir)],
+            "deny_write": deny_write,
+        }
+
+
+class DesktopSandbox(BaseStatelessSandbox):
     """Session-scoped sandbox powered by Anthropic's Sandbox Runtime (SRT).
 
     Executes Python snippets and shell commands in an OS-level
-    sandbox — no Docker or remote container is required. Every :meth:`execute`
+    sandbox — no Docker or remote container is required. Every :meth:`execute_python`
     spins up a fresh interpreter with an empty namespace: no Python-level
     state (variables, results) carries over from one call to the next, even
     within the same instance. Only the workspace filesystem persists across
     calls. This keeps executions fully independent, so concurrent calls on
     the same instance (e.g. a foreground call racing a background one) run
     genuinely in parallel rather than serializing behind each other.
+    What the code may reach is the :class:`DesktopSandboxPolicy`.
 
     The one-time bookkeeping (copying the runner script, initializing the
     process-global ``SandboxManager``) is the only state that could otherwise
@@ -323,21 +444,15 @@ class SRTSandbox(BaseSandbox):
         python_executable: Path | None = None,
         expose_accelerators: bool = False,
     ) -> None:
-        self._workspace_path = workspace_path
-        self._python_executable = python_executable or Path(sys.executable)
-        self._expose_accelerators = expose_accelerators
+        self._policy = DesktopSandboxPolicy(
+            workspace_path,
+            python_executable=python_executable,
+            expose_accelerators=expose_accelerators,
+        )
         self._command_timeout = (
             command_timeout if command_timeout is not None else _DEFAULT_COMMAND_TIMEOUT
         )
-
-        sessions = desktop_session_temp_dir() / SANDBOXES_DIR
-        sessions.mkdir(exist_ok=True)
-        self._session_dir = Path(tempfile.mkdtemp(dir=sessions))
-        self._runner_path = self._session_dir / "runner.py"
-        self._working_dir = workspace_path or self._session_dir
-
-        # Runtime config per kind of execution (see _make_config), built on first use.
-        self._configs: dict[bool, SandboxRuntimeConfig] = {}
+        self._runner_path = self._policy.session_dir / "runner.py"
         self._initialized = False
         self._init_lock = asyncio.Lock()
 
@@ -345,7 +460,7 @@ class SRTSandbox(BaseSandbox):
     # Sandbox protocol
     # ------------------------------------------------------------------
 
-    async def execute(
+    async def execute_python(
         self,
         code: str,
         on_stdout_line: Callable[[str], Awaitable[None]] | None = None,
@@ -353,17 +468,11 @@ class SRTSandbox(BaseSandbox):
         try:
             await self._ensure_initialized()
 
-            workspace = str(self._working_dir)
-            env = {**_base_sandbox_env(), **runner_env(code, workspace)}
-
-            command = (
-                f"{shlex.quote(str(self._python_executable))} {shlex.quote(str(self._runner_path))}"
-            )
-            wrapped = await SandboxManager.wrap_with_sandbox(
-                command, custom_config=self._make_config()
-            )
-            if self._expose_accelerators:
-                wrapped = _inject_accelerator_devices(wrapped)
+            workspace = str(self._policy.working_dir)
+            env = {**self._policy.env(), **runner_env(code, workspace)}
+            python = self._policy.python_executable
+            command = f"{shlex.quote(str(python))} {shlex.quote(str(self._runner_path))}"
+            wrapped = await self._policy.wrap(command, cli=False)
             stdout_str, stderr_str, _ = await self._run_subprocess(
                 wrapped, env=env, cwd=workspace, on_stdout_line=on_stdout_line
             )
@@ -376,7 +485,7 @@ class SRTSandbox(BaseSandbox):
             error = f"SRTError: {exc}\n{traceback.format_exc()}"
         return SandboxExecResult(success=False, error=error, code=code)
 
-    async def execute_cli(
+    async def execute_command(
         self,
         command: str,
         on_stdout_line: Callable[[str], Awaitable[None]] | None = None,
@@ -384,16 +493,12 @@ class SRTSandbox(BaseSandbox):
         try:
             await self._ensure_initialized()
 
-            wrapped = await SandboxManager.wrap_with_sandbox(
-                command, custom_config=self._make_config(cli=True)
-            )
-            # Like an activated virtual environment: ``python3`` is the one execute() runs.
-            env = _base_sandbox_env()
-            env["PATH"] = os.pathsep.join(
-                filter(None, [str(self._python_executable.parent), env.get("PATH")])
-            )
+            wrapped = await self._policy.wrap(command, cli=True)
             stdout, stderr, exit_code = await self._run_subprocess(
-                wrapped, env=env, cwd=str(self._working_dir), on_stdout_line=on_stdout_line
+                wrapped,
+                env=self._policy.env(),
+                cwd=str(self._policy.working_dir),
+                on_stdout_line=on_stdout_line,
             )
             return SandboxExecResult.from_cli(
                 command, stdout=stdout, stderr=stderr, exit_code=exit_code
@@ -414,60 +519,23 @@ class SRTSandbox(BaseSandbox):
         # Its own atexit/signal handlers perform the single process-level
         # teardown. We own only our session directory.
         self._initialized = False
-        shutil.rmtree(self._session_dir, ignore_errors=True)
+        self._policy.remove()
 
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
 
     async def _ensure_initialized(self) -> None:
-        # Concurrent execute()/execute_cli() calls don't serialize, so this
+        # Concurrent execute_python()/execute_command() calls don't serialize, so this
         # one-time bookkeeping (runner copy + flag) guards its own first run.
         if self._initialized:
             return
         async with self._init_lock:
             if self._initialized:
                 return
-            await _ensure_manager_initialized(self._make_config())
+            await self._policy.prepare()
             shutil.copy2(RUNNER_SCRIPT, self._runner_path)
             self._initialized = True
-
-    def _make_config(self, *, cli: bool = False) -> SandboxRuntimeConfig:
-        """The runtime config for :meth:`execute`, or for :meth:`execute_cli` when *cli*.
-
-        Python code run by :meth:`execute` (the host's own tools, such as
-        dataset profiling) runs fully network-isolated. Commands may reach
-        GitHub's hosts, for ``gh``.
-        """
-        if cli not in self._configs:
-            domains = list(_CLI_ALLOWED_NETWORK_DOMAINS) if cli else []
-            self._configs[cli] = SandboxRuntimeConfig(
-                network={"allowed_domains": domains, "denied_domains": []},
-                filesystem=self._filesystem_rules(),
-            )
-        return self._configs[cli]
-
-    def _filesystem_rules(self) -> dict[str, list[str]]:
-        """Writable: the workspace and this sandbox's session dir, except ``.opendatasci/``.
-
-        The host keeps its internal state there (sessions, plans, dataset
-        knowledge), so sandboxed code must not change it. Agent messaging, in
-        the temp directory, can be neither read nor written — e.g. to read
-        another agent's messages or fake one. Denied folders exist first
-        because the runtime ignores deny rules for paths that don't exist.
-        """
-        deny_write = []
-        if self._workspace_path is not None:
-            internal = self._workspace_path / OPENDATASCI_DIRNAME
-            internal.mkdir(parents=True, exist_ok=True)
-            deny_write.append(str(internal))
-        messaging = str(agent_messaging_dir())
-        deny_write.append(messaging)
-        return {
-            "deny_read": [*find_maybe_sensitive_paths(self._python_executable), messaging],
-            "allow_write": [str(self._working_dir), str(self._session_dir)],
-            "deny_write": deny_write,
-        }
 
     async def _run_subprocess(
         self,
@@ -476,16 +544,6 @@ class SRTSandbox(BaseSandbox):
         cwd: str,
         on_stdout_line: Callable[[str], Awaitable[None]] | None = None,
     ) -> tuple[str, str, int]:
-        # Launch the wrapped command in its own process group/session so a
-        # timeout can signal the *entire* tree (shell → bwrap/sandbox-exec →
-        # python), not just the top-level shell, which would otherwise leak the
-        # sandbox and its python child as orphans.
-        spawn_kwargs: dict[str, Any]
-        if sys.platform != "win32":
-            spawn_kwargs = {"start_new_session": True}
-        else:
-            spawn_kwargs = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
-
         proc: asyncio.subprocess.Process | None = None
         try:
             proc = await asyncio.create_subprocess_shell(
@@ -495,7 +553,7 @@ class SRTSandbox(BaseSandbox):
                 env=env,
                 cwd=cwd,
                 limit=_STDOUT_STREAM_LIMIT,
-                **spawn_kwargs,
+                **spawn_kwargs(),
             )
             # Never None: both stdout and stderr are always requested as PIPE
             # above, so asyncio always attaches a StreamReader to each. Bound
@@ -532,7 +590,7 @@ class SRTSandbox(BaseSandbox):
                 # raising TimeoutError, so without this handler the wrapped
                 # subprocess (shell -> bwrap/sandbox-exec -> python) would be
                 # orphaned rather than killed.
-                await self._terminate_process_tree(proc)
+                await terminate_process_tree(proc)
                 raise
             returncode = proc.returncode
             if returncode is None:
@@ -549,7 +607,7 @@ class SRTSandbox(BaseSandbox):
             )
         except asyncio.TimeoutError:
             if proc is not None:
-                await self._terminate_process_tree(proc)
+                await terminate_process_tree(proc)
             raise TimeoutError(f"Command timed out after {self._command_timeout}s: {command!r}")
 
     async def _drain_stdout(
@@ -565,7 +623,7 @@ class SRTSandbox(BaseSandbox):
         terminal JSON payload, see ``parse_runner_payload``) -- that line is
         the result, not progress, so a caller streaming into an activity log
         never sees it as one more line of "output". For non-runner commands
-        (``execute_cli``) the sentinel never appears, so every line is
+        (``execute_command``) the sentinel never appears, so every line is
         forwarded when *on_stdout_line* is given.
         """
         chunks: list[str] = []
@@ -586,50 +644,54 @@ class SRTSandbox(BaseSandbox):
                     await on_stdout_line(stripped)
         return "".join(chunks)
 
-    async def _terminate_process_tree(self, proc: asyncio.subprocess.Process) -> None:
-        """Kill the subprocess's whole group and reap it, so no orphans or
-        unreaped transports remain."""
-        try:
-            if sys.platform != "win32":
-                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-            else:
-                proc.kill()
-        except (ProcessLookupError, PermissionError):
-            pass
-        try:
-            await proc.wait()
-        except Exception:
-            logger.exception("Failed to reap timed-out subprocess")
-
     def __del__(self) -> None:
         # Warn on un-closed sandboxes, but always reclaim the temp dir — it is
         # allocated unconditionally in __init__, so even a sandbox that was never
         # run (or never closed) must not leak it.
         if getattr(self, "_initialized", False):
             warnings.warn(
-                f"{self.__class__.__name__} was not properly closed; always use SRTSandboxFactory as a context manager",
+                f"{self.__class__.__name__} was not properly closed; always use DesktopSandboxFactory as a context manager",
                 ResourceWarning,
                 source=self,
             )
-        session_dir = getattr(self, "_session_dir", None)
-        if session_dir is not None:
-            shutil.rmtree(session_dir, ignore_errors=True)
+        policy = getattr(self, "_policy", None)
+        if policy is not None:
+            policy.remove()
 
 
-class SRTSandboxFactory(BaseSandboxFactory):
-    """Factory that creates :class:`SRTSandbox` instances as async context managers.
+def sandbox_python(python_env: BasePythonEnv | None) -> tuple[Path | None, bool]:
+    """The interpreter sandboxed code runs with (``None``: the host's own), and
+    whether it gets the GPU/NPU, which it does when it has a deep learning
+    framework.
+
+    Raises:
+        PythonEnvSetupError: If *python_env* is not set up.
+    """
+    if python_env is None:
+        return None, host_has_deep_learning_framework()
+    # Building takes minutes and downloads gigabytes: the user opts in
+    # during TUI setup (or calls ``python_env.ensure()``), never mid-run.
+    if not python_env.is_ready():
+        raise PythonEnvSetupError(NOT_SET_UP_MESSAGE)
+    return python_env.python_executable, bool(
+        python_env.installed_packages() & DEEP_LEARNING_PACKAGES
+    )
+
+
+class DesktopSandboxFactory(BaseStatelessSandboxFactory):
+    """Factory that creates :class:`DesktopSandbox` instances as async context managers.
 
     Usage::
 
-        factory = SRTSandboxFactory()
+        factory = DesktopSandboxFactory()
         async with factory.create(workspace=str(path)) as sandbox:
-            result = await sandbox.execute(code)
+            result = await sandbox.execute_python(code)
         # sandbox is closed here
 
     Args:
         command_timeout: Maximum seconds a single sandbox command may run
             before being killed.  Forwarded verbatim to every
-            :class:`SRTSandbox` created by :meth:`create`.
+            :class:`DesktopSandbox` created by :meth:`create`.
         python_env: Desktop Python environment to run code in. It must already
             be set up (:meth:`BasePythonEnv.ensure`): :meth:`create` never
             builds it. ``None`` runs code with the host's own interpreter.
@@ -651,21 +713,10 @@ class SRTSandboxFactory(BaseSandboxFactory):
         self._python_env = python_env
 
     @asynccontextmanager
-    async def create(self, workspace: str | None = None) -> AsyncIterator[SRTSandbox]:
+    async def create(self, workspace: str | None = None) -> AsyncIterator[DesktopSandbox]:
         check_sandbox_dependencies()
-        python_executable = None
-        if self._python_env is not None:
-            # Building takes minutes and downloads gigabytes: the user opts in
-            # during TUI setup (or calls ``python_env.ensure()``), never mid-run.
-            if not self._python_env.is_ready():
-                raise PythonEnvSetupError(NOT_SET_UP_MESSAGE)
-            python_executable = self._python_env.python_executable
-            expose_accelerators = bool(
-                self._python_env.installed_packages() & DEEP_LEARNING_PACKAGES
-            )
-        else:
-            expose_accelerators = host_has_deep_learning_framework()
-        sandbox = SRTSandbox(
+        python_executable, expose_accelerators = sandbox_python(self._python_env)
+        sandbox = DesktopSandbox(
             workspace_path=Path(workspace) if workspace is not None else None,
             command_timeout=self._command_timeout,
             python_executable=python_executable,

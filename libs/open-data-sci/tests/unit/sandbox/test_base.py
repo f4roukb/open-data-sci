@@ -3,7 +3,7 @@
 import pytest
 
 from opendatasci.sandbox.base import (
-    BaseSandbox,
+    BaseStatelessSandbox,
     SandboxExecResult,
     runner_env,
 )
@@ -72,16 +72,16 @@ def test_runner_env_round_trips_through_the_runner_variables() -> None:
     assert set(env) == {"OPENDATASCI_CODE_B64", "OPENDATASCI_WORKSPACE"}
 
 
-class _Sandbox(BaseSandbox):
+class _Sandbox(BaseStatelessSandbox):
     def __init__(self, result: SandboxExecResult) -> None:
         self._result = result
         self.executed: list[str] = []
 
-    async def execute(self, code, on_stdout_line=None):  # type: ignore[no-untyped-def]
+    async def execute_python(self, code, on_stdout_line=None):  # type: ignore[no-untyped-def]
         self.executed.append(code)
         return self._result
 
-    async def execute_cli(self, command, on_stdout_line=None):  # type: ignore[no-untyped-def]
+    async def execute_command(self, command, on_stdout_line=None):  # type: ignore[no-untyped-def]
         raise NotImplementedError
 
     @property

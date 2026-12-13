@@ -22,7 +22,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Local models: Qwen 3.5 up to Qwen 4 on `ollama` and `openai_compatible_server`.
 - Most settings are now editable in `/config`, including API keys and provider settings.
 - The TUI shows only what the agent says it is doing, not each tool call; turn tool calls back on in `/config` > Display > Tool calls. Tools ask for updates that follow on from the previous ones.
+- In the TUI, text you select with the mouse is copied to the clipboard when you release the button.
+- In the TUI, file and folder paths in the agent's messages are links: clicking one shows it in your file manager, with the file selected.
 - `Agent.is_approval_required()` tells whether the pending request is a command approval.
+- Set each built-in tool to Default, On or Off in `/config` > Tools (`disabled_tools`, `enabled_tools`); each tool's page shows what it does. The list shows the tools of the running agent.
+- `/config` edits settings in place: Enter flips an on/off setting, and a typed value is edited in its row (Enter sets it, Escape keeps the original). Leaving with changes asks to save, discard or keep editing.
+- Notebook mode (desktop): `switch_mode(mode="notebook")` has the agent write and run `.ipynb` notebooks in `opendatasci/notebooks/`, cell by cell, each in its own sandboxed IPython kernel, with the `list_notebooks`, `grep_notebook`, `read_cell`, `edit_cell`, `delete_cell`, `move_cell`, `clear_cell_output`, `run_cell` and `restart_kernel` tools; running a cell asks for approval as `execute` does. `Agent(notebook_manager=...)` with `BaseIPythonNotebookManager` / `DesktopIPythonNotebookManager`; `nbformat` is a new dependency.
+- `BaseStatefulSandbox` keeps variables between calls and returns nbformat outputs; `DesktopIPythonSandbox` runs IPython in the desktop sandbox, offline. The agent's environment now includes `ipython`.
 
 ### Changed
 
@@ -31,11 +37,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Azure OpenAI uses the v1 API, and service-principal auth now works.
 - Skills follow the open [Agent Skills](https://agentskills.io/specification) format. **BREAKING:** convert custom skills to `<name>/SKILL.md` folders; `BaseSkillStore` is now async.
 - Dataset profiles and notes are stored as [Open Knowledge Format](https://github.com/open-knowledge-format/open-knowledge-format) files in `.opendatasci/knowledge/`. **BREAKING:** move old files by hand; `save_dataset_profile` takes the dataset path first.
-- Code the agent runs can no longer write to `.opendatasci/`; keep outputs in `artifacts/` (`artifacts_directory` replaces `opendatasci_directory`).
+- Code the agent runs can no longer write to `.opendatasci/`; keep outputs in `opendatasci/artifacts/` (`artifacts_directory` replaces `opendatasci_directory`).
 - Temporary data now lives in the system temp directory.
 - The host no longer installs the data science libraries; the agent's environment provides them.
-- `list_python_packages` is cloud-only and reports what the sandbox has.
+- `list_python_packages` is cloud-only and reports what the sandbox has, and `profile_dataset` is desktop-only.
 - All dependencies raised to their latest releases.
+- The TUI's first-launch wizard asks for everything first (theme, models, credentials, deep learning), lists what setup will do, and installs and saves nothing until you begin setup. Shift+Tab goes back a step, and Escape quits without changes. The system packages and the Python environment can no longer be skipped. Before installing, setup says when another package manager (such as automatic updates) is running, and `apt-get` now waits up to 10 minutes for it instead of failing.
 - **BREAKING:** `Local*` classes renamed to `Desktop*` (`LocalWorkspace` → `DesktopWorkspace`, and the others); `local_code_exec_timeout` → `desktop_code_exec_timeout`.
 - **BREAKING:** `create_agent()` → `create_desktop_agent()`, and `Agent` now requires `session_id`, `session_manager`, `context_store`, `skill_store`, `background_task_manager`, `sandbox_factory` and `checkpointer`.
 - **BREAKING:** `Agent` requires `tenant_id`, and checkpoint keys start with it; old persistent checkpoints are not found.
@@ -44,14 +51,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **BREAKING:** the `[finance]` extra is gone; the agent installs `yfinance` into its Python environment when it needs it.
 - **BREAKING:** the `[gemini]`, `[azure]`, `[ollama]` and `[a2a]` extras are gone: their few megabytes of dependencies are now installed by default. Only `[aws]` and `[gcp]` remain, as their clients are large; drop the others from your install commands.
 - **BREAKING:** `/reset` and Ctrl+R merged into `/clear` (Ctrl+L).
-- **BREAKING:** `execute_python_code` and `execute_cli_command` merged into one `execute` tool that runs any shell command, Python included (`python3 -c ...`); the command allowlist (`validate_cli_command`) is gone, as the sandbox already limits what commands can reach. `create_cli_tools()` is gone, `create_coding_tools()` takes the `approval_manager`, and custom sandboxes need `platform` and `execute_cli(command, on_stdout_line)`.
-- **BREAKING:** custom `BaseWorkspace`, `BaseSandboxFactory`, `BaseSessionManager`, `BaseContextStore`, `BaseCrossSessionCommunicationManager` and `BackgroundTaskManagerBase` subclasses need updating (new methods, async APIs, `create(workspace=...)`).
+- **BREAKING:** sandbox methods renamed: `execute()` → `execute_python()`, `execute_cli()` → `execute_command()`.
+- **BREAKING:** sandbox classes renamed: `BaseSandbox` → `BaseStatelessSandbox`, `BaseSandboxFactory` → `BaseStatelessSandboxFactory`, `SRTSandbox` → `DesktopSandbox` and `SRTSandboxFactory` → `DesktopSandboxFactory`, now in `opendatasci.sandbox.desktop_sandbox`.
+- **BREAKING:** tools renamed: `switch_agentic_mode` → `switch_mode`, `list_python_libs` → `list_python_packages`; the `verify_python_code` tool is gone.
+- **BREAKING:** `execute_python_code` and `execute_cli_command` merged into one `execute` tool that runs any shell command, Python included (`python3 -c ...`); the command allowlist (`validate_cli_command`) is gone, as the sandbox already limits what commands can reach. `create_cli_tools()` is gone, `create_coding_tools()` takes the `approval_manager`, and custom sandboxes need `platform` and `execute_command(command, on_stdout_line)`.
+- **BREAKING:** custom `BaseWorkspace`, `BaseStatelessSandboxFactory`, `BaseSessionManager`, `BaseContextStore`, `BaseCrossSessionCommunicationManager` and `BackgroundTaskManagerBase` subclasses need updating (new methods, async APIs, `create(workspace=...)`).
 - **BREAKING:** `list_agents` returns JSON, and `agent_id` is now an `Agent` and `WorkerAgent` argument.
 - **BREAKING:** desktop-only tools follow `BaseWorkspace.local_directory`; `create_execution_mode_tools()` requires `background_task_manager`.
 - `load_skill` confirmations name the skill, and `opendatasci.__version__` and `--version` come from the installed package.
 
 ### Fixed
 
+- Commands the agent runs (`python3 train.py`) get the GPU too, when deep learning is on; only the host's own Python code did.
 - `create_desktop_agent()` honours `desktop_code_exec_timeout`, and `deep_learning: false` saved by the TUI is read back correctly.
 - Workers get the file tools, and tool sets without a skill store keep the built-in skills.
 - Several TUIs in one workspace no longer lose each other's sessions.

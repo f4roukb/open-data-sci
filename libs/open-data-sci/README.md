@@ -24,6 +24,7 @@ Full documentation, including the complete Python API reference: https://opendat
 - [Slash Commands](#slash-commands)
 - [The `/config` Panel](#the-config-panel)
 - [File Attachments](#file-attachments)
+- [Notebooks](#notebooks)
 - [Python SDK](#python-sdk)
 - [Desktop and AWS Cloud](#desktop-and-aws-cloud)
 - [Serving over A2A](#serving-over-a2a)
@@ -49,7 +50,7 @@ pip install open-data-sci
 
 ### System dependencies
 
-The sandbox that runs model-generated code shells out to native binaries that `pip` cannot install: `ripgrep` everywhere, plus `bubblewrap` and `socat` on Linux. **The TUI detects a missing dependency on first launch and offers to install it for you** — you only need to install them by hand if you're setting things up ahead of time (scripted installs, containers, CI) or skip that step in the wizard. See the documentation for the exact command per platform, including the optional GitHub CLI (`gh`) install needed for the built-in **`github.com`** skill.
+The sandbox that runs model-generated code shells out to native binaries that `pip` cannot install: `ripgrep` everywhere, plus `bubblewrap` and `socat` on Linux. **The TUI detects a missing dependency on first launch and offers to install it for you** — you only need to install them by hand if you're setting things up ahead of time (scripted installs, containers, CI). See the documentation for the exact command per platform, including the optional GitHub CLI (`gh`) install needed for the built-in **`github.com`** skill.
 
 ### Provider extras
 
@@ -134,21 +135,17 @@ There's no wizard here — the SDK is not the TUI, so provide `config=OpenDataSc
 
 ## First Launch: The Setup Wizard
 
-The very first time you run `opendatasci` (or any time it detects nothing was resolved from `--config`/env), it runs you through up to three steps before handing control to the chat. Every step is skipped automatically once it's already satisfied, so a second launch on the same machine is typically instant.
+The first time you run `opendatasci`, a wizard asks for whatever isn't set yet, one choice per screen:
 
-### 1. System dependencies check
+- **Theme**, then whichever of the primary and secondary provider and model aren't already set. Set any of these ahead of time with `--config` (see [Setup with a config file](#setup-with-a-config-file)), and the wizard only asks about what the file leaves out.
+- **Credentials** the chosen providers still need: an API key, an Azure endpoint, a GCP project ID. A value already in your environment or `.env` is not asked for.
+- **Deep learning**, when the agent's Python environment still has to be built (see [Python environment](#python-environment)).
 
-If a required sandbox binary (`ripgrep`, and on Linux `bubblewrap`/`socat`) isn't installed, a one-time screen explains what's missing and offers to install it for you with your OS package manager (you may be prompted for your password). Decline, and it shows the exact command to run yourself, then lets you continue anyway — the sandbox is only needed once the agent actually executes code, so this step never blocks you from reaching the chat.
+Its last page lists everything the setup will do, including the exact command that installs any missing sandbox packages (`ripgrep`, and on Linux `bubblewrap` and `socat`; `sudo` asks for your password). Nothing is installed or saved until you pick **Begin setup**. Setup then installs the packages, builds the Python environment, saves your choices (credentials to `~/.opendatasci/secrets/api.yaml`) and starts the chat. If your system's package manager is busy, for example with automatic updates, setup says so and lets you wait for it, go back, or quit and set up later.
 
-**Setting this up manually ahead of time (see [System dependencies](#system-dependencies)) makes the wizard skip this step entirely** — useful for scripted installs, Docker images, or CI, where there's no one at the keyboard to answer the prompt.
+The packages and the environment are required, so there is no skipping them: if a step fails, try again, go back, or quit. **Shift+Tab** goes back a step at any point, and **Escape** quits without changing anything. Once everything is set up, later launches go straight to the chat. Environment variables and `.env` always take precedence over saved credentials.
 
-### 2. Provider & model selection
-
-A short, linear flow (theme, then whichever of primary/secondary provider and model aren't already set) — one choice per screen, arrow keys to pick, no back button. Set any of these non-interactively with `--config` (see [Setup with a config file](#setup-with-a-config-file)); the wizard only asks about whatever the file leaves unresolved.
-
-### 3. Provider secrets
-
-Whatever the chosen provider still needs — an API key, an Azure endpoint, a GCP project ID — is collected one field at a time. Each value is saved as you enter it (to `~/.opendatasci/secrets/api.yaml`), so quitting partway through doesn't lose what you've already typed, and it won't be asked again on a later launch. Environment variables and `.env` always take precedence over this saved file, so a value you export or add to `.env` later overrides whatever the wizard remembered.
+Installing the [system dependencies](#system-dependencies) ahead of time, for scripted installs, Docker images or CI, takes that part out of the wizard.
 
 Everything the wizard sets can be changed afterwards, live, from the `/config` panel — see [The `/config` panel](#the-config-panel).
 
@@ -228,6 +225,7 @@ Run `/config` (or `/settings` — same command, either name works) to open a nav
 | **Providers** | Credentials and endpoints per provider: Anthropic / OpenAI / Google API keys, Azure OpenAI API key and endpoint, Bedrock region, Vertex AI project and location, and the server URL for Ollama / OpenAI-compatible servers. API keys are masked, and credentials are saved to `~/.opendatasci/secrets/api.yaml` (owner-only) |
 | **Sandbox** | Code execution timeout (max seconds for one command in the desktop sandbox) |
 | **Subagents** | Worker timeout (max seconds a spawned worker may run; empty for no limit) |
+| **Tools** | Turn each built-in tool of the running agent on or off |
 
 Navigate with arrow keys and Enter, back out a level with Escape. Changing a model or provider applies immediately in the background — a failed switch (bad key, unreachable server) leaves your current session running untouched and reports the error instead.
 
@@ -242,6 +240,12 @@ Attach files or code snippets to any message using the `@` prefix:
 ```
 
 While typing, matching files are discovered relative to your current working directory. The message sent to the agent carries a reference to the resolved absolute path rather than the file's content — the agent reads the file itself using its own file-reading tool.
+
+---
+
+## Notebooks
+
+Ask the agent to work in a notebook ("explore this dataset in a notebook") and it switches to notebook mode: it writes cells and runs them one by one in a kernel that keeps its variables, like Jupyter, instead of running commands. Notebooks are saved as `.ipynb` files in `opendatasci/notebooks/` in the workspace, with their outputs and figures, so you can open them in Jupyter or VS Code. Each notebook has its own kernel, which runs in the same sandbox as the agent's commands, offline. The agent asks for your approval before running a cell that could disrupt your machine, as it does for commands. Notebook mode is desktop-only.
 
 ---
 

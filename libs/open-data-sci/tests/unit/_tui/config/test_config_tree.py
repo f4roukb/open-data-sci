@@ -48,6 +48,8 @@ _NOT_IN_PANEL = {
     "deep_learning",  # chosen in the environment setup step, or set in the config file
     "builtin_skills_directory",  # internal: the bundled skills
     "database_connections",  # credentials: set in the secrets file, env or config file
+    "disabled_tools",  # one Default/On/Off row per tool of the running agent, under Tools
+    "enabled_tools",  # same
 }
 
 
@@ -172,4 +174,33 @@ def test_tool_calls_can_be_shown_from_the_display_settings() -> None:
     display = next(node for node in build_config_tree().children if node.key == "display")
     leaf = next(node for node in display.children if node.key == "show_tool_calls").leaf
     assert leaf is not None
+    assert leaf.kind == "toggle"
     assert [option.value for option in leaf.options({})] == ["on", "off"]
+
+
+def test_tips_are_toggled() -> None:
+    from opendatasci._tui.config.config_tree import build_config_tree
+
+    display = next(node for node in build_config_tree().children if node.key == "display")
+    leaf = next(node for node in display.children if node.key == "tips").leaf
+    assert leaf is not None
+    assert leaf.kind == "toggle"
+
+
+class TestToolsSection:
+    def test_each_tool_has_a_page_with_its_description_and_an_enabled_row(self) -> None:
+        root = build_config_tree({"execute": "Run code.", "grep": "Search files."})
+        tools = next(n for n in root.children if n.key == "tools")
+        assert [(n.label, n.description) for n in tools.children] == [
+            ("execute", "Run code."),
+            ("grep", "Search files."),
+        ]
+        (enabled,) = tools.children[0].children
+        assert enabled.label == "Enabled"
+        assert enabled.leaf is not None
+        assert enabled.leaf.field == "tool:execute"
+        assert enabled.leaf.kind == "cycle"
+        assert [o.value for o in enabled.leaf.options({})] == ["default", "on", "off"]
+
+    def test_absent_without_tools(self) -> None:
+        assert "tools" not in {n.key for n in build_config_tree().children}

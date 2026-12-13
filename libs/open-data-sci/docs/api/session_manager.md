@@ -1,6 +1,6 @@
 # TUI Service
 
-`OpenDataSciTuiService` is the service layer that sits between the terminal UI (`CLIController`) and the underlying `Agent` / `BaseSandbox`. It owns both the agent and the sandbox for the lifetime of a terminal session.
+`OpenDataSciTuiService` is the service layer that sits between the terminal UI (`CLIController`) and the underlying `Agent` / `BaseStatelessSandbox`. It owns both the agent and the sandbox for the lifetime of a terminal session.
 
 You do not normally instantiate this class directly — the TUI creates it for you. It is documented here for integrators who want to embed the OpenDataSci TUI in a custom terminal application.
 

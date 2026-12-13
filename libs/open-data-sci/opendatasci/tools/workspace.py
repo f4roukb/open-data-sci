@@ -17,7 +17,7 @@ class ListWorkspaceFilesTool(OpenDataSciBaseTool):
 
     class CallArgs(BaseModel):
         summary: str
-        communication: str
+        communication: str | None = None
 
     TOOL_NAME: ClassVar[str] = "list_workspace_files"
     name: str = TOOL_NAME
@@ -30,8 +30,10 @@ Hidden directories (dot-prefixed) are excluded.
 
 Args:
     summary:       3-4 word status label (e.g. "Listing workspace files").
-    communication: Brief update to the user that follows on from your previous ones:
-                   what you're doing next, given what you've done so far
+    communication: Optional update to the user that follows on from your previous ones:
+                   what you've found and what you're doing next. The user sees only
+                   these updates and your final answer, so keep them informed as you go,
+                   but leave it out when there's nothing new to say
                    (e.g. "Let me check what files are available.").\
 """
     args_schema: type[BaseModel] = CallArgs
@@ -39,7 +41,7 @@ Args:
     workspace_path: Path | None
 
     @override
-    async def _arun(self, summary: str, communication: str, **kwargs: Any) -> str:
+    async def _arun(self, summary: str, communication: str | None = None, **kwargs: Any) -> str:
         path = self.workspace_path
         if path is None:
             return "No active workspace."
@@ -83,7 +85,7 @@ class GrepTool(OpenDataSciBaseTool):
     class CallArgs(BaseModel):
         pattern: str
         summary: str
-        communication: str
+        communication: str | None = None
         path: str = "."
         glob: str | None = None
         ignore_case: bool = False
@@ -106,8 +108,10 @@ Args:
     glob:          Only search files whose name matches this pattern (e.g. "*.py").
     ignore_case:   Match case-insensitively. Defaults to false.
     summary:       3-4 word status label (e.g. "Searching for loader").
-    communication: Brief update to the user that follows on from your previous ones:
-                   what you're doing next, given what you've done so far
+    communication: Optional update to the user that follows on from your previous ones:
+                   what you've found and what you're doing next. The user sees only
+                   these updates and your final answer, so keep them informed as you go,
+                   but leave it out when there's nothing new to say
                    (e.g. "Let me find where the data is loaded.").\
 """
     args_schema: type[BaseModel] = CallArgs
@@ -119,7 +123,7 @@ Args:
         self,
         pattern: str,
         summary: str,
-        communication: str,
+        communication: str | None = None,
         path: str = ".",
         glob: str | None = None,
         ignore_case: bool = False,

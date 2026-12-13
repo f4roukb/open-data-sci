@@ -105,7 +105,7 @@ async def test_session_stopped_on_error() -> None:
 async def test_invocations_target_the_session() -> None:
     client = FakeClient()
     async with AgentCoreSandboxFactory(client=client).create() as sandbox:
-        await sandbox.execute("x = 1")
+        await sandbox.execute_python("x = 1")
     for kind, kwargs in client.calls[1:-1]:
         assert kwargs["sessionId"] == "sess1"
         assert kwargs["codeInterpreterIdentifier"] == "aws.codeinterpreter.v1"
@@ -128,7 +128,7 @@ async def test_execute_success_parses_runner_payload() -> None:
         lines.append(line)
 
     async with AgentCoreSandboxFactory(client=client).create() as sandbox:
-        result = await sandbox.execute("print('hello'); result = 42", on_stdout_line=on_line)
+        result = await sandbox.execute_python("print('hello'); result = 42", on_stdout_line=on_line)
 
     assert result.success is True
     assert result.output == "42"
@@ -145,7 +145,7 @@ async def test_execute_error_payload() -> None:
         lambda kind, kw: _result(_payload(success=False, stdout="partial", error="ValueError: x"))
     )
     async with AgentCoreSandboxFactory(client=client).create() as sandbox:
-        result = await sandbox.execute("raise ValueError('x')")
+        result = await sandbox.execute_python("raise ValueError('x')")
     assert result.success is False
     assert result.error == "ValueError: x"
     assert result.stdout == "partial"
@@ -154,7 +154,7 @@ async def test_execute_error_payload() -> None:
 async def test_execute_tool_error_is_reported() -> None:
     client = FakeClient(lambda kind, kw: _result("Traceback: kaput", is_error=True))
     async with AgentCoreSandboxFactory(client=client).create() as sandbox:
-        result = await sandbox.execute("x = 1")
+        result = await sandbox.execute_python("x = 1")
     assert result.success is False
     assert result.error is not None and "kaput" in result.error
 
@@ -162,7 +162,7 @@ async def test_execute_tool_error_is_reported() -> None:
 async def test_execute_missing_payload_is_reported() -> None:
     client = FakeClient(lambda kind, kw: _result("no sentinel here"))
     async with AgentCoreSandboxFactory(client=client).create() as sandbox:
-        result = await sandbox.execute("x = 1")
+        result = await sandbox.execute_python("x = 1")
     assert result.success is False
     assert result.error is not None and "no payload sentinel" in result.error
 
@@ -170,8 +170,8 @@ async def test_execute_missing_payload_is_reported() -> None:
 async def test_setup_runs_once() -> None:
     client = FakeClient()
     async with AgentCoreSandboxFactory(client=client).create() as sandbox:
-        await sandbox.execute("a = 1")
-        await sandbox.execute("b = 2")
+        await sandbox.execute_python("a = 1")
+        await sandbox.execute_python("b = 2")
     assert client.kinds() == ["start", "setup", "run", "run", "stop"]
 
 
@@ -190,7 +190,7 @@ async def test_run_snippet_executes_runner_in_workspace(
     client = FakeClient(run_locally)
     client.invoke_code_interpreter = _exec_setup_too(client, run_locally)  # type: ignore[method-assign]
     async with AgentCoreSandboxFactory(client=client).create() as sandbox:
-        result = await sandbox.execute(
+        result = await sandbox.execute_python(
             "from pathlib import Path\nPath('out.txt').write_text('hi')\nprint('done')\nresult = 7"
         )
     assert result.success is True, result.error
@@ -218,7 +218,7 @@ def _exec_setup_too(
 async def test_execute_cli_runs_any_command() -> None:
     client = FakeClient(lambda kind, kw: _result("True\n", stdout="True\n", exitCode=0))
     async with AgentCoreSandboxFactory(client=client).create() as sandbox:
-        result = await sandbox.execute_cli("python3 -c 'import sys; print(1 > 0)'")
+        result = await sandbox.execute_command("python3 -c 'import sys; print(1 > 0)'")
     assert result.success is True
     _, cmd = next(c for c in client.calls if c[0] == "command")
     assert cmd["arguments"]["command"].endswith("&& python3 -c 'import sys; print(1 > 0)'")
@@ -232,7 +232,7 @@ async def test_execute_cli_reports_output_lines_after_the_run() -> None:
         lines.append(line)
 
     async with AgentCoreSandboxFactory(client=client).create() as sandbox:
-        await sandbox.execute_cli("ls", on_stdout_line=on_line)
+        await sandbox.execute_command("ls", on_stdout_line=on_line)
     assert lines == ["a", "b"]
 
 
@@ -246,7 +246,7 @@ async def test_execute_cli_runs_command_in_workspace() -> None:
         lambda kind, kw: _result("a.csv\n", stdout="a.csv\n", stderr="", exitCode=0)
     )
     async with AgentCoreSandboxFactory(client=client).create() as sandbox:
-        result = await sandbox.execute_cli("ls -la")
+        result = await sandbox.execute_command("ls -la")
     assert result.success is True
     assert result.stdout == "a.csv\n"
     _, cmd = next(c for c in client.calls if c[0] == "command")
@@ -257,7 +257,7 @@ async def test_execute_cli_runs_command_in_workspace() -> None:
 async def test_execute_cli_nonzero_exit() -> None:
     client = FakeClient(lambda kind, kw: _result("", stdout="", stderr="nope", exitCode=2))
     async with AgentCoreSandboxFactory(client=client).create() as sandbox:
-        result = await sandbox.execute_cli("cat missing.txt")
+        result = await sandbox.execute_command("cat missing.txt")
     assert result.success is False
     assert result.error == "Command failed (exit 2)"
     assert result.stdout == "nope"
@@ -278,9 +278,9 @@ async def test_workspace_pulled_before_first_run_and_pushed_after_each() -> None
     )
     factory = AgentCoreSandboxFactory(client=client)
     async with factory.create(workspace="s3://bkt/tenant/ws/") as sandbox:
-        await sandbox.execute("a = 1")
-        await sandbox.execute("b = 2")
-        await sandbox.execute_cli("ls")
+        await sandbox.execute_python("a = 1")
+        await sandbox.execute_python("b = 2")
+        await sandbox.execute_command("ls")
     assert client.kinds() == [
         "start",
         "setup",
@@ -301,7 +301,7 @@ async def test_workspace_pulled_before_first_run_and_pushed_after_each() -> None
 async def test_no_sync_without_workspace_uri() -> None:
     client = FakeClient()
     async with AgentCoreSandboxFactory(client=client).create() as sandbox:
-        await sandbox.execute("a = 1")
+        await sandbox.execute_python("a = 1")
     assert "pull" not in client.kinds() and "push" not in client.kinds()
 
 
@@ -316,7 +316,7 @@ async def test_one_factory_serves_several_workspaces() -> None:
     factory = AgentCoreSandboxFactory(client=client)
     for uri in ("s3://bkt/tenant-a/ws/", "s3://bkt/tenant-b/ws/"):
         async with factory.create(workspace=uri) as sandbox:
-            await sandbox.execute("a = 1")
+            await sandbox.execute_python("a = 1")
     pulls = [kw["arguments"]["code"] for kind, kw in client.calls if kind == "pull"]
     assert "tenant-a/ws/" in pulls[0] and "tenant-b/ws/" in pulls[1]
 
@@ -449,8 +449,8 @@ async def test_code_runs_with_the_sessions_credentials() -> None:
     client = FakeClient(_ok)
     factory = AgentCoreSandboxFactory(client=client, session=FakeSession())
     async with factory.create(workspace="s3://bkt/tenant/ws/") as sandbox:
-        await sandbox.execute("a = 1")
-        await sandbox.execute_cli("ls")
+        await sandbox.execute_python("a = 1")
+        await sandbox.execute_command("ls")
     code = {kind: kw["arguments"] for kind, kw in client.calls if kind not in ("start", "stop")}
     for kind in ("pull", "run", "push"):
         assert "AKIA" in code[kind]["code"], kind
@@ -463,8 +463,8 @@ async def test_credentials_are_read_again_for_every_call() -> None:
     # A long session never runs on credentials that have since expired.
     client = FakeClient(_ok)
     async with AgentCoreSandboxFactory(client=client, session=FakeSession()).create() as sandbox:
-        await sandbox.execute("a = 1")
-        await sandbox.execute("b = 2")
+        await sandbox.execute_python("a = 1")
+        await sandbox.execute_python("b = 2")
     runs = [kw["arguments"]["code"] for kind, kw in client.calls if kind == "run"]
     assert "'AKIA1'" in runs[0] and "'AKIA2'" in runs[1]
 
@@ -472,7 +472,7 @@ async def test_credentials_are_read_again_for_every_call() -> None:
 async def test_without_a_session_the_interpreters_own_role_is_used() -> None:
     client = FakeClient(_ok)
     async with AgentCoreSandboxFactory(client=client).create(workspace="s3://b/t/ws/") as sandbox:
-        await sandbox.execute("a = 1")
+        await sandbox.execute_python("a = 1")
     for kind, kw in client.calls:
         if kind not in ("start", "stop"):
             assert "AWS_ACCESS_KEY_ID" not in str(kw["arguments"])

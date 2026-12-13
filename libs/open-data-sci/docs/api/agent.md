@@ -24,7 +24,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from opendatasci import Agent, Invocation, OpenDataSciConfig
 from opendatasci.configs import OpenDataSciMode
 from opendatasci.context.desktop import DesktopContextStore
-from opendatasci.sandbox.srt import SRTSandboxFactory
+from opendatasci.sandbox.desktop_sandbox import DesktopSandboxFactory
 from opendatasci.session.desktop_session_manager import DesktopSessionManager
 from opendatasci.skills.desktop_store import DesktopSkillStore
 from opendatasci.tasks.desktop_task_manager import DesktopBackgroundTaskManager, worker_outputs_dir
@@ -39,7 +39,7 @@ async with Agent(
     context_store=DesktopContextStore(path),
     skill_store=DesktopSkillStore(mode=OpenDataSciMode.DESKTOP),  # the built-in skills
     background_task_manager=DesktopBackgroundTaskManager(output_root=worker_outputs_dir()),
-    sandbox_factory=SRTSandboxFactory(),
+    sandbox_factory=DesktopSandboxFactory(),
     checkpointer=MemorySaver(),  # in memory: use a shared one with several replicas
     config=OpenDataSciConfig(provider="anthropic"),
 ) as agent:

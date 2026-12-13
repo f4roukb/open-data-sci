@@ -297,3 +297,20 @@ class TestSystemPromptBuilderFilesAndOtherAgents:
     def test_agent_messaging_guidance_stays_in_the_cached_base_prompt(self) -> None:
         builder = SystemPromptBuilder(config=OpenDataSciConfig(), agent_messaging=True)
         assert len(builder.build()) == 1
+
+
+class TestSystemPromptBuilderNotebooks:
+    def test_no_notebook_mode_without_notebooks(self) -> None:
+        text = _all_text(SystemPromptBuilder(config=OpenDataSciConfig()).build())
+        assert "notebook" not in text.lower()
+
+    def test_notebook_mode_is_offered_with_notebooks(self) -> None:
+        builder = SystemPromptBuilder(config=OpenDataSciConfig(), notebooks=True)
+        assert 'switch_mode(mode="notebook")' in _all_text(builder.build())
+
+    def test_notebook_mode_guidance(self) -> None:
+        builder = SystemPromptBuilder(config=OpenDataSciConfig(), notebooks=True)
+        text = _all_text(builder.build(is_notebook_mode=True))
+        assert "Notebook Mode" in text
+        assert "run_cell" in text
+        assert "exit_notebook_mode" in text

@@ -68,7 +68,10 @@ class AgentNode(BaseNode):
 
         if self._chat_history_builder is not None:
             turn_context = await self._chat_history_builder.build(
-                state.messages, state.turn_summaries, state.chat_history_compaction
+                state.messages,
+                state.turn_summaries,
+                state.chat_history_compaction,
+                plan=state.plan,
             )
             updates["turn_summaries"] = turn_context.turn_summaries
             updates["chat_history_compaction"] = turn_context.chat_history_compaction

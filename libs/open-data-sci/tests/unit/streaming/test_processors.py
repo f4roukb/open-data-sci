@@ -810,6 +810,18 @@ class TestStreamEventProcessor:
         # pre-mount the ephemeral block before upgrading it.
         assert results.index(comm_events[0]) < results.index(call_events[0])
 
+    @pytest.mark.parametrize("args", [{"query": "X"}, {"communication": None, "query": "X"}])
+    def test_a_tool_call_without_communication_emits_no_update(self, args: dict) -> None:
+        p = self._proc()
+        ai_msg = AIMessage(
+            content="", tool_calls=[{"name": "web_search", "args": args, "id": "tc1"}]
+        )
+        results = p.process_event(
+            {"event": "on_chain_end", "name": "agent", "data": {"output": {"messages": [ai_msg]}}}
+        )
+
+        assert [e.type for e in results if e.type.startswith("tool_")] == ["tool_call"]
+
     def test_tool_communication_not_duplicated_when_streaming_already_emitted_it(self) -> None:
         """If _handle_stream already emitted tool_communication during streaming,
         _handle_chain_end must not emit a duplicate."""

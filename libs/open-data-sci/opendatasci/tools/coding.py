@@ -7,7 +7,7 @@ from langchain_core.tools import BaseTool
 from pydantic import BaseModel, model_validator
 
 from opendatasci.human_inputs.human_approval import HumanApprovalBaseManager
-from opendatasci.sandbox.base import BaseSandbox, SandboxExecResult
+from opendatasci.sandbox.base import BaseStatelessSandbox, SandboxExecResult
 from opendatasci.tasks.base import BackgroundTaskManagerBase, RunMode
 from opendatasci.tools.base import OpenDataSciBaseTool
 
@@ -29,7 +29,7 @@ class ListPythonPackagesTool(OpenDataSciBaseTool):
 
     class CallArgs(BaseModel):
         summary: str
-        communication: str
+        communication: str | None = None
 
     TOOL_NAME: ClassVar[str] = "list_python_packages"
     name: str = TOOL_NAME
@@ -40,12 +40,14 @@ class ListPythonPackagesTool(OpenDataSciBaseTool):
         "are always present.\n\n"
         "Args:\n"
         '    summary:       3-4 word status label (e.g. "Checking libraries").\n'
-        "    communication: Brief update to the user that follows on from your previous ones:\n"
-        "                   what you're doing next, given what you've done so far."
+        "    communication: Optional update to the user that follows on from your previous ones:\n"
+        "                   what you've found and what you're doing next. The user sees only\n"
+        "                   these updates and your final answer, so keep them informed as you go,\n"
+        "                   but leave it out when there's nothing new to say."
     )
     args_schema: type[BaseModel] = CallArgs
 
-    sandbox: BaseSandbox
+    sandbox: BaseStatelessSandbox
 
     @override
     async def _arun(self, **kwargs: Any) -> str:
@@ -65,7 +67,7 @@ Python runs through it too: ``python3`` is the workspace's Python environment.
 Use ``python3 -c '...'`` for a short snippet, or write a script into the workspace
 and run ``python3 script.py`` for anything longer. Each command is a fresh
 process: only files persist between runs, so save outputs worth keeping under
-``artifacts/``. ``.opendatasci/`` is read-only.
+``opendatasci/artifacts/``. ``.opendatasci/`` is read-only.
 
 The network is closed except for GitHub's hosts, for read-only ``gh`` lookups
 (see the ``github-com`` skill).
@@ -77,8 +79,10 @@ The network is closed except for GitHub's hosts, for read-only ``gh`` lookups
 Args:
     command:          Shell command (e.g. ``"grep -r 'keyword' ."``, ``"python3 analysis.py"``).
     summary:          3-4 word status label (e.g. "Calculating monthly totals").
-    communication:    Brief update to the user that follows on from your previous ones:
-                      what you're doing next, given what you've done so far
+    communication:    Optional update to the user that follows on from your previous ones:
+                      what you've found and what you're doing next. The user sees only
+                      these updates and your final answer, so keep them informed as you go,
+                      but leave it out when there's nothing new to say
                       (e.g. "The sales data loads cleanly; now let me check for missing values.").{extra_args}"""
 
 
@@ -92,14 +96,14 @@ class ExecuteForegroundOnlyTool(OpenDataSciBaseTool):
     class CallArgs(BaseModel):
         command: str
         summary: str
-        communication: str
+        communication: str | None = None
 
     TOOL_NAME: ClassVar[str] = "execute"
     name: str = TOOL_NAME
     description: str = ""  # Names the sandbox's platform: set by _describe.
     args_schema: type[BaseModel] = CallArgs
 
-    sandbox: BaseSandbox
+    sandbox: BaseStatelessSandbox
 
     @model_validator(mode="after")
     def _describe(self) -> "ExecuteForegroundOnlyTool":
@@ -107,8 +111,10 @@ class ExecuteForegroundOnlyTool(OpenDataSciBaseTool):
         return self
 
     @override
-    async def _arun(self, command: str, summary: str, communication: str, **kwargs: Any) -> str:
-        return _format_cli_result(await self.sandbox.execute_cli(command))
+    async def _arun(
+        self, command: str, summary: str, communication: str | None = None, **kwargs: Any
+    ) -> str:
+        return _format_cli_result(await self.sandbox.execute_command(command))
 
 
 class ExecuteTool(ExecuteForegroundOnlyTool):
@@ -157,7 +163,7 @@ Keep quick commands, and anything you need before going on, in the foreground.
         self,
         command: str,
         summary: str,
-        communication: str,
+        communication: str | None = None,
         run_mode: RunMode = RunMode.FOREGROUND,
         request_approval: bool = False,
         **kwargs: Any,
@@ -166,13 +172,13 @@ Keep quick commands, and anything you need before going on, in the foreground.
             return self._COMMAND_DECLINED_MESSAGE
 
         if run_mode == RunMode.FOREGROUND:
-            return _format_cli_result(await self.sandbox.execute_cli(command))
+            return _format_cli_result(await self.sandbox.execute_command(command))
 
         async def _work(task_id: UUID) -> str:
             async def _on_stdout_line(line: str) -> None:
                 await self.background_task_manager.push_activity(task_id, line)
 
-            result = await self.sandbox.execute_cli(command, on_stdout_line=_on_stdout_line)
+            result = await self.sandbox.execute_command(command, on_stdout_line=_on_stdout_line)
             return _format_cli_result(result)
 
         task_id = await self.background_task_manager.submit_task(_work, summary=summary)
@@ -184,7 +190,7 @@ Keep quick commands, and anything you need before going on, in the foreground.
 
 
 def create_coding_tools(
-    sandbox: BaseSandbox,
+    sandbox: BaseStatelessSandbox,
     *,
     background_task_manager: BackgroundTaskManagerBase | None = None,
     approval_manager: HumanApprovalBaseManager | None = None,

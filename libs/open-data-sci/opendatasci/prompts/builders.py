@@ -7,6 +7,8 @@ from opendatasci.prompts.caching import cached_system_prompt
 from opendatasci.prompts.prompt_templates import (
     AGENT_MESSAGING_PROMPT,
     MAIN_SYSTEM_PROMPT,
+    NOTEBOOK_MODE_PROMPT,
+    NOTEBOOKS_PROMPT,
     PLAN_MODE_SYSTEM_PROMPT,
     SELF_REVIEW_MODE_SYSTEM_PROMPT,
 )
@@ -25,10 +27,14 @@ class SystemContextBuilder:
     3. The active file bundled with that skill, if one is loaded — cached.
     """
 
-    def __init__(self, config: OpenDataSciConfig, agent_messaging: bool = False) -> None:
+    def __init__(
+        self, config: OpenDataSciConfig, agent_messaging: bool = False, notebooks: bool = False
+    ) -> None:
         self._config = config
         # Guidance for list_agents / message_agent, when the agent has them.
         self._agent_messaging = agent_messaging
+        # Guidance for notebook mode, when the agent has notebooks.
+        self._notebooks = notebooks
 
     def build(
         self,
@@ -36,6 +42,7 @@ class SystemContextBuilder:
         active_skill_files: list[SkillFile] | None = None,
         is_plan_mode: bool = False,
         is_self_review_mode: bool = False,
+        is_notebook_mode: bool = False,
     ) -> list[SystemMessage]:
         """Build and return the system prompt messages for the current agent state."""
 
@@ -45,6 +52,8 @@ class SystemContextBuilder:
             prompt = SELF_REVIEW_MODE_SYSTEM_PROMPT
         else:
             prompt = MAIN_SYSTEM_PROMPT
+            if self._notebooks:
+                prompt += NOTEBOOKS_PROMPT + (NOTEBOOK_MODE_PROMPT if is_notebook_mode else "")
 
         # Stable prefix — carries the cache breakpoint(s). The skill and its
         # file, when loaded, sit immediately after the base prompt in that

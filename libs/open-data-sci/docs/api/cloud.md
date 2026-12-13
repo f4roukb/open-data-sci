@@ -16,7 +16,7 @@ Each implementation is independent — use one, several, or mix them with deskto
 | `BaseContextStore` | `opendatasci.context.aws_context_store.DynamoDBContextStore` | DynamoDB table |
 | `BackgroundTaskManagerBase` | `opendatasci.tasks.aws_task_manager.DynamoDBBackgroundTaskManager` | DynamoDB table |
 | `BaseMCPServerStore` | `opendatasci.integrations.aws_mcp_server_store.S3MCPServerStore` | `s3://<bucket>/<tenant_id>/integrations/mcp.json` + Secrets Manager |
-| `BaseSandboxFactory` | `opendatasci.sandbox.aws_sandbox.AgentCoreSandboxFactory` | Bedrock AgentCore Code Interpreter |
+| `BaseStatelessSandboxFactory` | `opendatasci.sandbox.aws_sandbox.AgentCoreSandboxFactory` | Bedrock AgentCore Code Interpreter |
 | `BaseCheckpointSaver` | `langgraph_checkpoint_aws.DynamoDBSaver` (third-party) | DynamoDB table (+ optional S3) |
 
 ## Wiring an agent for one tenant

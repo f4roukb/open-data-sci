@@ -16,7 +16,7 @@ class InstallFromPyPITool(OpenDataSciBaseTool):
     class CallArgs(BaseModel):
         packages: list[str]
         summary: str
-        communication: str
+        communication: str | None = None
 
     TOOL_NAME: ClassVar[str] = "install_from_pypi"
     name: str = TOOL_NAME
@@ -30,8 +30,10 @@ class InstallFromPyPITool(OpenDataSciBaseTool):
         "Args:\n"
         "    packages:      Requirements to install.\n"
         '    summary:       3-4 word status label (e.g. "Installing mlflow").\n'
-        "    communication: Brief update to the user that follows on from your previous ones:\n"
-        "                   what you're doing next, given what you've done so far."
+        "    communication: Optional update to the user that follows on from your previous ones:\n"
+        "                   what you've found and what you're doing next. The user sees only\n"
+        "                   these updates and your final answer, so keep them informed as you go,\n"
+        "                   but leave it out when there's nothing new to say."
     )
     args_schema: type[BaseModel] = CallArgs
 
@@ -39,7 +41,7 @@ class InstallFromPyPITool(OpenDataSciBaseTool):
 
     @override
     async def _arun(
-        self, packages: list[str], summary: str, communication: str, **kwargs: Any
+        self, packages: list[str], summary: str, communication: str | None = None, **kwargs: Any
     ) -> str:
         try:
             return await self.python_env.install(packages) or "Installed."

@@ -9,7 +9,7 @@ This section documents the full public Python API for `opendatasci`.
 - **Stream its output** — consume typed events (`AgentStreamEvent`) as the agent thinks, calls tools, and answers.
 - **Point it at your data** — `DesktopWorkspace` (or your own `BaseWorkspace` backend) tells the agent where to find files.
 - **Inspect and manage memory** — `ChatTurnContext` and friends let you reason about what the agent remembers.
-- **Bring your own execution backend** — implement `BaseSandbox` / `BaseSandboxFactory` to run agent code somewhere other than the bundled desktop sandbox.
+- **Bring your own execution backend** — implement `BaseStatelessSandbox` / `BaseStatelessSandboxFactory` to run agent code somewhere other than the bundled desktop sandbox.
 - **Serve it to other agents** — mount A2A protocol routes in your own ASGI app with `opendatasci.api.a2a` ([Serving over A2A](a2a.md)).
 - **Let agents coordinate** — agents and workers sharing a workspace list and message each other ([Agent Messaging](communication.md)).
 - **Run it on the desktop or in AWS** — the desktop defaults, or S3, DynamoDB and Bedrock AgentCore backends for a multi-tenant service ([Deploying on AWS](cloud.md)).
@@ -42,7 +42,7 @@ from opendatasci import (
 | [Memory](memory.md) | `ChatTurnContext`, `ChatTurnSummary`, `ChatHistoryCompaction`, message provenance tagging |
 | [Workspace](workbench.md) | `BaseWorkspace`, `DesktopWorkspace` |
 | [Skills](skills.md) | `Skill`, `SkillFile`, `BaseSkillStore`, `DesktopSkillStore` |
-| [Sandbox & Execution](session.md) | `BaseSandbox`, `SandboxExecResult`, shell commands |
+| [Sandbox & Execution](session.md) | `BaseStatelessSandbox`, `SandboxExecResult`, shell commands, `BaseStatefulSandbox` |
 | [Background Tasks](tasks.md) | `BackgroundTaskManagerBase`, `DesktopBackgroundTaskManager`, `BackgroundTaskRecord`, `BackgroundTaskStatus` — the data model behind background-scheduled worker subtasks |
 | [Agent Messaging](communication.md) | `BaseCrossSessionCommunicationManager`, `DesktopCrossSessionCommunicationManager`, `AgentInfo`, `AgentType`, `InterAgentMessage`, `new_agent_id` — how agents and workers in a workspace find and message each other |
 | [Python Environment](python_env.md) | `BasePythonEnv`, `DesktopPythonEnv`, `create_desktop_python_env`, `trusted_packages` — the desktop environment the agent's code runs in and installs into |
@@ -57,7 +57,7 @@ OpenDataSci runs both on the desktop and in the AWS cloud. Every stateful depend
 | Dependency | Utility | Abstraction | Desktop (shipped) | AWS (shipped) | Other open-source option | Other cloud option |
 |---|---|---|---|---|---|---|
 | Workspace | The dataset files and other workspace artifacts | `BaseWorkspace` | Directory on disk | `S3Workspace` (S3) | Object store (e.g., Ceph, MinIO) | GCS or Azure Blob Storage |
-| Code execution | Running the agent's sandboxed shell commands, Python included | `BaseSandbox` | OS sandbox | `AgentCoreSandboxFactory` (Bedrock AgentCore) | gVisor | Fargate |
+| Code execution | Running the agent's sandboxed shell commands, Python included | `BaseStatelessSandbox` | OS sandbox | `AgentCoreSandboxFactory` (Bedrock AgentCore) | gVisor | Fargate |
 | Python environment | The interpreter and packages the agent's code runs with | `BasePythonEnv` | `uv` virtual environment | Provided by the sandbox | Conda | Container image |
 | Project memory | Dataset profiles, notes, and session plans | `BaseContextStore` | The workspace's `.opendatasci/` directory | `DynamoDBContextStore` (DynamoDB) | MongoDB | MongoDB Atlas |
 | Session-to-thread mapping | The session-to-thread mapping | `BaseSessionManager` | Session file | `DynamoDBSessionManager` (DynamoDB) | Valkey | ElastiCache |

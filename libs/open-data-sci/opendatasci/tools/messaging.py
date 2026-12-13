@@ -19,7 +19,7 @@ class ListAgentsTool(OpenDataSciBaseTool):
 
     class CallArgs(BaseModel):
         summary: str
-        communication: str
+        communication: str | None = None
 
     TOOL_NAME: ClassVar[str] = "list_agents"
     name: str = TOOL_NAME
@@ -35,8 +35,10 @@ because the file changed since you read it) to find out who else is working here
 
 Args:
     summary:       3-4 word status label (e.g. "Listing other agents").
-    communication: Brief update to the user that follows on from your previous ones:
-                   what you're doing next, given what you've done so far
+    communication: Optional update to the user that follows on from your previous ones:
+                   what you've found and what you're doing next. The user sees only
+                   these updates and your final answer, so keep them informed as you go,
+                   but leave it out when there's nothing new to say
                    (e.g. "Let me check whether another session is editing this file.").\
 """
     args_schema: type[BaseModel] = CallArgs
@@ -44,7 +46,7 @@ Args:
     manager: BaseCrossSessionCommunicationManager
 
     @override
-    async def _arun(self, summary: str, communication: str, **kwargs: Any) -> str:
+    async def _arun(self, summary: str, communication: str | None = None, **kwargs: Any) -> str:
         agents = [a.model_dump(mode="json") for a in await self.manager.list_agents()]
         return json.dumps({"your_agent_id": self.manager.agent_id, "agents": agents}, indent=2)
 
@@ -55,7 +57,7 @@ class MessageAgentTool(OpenDataSciBaseTool):
     class CallArgs(BaseModel):
         message: str
         summary: str
-        communication: str
+        communication: str | None = None
         agent_id: str | None = None
 
     TOOL_NAME: ClassVar[str] = "message_agent"
@@ -74,8 +76,10 @@ Args:
     agent_id:      ID of the recipient (from list_agents). Omit to broadcast
                    to every other agent in the workspace.
     summary:       3-4 word status label (e.g. "Messaging other agent").
-    communication: Brief update to the user that follows on from your previous ones:
-                   what you're doing next, given what you've done so far
+    communication: Optional update to the user that follows on from your previous ones:
+                   what you've found and what you're doing next. The user sees only
+                   these updates and your final answer, so keep them informed as you go,
+                   but leave it out when there's nothing new to say
                    (e.g. "Let me ask the other session to tell me when it's done.").\
 """
     args_schema: type[BaseModel] = CallArgs
@@ -87,7 +91,7 @@ Args:
         self,
         message: str,
         summary: str,
-        communication: str,
+        communication: str | None = None,
         agent_id: str | None = None,
         **kwargs: Any,
     ) -> str:

@@ -132,6 +132,12 @@ class _TurnPresenter:
             self._thinking_block.dismiss()
         self._thinking_block = None
 
+    async def _finish_agent_message(self) -> None:
+        """End the agent's current message, so its next text starts a new one."""
+        if self._agent_msg is not None:
+            await self._agent_msg.finish()
+            self._agent_msg = None
+
     def _hides_status(self, tool_name: str | None) -> bool:
         """True when *tool_name*'s calls show only their communication."""
         if tool_name == TaskTool.TOOL_NAME:
@@ -169,6 +175,8 @@ class _TurnPresenter:
 
     def handle_tool_communication(self, event: ToolCommunicationEvent) -> None:
         hidden = self._hides_status(event.tool_name)
+        if hidden and self._agent_msg is not None:
+            return  # the agent's own text already says what it's doing
         self._finish_thinking()
         tc_id = event.tool_call_id
         comm = event.content
@@ -199,24 +207,17 @@ class _TurnPresenter:
             # still gets updates while the tool runs.  The block stays
             # registered so tool_result finalises it like any other.
             self._comm_buffers.pop(tool_call_id, None)
-            if existing is not None and self._agent_msg is None:
+            await self._finish_agent_message()
+            if existing is not None:
                 existing.upgrade("", "")  # drop any "…" placeholder status line
                 return
-            if existing is not None:
-                # Agent narration already covers what's happening — the comm
-                # block is redundant, so retract it.
-                existing.dismiss()
-                self._ephemerals = [e for e in self._ephemerals if e is not existing]
-                self._ephemerals_by_id.pop(tool_call_id, None)
             if tool_call_id:
                 self._hidden_tool_call_ids.add(tool_call_id)
             return
 
         self._finish_thinking()
         has_narration = self._agent_msg is not None
-        if self._agent_msg is not None:
-            await self._agent_msg.finish()
-            self._agent_msg = None
+        await self._finish_agent_message()
 
         buffered_comm = self._comm_buffers.pop(tool_call_id, "")
         comm = "" if has_narration else buffered_comm

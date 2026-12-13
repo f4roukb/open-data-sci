@@ -20,7 +20,7 @@ from opendatasci.agents.workers import WorkerAgent
 from opendatasci.communication.base import BaseCrossSessionCommunicationManager
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.prompts.prompt_templates import WORKER_SYSTEM_PROMPT
-from opendatasci.sandbox.base import BaseSandboxFactory
+from opendatasci.sandbox.base import BaseStatelessSandboxFactory
 from opendatasci.skills import BaseSkillStore
 from opendatasci.tasks.base import (
     BackgroundTaskManagerBase,
@@ -54,7 +54,7 @@ class TaskTool(OpenDataSciBaseTool):
     class CallArgs(BaseModel):
         subtasks: Annotated[list["TaskTool.TaskDetails"], MinLen(1), MaxLen(3)]
         summary: str
-        communication: str
+        communication: str | None = None
         run_mode: RunMode = RunMode.FOREGROUND
 
     TOOL_NAME: ClassVar[str] = "task"
@@ -99,8 +99,10 @@ other subtasks. Each subtask runs to completion independently before results are
 
 Args:
     subtasks:      1-3 subtask descriptors (see TaskDetails fields).
-    communication: Brief update to the user that follows on from your previous ones:
-                   what you're doing next, given what you've done so far
+    communication: Optional update to the user that follows on from your previous ones:
+                   what you've found and what you're doing next. The user sees only
+                   these updates and your final answer, so keep them informed as you go,
+                   but leave it out when there's nothing new to say
                    (e.g. "Running three checks in parallel.").
     run_mode:      "foreground" to wait for and return the result; "background" to schedule
                    each subtask in the background and return its task ID immediately. Prefer
@@ -111,7 +113,7 @@ Args:
 
     workspace: BaseWorkspace
     datasci_config: OpenDataSciConfig
-    sandbox_factory: BaseSandboxFactory
+    sandbox_factory: BaseStatelessSandboxFactory
     skill_store: BaseSkillStore
     background_task_manager: BackgroundTaskManagerBase
     cross_session_manager: BaseCrossSessionCommunicationManager | None = None
@@ -253,7 +255,7 @@ Args:
         self,
         subtasks: Annotated[list[TaskDetails], MinLen(1), MaxLen(3)],
         summary: str,
-        communication: str,
+        communication: str | None = None,
         run_mode: RunMode = RunMode.FOREGROUND,
         **kwargs: Any,
     ) -> str:
@@ -295,7 +297,7 @@ Args:
 def create_task_tools(
     workspace: BaseWorkspace,
     datasci_config: OpenDataSciConfig,
-    sandbox_factory: BaseSandboxFactory,
+    sandbox_factory: BaseStatelessSandboxFactory,
     background_task_manager: BackgroundTaskManagerBase,
     skill_store: BaseSkillStore,
     cross_session_manager: BaseCrossSessionCommunicationManager | None = None,

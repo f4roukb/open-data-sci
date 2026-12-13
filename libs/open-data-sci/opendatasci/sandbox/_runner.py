@@ -65,7 +65,7 @@ class _TeeStdout(io.TextIOBase):
 namespace: dict[str, object] = {}
 
 workspacedir = Path(WORKSPACE)
-artifacts_directory = workspacedir / "artifacts"
+artifacts_directory = workspacedir / "opendatasci" / "artifacts"  # workspace.base.ARTIFACTS_PATH
 os.chdir(str(workspacedir))
 
 saved_results: dict[str, object] = {}

@@ -104,17 +104,17 @@ print("\\n".join(sorted(names, key=str.lower)))
 """
 
 
-class BaseSandbox(ABC):
+class BaseStatelessSandbox(ABC):
     """Code execution sandbox scoped to a single agent session.
 
     Responsible for running Python code and shell commands and capturing
-    output. Each :meth:`execute` call is independent — no Python-level state
+    output. Each :meth:`execute_python` call is independent — no Python-level state
     (variables, results) carries over from one call to the next; only the
     workspace filesystem persists across turns within the same conversation.
     """
 
     @abstractmethod
-    async def execute(
+    async def execute_python(
         self,
         code: str,
         on_stdout_line: Callable[[str], Awaitable[None]] | None = None,
@@ -130,7 +130,7 @@ class BaseSandbox(ABC):
         """
 
     @abstractmethod
-    async def execute_cli(
+    async def execute_command(
         self,
         command: str,
         on_stdout_line: Callable[[str], Awaitable[None]] | None = None,
@@ -138,8 +138,8 @@ class BaseSandbox(ABC):
         """Run shell *command* in the workspace directory and return the result.
 
         Any command may run: the sandbox itself limits what it can reach.
-        ``python3`` must run this sandbox's Python (the one :meth:`execute`
-        uses). *on_stdout_line* works as for :meth:`execute`.
+        ``python3`` must run this sandbox's Python (the one :meth:`execute_python`
+        uses). *on_stdout_line* works as for :meth:`execute_python`.
         """
 
     @property
@@ -150,13 +150,13 @@ class BaseSandbox(ABC):
     async def list_packages(self) -> list[str]:
         """The ``name==version`` of every package code run by this sandbox can import.
 
-        Implemented on top of :meth:`execute`, so it works for any sandbox and
+        Implemented on top of :meth:`execute_python`, so it works for any sandbox and
         always reflects the interpreter that actually runs the code.
 
         Raises:
             RuntimeError: The sandbox could not report its packages.
         """
-        result = await self.execute(_LIST_PACKAGES_CODE)
+        result = await self.execute_python(_LIST_PACKAGES_CODE)
         if not result.success:
             raise RuntimeError(result.error or "The sandbox could not list its packages.")
         return result.stdout.splitlines()
@@ -169,20 +169,22 @@ class BaseSandbox(ABC):
         """
 
 
-class BaseSandboxFactory(ABC):
-    """Abstract factory that creates :class:`BaseSandbox` instances via async context managers.
+class BaseStatelessSandboxFactory(ABC):
+    """Abstract factory that creates :class:`BaseStatelessSandbox` instances via async context managers.
 
     Callers must always acquire a sandbox through :meth:`create` so that
     teardown is guaranteed regardless of how the calling code exits::
 
         async with factory.create(workspace=workspace.get_reference()) as sandbox:
-            result = await sandbox.execute(code)
+            result = await sandbox.execute_python(code)
         # sandbox.close() has been called here
     """
 
     @abstractmethod
-    def create(self, workspace: str | None = None) -> AbstractAsyncContextManager["BaseSandbox"]:
-        """Return an async context manager that yields a fresh :class:`BaseSandbox`.
+    def create(
+        self, workspace: str | None = None
+    ) -> AbstractAsyncContextManager["BaseStatelessSandbox"]:
+        """Return an async context manager that yields a fresh :class:`BaseStatelessSandbox`.
 
         The sandbox is closed automatically when the context manager exits,
         whether by normal return, exception, or cancellation.
@@ -193,3 +195,40 @@ class BaseSandboxFactory(ABC):
                 a local directory, or a URI such as ``s3://bucket/prefix/``
                 for remote sandboxes). ``None`` gives a scratch directory.
         """
+
+
+class StatefulExecResult(MutableStrictBaseModel):
+    """What running code in a :class:`BaseStatefulSandbox` produced, as in a
+    notebook's code cell: its execution count and its nbformat v4 outputs."""
+
+    execution_count: int | None = None
+    outputs: list[dict[str, Any]]
+
+
+class BaseStatefulSandbox(ABC):
+    """Python execution sandbox that keeps its state, like a Jupyter kernel.
+
+    Every :meth:`execute_python` call runs in the same interpreter, so
+    variables, imports and loaded data carry over from one call to the next,
+    until :meth:`restart` or :meth:`close`. One call runs at a time. What code
+    may reach is up to the implementation, as for :class:`BaseStatelessSandbox`.
+    """
+
+    @abstractmethod
+    async def execute_python(self, code: str) -> StatefulExecResult:
+        """Run *code* and return its execution count and outputs, as `nbformat v4 outputs
+        <https://nbformat.readthedocs.io/en/latest/format_description.html#code-cell-outputs>`_
+        (``stream``, ``display_data``, ``execute_result`` and ``error``).
+
+        A cell running past the timeout is interrupted, keeping the state; one
+        that can't be is stopped and the interpreter starts over. Either way,
+        the outputs end with an ``error`` output saying so. The execution count
+        is ``None`` when the code never ran to an end the interpreter recorded.
+        """
+
+    @abstractmethod
+    async def restart(self) -> None:
+        """Start over with a new interpreter: all state is lost."""
+
+    async def close(self) -> None:
+        """Release the interpreter and any external resources. A no-op by default."""

@@ -83,10 +83,17 @@ class TestSuccessPayload:
         assert payload["success"] is True
         assert payload["var_info"] == {"in_ws": "str", "art": "str"}
 
+    def test_artifacts_go_in_the_opendatasci_folder(self, runner_env) -> None:
+        from opendatasci.workspace.base import ARTIFACTS_PATH
+
+        payload = runner_env("print(artifacts_directory.relative_to(workspacedir).as_posix())\n")
+        assert payload["stdout"] == f"{ARTIFACTS_PATH.as_posix()}\n"
+        assert ARTIFACTS_PATH.as_posix() == "opendatasci/artifacts"
+
     def test_runner_creates_nothing_in_the_workspace(self, runner_env) -> None:
         assert runner_env("x = 1\n")["success"] is True
         assert not (runner_env.workspace / ".opendatasci").exists()
-        assert not (runner_env.workspace / "artifacts").exists()
+        assert not (runner_env.workspace / "opendatasci").exists()
 
     def test_code_runs_with_workspace_as_cwd(self, runner_env) -> None:
         payload = runner_env("import os\nprint(os.path.basename(os.getcwd()))\n")

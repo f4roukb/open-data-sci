@@ -31,12 +31,13 @@ from opendatasci.memory.messages import (
     TaskMessage,
     UserMessage,
 )
-from opendatasci.sandbox.base import BaseSandboxFactory
-from opendatasci.session import BaseSessionManager
+from opendatasci.memory.plans import Plan
+from opendatasci.sandbox.base import BaseStatelessSandboxFactory
 from opendatasci.skills import BaseSkillStore
 from opendatasci.skills.base import Skill
 from opendatasci.tasks.desktop_task_manager import DesktopBackgroundTaskManager
 from opendatasci.tools.mcp import MCPServerSpec, MCPTool
+from tests.unit.notebooks.test_desktop import FakeKernels
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -45,8 +46,8 @@ from opendatasci.tools.mcp import MCPServerSpec, MCPTool
 
 def _make_mock_sandbox() -> MagicMock:
     sb = MagicMock()
-    sb.execute = AsyncMock()
-    sb.execute_cli = AsyncMock()
+    sb.execute_python = AsyncMock()
+    sb.execute_command = AsyncMock()
     return sb
 
 
@@ -55,7 +56,7 @@ def _make_mock_factory(sandbox: MagicMock | None = None) -> tuple[MagicMock, Mag
     if sandbox is None:
         sandbox = _make_mock_sandbox()
 
-    factory = MagicMock(spec=BaseSandboxFactory)
+    factory = MagicMock(spec=BaseStatelessSandboxFactory)
 
     @asynccontextmanager
     async def _create(*_args: object, **_kwargs: object) -> AsyncIterator[MagicMock]:
@@ -71,25 +72,6 @@ def _make_mock_llm() -> MagicMock:
     llm.bind_tools.side_effect = lambda _tools: MagicMock()
     llm.ainvoke = AsyncMock(return_value=AIMessage(content=""))
     return llm
-
-
-class _InMemorySessionManager(BaseSessionManager):
-    """Session manager that keeps threads in memory instead of on disk."""
-
-    def __init__(self) -> None:
-        self._threads: list[uuid.UUID] = []
-
-    async def get_or_create_thread(self) -> uuid.UUID:
-        return self._threads[-1] if self._threads else await self.create_thread()
-
-    async def create_thread(self) -> uuid.UUID:
-        self._threads.append(uuid.uuid4())
-        return self._threads[-1]
-
-    async def get_current_thread(self) -> uuid.UUID:
-        if not self._threads:
-            raise LookupError("no threads yet")
-        return self._threads[-1]
 
 
 def _seed_messages(agent: Agent, messages: list) -> None:
@@ -134,7 +116,6 @@ async def _make_agent_ctx(
             sandbox_factory=factory,
             context_store=context_store or DesktopContextStore(Path("/tmp/fake_workspace")),
             skill_store=skill_store or MagicMock(spec=BaseSkillStore),
-            session_manager=_InMemorySessionManager(),
             background_task_manager=DesktopBackgroundTaskManager(),
             session_id="test-session",
             tenant_id="test-tenant",
@@ -153,10 +134,11 @@ async def _agent_with_overrides_ctx(**kwargs: object) -> AsyncIterator[Agent]:
 
     factory, _sandbox = _make_mock_factory()
     mock_llm = _make_mock_llm()
+    builtin_tools = kwargs.pop("builtin_tools", [])
 
     with (
         patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x),
-        patch("opendatasci.agents.agents.create_execution_mode_tools", return_value=[]),
+        patch("opendatasci.agents.agents.create_execution_mode_tools", return_value=builtin_tools),
         patch("opendatasci.agents.agents.create_model", return_value=mock_llm),
         patch("opendatasci.agents.agents.create_secondary_model", return_value=mock_llm),
     ):
@@ -167,7 +149,6 @@ async def _agent_with_overrides_ctx(**kwargs: object) -> AsyncIterator[Agent]:
                 "context_store", DesktopContextStore(Path("/tmp/fake_workspace"))
             ),
             skill_store=kwargs.pop("skill_store", MagicMock(spec=BaseSkillStore)),
-            session_manager=kwargs.pop("session_manager", _InMemorySessionManager()),  # type: ignore[arg-type]
             background_task_manager=kwargs.pop(  # type: ignore[arg-type]
                 "background_task_manager", DesktopBackgroundTaskManager()
             ),
@@ -195,6 +176,36 @@ class TestAgentInit:
         async with _make_agent_ctx() as agent:
             assert _get_messages(agent) == []
 
+    async def test_disabled_tools_are_left_out(self) -> None:
+        builtin = [
+            StructuredTool.from_function(lambda: "", name=n, description=n)
+            for n in ("execute", "grep")
+        ]
+        config = OpenDataSciConfig(disabled_tools=["grep"])
+        async with _agent_with_overrides_ctx(builtin_tools=builtin, config=config) as agent:
+            assert [t.name for t in agent._tools] == ["execute"]
+            assert agent.builtin_tools == {"execute": "execute", "grep": "grep"}
+
+    async def test_notebook_tools_only_in_notebook_mode(self, tmp_path: Path) -> None:
+        builtin = [
+            StructuredTool.from_function(lambda: "", name=n, description=n)
+            for n in ("execute", "run_cell", "exit_notebook_mode", "read_file")
+        ]
+        async with _agent_with_overrides_ctx(builtin_tools=builtin) as agent:
+            assert [t.name for t in agent._tools_in_default_mode] == ["execute", "read_file"]
+            assert [t.name for t in agent._tools_in_notebook_mode] == [
+                "run_cell",
+                "exit_notebook_mode",
+                "read_file",
+            ]
+
+    async def test_notebook_kernels_close_with_the_agent(self, tmp_path: Path) -> None:
+        manager = FakeKernels(tmp_path)
+        await manager.run_cell("a", await manager.edit_cell("a", "1"))
+        async with _agent_with_overrides_ctx(notebook_manager=manager):
+            pass
+        assert manager.kernels["a.ipynb"].closed
+
     async def test_agent_id_is_short_and_set_on_creation(self) -> None:
         async with _agent_with_overrides_ctx() as agent:
             assert len(agent.agent_id) == 8
@@ -217,7 +228,7 @@ class TestAgentInit:
     async def test_sandbox_is_created_for_the_workspace_reference(self) -> None:
         # Passed as is, so an s3:// URI reaches a cloud sandbox intact.
         received: list[object] = []
-        factory = MagicMock(spec=BaseSandboxFactory)
+        factory = MagicMock(spec=BaseStatelessSandboxFactory)
 
         @asynccontextmanager
         async def _create(workspace: str | None = None) -> AsyncIterator[MagicMock]:
@@ -308,17 +319,16 @@ class TestAgentConversation:
             assert builder._pending_task is None
             assert _get_state_value(agent, "turn_summaries", []) == []
 
-    async def test_clear_chat_history_starts_new_checkpointer_thread(self) -> None:
-        """Clearing must abandon the old thread so no checkpointed state survives."""
-        async with _make_agent_ctx() as agent:
-            assert agent._session_manager is not None
-            old_thread_id = await agent._session_manager.get_or_create_thread()
+    async def test_clear_chat_history_deletes_the_sessions_checkpoints(self) -> None:
+        """The session keeps its id; its conversation is deleted, not abandoned."""
+        checkpointer = MemorySaver()
+        async with _agent_with_overrides_ctx(checkpointer=checkpointer) as agent:
             _seed_messages(
                 agent,
                 [UserMessage(content=to_text_content_blocks("hello")), AgentMessage(content="hi")],
             )
             await agent.clear_chat_history()
-            assert await agent._session_manager.get_current_thread() != old_thread_id
+            assert checkpointer.get_tuple(agent._graph_config) is None
             assert _get_messages(agent) == []
 
     async def test_clear_chat_history_resets_mode_flags_and_skills(self) -> None:
@@ -328,6 +338,7 @@ class TestAgentConversation:
                 {
                     "is_plan_mode": True,
                     "is_self_review_mode": True,
+                    "is_notebook_mode": True,
                     "active_skills": [],
                     "active_skill_files": [],
                 },
@@ -335,14 +346,19 @@ class TestAgentConversation:
             await agent.clear_chat_history()
             assert _get_state_value(agent, "is_plan_mode", False) is False
             assert _get_state_value(agent, "is_self_review_mode", False) is False
+            assert _get_state_value(agent, "is_notebook_mode", False) is False
             assert _get_state_value(agent, "active_skills", []) == []
             assert _get_state_value(agent, "active_skill_files", []) == []
 
-    async def test_clear_chat_history_clears_session_plan(self) -> None:
-        context_store = MagicMock(spec=BaseContextStore)
-        async with _make_agent_ctx(context_store=context_store) as agent:
+    async def test_clear_chat_history_drops_the_plan(self) -> None:
+        async with _make_agent_ctx() as agent:
+            agent.graph.update_state(agent._graph_config, {"plan": Plan(content="1. do X")})
             await agent.clear_chat_history()
-            context_store.clear_plans.assert_called_once_with(agent._session_id)
+            assert _get_state_value(agent, "plan", None) is None
+
+    async def test_plan_mode_is_offered_without_a_context_store(self) -> None:
+        async with _make_agent_ctx(context_store=None) as agent:
+            assert "exit_plan_mode" in {t.name for t in agent._tools}
 
     async def test_compact_chat_history_returns_placeholder_for_empty_history(self) -> None:
         async with _make_agent_ctx() as agent:
@@ -577,6 +593,13 @@ class TestActiveLlmWithToolsDispatch:
                 is agent._llm_with_tools_plan
             )
 
+    async def test_notebook_mode_returns_notebook_binding(self) -> None:
+        async with _make_agent_ctx() as agent:
+            assert (
+                agent._get_active_llm_with_tools(AgentState(is_notebook_mode=True))
+                is agent._llm_with_tools_notebook
+            )
+
     async def test_self_review_mode_takes_priority_over_plan_mode(self) -> None:
         async with _make_agent_ctx() as agent:
             assert (
@@ -668,28 +691,71 @@ class TestAgentAstream:
         prefix = [(e.type, e.content) for e in events[:-1]]
         assert prefix == [("token", "a"), ("token", "b")]
 
-    async def test_astream_uses_session_managers_thread_id(self) -> None:
+    async def test_astream_runs_in_the_sessions_conversation(self) -> None:
         from opendatasci.streaming.events import TokenEvent
 
         upstream = [TokenEvent(content="x")]
         async with _make_agent_ctx() as agent:
             with self._wire_astream_mocks(agent, upstream):
                 [ev async for ev in agent.astream(Invocation.from_text("q"))]
-            assert agent._session_manager is not None
-            thread_id = await agent._session_manager.get_current_thread()
 
         config = agent._astream_captured[0]["config"]
-        assert config["configurable"]["thread_id"] == f"test-tenant/{thread_id}"
+        assert config["configurable"] == agent._graph_config["configurable"]
 
-    async def test_checkpoints_of_one_thread_are_kept_per_tenant(self) -> None:
-        # A thread id that reached another tenant (a bug, a guess) finds nothing there.
-        thread = uuid.uuid4()
+    async def test_agents_of_one_session_share_its_conversation(self) -> None:
+        """A stateless replica picks the conversation up from the session id alone."""
+        checkpointer = MemorySaver()
         async with (
-            _agent_with_overrides_ctx(tenant_id="a") as a,
-            _agent_with_overrides_ctx(tenant_id="b") as b,
+            _agent_with_overrides_ctx(checkpointer=checkpointer, session_id="s") as first,
+            _agent_with_overrides_ctx(checkpointer=checkpointer, session_id="s") as second,
+            _agent_with_overrides_ctx(checkpointer=checkpointer, session_id="t") as other,
         ):
-            keys = {agent._thread_config(thread)["configurable"]["thread_id"] for agent in (a, b)}
-        assert keys == {f"a/{thread}", f"b/{thread}"}
+            _seed_messages(first, [UserMessage(content=to_text_content_blocks("hello"))])
+            assert len(_get_messages(second)) == 1
+            assert _get_messages(other) == []
+
+    @pytest.mark.parametrize(
+        ("a", "b"),
+        [
+            (("a", "s"), ("b", "s")),  # same session id, another tenant
+            (("a/b", "c"), ("a", "b/c")),  # ids that would join to the same string
+        ],
+    )
+    async def test_conversations_are_kept_per_tenant(
+        self, a: tuple[str, str], b: tuple[str, str]
+    ) -> None:
+        # A session id that reached another tenant (a bug, a guess) finds nothing there.
+        async with (
+            _agent_with_overrides_ctx(tenant_id=a[0], session_id=a[1]) as first,
+            _agent_with_overrides_ctx(tenant_id=b[0], session_id=b[1]) as second,
+        ):
+            assert (
+                first._graph_config["configurable"]["thread_id"]
+                != second._graph_config["configurable"]["thread_id"]
+            )
+
+    async def test_a_clear_during_a_turn_is_not_undone_by_it(self) -> None:
+        """The TUI stops a running turn on /clear, but the turn may still write once more."""
+        scheduled: list[list] = []
+        async with _make_agent_ctx() as agent:
+            agent._chat_history_builder.schedule_turn_summarization = (  # type: ignore[method-assign]
+                lambda messages: scheduled.append(messages)
+            )
+            with self._wire_astream_mocks(agent, []):
+
+                async def clear_then_write(state, **kwargs):
+                    await agent.clear_chat_history()
+                    agent.graph.update_state(  # the turn's late checkpoint write
+                        agent._graph_config,
+                        {"messages": [UserMessage(content=to_text_content_blocks("q"))]},
+                    )
+                    yield {}
+
+                agent.graph.astream_events = clear_then_write  # type: ignore[attr-defined]
+                events = [ev async for ev in agent.astream(Invocation.from_text("q"))]
+            assert _get_messages(agent) == []
+        assert scheduled == []
+        assert events == []
 
     async def test_astream_schedules_summarization_at_end(self) -> None:
         from opendatasci.streaming.events import TokenEvent
@@ -1559,6 +1625,25 @@ class TestMCPServers:
                 store.servers.append(MCPServerSpec(name="b", url="http://b"))
                 await agent._discover_mcp_tools()
         assert discover.await_args_list[-1].args == (store.servers,)
+
+    async def test_new_mcp_tools_reach_every_mode(self) -> None:
+        store = _Servers(MCPServerSpec(name="a", url="http://a"))
+        found = MagicMock(spec=MCPTool)
+        found.name = "lookup"
+        with patch(
+            "opendatasci.agents.agents.discover_mcp_tools", AsyncMock(return_value=[])
+        ) as discover:
+            async with _agent_with_overrides_ctx(mcp_server_store=store) as agent:
+                discover.return_value = [found]
+                with patch.object(agent, "_build_graph"):  # a mock tool can't be graphed
+                    await agent._discover_mcp_tools()
+                for tools in (
+                    agent._tools_in_default_mode,
+                    agent._tools_in_plan_mode,
+                    agent._tools_in_self_review_mode,
+                    agent._tools_in_notebook_mode,
+                ):
+                    assert "lookup" in {tool.name for tool in tools}
 
     async def test_a_failing_store_leaves_the_agent_without_mcp_tools(self) -> None:
         store = _Servers(error=RuntimeError("S3 down"))

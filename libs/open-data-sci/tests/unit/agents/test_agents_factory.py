@@ -57,7 +57,6 @@ class TestCreateDesktopAgent:
 
         from opendatasci.agents.agents_factory import create_desktop_agent
         from opendatasci.context.desktop import DesktopContextStore
-        from opendatasci.session.desktop_session_manager import DesktopSessionManager
         from opendatasci.tasks.desktop_task_manager import (
             DesktopBackgroundTaskManager,
             worker_outputs_dir,
@@ -67,7 +66,6 @@ class TestCreateDesktopAgent:
 
         assert agent._session_id == "s1"
         assert isinstance(agent._context_store, DesktopContextStore)
-        assert isinstance(agent._session_manager, DesktopSessionManager)
         assert isinstance(agent._background_task_manager, DesktopBackgroundTaskManager)
         assert agent._background_task_manager._output_root == worker_outputs_dir()
         assert isinstance(agent._checkpointer, MemorySaver)
@@ -129,6 +127,22 @@ class TestCreateDesktopAgentPythonEnv:
 
         assert "torch" not in plain._python_env._trusted
         assert "torch" in gpu._python_env._trusted
+
+
+class TestCreateDesktopAgentNotebooks:
+    def test_notebooks_live_in_the_workspace_and_use_its_environment(self, tmp_path: Path) -> None:
+        from opendatasci.agents.agents_factory import create_desktop_agent
+        from opendatasci.configs import OpenDataSciConfig
+        from opendatasci.notebooks.desktop import DesktopIPythonNotebookManager
+
+        config = OpenDataSciConfig(desktop_code_exec_timeout=42)
+        agent = create_desktop_agent(str(tmp_path), config=config)
+
+        manager = agent._notebook_manager
+        assert isinstance(manager, DesktopIPythonNotebookManager)
+        assert manager._workspace_path == tmp_path.resolve()
+        assert manager._python_env is agent._python_env
+        assert manager._timeout == 42
 
 
 class TestCreateDesktopAgentSkills:

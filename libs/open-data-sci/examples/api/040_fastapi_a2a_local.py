@@ -29,8 +29,7 @@ from opendatasci import Agent, OpenDataSciConfig
 from opendatasci.api.a2a import agent_card, create_a2a_routes
 from opendatasci.configs import OpenDataSciMode
 from opendatasci.context.desktop import DesktopContextStore
-from opendatasci.sandbox.srt import SRTSandboxFactory
-from opendatasci.session.desktop_session_manager import DesktopSessionManager
+from opendatasci.sandbox.desktop_sandbox import DesktopSandboxFactory
 from opendatasci.skills.desktop_store import DesktopSkillStore
 from opendatasci.tasks.desktop_task_manager import DesktopBackgroundTaskManager
 from opendatasci.workspace.desktop import DesktopWorkspace
@@ -45,7 +44,7 @@ config = OpenDataSciConfig(provider="anthropic")
 # or an approval; an in-memory one serves a single process. With several
 # replicas use a shared one (see 041_fastapi_a2a_aws.py).
 checkpointer = MemorySaver()
-sandbox_factory = SRTSandboxFactory()
+sandbox_factory = DesktopSandboxFactory()
 # Served to others: no desktop-only skills.
 skill_store = DesktopSkillStore(mode=OpenDataSciMode.CLOUD)
 
@@ -61,7 +60,6 @@ def build_agent(tenant: str, context_id: str) -> Agent:
         workspace=DesktopWorkspace(workspace_dir),
         session_id=context_id,
         tenant_id=tenant,
-        session_manager=DesktopSessionManager(workspace_dir, context_id),
         context_store=DesktopContextStore(workspace_dir),
         skill_store=skill_store,
         background_task_manager=DesktopBackgroundTaskManager(),

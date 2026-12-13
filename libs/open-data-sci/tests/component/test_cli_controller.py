@@ -196,6 +196,9 @@ class _RecordingUI(UIAdapter):
     def set_workspace(self, name: str) -> None:
         pass
 
+    def set_workspace_root(self, path: Path) -> None:
+        pass
+
     def set_file_count(self, description: str) -> None:
         self.file_counts.append(description)
 
@@ -389,15 +392,15 @@ class TestSlashCommands:
         ctrl, ui = _make_controller(service=svc)
         await ctrl.on_submit("/clear")  # should not raise
         assert ui.cleared == 1
-        assert [m.text for m in ui.messages] == ["/clear"]
+        assert ui.messages == []
 
-    async def test_clear_context_calls_service_and_shows_only_the_command(self):
+    async def test_clear_context_calls_service_and_leaves_the_chat_empty(self):
         svc = _make_service_stub()
         ctrl, ui = _make_controller(service=svc)
         await ctrl.on_submit("/clear")
         svc.clear_context.assert_awaited_once()
         assert ui.cleared == 1
-        assert [m.text for m in ui.messages] == ["/clear"]
+        assert ui.messages == []
 
     async def test_compact_clears_and_shows_only_the_command(self):
         svc = _make_service_stub(compact_summary="condensed history")

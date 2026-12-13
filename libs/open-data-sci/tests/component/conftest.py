@@ -64,8 +64,11 @@ from opendatasci._tui.service import OpenDataSciTuiService
 from opendatasci.agents.agents import Agent
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.context.desktop import DesktopContextStore
-from opendatasci.sandbox.base import BaseSandbox, BaseSandboxFactory, SandboxExecResult
-from opendatasci.session.desktop_session_manager import DesktopSessionManager
+from opendatasci.sandbox.base import (
+    BaseStatelessSandbox,
+    BaseStatelessSandboxFactory,
+    SandboxExecResult,
+)
 from opendatasci.skills.desktop_store import DesktopSkillStore
 from opendatasci.tasks.desktop_task_manager import DesktopBackgroundTaskManager
 from opendatasci.tools.factory import create_execution_mode_tools
@@ -100,8 +103,8 @@ def data_dir(tmp_path):
 @pytest.fixture
 def mock_sandbox():
     """Minimal Sandbox stub that satisfies the agent interface without OS sandbox binaries."""
-    sb = MagicMock(spec=BaseSandbox)
-    sb.execute = AsyncMock(
+    sb = MagicMock(spec=BaseStatelessSandbox)
+    sb.execute_python = AsyncMock(
         return_value=SandboxExecResult(
             success=True,
             output=None,
@@ -110,7 +113,7 @@ def mock_sandbox():
             code="",
         )
     )
-    sb.execute_cli = AsyncMock(
+    sb.execute_command = AsyncMock(
         return_value=SandboxExecResult(
             success=True,
             output=None,
@@ -124,17 +127,17 @@ def mock_sandbox():
     return sb
 
 
-class _StubSandboxFactory(BaseSandboxFactory):
+class _StubSandboxFactory(BaseStatelessSandboxFactory):
     """Yields a pre-built sandbox stub from its async-context ``create``."""
 
-    def __init__(self, sandbox: BaseSandbox) -> None:
+    def __init__(self, sandbox: BaseStatelessSandbox) -> None:
         self._sandbox = sandbox
 
     def create(self, workspace: str | None = None):
         sandbox = self._sandbox
 
         @asynccontextmanager
-        async def _cm() -> AsyncIterator[BaseSandbox]:
+        async def _cm() -> AsyncIterator[BaseStatelessSandbox]:
             try:
                 yield sandbox
             finally:
@@ -223,7 +226,7 @@ def datasci_config() -> OpenDataSciConfig:
 
 async def _build_entered_service(
     llm: Any,
-    sandbox: BaseSandbox,
+    sandbox: BaseStatelessSandbox,
     path: str,
     config: OpenDataSciConfig,
 ) -> tuple[OpenDataSciTuiService, Agent]:
@@ -257,7 +260,6 @@ async def _build_entered_service(
             sandbox,
             context_store,
             sandbox_factory=factory,
-            session_id=session_id,
             skill_store=skill_store,
             background_task_manager=task_manager,
             datasci_config=config,
@@ -276,7 +278,6 @@ async def _build_entered_service(
             skill_store=skill_store,
             sandbox_factory=factory,
             background_task_manager=task_manager,
-            session_manager=DesktopSessionManager(workspace_path, session_id),
             checkpointer=MemorySaver(),
             config=config,
             tools=tools,

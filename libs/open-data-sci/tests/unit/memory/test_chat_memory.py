@@ -10,11 +10,11 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
+from opendatasci.memory.plans import Plan
 
 from opendatasci._utils.message_utils import get_message_text_content, to_text_content_blocks
 from opendatasci._utils.mixins import LLMDigestibleMixin
 from opendatasci.agents.chat_history import ChatHistoryBuilder
-from opendatasci.context.plans import Plan
 from opendatasci.memory.chat_memory import (
     ChatHistoryCompaction,
     ChatHistoryCompactor,
@@ -333,26 +333,19 @@ class TestChatHistoryBuilder:
             builder.schedule_turn_summarization([])
 
     async def test_plan_message_appended_after_recap_before_ongoing_turn(self) -> None:
-        plan = Plan(content="do the thing", metadata={})
-        context_store = MagicMock()
-        context_store.get_current_plan = AsyncMock()
-        context_store.get_current_plan.return_value = plan
-        builder = self._builder(context_store=context_store, session_id="s1")
+        builder = self._builder()
         builder.schedule_turn_summarization(_completed_turn())
-        ctx = await builder.build([UserMessage(content=to_text_content_blocks("x"))], [], None)
+        ctx = await builder.build(
+            [UserMessage(content=to_text_content_blocks("x"))],
+            [],
+            None,
+            plan=Plan(content="do the thing"),
+        )
         assert len(ctx.messages) == 3
         assert "current_plan" in get_message_text_content(ctx.messages[1])
         assert "x" in get_message_text_content(ctx.messages[2])
 
-    async def test_no_plan_message_when_context_store_returns_none(self) -> None:
-        context_store = MagicMock()
-        context_store.get_current_plan = AsyncMock()
-        context_store.get_current_plan.return_value = None
-        builder = self._builder(context_store=context_store, session_id="s1")
-        ctx = await builder.build([UserMessage(content=to_text_content_blocks("x"))], [], None)
-        assert len(ctx.messages) == 1
-
-    async def test_no_plan_message_without_context_store(self) -> None:
+    async def test_no_plan_message_without_a_plan(self) -> None:
         builder = self._builder()
         ctx = await builder.build([UserMessage(content=to_text_content_blocks("x"))], [], None)
         assert len(ctx.messages) == 1
@@ -398,21 +391,19 @@ class TestBuildPlanMessage:
     _builder = ChatHistoryBuilder(summarizer_llm=None)
 
     def test_wraps_content_in_current_plan_tags(self) -> None:
-        plan = Plan(content="Step 1: do X", metadata={})
+        plan = Plan(content="Step 1: do X")
         message = self._builder._build_plan_message(plan)
         assert isinstance(message, PlanMessage)
         assert "<current_plan>" in get_message_text_content(message)
         assert "Step 1: do X" in get_message_text_content(message)
 
     def test_returns_plan_message_type(self) -> None:
-        message = self._builder._build_plan_message(Plan(content="x", metadata={}))
+        message = self._builder._build_plan_message(Plan(content="x"))
         assert isinstance(message, PlanMessage)
 
-    def test_reuses_created_at_metadata_as_timestamp(self) -> None:
+    def test_keeps_the_plans_timestamp(self) -> None:
         ts = datetime(2024, 6, 1, tzinfo=timezone.utc)
-        message = self._builder._build_plan_message(
-            Plan(content="x", metadata={"created_at": "2024-06-01T00:00:00+00:00"})
-        )
+        message = self._builder._build_plan_message(Plan(content="x", created_at=ts))
         assert message.created_at == ts
 
 

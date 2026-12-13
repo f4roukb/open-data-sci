@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from opendatasci.context.base import BaseContextStore
-from opendatasci.sandbox.base import BaseSandbox, SandboxExecResult
+from opendatasci.sandbox.base import BaseStatelessSandbox, SandboxExecResult
 from opendatasci.tools.dataset_info import (
     build_profile_code,
     create_profile_dataset_tools,
@@ -24,8 +24,8 @@ def _make_context() -> MagicMock:
 
 
 def _make_sandbox() -> MagicMock:
-    sandbox = MagicMock(spec=BaseSandbox)
-    sandbox.execute = AsyncMock()
+    sandbox = MagicMock(spec=BaseStatelessSandbox)
+    sandbox.execute_python = AsyncMock()
     return sandbox
 
 
@@ -224,7 +224,7 @@ class TestProfileDatasetTool:
             }
         )
         assert "# Cached Profile" in result
-        sandbox.execute.assert_not_awaited()
+        sandbox.execute_python.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_generates_and_saves_new_profile(self) -> None:
@@ -237,7 +237,9 @@ class TestProfileDatasetTool:
                 None,
             )
         )
-        sandbox.execute.return_value = SandboxExecResult(success=True, output="# New Profile")
+        sandbox.execute_python.return_value = SandboxExecResult(
+            success=True, output="# New Profile"
+        )
         with __import__("unittest.mock", fromlist=["patch"]).patch(
             "opendatasci.tools.dataset_info.build_profile_code", return_value="profile_code"
         ):
@@ -259,7 +261,9 @@ class TestProfileDatasetTool:
         context = _make_context()
         sandbox = _make_sandbox()
         context.get_profile_info = AsyncMock(return_value=(MagicMock(), "h", None))
-        sandbox.execute.return_value = SandboxExecResult(success=False, error="sandbox error")
+        sandbox.execute_python.return_value = SandboxExecResult(
+            success=False, error="sandbox error"
+        )
         with __import__("unittest.mock", fromlist=["patch"]).patch(
             "opendatasci.tools.dataset_info.build_profile_code", return_value="code"
         ):
@@ -279,7 +283,7 @@ class TestProfileDatasetTool:
         context = _make_context()
         sandbox = _make_sandbox()
         context.get_profile_info = AsyncMock(return_value=(MagicMock(), "h", None))
-        sandbox.execute.return_value = SandboxExecResult(success=True, output=None)
+        sandbox.execute_python.return_value = SandboxExecResult(success=True, output=None)
         with __import__("unittest.mock", fromlist=["patch"]).patch(
             "opendatasci.tools.dataset_info.build_profile_code", return_value="code"
         ):
@@ -298,7 +302,7 @@ class TestProfileDatasetTool:
         context = _make_context()
         sandbox = _make_sandbox()
         context.get_profile_info = AsyncMock(return_value=(MagicMock(), "h", None))
-        sandbox.execute.return_value = SandboxExecResult(
+        sandbox.execute_python.return_value = SandboxExecResult(
             success=True, output="__PROFILE_SKIP__Cannot load file (UnsupportedFormat)"
         )
         with __import__("unittest.mock", fromlist=["patch"]).patch(

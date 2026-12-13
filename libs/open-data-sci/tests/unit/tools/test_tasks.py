@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 
 from opendatasci.configs import OpenDataSciConfig
-from opendatasci.sandbox.base import BaseSandbox, BaseSandboxFactory
+from opendatasci.sandbox.base import BaseStatelessSandbox, BaseStatelessSandboxFactory
 from opendatasci.skills.base import BaseSkillStore
 from opendatasci.tasks.base import (
     BackgroundTaskRecord,
@@ -348,8 +348,8 @@ async def _drain_emit_tasks() -> None:
 
 def _make_sandbox_factory() -> MagicMock:
     """Return a mock sandbox factory whose context manager yields a mock sandbox."""
-    factory = MagicMock(spec=BaseSandboxFactory)
-    sandbox = MagicMock(spec=BaseSandbox)
+    factory = MagicMock(spec=BaseStatelessSandboxFactory)
+    sandbox = MagicMock(spec=BaseStatelessSandbox)
     cm = MagicMock()
     cm.__aenter__ = AsyncMock(return_value=sandbox)
     cm.__aexit__ = AsyncMock(return_value=False)

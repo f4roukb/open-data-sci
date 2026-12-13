@@ -11,9 +11,9 @@ from opendatasci.communication.desktop import DesktopCrossSessionCommunicationMa
 from opendatasci.configs import OpenDataSciConfig, OpenDataSciMode
 from opendatasci.context.desktop import DesktopContextStore
 from opendatasci.integrations.base import StaticMCPServerStore
+from opendatasci.notebooks.desktop import DesktopIPythonNotebookManager
 from opendatasci.python_env.desktop import create_desktop_python_env
-from opendatasci.sandbox.srt import SRTSandboxFactory
-from opendatasci.session.desktop_session_manager import DesktopSessionManager
+from opendatasci.sandbox.desktop_sandbox import DesktopSandboxFactory
 from opendatasci.skills.desktop_store import DesktopSkillStore
 from opendatasci.tasks.desktop_task_manager import DesktopBackgroundTaskManager, worker_outputs_dir
 from opendatasci.workspace.base import OPENDATASCI_DIRNAME
@@ -42,11 +42,11 @@ def create_desktop_agent(
             async for event in agent.astream(Invocation.from_text("summarise the data")):
                 ...
 
-    Everything is kept on the desktop: plans, dataset knowledge and the
-    session's threads in the workspace's ``.opendatasci/`` folder, the
-    conversation in memory. Code runs in the SRT sandbox, in a managed Python
+    Everything is kept on the desktop: plans and dataset knowledge in the
+    workspace's ``.opendatasci/`` folder, the conversation in memory. Code runs in the SRT sandbox, in a managed Python
     environment the agent can install packages into, and agents in the same
-    workspace can message each other. The agent offers the built-in skills,
+    workspace can message each other. In notebook mode, the agent writes and
+    runs notebooks in the workspace's ``opendatasci/notebooks/`` folder. The agent offers the built-in skills,
     the workspace's own ``.opendatasci/skills/`` and the configured
     ``skills_directory``, in increasing precedence.
 
@@ -74,11 +74,10 @@ def create_desktop_agent(
         workspace=workspace,
         session_id=session_id,
         tenant_id=desktop_tenant_id(),
-        session_manager=DesktopSessionManager(workspace_path=directory, session_id=session_id),
         context_store=DesktopContextStore(workspace_path=directory),
         skill_store=DesktopSkillStore(skill_directories, mode=OpenDataSciMode.DESKTOP),
         background_task_manager=DesktopBackgroundTaskManager(output_root=worker_outputs_dir()),
-        sandbox_factory=SRTSandboxFactory(
+        sandbox_factory=DesktopSandboxFactory(
             command_timeout=config.desktop_code_exec_timeout, python_env=python_env
         ),
         checkpointer=MemorySaver(),
@@ -86,4 +85,7 @@ def create_desktop_agent(
         cross_session_manager=DesktopCrossSessionCommunicationManager(directory),
         mcp_server_store=StaticMCPServerStore(config.mcp_servers),
         python_env=python_env,
+        notebook_manager=DesktopIPythonNotebookManager(
+            directory, timeout=config.desktop_code_exec_timeout, python_env=python_env
+        ),
     )

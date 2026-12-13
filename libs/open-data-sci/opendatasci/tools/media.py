@@ -28,7 +28,7 @@ class RenderImageTool(OpenDataSciBaseTool):
         artifact_path: str
         caption: str = ""
         summary: str
-        communication: str
+        communication: str | None = None
 
     TOOL_NAME: ClassVar[str] = "render_image"
     name: str = TOOL_NAME
@@ -50,8 +50,10 @@ Args:
                    (or absolute, as long as it stays within the workspace).
     caption:       Optional short caption shown under the image.
     summary:       3-4 word status label (e.g. "Displaying churn chart").
-    communication: Brief update to the user that follows on from your previous ones:
-                   what you're doing next, given what you've done so far
+    communication: Optional update to the user that follows on from your previous ones:
+                   what you've found and what you're doing next. The user sees only
+                   these updates and your final answer, so keep them informed as you go,
+                   but leave it out when there's nothing new to say
                    (e.g. "Here's the chart I generated.").\
 """
     args_schema: type[BaseModel] = CallArgs
@@ -95,7 +97,7 @@ Args:
         self,
         artifact_path: str,
         summary: str,
-        communication: str,
+        communication: str | None = None,
         caption: str = "",
         **kwargs: Any,
     ) -> tuple[str, dict[str, str] | None]:

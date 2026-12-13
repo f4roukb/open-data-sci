@@ -680,12 +680,12 @@ class TestApprovalFlow:
 
 
 class TestClearConv:
-    async def test_clear_conv_always_clears_messages_and_shows_command(
+    async def test_clear_conv_clears_messages_without_showing_the_command(
         self, controller: CLIController, mock_ui: MagicMock
     ) -> None:
         await controller.clear_conv()
         mock_ui.clear_messages.assert_called_once()
-        mock_ui.add_message.assert_called_once_with("user", "/clear")
+        mock_ui.add_message.assert_not_called()
 
     async def test_clear_conv_calls_service_clear_context(
         self, loaded_controller: CLIController, mock_service: MagicMock
@@ -1436,6 +1436,8 @@ class TestSessionId:
         assert svc_kwargs["agent"] is mock_agent
         assert svc_kwargs["sandbox"] is mock_sandbox
         assert ctrl._service is mock_service_instance
+        # Paths in the agent's messages are resolved against the workspace.
+        mock_ui.set_workspace_root.assert_called_once_with(Path("/tmp/fake_workspace"))
 
 
 # ---------------------------------------------------------------------------
@@ -1943,6 +1945,49 @@ class TestShowToolCalls:
         save.assert_called_once_with({"show_tool_calls": True})
         assert await self._presenter_flag(controller) is True
         assert controller._service is None  # the agent is not rebuilt
+
+
+class TestToolToggles:
+    def test_config_panel_lists_the_agents_tools_with_their_state(
+        self, controller: CLIController, mock_ui: MagicMock
+    ) -> None:
+        controller._service = MagicMock(
+            builtin_tools={"execute": "Run code.", "grep": "Search.", "ls": "List."}
+        )
+        controller._cfg = OpenDataSciConfig(disabled_tools=["grep"], enabled_tools=["ls"])
+        controller.open_config_panel()
+        root, values = mock_ui.open_config_panel.call_args[0][:2]
+        tools = next(n for n in root.children if n.key == "tools")
+        assert [(n.label, n.description) for n in tools.children] == [
+            ("execute", "Run code."),
+            ("grep", "Search."),
+            ("ls", "List."),
+        ]
+        assert (values["tool:execute"], values["tool:grep"], values["tool:ls"]) == (
+            "default",
+            "off",
+            "on",
+        )
+
+    async def test_tool_states_rebuild_the_agent_and_are_saved(
+        self, controller: CLIController
+    ) -> None:
+        controller._base_config = OpenDataSciConfig(
+            disabled_tools=["grep", "ls"], enabled_tools=["read_file"]
+        )
+        with (
+            patch.object(controller, "_rebuild_agent", AsyncMock(return_value=None)) as rebuild,
+            patch("opendatasci._tui.controller.save_settings_values") as save,
+        ):
+            error = await controller._apply_config_changes(
+                {"tool:execute": "off", "tool:grep": "on", "tool:read_file": "default"}
+            )
+        assert error is None
+        new_cfg = rebuild.call_args[0][0]
+        assert (new_cfg.disabled_tools, new_cfg.enabled_tools) == (["execute", "ls"], ["grep"])
+        save.assert_called_once_with(
+            {"disabled_tools": ["execute", "ls"], "enabled_tools": ["grep"]}
+        )
 
 
 class TestApplyConfigChangesModelProvider:

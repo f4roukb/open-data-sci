@@ -74,3 +74,9 @@ The everyday stack for loading, cleaning, reshaping and computing over data. Mos
 - Package: `lxml` (import `lxml`) — preinstalled
 - Docs: https://lxml.de/
 - Popular extras: `cssselect` (CSS selectors), `html5` (html5lib parser), `html-clean` (HTML sanitising)
+
+### IPython
+- When: runs notebook cells, so it is there whenever you work in a notebook; rarely imported directly, except `IPython.display` (`display`, `HTML`, `Markdown`, `Image`) to show rich output from a cell
+- Package: `ipython` (import `IPython`) — preinstalled
+- Docs: https://ipython.readthedocs.io/en/stable/
+- Popular extras: none needed

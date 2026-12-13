@@ -13,7 +13,7 @@ from langchain_core.tools import BaseTool
 from pydantic import BaseModel
 
 from opendatasci.context.base import BaseContextStore
-from opendatasci.sandbox.base import BaseSandbox
+from opendatasci.sandbox.base import BaseStatelessSandbox
 from opendatasci.tools.base import OpenDataSciBaseTool
 
 # ---------------------------------------------------------------------------
@@ -250,7 +250,7 @@ class ReadDatasetInfoTool(OpenDataSciBaseTool):
     class CallArgs(BaseModel):
         path: str
         summary: str
-        communication: str
+        communication: str | None = None
 
     TOOL_NAME: ClassVar[str] = "read_dataset_info"
     name: str = TOOL_NAME
@@ -275,8 +275,10 @@ re-check stale or deprecated content before relying on it.
 Args:
     path:          Absolute or relative path to the dataset file or directory.
     summary:       3-4 word status label (e.g. "Reading train.csv info").
-    communication: Brief update to the user that follows on from your previous ones:
-                   what you're doing next, given what you've done so far
+    communication: Optional update to the user that follows on from your previous ones:
+                   what you've found and what you're doing next. The user sees only
+                   these updates and your final answer, so keep them informed as you go,
+                   but leave it out when there's nothing new to say
                    (e.g. "Let me read existing notes about the dataset.").\
 """
     args_schema: type[BaseModel] = CallArgs
@@ -284,7 +286,9 @@ Args:
     context_store: BaseContextStore | None
 
     @override
-    async def _arun(self, path: str, summary: str, communication: str, **kwargs: Any) -> str:
+    async def _arun(
+        self, path: str, summary: str, communication: str | None = None, **kwargs: Any
+    ) -> str:
         if self.context_store is None:
             return "Error: No workspace path available."
         try:
@@ -301,7 +305,7 @@ class ProfileDatasetTool(OpenDataSciBaseTool):
     class CallArgs(BaseModel):
         path: str
         summary: str
-        communication: str
+        communication: str | None = None
 
     TOOL_NAME: ClassVar[str] = "profile_dataset"
     name: str = TOOL_NAME
@@ -322,17 +326,21 @@ data-quality flags, and inferred schema.
 Args:
     path:          Absolute or relative path to the dataset file or directory.
     summary:       3-4 word status label (e.g. "Profiling train.csv").
-    communication: Brief update to the user that follows on from your previous ones:
-                   what you're doing next, given what you've done so far
+    communication: Optional update to the user that follows on from your previous ones:
+                   what you've found and what you're doing next. The user sees only
+                   these updates and your final answer, so keep them informed as you go,
+                   but leave it out when there's nothing new to say
                    (e.g. "Before any modelling, let me profile the dataset to understand its structure.").\
 """
     args_schema: type[BaseModel] = CallArgs
 
     context_store: BaseContextStore | None
-    sandbox: BaseSandbox
+    sandbox: BaseStatelessSandbox
 
     @override
-    async def _arun(self, path: str, summary: str, communication: str, **kwargs: Any) -> str:
+    async def _arun(
+        self, path: str, summary: str, communication: str | None = None, **kwargs: Any
+    ) -> str:
         if self.context_store is None:
             return "Error: No workspace path available."
         try:
@@ -342,7 +350,7 @@ Args:
                 return existing
 
             code = build_profile_code(resolved)
-            exec_result = await self.sandbox.execute(code)
+            exec_result = await self.sandbox.execute_python(code)
 
             if not exec_result.success:
                 return f"Profiling failed: {exec_result.error}"
@@ -370,7 +378,7 @@ class UpdateDatasetInfoTool(OpenDataSciBaseTool):
         path: str
         update: str
         summary: str
-        communication: str
+        communication: str | None = None
         merge: bool = False
 
     TOOL_NAME: ClassVar[str] = "update_dataset_info"
@@ -392,8 +400,10 @@ Args:
     path:          Absolute or relative path to the dataset file or directory.
     update:        Markdown content to write or append. Make it structured.
     summary:       3-4 word status label (e.g. "Saving dataset notes").
-    communication: Brief update to the user that follows on from your previous ones:
-                   what you're doing next, given what you've done so far
+    communication: Optional update to the user that follows on from your previous ones:
+                   what you've found and what you're doing next. The user sees only
+                   these updates and your final answer, so keep them informed as you go,
+                   but leave it out when there's nothing new to say
                    (e.g. "That settles the date format; let me save it for future sessions.").
     merge:         ``True`` to append to existing notes (default);
                    ``False`` to overwrite all prior notes.\
@@ -408,7 +418,7 @@ Args:
         path: str,
         update: str,
         summary: str,
-        communication: str,
+        communication: str | None = None,
         merge: bool = False,
         **kwargs: Any,
     ) -> str:
@@ -428,7 +438,7 @@ def create_read_dataset_info_tools(context_store: BaseContextStore | None) -> li
 
 
 def create_profile_dataset_tools(
-    context_store: BaseContextStore | None, sandbox: BaseSandbox
+    context_store: BaseContextStore | None, sandbox: BaseStatelessSandbox
 ) -> list[BaseTool]:
     """Return the ``profile_dataset`` tool bound to *context_store* and *sandbox*."""
     return [ProfileDatasetTool(context_store=context_store, sandbox=sandbox)]

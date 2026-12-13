@@ -321,19 +321,7 @@ def _make_block(
     summary: str = "ran code",
     task_summaries: list[str] | None = None,
 ) -> ToolCallBlock:
-    """Instantiate ToolCallBlock bypassing Textual Widget.__init__."""
-    block = ToolCallBlock.__new__(ToolCallBlock)
-    block._communication = communication
-    block._label = label
-    block._summary = summary
-    block._task_summaries = task_summaries or []
-    block._task_statuses = ["running"] * len(block._task_summaries)
-    block._task_activities = [""] * len(block._task_summaries)
-    block._done = False
-    block._error = False
-    block._spin_idx = 0
-    block._spin_timer = None
-    return block
+    return ToolCallBlock(communication, label, summary, task_summaries=task_summaries)
 
 
 class TestToolCallBlockState:
@@ -686,6 +674,33 @@ class TestToolCallBlockCommunicationOnly:
         assert lines == ["Checking dataset notes.", "", "⣾ ran"]
 
 
+class TestUpdateClass:
+    """Updates (communication only) are spaced apart less than tool statuses."""
+
+    def test_an_update_has_the_class(self) -> None:
+        assert ToolCallBlock("Loading the data.", "", "").has_class("-update")
+
+    def test_a_tool_status_does_not(self) -> None:
+        assert not ToolCallBlock("Loading the data.", "Execute", "Loading").has_class("-update")
+
+    def test_a_pending_block_becomes_an_update_when_its_status_is_dropped(self) -> None:
+        block = ToolCallBlock("Loading the data.", "…", "")
+        with patch.object(block, "_refresh"):
+            block.upgrade("", "")
+        assert block.has_class("-update")
+
+
+class TestBlocksHaveContentWhenCreated:
+    """A block shows its text from the first frame, never an empty line."""
+
+    def test_a_tool_call_block_starts_with_its_update(self) -> None:
+        block = ToolCallBlock("Checking dataset notes.", "", "")
+        assert "Checking dataset notes." in str(block.content)
+
+    def test_a_thinking_block_starts_with_its_label(self) -> None:
+        assert "Thinking" in str(ThinkingBlock().content)
+
+
 class TestToolCallBlockWorkerRowRendering:
     """Worker block renders a subtree:
 
@@ -754,6 +769,7 @@ def _make_bubble(role: str, content: str = "") -> MessageBubble:
     bubble = MessageBubble.__new__(MessageBubble)
     bubble._role = role
     bubble._content = content
+    bubble._workspace_root = None
     bubble._inner = None
     bubble._stream = None
     bubble._written_len = 0

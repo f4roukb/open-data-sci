@@ -1,5 +1,5 @@
+import json
 import logging
-import uuid
 from abc import ABC, abstractmethod
 from contextlib import AsyncExitStack
 from datetime import datetime, timezone
@@ -48,10 +48,10 @@ from opendatasci.models.factory import (
     create_secondary_model,
     with_retry,
 )
+from opendatasci.notebooks.base import BaseIPythonNotebookManager
 from opendatasci.prompts.builders import SystemContextBuilder
 from opendatasci.python_env.base import BasePythonEnv
-from opendatasci.sandbox.base import BaseSandbox, BaseSandboxFactory
-from opendatasci.session.base import BaseSessionManager
+from opendatasci.sandbox.base import BaseStatelessSandbox, BaseStatelessSandboxFactory
 from opendatasci.skills.base import BaseSkillStore
 from opendatasci.streaming import (
     AgentStreamEvent,
@@ -64,9 +64,13 @@ from opendatasci.streaming import (
 )
 from opendatasci.tasks.base import BackgroundTaskManagerBase
 from opendatasci.tools.factory import (
+    create_default_mode_tools,
     create_execution_mode_tools,
+    create_notebook_mode_tools,
     create_plan_mode_tools,
     create_self_review_mode_tools,
+    toggleable_tools,
+    without_disabled_tools,
 )
 from opendatasci.tools.mcp import MCPTool, discover_mcp_tools
 from opendatasci.workspace.base import BaseWorkspace
@@ -149,6 +153,12 @@ class BaseOpenDataSciAgent(ABC):
         """
         return None
 
+    @property
+    def builtin_tools(self) -> dict[str, str]:
+        """The built-in tools a user may turn on or off, enabled or not: name to
+        short description."""
+        return {}
+
 
 class Agent(BaseOpenDataSciAgent):
     """Data science and machine learning conversational AI agent.
@@ -167,15 +177,14 @@ class Agent(BaseOpenDataSciAgent):
 
     Args:
         workspace: The workspace the agent operates on.
-        session_id: Identifier for this session; the same one *session_manager*
-            tracks.
-        tenant_id: Who the agent works for (on the desktop, the OS user). Every
-            checkpoint key starts with it, so a conversation's state is found
-            only by agents of the same tenant, whatever thread id they use.
-        session_manager: Tracks the session's conversation threads in the
-            graph checkpointer; clearing the conversation creates a new thread.
+        session_id: The conversation, supplied by the caller (e.g. an A2A
+            ``contextId``): agents given the same one, with a shared
+            *checkpointer*, carry on the same conversation.
+        tenant_id: Who the agent works for (on the desktop, the OS user). The
+            conversation is keyed by tenant and session, so it is found only by
+            agents of the same tenant, whatever session id they use.
         context_store: Store that supplies dataset profiles and notes for the
-            active workspace and persists the agent's plan across turns.
+            active workspace.
         skill_store: Registry that the agent queries to resolve named skills
             at runtime.
         background_task_manager: Tracks background tasks spawned via the ``task``
@@ -200,6 +209,9 @@ class Agent(BaseOpenDataSciAgent):
             disables package installation.
         agent_id: How other agents in the workspace address this one.  A new
             short ID (:func:`new_agent_id`) when omitted.
+        notebook_manager: The notebooks the agent writes and runs in notebook
+            mode; their kernels close with the agent.  ``None`` disables
+            notebook mode.
     """
 
     def __init__(
@@ -208,11 +220,10 @@ class Agent(BaseOpenDataSciAgent):
         *,
         session_id: str,
         tenant_id: str,
-        session_manager: BaseSessionManager,
         context_store: BaseContextStore,
         skill_store: BaseSkillStore,
         background_task_manager: BackgroundTaskManagerBase,
-        sandbox_factory: BaseSandboxFactory,
+        sandbox_factory: BaseStatelessSandboxFactory,
         checkpointer: BaseCheckpointSaver[Any],
         config: OpenDataSciConfig | None = None,
         tools: list[BaseTool] | None = None,
@@ -220,12 +231,12 @@ class Agent(BaseOpenDataSciAgent):
         mcp_server_store: BaseMCPServerStore | None = None,
         python_env: BasePythonEnv | None = None,
         agent_id: str | None = None,
+        notebook_manager: BaseIPythonNotebookManager | None = None,
     ) -> None:
         self.agent_id = agent_id or new_agent_id()
         self._workspace = workspace
         self._session_id = session_id
         self.tenant_id = tenant_id
-        self._session_manager = session_manager
         self._context_store = context_store
         self._skill_store = skill_store
         self._background_task_manager = background_task_manager
@@ -237,62 +248,60 @@ class Agent(BaseOpenDataSciAgent):
         # startup — but only when the caller didn't hand us a fixed list.
         self._mcp_server_store = mcp_server_store if tools is None else None
         self._non_mcp_tools: list[BaseTool] = []
+        self._builtin_tools: dict[str, str] = {}
         self._cross_session_manager = (
             cross_session_manager.for_agent(self.agent_id)
             if cross_session_manager is not None
             else None
         )
         self._python_env = python_env
+        self._notebook_manager = notebook_manager
+        # Counts clear_chat_history() calls, so a running turn can tell it was cleared.
+        self._clears = 0
 
     async def __aenter__(self) -> "Agent":
         self._exit_stack = AsyncExitStack()
 
-        self._thread_id = await self._session_manager.get_or_create_thread()
         if self._cross_session_manager is not None:
             await self._exit_stack.enter_async_context(self._cross_session_manager)
 
         self._llm: BaseChatModel = create_model(self._config)
         self._summarizer_llm: BaseChatModel = create_secondary_model(self._config)
 
-        self._sandbox: BaseSandbox = await self._exit_stack.enter_async_context(
+        self._sandbox: BaseStatelessSandbox = await self._exit_stack.enter_async_context(
             self._sandbox_factory.create(workspace=self._workspace.get_reference())
         )
+        if self._notebook_manager is not None:
+            await self._exit_stack.enter_async_context(self._notebook_manager)
 
         if self._tools is None:
-            self._non_mcp_tools = create_execution_mode_tools(
+            builtin_tools = create_execution_mode_tools(
                 self._workspace,
                 self._sandbox,
                 self._context_store,
                 self._sandbox_factory,
-                session_id=self._session_id,
                 skill_store=self._skill_store,
                 datasci_config=self._config,
                 background_task_manager=self._background_task_manager,
                 cross_session_manager=self._cross_session_manager,
                 python_env=self._python_env,
+                notebook_manager=self._notebook_manager,
             )
+            self._builtin_tools = toggleable_tools(builtin_tools)
+            self._non_mcp_tools = without_disabled_tools(builtin_tools, self._config.disabled_tools)
             self._tools = [*self._non_mcp_tools, *(await self._find_mcp_tools() or [])]
 
-        self._tools_in_plan_mode: list[BaseTool] = create_plan_mode_tools(self._tools)
-        self._tools_in_self_review_mode: list[BaseTool] = create_self_review_mode_tools(self._tools)
-
-        self._llm_with_tools: _RetryRunnable = with_retry(self._llm.bind_tools(self._tools))
-        self._llm_with_tools_plan: _RetryRunnable = with_retry(
-            self._llm.bind_tools(self._tools_in_plan_mode)
-        )
-        self._llm_with_tools_self_review: _RetryRunnable = with_retry(
-            self._llm.bind_tools(self._tools_in_self_review_mode)
-        )
+        self._bind_tools(self._tools)
 
         self._system_context_builder = SystemContextBuilder(
-            config=self._config, agent_messaging=self._cross_session_manager is not None
+            config=self._config,
+            agent_messaging=self._cross_session_manager is not None,
+            notebooks=self._notebook_manager is not None,
         )
         self._chat_history_builder = ChatHistoryBuilder(
             summarizer_llm=self._summarizer_llm,
             loop_compactor_llm=self._llm,
             autocompaction_threshold=self._config.autocompaction_threshold,
-            context_store=self._context_store,
-            session_id=self._session_id,
         )
         self._synchronization_node = SynchronizationNode(
             background_task_manager=self._background_task_manager,
@@ -317,17 +326,27 @@ class Agent(BaseOpenDataSciAgent):
 
     @property
     @override
+    def builtin_tools(self) -> dict[str, str]:
+        return self._builtin_tools
+
+    @property
+    @override
     def cross_session_manager(self) -> BaseCrossSessionCommunicationManager | None:
         return self._cross_session_manager
 
     @property
-    def _graph_config(self) -> RunnableConfig:
-        return self._thread_config(self._thread_id)
+    def _thread_key(self) -> str:
+        # JSON, so no two (tenant, session) pairs give the same key.
+        return json.dumps([self.tenant_id, self._session_id])
 
-    async def _refresh_thread(self) -> uuid.UUID:
-        """Re-read the session's current thread, which another process may have changed."""
-        self._thread_id = await self._session_manager.get_or_create_thread()
-        return self._thread_id
+    @property
+    def _graph_config(self) -> RunnableConfig:
+        """The session's conversation in the checkpointer: keyed by tenant and
+        session, so agents of one session share it and tenants never do."""
+        return {
+            "recursion_limit": AGENT_RECURSION_LIMIT,
+            "configurable": {"thread_id": self._thread_key},
+        }
 
     @property
     def graph(self) -> AgentCompiledGraph:
@@ -338,6 +357,8 @@ class Agent(BaseOpenDataSciAgent):
             return self._llm_with_tools_self_review
         if state.is_plan_mode:
             return self._llm_with_tools_plan
+        if state.is_notebook_mode:
+            return self._llm_with_tools_notebook
         return self._llm_with_tools
 
     def _build_system_context(self, state: AgentState) -> list[SystemMessage]:
@@ -346,6 +367,7 @@ class Agent(BaseOpenDataSciAgent):
             active_skill_files=state.active_skill_files,
             is_plan_mode=state.is_plan_mode,
             is_self_review_mode=state.is_self_review_mode,
+            is_notebook_mode=state.is_notebook_mode,
         )
 
     async def _find_mcp_tools(self) -> list[BaseTool] | None:
@@ -380,15 +402,24 @@ class Agent(BaseOpenDataSciAgent):
         if current_names == new_names:
             return
 
-        self._tools = [*self._non_mcp_tools, *mcp_tools]
-        self._tools_in_plan_mode = create_plan_mode_tools(self._tools)
-        self._tools_in_self_review_mode = create_self_review_mode_tools(self._tools)
-        self._llm_with_tools = with_retry(self._llm.bind_tools(self._tools))
+        self._bind_tools([*self._non_mcp_tools, *mcp_tools])
+        self._graph = self._build_graph(self._checkpointer)
+
+    def _bind_tools(self, tools: list[BaseTool]) -> None:
+        """Make *tools* the agent's, and bind each mode's subset of them to the LLM."""
+        self._tools = tools
+        self._tools_in_default_mode = create_default_mode_tools(tools)
+        self._tools_in_plan_mode = create_plan_mode_tools(tools)
+        self._tools_in_self_review_mode = create_self_review_mode_tools(tools)
+        self._tools_in_notebook_mode = create_notebook_mode_tools(tools)
+        self._llm_with_tools = with_retry(self._llm.bind_tools(self._tools_in_default_mode))
         self._llm_with_tools_plan = with_retry(self._llm.bind_tools(self._tools_in_plan_mode))
         self._llm_with_tools_self_review = with_retry(
             self._llm.bind_tools(self._tools_in_self_review_mode)
         )
-        self._graph = self._build_graph(self._checkpointer)
+        self._llm_with_tools_notebook = with_retry(
+            self._llm.bind_tools(self._tools_in_notebook_mode)
+        )
 
     def _build_graph(self, checkpointer: BaseCheckpointSaver[Any] | None) -> AgentCompiledGraph:
         return AgentGraphFactory(
@@ -415,13 +446,6 @@ class Agent(BaseOpenDataSciAgent):
     @classmethod
     def _prepare_batch_messages(cls, items: list[Invocation]) -> list[BaseMessage]:
         return [cls._message_from_invocation(item) for item in items]
-
-    def _thread_config(self, thread_id: uuid.UUID) -> RunnableConfig:
-        # The thread is a UUID, so the key splits unambiguously at its last "/".
-        return {
-            "recursion_limit": AGENT_RECURSION_LIMIT,
-            "configurable": {"thread_id": f"{self.tenant_id}/{thread_id}"},
-        }
 
     @classmethod
     def _pending_interrupt_value(cls, graph_state: Any) -> dict[str, Any] | None:
@@ -484,8 +508,6 @@ class Agent(BaseOpenDataSciAgent):
                 "request; call resume_with_input() or resume_with_approval() instead"
             )
         await self._discover_mcp_tools()
-        thread_id = await self._refresh_thread()
-        config = self._thread_config(thread_id)
         items = invocation if isinstance(invocation, list) else [invocation]
 
         graph_input: Any = {
@@ -494,9 +516,10 @@ class Agent(BaseOpenDataSciAgent):
             "active_skill_files": [],
             "is_plan_mode": False,
             "is_self_review_mode": False,
+            # is_notebook_mode is kept: the next turn carries on in the notebook.
         }
 
-        async for event in self._stream_turn(graph_input, thread_id, config):
+        async for event in self._stream_turn(graph_input):
             yield event
 
     @override
@@ -507,9 +530,7 @@ class Agent(BaseOpenDataSciAgent):
         free-text/choice question.
         """
         self._require_pending_interrupt(approval=False)
-        thread_id = await self._refresh_thread()
-        config = self._thread_config(thread_id)
-        async for event in self._stream_turn(Command(resume=answer), thread_id, config):
+        async for event in self._stream_turn(Command(resume=answer)):
             yield event
 
     @override
@@ -520,9 +541,7 @@ class Agent(BaseOpenDataSciAgent):
         command-approval request.
         """
         self._require_pending_interrupt(approval=True)
-        thread_id = await self._refresh_thread()
-        config = self._thread_config(thread_id)
-        async for event in self._stream_turn(Command(resume=approved), thread_id, config):
+        async for event in self._stream_turn(Command(resume=approved)):
             yield event
 
     @override
@@ -536,18 +555,31 @@ class Agent(BaseOpenDataSciAgent):
         intr_value = self._pending_interrupt_value(self._graph.get_state(self._graph_config))
         return intr_value is not None and self._is_approval_interrupt(intr_value)
 
-    async def _stream_turn(
-        self, graph_input: Any, thread_id: Any, config: RunnableConfig
-    ) -> AsyncIterator[AgentStreamEvent]:
+    async def _stream_turn(self, graph_input: Any) -> AsyncIterator[AgentStreamEvent]:
+        clears = self._clears
+        try:
+            async for event in self._stream_graph(graph_input, clears):
+                yield event
+        finally:
+            if self._clears != clears:
+                # Cleared while this turn ran: delete what it wrote after the clear.
+                await self._checkpointer.adelete_thread(self._thread_key)
+
+    async def _stream_graph(self, graph_input: Any, clears: int) -> AsyncIterator[AgentStreamEvent]:
+        config = self._graph_config
         processor = AgentTurnStreamProcessor()
 
         try:
             async for event in self._graph.astream_events(graph_input, version="v2", config=config):
+                if self._clears != clears:
+                    return
                 for stream_event in processor.process_event(event):  # type: ignore[arg-type]
                     if not isinstance(stream_event, MessageEvent):
                         yield stream_event
         except Exception as exc:
             yield ErrorEvent(content=format_stream_error(exc))
+            return
+        if self._clears != clears:
             return
 
         graph_state = self._graph.get_state(config)
@@ -570,10 +602,7 @@ class Agent(BaseOpenDataSciAgent):
         final_ai_msg = get_final_ai_message(completed_turn_messages)
         final_response = get_message_text_content(final_ai_msg).strip()
 
-        # A clear_chat_history() issued while this turn was streaming created
-        # a new thread; summarizing the cleared turn would leak it back in.
-        if thread_id == await self._session_manager.get_current_thread():
-            self._chat_history_builder.schedule_turn_summarization(completed_turn_messages)
+        self._chat_history_builder.schedule_turn_summarization(completed_turn_messages)
 
         yield ResponseEvent(content=final_response)
 
@@ -599,14 +628,16 @@ class Agent(BaseOpenDataSciAgent):
         """Clear all conversation context.
 
         Drops the conversation history, turn summaries, compaction, active
-        skills, mode flags, and any pending interrupt by starting a fresh
-        checkpointer thread; cancels any in-flight turn summarization; and
-        deletes the session's persisted plan so it is no longer recalled.
+        skills, mode flags, and any pending interrupt by deleting the session's
+        checkpoints (the plan with them), and cancels any in-flight turn
+        summarization. A turn still running for this agent writes nothing back
+        once it notices.
+
+        The *checkpointer* must support ``adelete_thread``.
         """
         self._chat_history_builder.cancel_pending_tasks()
-        self._thread_id = await self._session_manager.create_thread()
-        if self._context_store is not None:
-            await self._context_store.clear_plans(self._session_id)
+        self._clears += 1
+        await self._checkpointer.adelete_thread(self._thread_key)
 
     @override
     async def compact_chat_history(self) -> str:

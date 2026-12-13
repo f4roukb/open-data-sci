@@ -7,14 +7,14 @@ The environment is built only by an explicit setup, never in the middle of a run
 ```python
 from opendatasci import Agent
 from opendatasci.python_env.desktop import create_desktop_python_env
-from opendatasci.sandbox.srt import SRTSandboxFactory
+from opendatasci.sandbox.desktop_sandbox import DesktopSandboxFactory
 
 python_env = create_desktop_python_env(deep_learning=False)
 await python_env.ensure()  # one-time download; the TUI does this on first launch
 async with Agent(
     workspace=workspace,
     python_env=python_env,
-    sandbox_factory=SRTSandboxFactory(python_env=python_env),
+    sandbox_factory=DesktopSandboxFactory(python_env=python_env),
     # ...and the other dependencies, as in Agent
 ) as agent:
     ...

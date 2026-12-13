@@ -1,11 +1,15 @@
 from opendatasci.sandbox.base import (
-    BaseSandbox,
-    BaseSandboxFactory,
+    BaseStatefulSandbox,
+    BaseStatelessSandbox,
+    BaseStatelessSandboxFactory,
     SandboxExecResult,
+    StatefulExecResult,
 )
 
 __all__ = [
-    "BaseSandbox",
-    "BaseSandboxFactory",
+    "BaseStatefulSandbox",
+    "BaseStatelessSandbox",
+    "BaseStatelessSandboxFactory",
     "SandboxExecResult",
+    "StatefulExecResult",
 ]

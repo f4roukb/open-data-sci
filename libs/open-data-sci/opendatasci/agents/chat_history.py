@@ -3,7 +3,6 @@
 import asyncio
 import logging
 from abc import ABC, abstractmethod
-from datetime import datetime, timezone
 from typing import Any
 
 from langchain_core.language_models import BaseChatModel
@@ -11,8 +10,6 @@ from langchain_core.messages import BaseMessage
 
 from opendatasci._utils.message_utils import to_text_content_blocks
 from opendatasci._utils.mixins import RenderableMessageMixin
-from opendatasci.context.base import BaseContextStore
-from opendatasci.context.plans import Plan
 from opendatasci.memory.chat_memory import (
     ChatHistoryCompaction,
     ChatTurnContext,
@@ -25,6 +22,7 @@ from opendatasci.memory.messages import (
     SummaryMessage,
     is_ongoing_turn,
 )
+from opendatasci.memory.plans import Plan
 from opendatasci.memory.turn_memory import AgentLoopCompactor
 
 logger = logging.getLogger(__name__)
@@ -52,6 +50,7 @@ class BaseChatHistoryBuilder(ABC):
         messages: list[BaseMessage],
         turn_summaries: list[ChatTurnSummary],
         chat_history_compaction: ChatHistoryCompaction | None,
+        plan: Plan | None = None,
     ) -> ChatTurnContext:
         """Build the :class:`ChatTurnContext` for the current LLM call."""
 
@@ -64,8 +63,7 @@ class ChatHistoryBuilder(BaseChatHistoryBuilder):
     messages, then renders everything for the LLM.
 
     Pass a *loop_compactor_llm* and an *autocompaction_threshold* to enable
-    mid-turn compaction; omit either to disable it. Pass *context_store* and
-    *session_id* to include the session's current plan; omit either to skip it.
+    mid-turn compaction; omit either to disable it.
     """
 
     def __init__(
@@ -73,8 +71,6 @@ class ChatHistoryBuilder(BaseChatHistoryBuilder):
         summarizer_llm: BaseChatModel | None,
         loop_compactor_llm: Any | None = None,
         autocompaction_threshold: int | None = None,
-        context_store: BaseContextStore | None = None,
-        session_id: str | None = None,
         window_size: int = _CHAT_TURN_SUMMARY_WINDOW_SIZE,
     ) -> None:
         if window_size > CHAT_MAX_TURN_SUMMARIES:
@@ -87,8 +83,6 @@ class ChatHistoryBuilder(BaseChatHistoryBuilder):
             AgentLoopCompactor(llm=loop_compactor_llm) if loop_compactor_llm is not None else None
         )
         self._autocompaction_threshold = autocompaction_threshold
-        self._context_store = context_store
-        self._session_id = session_id
         self._window_size = window_size
         self._pending_task: asyncio.Task[ChatTurnSummary | None] | None = None
 
@@ -107,9 +101,9 @@ class ChatHistoryBuilder(BaseChatHistoryBuilder):
 
     def _build_plan_message(self, plan: Plan) -> PlanMessage:
         """Build a recall message for *plan*, preserving its original timestamp."""
-        raw_ts = plan.metadata.get("created_at")
-        created_at = datetime.fromisoformat(raw_ts) if raw_ts else datetime.now(timezone.utc)
-        return PlanMessage(content=to_text_content_blocks(plan.to_content()), created_at=created_at)
+        return PlanMessage(
+            content=to_text_content_blocks(plan.to_content()), created_at=plan.created_at
+        )
 
     def _build_compaction_message(self, compaction: "ChatHistoryCompaction") -> CompactionMessage:
         """Convert *compaction* into a stamped recall message."""
@@ -159,6 +153,7 @@ class ChatHistoryBuilder(BaseChatHistoryBuilder):
         messages: list[BaseMessage],
         turn_summaries: list[ChatTurnSummary],
         chat_history_compaction: "ChatHistoryCompaction | None",
+        plan: Plan | None = None,
     ) -> ChatTurnContext:
         """Build the :class:`ChatTurnContext` for the current LLM call."""
         summaries = list(turn_summaries)
@@ -187,11 +182,7 @@ class ChatHistoryBuilder(BaseChatHistoryBuilder):
             recap_messages.append(self._build_compaction_message(chat_history_compaction))
         recap_messages.extend(self._build_summary_messages(summaries))
 
-        plan_messages: list[PlanMessage] = []
-        if self._context_store is not None and self._session_id is not None:
-            plan = await self._context_store.get_current_plan(self._session_id)
-            if plan is not None:
-                plan_messages = [self._build_plan_message(plan)]
+        plan_messages = [self._build_plan_message(plan)] if plan is not None else []
 
         combined = recap_messages + plan_messages + messages
         return ChatTurnContext(

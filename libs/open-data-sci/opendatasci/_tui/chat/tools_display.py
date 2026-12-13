@@ -28,7 +28,23 @@ from opendatasci.tools.dataset_info import (
 from opendatasci.tools.files import EditFileTool, ReadFileTool, WriteFileTool
 from opendatasci.tools.media import RenderImageTool
 from opendatasci.tools.messaging import ListAgentsTool, MessageAgentTool
-from opendatasci.tools.modes import ExitPlanModeTool, ExitSelfReviewModeTool, SwitchModeTool
+from opendatasci.tools.modes import (
+    ExitNotebookModeTool,
+    ExitPlanModeTool,
+    ExitSelfReviewModeTool,
+    SwitchModeTool,
+)
+from opendatasci.tools.notebooks import (
+    ClearCellOutputTool,
+    DeleteCellTool,
+    EditCellTool,
+    GrepNotebookTool,
+    ListNotebooksTool,
+    MoveCellTool,
+    ReadCellTool,
+    RestartKernelTool,
+    RunCellTool,
+)
 from opendatasci.tools.python_env import InstallFromPyPITool
 from opendatasci.tools.skills import ListSkillsTool, LoadSkillTool
 from opendatasci.tools.tasks import (
@@ -157,3 +173,18 @@ register(
     ExitSelfReviewModeTool.TOOL_NAME,
     ToolDisplay(label="Done reviewing progress", summary_arg="summary"),
 )
+register(
+    ExitNotebookModeTool.TOOL_NAME,
+    ToolDisplay(label="Leaving notebook mode", summary_arg="summary"),
+)
+register(ListNotebooksTool.TOOL_NAME, ToolDisplay(label="Listing notebooks", summary_arg="summary"))
+register(GrepNotebookTool.TOOL_NAME, ToolDisplay(label="Searching notebook", summary_arg="summary"))
+register(ReadCellTool.TOOL_NAME, ToolDisplay(label="Reading cell", summary_arg="summary"))
+register(EditCellTool.TOOL_NAME, ToolDisplay(label="Editing cell", summary_arg="summary"))
+register(DeleteCellTool.TOOL_NAME, ToolDisplay(label="Deleting cell", summary_arg="summary"))
+register(MoveCellTool.TOOL_NAME, ToolDisplay(label="Moving cell", summary_arg="summary"))
+register(
+    ClearCellOutputTool.TOOL_NAME, ToolDisplay(label="Clearing outputs", summary_arg="summary")
+)
+register(RunCellTool.TOOL_NAME, ToolDisplay(label="Running cell", summary_arg="summary"))
+register(RestartKernelTool.TOOL_NAME, ToolDisplay(label="Restarting kernel", summary_arg="summary"))

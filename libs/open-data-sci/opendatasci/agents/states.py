@@ -12,6 +12,7 @@ from opendatasci.memory.chat_memory import (
     ChatHistoryCompaction,
     ChatTurnSummary,
 )
+from opendatasci.memory.plans import Plan
 from opendatasci.skills.base import Skill, SkillFile
 
 
@@ -73,7 +74,11 @@ class AgentState(BaseAgentState):
     active_skills: list[Skill] = field(default_factory=list)
     active_skill_files: list[SkillFile] = field(default_factory=list)
     is_plan_mode: bool = False
+    # Recorded by exit_plan_mode and recalled on every turn until /clear.
+    plan: Plan | None = None
     is_self_review_mode: bool = False
+    # Kept from one turn to the next, unlike the other modes.
+    is_notebook_mode: bool = False
 
 
 @dataclass

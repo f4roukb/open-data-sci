@@ -1,6 +1,7 @@
 """Unit tests for opendatasci.tools.base."""
 
-from typing import Any, ClassVar
+import inspect
+from typing import Any, ClassVar, get_args
 
 import opendatasci.tools.factory  # noqa: F401  (imports every tool module)
 from opendatasci.tools.base import OpenDataSciBaseTool
@@ -42,6 +43,16 @@ class TestToolName:
             "switch_mode",
             "exit_plan_mode",
             "exit_self_review_mode",
+            "exit_notebook_mode",
+            "list_notebooks",
+            "grep_notebook",
+            "read_cell",
+            "edit_cell",
+            "delete_cell",
+            "move_cell",
+            "clear_cell_output",
+            "run_cell",
+            "restart_kernel",
             "task",
             "check_task",
             "list_tasks",
@@ -67,6 +78,10 @@ class TestToolName:
         }
 
 
+_SEES_ONLY = "The user sees only these updates and your final answer"
+_LEAVE_OUT = "leave it out when there's nothing new to say"
+
+
 def test_every_communication_follows_on_from_the_previous_ones() -> None:
     """Updates read as one story, not as independent messages (see the TUI's
     Display > Tool calls setting, which shows only these by default)."""
@@ -77,5 +92,59 @@ def test_every_communication_follows_on_from_the_previous_ones() -> None:
         and "communication" in cls.CallArgs.model_fields
         and cls.model_fields["description"].default  # execute builds its own (test_coding)
         and "follows on from your previous ones" not in cls.model_fields["description"].default
+    ]
+    assert undescribed == []
+
+
+def test_every_communication_says_the_user_sees_only_the_updates_and_the_answer() -> None:
+    """With tool calls hidden, the updates are all the user sees until the answer."""
+    undescribed = [
+        cls.TOOL_NAME
+        for cls in opendatasci_tool_classes()
+        if hasattr(cls, "CallArgs")
+        and "communication" in cls.CallArgs.model_fields
+        and cls.model_fields["description"].default  # execute builds its own (test_coding)
+        and _SEES_ONLY not in " ".join(cls.model_fields["description"].default.split())
+    ]
+    assert undescribed == []
+
+
+def _tools_with_communication() -> list[type[OpenDataSciBaseTool]]:
+    return [
+        cls
+        for cls in opendatasci_tool_classes()
+        if hasattr(cls, "CallArgs") and "communication" in cls.CallArgs.model_fields
+    ]
+
+
+def test_communication_is_optional_in_every_tool() -> None:
+    """Sometimes there's nothing new to say: the model may leave it out or send null."""
+    required = [
+        cls.TOOL_NAME
+        for cls in _tools_with_communication()
+        if (field := cls.CallArgs.model_fields["communication"]).is_required()
+        or field.default is not None
+        or type(None) not in get_args(field.annotation)
+    ]
+    assert required == []
+
+
+def test_every_tool_runs_without_communication() -> None:
+    """LangChain passes only the arguments the model sent, so ``_arun`` needs a default."""
+    without_default = [
+        cls.TOOL_NAME
+        for cls in _tools_with_communication()
+        if (param := inspect.signature(cls._arun).parameters.get("communication")) is not None
+        and param.default is inspect.Parameter.empty
+    ]
+    assert without_default == []
+
+
+def test_every_communication_says_it_can_be_left_out() -> None:
+    undescribed = [
+        cls.TOOL_NAME
+        for cls in _tools_with_communication()
+        if cls.model_fields["description"].default  # execute builds its own (test_coding)
+        and _LEAVE_OUT not in " ".join(cls.model_fields["description"].default.split())
     ]
     assert undescribed == []

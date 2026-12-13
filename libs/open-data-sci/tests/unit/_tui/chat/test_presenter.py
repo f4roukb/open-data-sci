@@ -237,24 +237,18 @@ class TestDisplayFalse:
         comm_block.dismiss.assert_not_called()
         comm_block.upgrade.assert_called_once_with("", "")
 
-    async def test_pending_comm_block_dismissed_when_hidden_and_narration_present(self) -> None:
-        """When the agent already narrated in a regular message, the hidden
-        tool's comm block is redundant and must be retracted."""
+    async def test_no_update_is_shown_when_the_agent_already_said_what_it_is_doing(
+        self,
+    ) -> None:
+        """The agent's own text covers the step: mounting the update only to
+        remove it when the call fires would flash it on screen."""
         p, ui = self._setup()
-        comm_block = MagicMock()
-        comm_block.is_running.return_value = True
-        ui.add_ephemeral_block.return_value = comm_block
-        await p.handle_token(TokenEvent(content="I'm saving my notes now."))
+        await p.handle_token(TokenEvent(content="I'll ask which column to use."))
         p.handle_tool_communication(
-            ToolCommunicationEvent(
-                content="Saving notes…",
-                tool_call_id="h1",
-                tool_name="internal_action",
-            )
+            ToolCommunicationEvent(content="Asking…", tool_call_id="h1", tool_name="ask_user_mcq")
         )
         await p.handle_tool_call(_hidden_tool_call("h1"))
-        comm_block.dismiss.assert_called_once()
-        comm_block.upgrade.assert_not_called()
+        ui.add_ephemeral_block.assert_not_called()
 
     async def test_comm_for_registered_hidden_tool_creates_comm_only_block(self) -> None:
         """The user must still get updates for hidden tools: their comm
@@ -342,6 +336,28 @@ class TestToolCallsHidden:
         await p.handle_tool_call(_visible_tool_call("tc1"))
         p.handle_tool_result(ToolResultEvent(tool_call_id="tc1"))
         ui.add_ephemeral_block.assert_not_called()
+
+    async def test_each_steps_text_starts_a_new_message(self) -> None:
+        p, ui, _ = self._setup()
+        first = ui.add_message.return_value
+        await p.handle_token(_token("The data has 3 tables."))
+        await p.handle_tool_call(_visible_tool_call("tc1"))
+        p.handle_tool_result(ToolResultEvent(tool_call_id="tc1"))
+        await p.handle_token(_token("The orders table is the largest."))
+
+        assert ui.add_message.call_count == 2
+        first.finish.assert_awaited_once()
+
+    async def test_an_update_is_shown_after_an_earlier_step_wrote_text(self) -> None:
+        p, ui, block = self._setup()
+        await p.handle_token(_token("The data has 3 tables."))
+        await p.handle_tool_call(_visible_tool_call("tc1"))
+        p.handle_tool_result(ToolResultEvent(tool_call_id="tc1"))
+        p.handle_tool_communication(_tool_comm("tc2", "Now counting rows per table."))
+        await p.handle_tool_call(_visible_tool_call("tc2"))
+
+        ui.add_ephemeral_block.assert_called_once_with("Now counting rows per table.", "", "")
+        block.dismiss.assert_not_called()
 
     async def test_workers_progress_is_still_shown(self) -> None:
         p, ui, _ = self._setup()

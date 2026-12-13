@@ -35,7 +35,7 @@ class LoadSkillTool(OpenDataSciBaseTool):
         model_config = ConfigDict(arbitrary_types_allowed=True)
 
         summary: str
-        communication: str
+        communication: str | None = None
         state: Annotated[AgentState, InjectedState]
         tool_call_id: Annotated[str, InjectedToolCallId]
         skill_name: str | None = None
@@ -67,8 +67,10 @@ Args:
     file:          Path of a file bundled with the skill, relative to the
                    skill (e.g. ``"references/exploratory_analysis.md"``).
     summary:       3-4 word status label (e.g. "Loading data science skill").
-    communication: Brief update to the user that follows on from your previous ones:
-                   what you're doing next, given what you've done so far
+    communication: Optional update to the user that follows on from your previous ones:
+                   what you've found and what you're doing next. The user sees only
+                   these updates and your final answer, so keep them informed as you go,
+                   but leave it out when there's nothing new to say
                    (e.g. "Let me load the data science skill for this task.").\
 """
     args_schema: type[BaseModel] = CallArgs
@@ -79,9 +81,9 @@ Args:
     async def _arun(
         self,
         summary: str,
-        communication: str,
         state: AgentState,
         tool_call_id: str,
+        communication: str | None = None,
         skill_name: str | None = None,
         file: str | None = None,
         **kwargs: Any,
@@ -134,7 +136,7 @@ class ListSkillsTool(OpenDataSciBaseTool):
 
     class CallArgs(BaseModel):
         summary: str
-        communication: str
+        communication: str | None = None
 
     TOOL_NAME: ClassVar[str] = "list_skills"
     name: str = TOOL_NAME
@@ -146,8 +148,10 @@ Returns a JSON object with ``skills``: a list of ``{name, description}``.
 
 Args:
     summary:       3-4 word status label (e.g. "Checking available skills").
-    communication: Brief update to the user that follows on from your previous ones:
-                   what you're doing next, given what you've done so far
+    communication: Optional update to the user that follows on from your previous ones:
+                   what you've found and what you're doing next. The user sees only
+                   these updates and your final answer, so keep them informed as you go,
+                   but leave it out when there's nothing new to say
                    (e.g. "Let me check what skills are available.").\
 """
     args_schema: type[BaseModel] = CallArgs
@@ -155,7 +159,7 @@ Args:
     skill_store: BaseSkillStore
 
     @override
-    async def _arun(self, summary: str, communication: str, **kwargs: Any) -> str:
+    async def _arun(self, summary: str, communication: str | None = None, **kwargs: Any) -> str:
         skills = await self.skill_store.list_skills()
         return json.dumps(
             {

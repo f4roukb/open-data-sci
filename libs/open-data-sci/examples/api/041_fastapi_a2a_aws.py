@@ -6,10 +6,9 @@ request and nothing is written to local disk:
 
     workspace        S3             S3Workspace
     skills           S3             S3SkillStore (+ the built-in skills)
-    sessions         DynamoDB       DynamoDBSessionManager
     dataset context  DynamoDB       DynamoDBContextStore
     background tasks DynamoDB (+S3) DynamoDBBackgroundTaskManager
-    checkpoints      DynamoDB       DynamoDBSaver
+    conversations    DynamoDB       DynamoDBSaver (keyed by tenant and contextId)
     code execution   AgentCore      AgentCoreSandboxFactory
     MCP servers      S3 (+secrets)  S3MCPServerStore
     A2A task records Aurora/RDS     the A2A SDK's DatabaseTaskStore (see below)
@@ -20,7 +19,7 @@ Prerequisites:
 
     Create the tables and buckets first (see docs/api/cloud.md) and set:
         ODS_DATA_BUCKET, ODS_SKILLS_BUCKET, ODS_OUTPUTS_BUCKET, ODS_CONFIG_BUCKET
-        ODS_SESSIONS_TABLE, ODS_CONTEXT_TABLE, ODS_TASKS_TABLE, ODS_CHECKPOINTS_TABLE
+        ODS_CONTEXT_TABLE, ODS_TASKS_TABLE, ODS_CHECKPOINTS_TABLE
         ODS_INTERPRETER_ID      (custom AgentCore code interpreter, whose role allows nothing)
         ODS_TENANT_ROLE_ARN     (e.g. arn:aws:iam::123456789012:role/ods-tenant-{tenant})
         ODS_PUBLIC_URL          (where clients reach this service)
@@ -48,7 +47,6 @@ from opendatasci.configs import OpenDataSciMode
 from opendatasci.context.aws_context_store import DynamoDBContextStore
 from opendatasci.integrations.aws_mcp_server_store import S3MCPServerStore
 from opendatasci.sandbox.aws_sandbox import AgentCoreSandboxFactory
-from opendatasci.session.aws_session_manager import DynamoDBSessionManager
 from opendatasci.skills.aws_skill_store import S3SkillStore
 from opendatasci.skills.desktop_store import DesktopSkillStore
 from opendatasci.tasks.aws_task_manager import DynamoDBBackgroundTaskManager
@@ -58,7 +56,7 @@ RPC_URL = "/a2a"
 
 # ── Shared, process-wide clients and stores ───────────────────────────────────
 
-# The service's own tables (sessions, context, tasks, checkpoints).
+# The service's own tables (context, tasks, checkpoints).
 ddb = boto3.client("dynamodb")
 
 config = OpenDataSciConfig(
@@ -100,12 +98,6 @@ def build_agent(tenant: str, context_id: str) -> Agent:
         session_id=context_id,
         tenant_id=tenant,
         config=config,
-        session_manager=DynamoDBSessionManager(
-            table_name=os.environ["ODS_SESSIONS_TABLE"],
-            tenant_id=tenant,
-            session_id=context_id,
-            client=ddb,
-        ),
         context_store=DynamoDBContextStore(
             table_name=os.environ["ODS_CONTEXT_TABLE"],
             tenant_id=tenant,

@@ -64,7 +64,7 @@ class QueryDatabaseTool(OpenDataSciBaseTool):
         sql: str
         output: str
         summary: str
-        communication: str
+        communication: str | None = None
 
     TOOL_NAME: ClassVar[str] = "query_database"
     name: str = TOOL_NAME
@@ -97,8 +97,10 @@ Args:
     sql:           The query.
     output:        Workspace-relative path of the Parquet file to write (e.g. "data/orders.parquet").
     summary:       3-4 word status label (e.g. "Querying monthly orders").
-    communication: Brief update to the user that follows on from your previous ones:
-                   what you're doing next, given what you've done so far
+    communication: Optional update to the user that follows on from your previous ones:
+                   what you've found and what you're doing next. The user sees only
+                   these updates and your final answer, so keep them informed as you go,
+                   but leave it out when there's nothing new to say
                    (e.g. "The schema has an orders table; let me pull last year's orders.")."""
         return self
 
@@ -126,7 +128,7 @@ Args:
         sql: str,
         output: str,
         summary: str,
-        communication: str,
+        communication: str | None = None,
         **kwargs: Any,
     ) -> str:
         url = self.connections.get(connection)

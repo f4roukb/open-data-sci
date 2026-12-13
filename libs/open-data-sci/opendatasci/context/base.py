@@ -7,7 +7,6 @@ from pathlib import PurePath
 from typing import Any, Literal, Self
 
 from opendatasci.context import okf
-from opendatasci.context.plans import Plan
 
 Concept = tuple[dict[str, Any], str]
 """An OKF concept as ``(frontmatter, body)``."""
@@ -23,12 +22,11 @@ _CONCEPT_TITLES: dict[ConceptKind, str] = {
 
 
 class BaseContextStore(ABC):
-    """Context store for dataset notes, profile cards, and session plans.
+    """Context store for dataset notes and profile cards.
 
     Dataset notes and profile cards persist across agent sessions and are keyed
     by the dataset's content hash; stores keep them as Open Knowledge Format
-    concepts (:mod:`opendatasci.context.okf`).  Plans are scoped to a session
-    and keyed by ``session_id``.
+    concepts (:mod:`opendatasci.context.okf`).
     """
 
     @abstractmethod
@@ -104,21 +102,6 @@ class BaseContextStore(ABC):
         self, hash_hex: str, kind: ConceptKind, meta: dict[str, Any], body: str
     ) -> str:
         """Store the dataset's *kind* concept and return where it is stored."""
-        ...
-
-    @abstractmethod
-    async def get_current_plan(self, session_id: str) -> Plan | None:
-        """Return the most recent plan for *session_id*, or ``None``."""
-        ...
-
-    @abstractmethod
-    async def save_plan(self, session_id: str, content: str) -> None:
-        """Persist a new plan with *content* for *session_id*."""
-        ...
-
-    @abstractmethod
-    async def clear_plans(self, session_id: str) -> None:
-        """Delete every persisted plan for *session_id*."""
         ...
 
 

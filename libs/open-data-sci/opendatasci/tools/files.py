@@ -74,7 +74,7 @@ class ReadFileTool(_FileTool):
     class CallArgs(BaseModel):
         path: str
         summary: str
-        communication: str
+        communication: str | None = None
         offset: int = 1
         limit: int = _DEFAULT_LINE_LIMIT
 
@@ -95,8 +95,10 @@ Args:
     offset:        First line to return (1-based). Defaults to 1.
     limit:         Maximum number of lines to return. Defaults to {_DEFAULT_LINE_LIMIT}.
     summary:       3-4 word status label (e.g. "Reading train script").
-    communication: Brief update to the user that follows on from your previous ones:
-                   what you're doing next, given what you've done so far
+    communication: Optional update to the user that follows on from your previous ones:
+                   what you've found and what you're doing next. The user sees only
+                   these updates and your final answer, so keep them informed as you go,
+                   but leave it out when there's nothing new to say
                    (e.g. "Let me look at the training script.").\
 """
     args_schema: type[BaseModel] = CallArgs
@@ -106,7 +108,7 @@ Args:
         self,
         path: str,
         summary: str,
-        communication: str,
+        communication: str | None = None,
         offset: int = 1,
         limit: int = _DEFAULT_LINE_LIMIT,
         **kwargs: Any,
@@ -143,7 +145,7 @@ class EditFileTool(_FileTool):
         old_text: str
         new_text: str
         summary: str
-        communication: str
+        communication: str | None = None
         replace_all: bool = False
 
     TOOL_NAME: ClassVar[str] = "edit_file"
@@ -163,8 +165,10 @@ Args:
     new_text:      Replacement text.
     replace_all:   Replace every occurrence of old_text. Defaults to false.
     summary:       3-4 word status label (e.g. "Fixing loader path").
-    communication: Brief update to the user that follows on from your previous ones:
-                   what you're doing next, given what you've done so far
+    communication: Optional update to the user that follows on from your previous ones:
+                   what you've found and what you're doing next. The user sees only
+                   these updates and your final answer, so keep them informed as you go,
+                   but leave it out when there's nothing new to say
                    (e.g. "Let me fix the data path in the loader.").\
 """
     args_schema: type[BaseModel] = CallArgs
@@ -176,7 +180,7 @@ Args:
         old_text: str,
         new_text: str,
         summary: str,
-        communication: str,
+        communication: str | None = None,
         replace_all: bool = False,
         **kwargs: Any,
     ) -> str:
@@ -217,7 +221,7 @@ class WriteFileTool(_FileTool):
         path: str
         content: str
         summary: str
-        communication: str
+        communication: str | None = None
 
     TOOL_NAME: ClassVar[str] = "write_file"
     name: str = TOOL_NAME
@@ -232,15 +236,17 @@ Args:
                    directories are created.
     content:       The full file content.
     summary:       3-4 word status label (e.g. "Writing report").
-    communication: Brief update to the user that follows on from your previous ones:
-                   what you're doing next, given what you've done so far
+    communication: Optional update to the user that follows on from your previous ones:
+                   what you've found and what you're doing next. The user sees only
+                   these updates and your final answer, so keep them informed as you go,
+                   but leave it out when there's nothing new to say
                    (e.g. "Let me write up the findings.").\
 """
     args_schema: type[BaseModel] = CallArgs
 
     @override
     async def _arun(
-        self, path: str, content: str, summary: str, communication: str, **kwargs: Any
+        self, path: str, content: str, summary: str, communication: str | None = None, **kwargs: Any
     ) -> str:
         try:
             current = (await self.workspace.read_file(path)).version

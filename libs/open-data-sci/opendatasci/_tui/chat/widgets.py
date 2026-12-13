@@ -32,6 +32,7 @@ except ImportError:
 from opendatasci._tui import tips
 from opendatasci._tui.chat.commands import SLASH_COMMANDS
 from opendatasci._tui.chat.models import SPINNER, SPINNER_INTERVAL
+from opendatasci._tui.chat.path_links import path_link_parser
 from opendatasci._tui.style.theme import active as theme
 
 logger = logging.getLogger(__name__)
@@ -318,9 +319,10 @@ class MessageBubble(Widget):
       call arriving immediately after can never be double-written.
     """
 
-    def __init__(self, role: str, content: str = "") -> None:
+    def __init__(self, role: str, content: str = "", *, workspace_root: Path | None = None) -> None:
         super().__init__()
         self._role = role
+        self._workspace_root = workspace_root  # agent messages link the paths under it
         self._content = content
         self._inner: Static | TUIMarkdown | None = None
         self._stream: MarkdownStream | None = None
@@ -332,7 +334,8 @@ class MessageBubble(Widget):
     def compose(self) -> ComposeResult:
         inner: Static | TUIMarkdown
         if self._role == "agent":
-            md = TUIMarkdown("")
+            root = self._workspace_root
+            md = TUIMarkdown("", parser_factory=path_link_parser(root) if root else None)
             md.code_dark_theme = "github-dark"  # type: ignore[attr-defined]
             inner = md
         else:
@@ -739,7 +742,7 @@ class CommandApprovalPrompt(Widget):
     CommandApprovalPrompt {
         height: auto;
         padding: 0 2;
-        margin-bottom: 1;
+        margin: 1 0;
         border-left: thick $ods-warning;
     }
     """
@@ -839,30 +842,30 @@ class ThinkingBlock(Static):
     ThinkingBlock {
         height: auto;
         padding: 0 0 0 3;
-        margin-bottom: 1;
+        margin: 1 0;
     }
     """
 
     def __init__(self) -> None:
-        super().__init__("")
         self._spin_idx = 0
         self._spin_timer: Timer | None = None
+        super().__init__(self._markup())
 
     def on_mount(self) -> None:
         self._spin_timer = self.set_interval(SPINNER_INTERVAL, self._tick)
-        self._update_display()
 
     def _tick(self) -> None:
         self._spin_idx = (self._spin_idx + 1) % len(SPINNER)
         self._update_display()
 
-    def _update_display(self) -> None:
+    def _markup(self) -> Text:
         spin = SPINNER[self._spin_idx]
-        self.update(
-            Text.from_markup(
-                f"[dim {theme['text_muted']}]{spin} Thinking[/dim {theme['text_muted']}]"
-            )
+        return Text.from_markup(
+            f"[dim {theme['text_muted']}]{spin} Thinking[/dim {theme['text_muted']}]"
         )
+
+    def _update_display(self) -> None:
+        self.update(self._markup())
 
     def dismiss(self) -> None:
         self.remove()
@@ -1025,6 +1028,8 @@ class ImageBlock(Widget):
 class ChatPane(Widget):
     """Left pane: scrollable message history + input bar."""
 
+    workspace_root: Path | None = None  # set once the agent's workspace is known
+
     def compose(self) -> ComposeResult:
         yield MessagesContainer(id="messages")
         yield PendingMessagePanel(id="pending-panel")
@@ -1051,7 +1056,7 @@ class ChatPane(Widget):
         container.mount(widget)
 
     def add_message(self, role: str, content: str = "") -> MessageBubble:
-        bubble = MessageBubble(role, content)
+        bubble = MessageBubble(role, content, workspace_root=self.workspace_root)
         self._mount_in_messages(bubble)
         return bubble
 
@@ -1133,7 +1138,11 @@ class ToolCallBlock(Static):
     ToolCallBlock {
         height: auto;
         padding: 0 0 0 3;
-        margin-bottom: 1;
+        margin: 1 0;
+    }
+    /* Consecutive updates sit on consecutive lines; other items keep their gap. */
+    ToolCallBlock.-update {
+        margin: 0;
     }
     """
 
@@ -1144,7 +1153,6 @@ class ToolCallBlock(Static):
         summary: str,
         task_summaries: list[str] | None = None,
     ) -> None:
-        super().__init__("")
         self._communication: str | None = communication
         self._label = label
         self._summary = summary
@@ -1157,11 +1165,11 @@ class ToolCallBlock(Static):
         self._error = False
         self._spin_idx = 0
         self._spin_timer: Timer | None = None
+        super().__init__(self._markup(), classes="-update" if self._is_update() else None)
 
     def on_mount(self) -> None:
         if not self._done:
             self._spin_timer = self.set_interval(SPINNER_INTERVAL, self._tick)
-        self._refresh()
 
     def _tick(self) -> None:
         self._spin_idx = (self._spin_idx + 1) % len(SPINNER)
@@ -1190,7 +1198,14 @@ class ToolCallBlock(Static):
         spin = SPINNER[self._spin_idx]
         return f"[bold {theme['tool_running']}]{prefix}{spin} {safe_text}[/bold {theme['tool_running']}]"
 
+    def _is_update(self) -> bool:
+        """True for a communication-only block: an update, with no tool status."""
+        return not (self._task_summaries or self._label or self._summary)
+
     def _refresh(self) -> None:
+        self.update(self._markup())
+
+    def _markup(self) -> Text:
         lines: list[str] = []
         if self._task_summaries:
             all_terminal = all(s != "running" for s in self._task_statuses)
@@ -1228,7 +1243,7 @@ class ToolCallBlock(Static):
                     lines.append(self._status_markup(self._communication))
             else:
                 lines.append(self._status_markup(display))
-        self.update(Text.from_markup("\n".join(lines)))
+        return Text.from_markup("\n".join(lines))
 
     def _stop_spinner(self) -> None:
         """Stop the spinner timer (called when all workers reach a terminal state)."""
@@ -1273,6 +1288,7 @@ class ToolCallBlock(Static):
         """Replace the generic pending label with the real tool label/summary once tool_call fires."""
         self._label = label
         self._summary = summary
+        self.set_class(self._is_update(), "-update")
         self._refresh()
 
     def set_done(self) -> None:

@@ -16,10 +16,10 @@ from langchain_core.tools import BaseTool
 from langchain_core.tools.base import InjectedToolCallId
 from langgraph.prebuilt import InjectedState
 from langgraph.types import Command
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_validator
 
 from opendatasci.agents.states import AgentState
-from opendatasci.context.base import BaseContextStore
+from opendatasci.memory.plans import Plan
 from opendatasci.skills.base import BaseSkillStore
 from opendatasci.tools.base import OpenDataSciBaseTool
 
@@ -29,6 +29,7 @@ class AgentMode(str, Enum):
 
     PLAN = "plan"
     SELF_REVIEW = "self_review"
+    NOTEBOOK = "notebook"
 
 
 def _active_mode(state: AgentState) -> AgentMode | None:
@@ -36,6 +37,8 @@ def _active_mode(state: AgentState) -> AgentMode | None:
         return AgentMode.PLAN
     if state.is_self_review_mode:
         return AgentMode.SELF_REVIEW
+    if state.is_notebook_mode:
+        return AgentMode.NOTEBOOK
     return None
 
 
@@ -47,7 +50,7 @@ class SwitchModeTool(OpenDataSciBaseTool):
 
         mode: AgentMode
         summary: str
-        communication: str
+        communication: str | None = None
         state: Annotated[AgentState, InjectedState]
         tool_call_id: Annotated[str, InjectedToolCallId]
         skill: str | None = None
@@ -63,8 +66,10 @@ to execution.
 Args:
     mode:          Which mode to enter: "plan" or "self_review".
     summary:       3-4 word status label (e.g. "Planning next steps").
-    communication: Brief update to the user that follows on from your previous ones:
-                   what you're doing next, given what you've done so far
+    communication: Optional update to the user that follows on from your previous ones:
+                   what you've found and what you're doing next. The user sees only
+                   these updates and your final answer, so keep them informed as you go,
+                   but leave it out when there's nothing new to say
                    (e.g. "This task has several interdependent steps — let me plan it first.").
     skill:         Optional skill profile to load before reviewing, only used
                    when mode is "self_review" (e.g. "data-science"). Omit to
@@ -73,17 +78,36 @@ Args:
     args_schema: type[BaseModel] = CallArgs
 
     skill_store: BaseSkillStore
-    context_store: BaseContextStore | None = None
-    session_id: str | None = None
+    # Whether the agent has notebooks (BaseIPythonNotebookManager) to work in.
+    notebooks: bool = False
+
+    @model_validator(mode="after")
+    def _describe_notebook_mode(self) -> "SwitchModeTool":
+        if self.notebooks:
+            self.description = (
+                self.description.replace(
+                    "Switch into Plan Mode or Self-Review Mode.",
+                    "Switch into Plan Mode, Self-Review Mode or Notebook Mode.",
+                )
+                .replace(
+                    'Which mode to enter: "plan" or "self_review".',
+                    'Which mode to enter: "plan", "self_review" or "notebook".',
+                )
+                .replace(
+                    "to return to execution.",
+                    "to return to execution, or ``exit_notebook_mode`` to leave notebook mode.",
+                )
+            )
+        return self
 
     @override
     async def _arun(
         self,
         mode: AgentMode,
         summary: str,
-        communication: str,
         state: AgentState,
         tool_call_id: str,
+        communication: str | None = None,
         skill: str | None = None,
         **kwargs: Any,
     ) -> Command[AgentState]:
@@ -107,23 +131,11 @@ Args:
 
         if mode is AgentMode.PLAN:
             return self._enter_plan_mode(tool_call_id)
+        if mode is AgentMode.NOTEBOOK:
+            return self._enter_notebook_mode(tool_call_id)
         return await self._enter_self_review_mode(skill, tool_call_id)
 
     def _enter_plan_mode(self, tool_call_id: str) -> Command[AgentState]:
-        if self.context_store is None or self.session_id is None:
-            return Command(
-                update={
-                    "messages": [
-                        ToolMessage(
-                            content=(
-                                "Plan mode is unavailable in this session "
-                                "(no persistent context store configured)."
-                            ),
-                            tool_call_id=tool_call_id,
-                        )
-                    ]
-                }
-            )
         return Command(
             update={
                 "is_plan_mode": True,
@@ -136,6 +148,24 @@ Args:
                         tool_call_id=tool_call_id,
                     )
                 ],
+            }
+        )
+
+    def _enter_notebook_mode(self, tool_call_id: str) -> Command[AgentState]:
+        if not self.notebooks:
+            content = "Notebook mode is unavailable in this session (no notebooks)."
+            return Command(
+                update={"messages": [ToolMessage(content=content, tool_call_id=tool_call_id)]}
+            )
+        content = (
+            "Notebook mode active. Work in notebooks: edit_cell writes cells and run_cell "
+            "runs them in the notebook's kernel, which keeps variables between cells. "
+            "Call exit_notebook_mode to go back to running commands with execute."
+        )
+        return Command(
+            update={
+                "is_notebook_mode": True,
+                "messages": [ToolMessage(content=content, tool_call_id=tool_call_id)],
             }
         )
 
@@ -180,7 +210,7 @@ class ExitPlanModeTool(OpenDataSciBaseTool):
     class CallArgs(BaseModel):
         final_plan: str
         summary: str
-        communication: str
+        communication: str | None = None
         tool_call_id: Annotated[str, InjectedToolCallId]
 
     TOOL_NAME: ClassVar[str] = "exit_plan_mode"
@@ -195,23 +225,27 @@ feeds naturally into the next.
 Args:
     final_plan:    The complete, ordered plan.
     summary:       3-4 word status label (e.g. "Plan ready").
-    communication: Brief update to the user that follows on from your previous ones:
-                   what you're doing next, given what you've done so far
+    communication: Optional update to the user that follows on from your previous ones:
+                   what you've found and what you're doing next. The user sees only
+                   these updates and your final answer, so keep them informed as you go,
+                   but leave it out when there's nothing new to say
                    (e.g. "Plan complete — starting execution.").\
 """
     args_schema: type[BaseModel] = CallArgs
 
-    context_store: BaseContextStore
-    session_id: str
-
     @override
     async def _arun(
-        self, final_plan: str, summary: str, communication: str, tool_call_id: str, **kwargs: Any
+        self,
+        final_plan: str,
+        summary: str,
+        tool_call_id: str,
+        communication: str | None = None,
+        **kwargs: Any,
     ) -> Command[AgentState]:
-        await self.context_store.save_plan(self.session_id, final_plan)
         return Command(
             update={
                 "is_plan_mode": False,
+                "plan": Plan(content=final_plan),
                 "messages": [
                     ToolMessage(
                         content=(
@@ -231,7 +265,7 @@ class ExitSelfReviewModeTool(OpenDataSciBaseTool):
     class CallArgs(BaseModel):
         review: str
         summary: str
-        communication: str
+        communication: str | None = None
         tool_call_id: Annotated[str, InjectedToolCallId]
 
     TOOL_NAME: ClassVar[str] = "exit_self_review_mode"
@@ -250,15 +284,22 @@ Args:
                    Describe any missteps, incorrect assumptions, or missed steps — or
                    confirm that your progress is sound.
     summary:       3-4 word status label (e.g. "Review complete").
-    communication: Brief update to the user that follows on from your previous ones:
-                   what you're doing next, given what you've done so far
+    communication: Optional update to the user that follows on from your previous ones:
+                   what you've found and what you're doing next. The user sees only
+                   these updates and your final answer, so keep them informed as you go,
+                   but leave it out when there's nothing new to say
                    (e.g. "Review done — continuing execution.").\
 """
     args_schema: type[BaseModel] = CallArgs
 
     @override
     async def _arun(
-        self, review: str, summary: str, communication: str, tool_call_id: str, **kwargs: Any
+        self,
+        review: str,
+        summary: str,
+        tool_call_id: str,
+        communication: str | None = None,
+        **kwargs: Any,
     ) -> Command[AgentState]:
         content = (
             f"Self-review complete. Review recorded:\n\n{review}\n\n"
@@ -273,33 +314,66 @@ Args:
         )
 
 
+class ExitNotebookModeTool(OpenDataSciBaseTool):
+    """Leave Notebook Mode, back to running commands."""
+
+    class CallArgs(BaseModel):
+        summary: str
+        communication: str | None = None
+        tool_call_id: Annotated[str, InjectedToolCallId]
+
+    TOOL_NAME: ClassVar[str] = "exit_notebook_mode"
+    name: str = TOOL_NAME
+    description: str = """\
+Leave Notebook Mode, back to execution mode and the ``execute`` tool. The
+notebooks and their kernels' variables stay, for when you switch back.
+
+Args:
+    summary:       3-4 word status label (e.g. "Leaving the notebook").
+    communication: Optional update to the user that follows on from your previous ones:
+                   what you've found and what you're doing next. The user sees only
+                   these updates and your final answer, so keep them informed as you go,
+                   but leave it out when there's nothing new to say.\
+"""
+    args_schema: type[BaseModel] = CallArgs
+
+    @override
+    async def _arun(
+        self, summary: str, tool_call_id: str, communication: str | None = None, **kwargs: Any
+    ) -> Command[AgentState]:
+        content = "You are back in execution mode: run commands with execute."
+        return Command(
+            update={
+                "is_notebook_mode": False,
+                "messages": [ToolMessage(content=content, tool_call_id=tool_call_id)],
+            }
+        )
+
+
+_EXIT_TOOL_NAMES = {
+    AgentMode.PLAN: ExitPlanModeTool.TOOL_NAME,
+    AgentMode.SELF_REVIEW: ExitSelfReviewModeTool.TOOL_NAME,
+    AgentMode.NOTEBOOK: ExitNotebookModeTool.TOOL_NAME,
+}
+
+
 def _exit_tool_name(mode: AgentMode) -> str:
-    if mode is AgentMode.PLAN:
-        return ExitPlanModeTool.TOOL_NAME
-    return ExitSelfReviewModeTool.TOOL_NAME
+    return _EXIT_TOOL_NAMES[mode]
 
 
-def create_mode_tools(
-    skill_store: BaseSkillStore,
-    context_store: BaseContextStore | None = None,
-    session_id: str | None = None,
-) -> list[BaseTool]:
+def create_mode_tools(skill_store: BaseSkillStore, *, notebooks: bool = False) -> list[BaseTool]:
     """Return the mode-switching tools for a session.
 
-    ``switch_mode`` and ``exit_self_review_mode`` are always
-    available. ``exit_plan_mode`` (and therefore plan mode itself) requires
-    both *context_store* and *session_id*, since the plan must be persisted
-    somewhere.
-
     Args:
-        skill_store:   Skill store used to resolve the optional ``skill`` argument.
-        context_store: Where completed plans are persisted, if available.
-        session_id:    Current session id, used as the plan's storage key.
+        skill_store: Skill store used to resolve the optional ``skill`` argument.
+        notebooks:   Whether the agent has notebooks, for notebook mode
+                     (``exit_notebook_mode``).
     """
     tools: list[BaseTool] = [
-        SwitchModeTool(skill_store=skill_store, context_store=context_store, session_id=session_id),
+        SwitchModeTool(skill_store=skill_store, notebooks=notebooks),
         ExitSelfReviewModeTool(),
+        ExitPlanModeTool(),
     ]
-    if context_store is not None and session_id is not None:
-        tools.append(ExitPlanModeTool(context_store=context_store, session_id=session_id))
+    if notebooks:
+        tools.append(ExitNotebookModeTool())
     return tools

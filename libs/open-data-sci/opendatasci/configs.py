@@ -205,6 +205,14 @@ class OpenDataSciConfig(BaseSettings):
     # Queries run outside the sandbox; the agent sees only the names.
     database_connections: dict[str, str] = Field(default_factory=dict, alias="DATABASE_CONNECTIONS")
 
+    # ── Tools ─────────────────────────────────────────────────────────────────
+    # Built-in tools turned off, and turned on, in /config > Tools. A tool in
+    # neither is as shipped. Turned on keeps a tool even if a release ships it
+    # off, but never gives the agent one whose requirement is missing (e.g.
+    # query_database without database connections).
+    disabled_tools: list[str] = Field(default_factory=list, alias="DISABLED_TOOLS")
+    enabled_tools: list[str] = Field(default_factory=list, alias="ENABLED_TOOLS")
+
     # ── Tool capability gates ───────────────────────────────────────────────
     # Controls whether the render_image tool is offered to the agent. The TUI
     # detects whether it's attached to a real interactive terminal at startup

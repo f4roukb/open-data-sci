@@ -9,7 +9,7 @@ from typing import Any, AsyncIterator
 
 from opendatasci.agents.agents import BaseOpenDataSciAgent, Invocation
 from opendatasci.communication.base import BaseCrossSessionCommunicationManager
-from opendatasci.sandbox.base import BaseSandbox
+from opendatasci.sandbox.base import BaseStatelessSandbox
 from opendatasci.streaming import AgentStreamEvent
 from opendatasci.tasks.base import BackgroundTaskManagerBase
 
@@ -26,7 +26,7 @@ class OpenDataSciTuiService:
     def __init__(
         self,
         agent: BaseOpenDataSciAgent,
-        sandbox: BaseSandbox,
+        sandbox: BaseStatelessSandbox,
         workspace_path: Path | None = None,
     ) -> None:
         self._agent = agent
@@ -47,6 +47,12 @@ class OpenDataSciTuiService:
     def task_manager(self) -> BackgroundTaskManagerBase:
         """The agent's background-task manager (see ``listen_task_updates``)."""
         return self._agent.task_manager
+
+    @property
+    def builtin_tools(self) -> dict[str, str]:
+        """The agent's built-in tools a user may turn on or off in /config: name
+        to short description."""
+        return self._agent.builtin_tools
 
     @property
     def cross_session_manager(self) -> BaseCrossSessionCommunicationManager | None:

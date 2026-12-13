@@ -8,7 +8,7 @@ import pytest
 from langchain_core.tools import BaseTool
 
 from opendatasci.human_inputs.human_approval import HumanApprovalBaseManager
-from opendatasci.sandbox.base import BaseSandbox, SandboxExecResult
+from opendatasci.sandbox.base import BaseStatelessSandbox, SandboxExecResult
 from opendatasci.tasks.base import BackgroundTaskManagerBase
 from opendatasci.tools.coding import (
     ExecuteTool,
@@ -20,9 +20,9 @@ _COMMAND_DECLINED_MESSAGE = ExecuteTool._COMMAND_DECLINED_MESSAGE
 
 
 def _sandbox(result: SandboxExecResult | None = None, platform: str = "Linux") -> MagicMock:
-    sandbox = MagicMock(spec=BaseSandbox)
+    sandbox = MagicMock(spec=BaseStatelessSandbox)
     sandbox.platform = platform
-    sandbox.execute_cli = AsyncMock(
+    sandbox.execute_command = AsyncMock(
         return_value=result or SandboxExecResult(success=True, stdout="ok")
     )
     return sandbox
@@ -117,7 +117,7 @@ class TestResultFormatting:
 
 class TestListPythonPackagesTool:
     def _tool(self, packages: list[str] | Exception) -> ListPythonPackagesTool:
-        sandbox = MagicMock(spec=BaseSandbox)
+        sandbox = MagicMock(spec=BaseStatelessSandbox)
         if isinstance(packages, Exception):
             sandbox.list_packages = AsyncMock(side_effect=packages)
         else:
@@ -177,6 +177,12 @@ class TestCreateCodingTools:
             assert f"on {platform}" in execute.description
             assert "python3 -c" in execute.description
             assert "follows on from your previous ones" in execute.description
+            assert "The user sees only these updates and your final answer" in " ".join(
+                execute.description.split()
+            )
+            assert "leave it out when there's nothing new to say" in " ".join(
+                execute.description.split()
+            )
 
 
 class TestExecute:
@@ -185,7 +191,7 @@ class TestExecute:
         sandbox = _sandbox(SandboxExecResult(success=True, stdout="True"))
         command = "python3 -c 'print(1 > 0)'"
         assert await _call(_worker_execute(sandbox), command) == "True"
-        sandbox.execute_cli.assert_awaited_once_with(command)
+        sandbox.execute_command.assert_awaited_once_with(command)
 
     @pytest.mark.asyncio
     async def test_the_main_agent_runs_in_the_foreground_by_default(self) -> None:
@@ -213,7 +219,7 @@ class TestExecuteInTheBackground:
         assert str(task_id) in result
         assert "check_task" in result
         assert "monitor_task" in result
-        sandbox.execute_cli.assert_not_awaited()
+        sandbox.execute_command.assert_not_awaited()
         assert manager.submit_task.call_args.kwargs["summary"] == "long job"
 
     @pytest.mark.asyncio
@@ -231,9 +237,9 @@ class TestExecuteInTheBackground:
 
         task_id = uuid4()
         assert await submitted["work"](task_id) == "42"
-        assert sandbox.execute_cli.call_args.args == ("python3 train.py",)
+        assert sandbox.execute_command.call_args.args == ("python3 train.py",)
 
-        await sandbox.execute_cli.call_args.kwargs["on_stdout_line"]("epoch 1")
+        await sandbox.execute_command.call_args.kwargs["on_stdout_line"]("epoch 1")
         manager.push_activity.assert_awaited_once_with(task_id, "epoch 1")
 
 
@@ -257,7 +263,7 @@ class TestExecuteApproval:
             _main_execute(sandbox, approval=approval), "rm tmp.txt", request_approval=True
         )
         assert approval.commands == ["rm tmp.txt"]
-        sandbox.execute_cli.assert_awaited_once_with("rm tmp.txt")
+        sandbox.execute_command.assert_awaited_once_with("rm tmp.txt")
         assert result == "ok"
 
     @pytest.mark.asyncio
@@ -266,7 +272,7 @@ class TestExecuteApproval:
         result = await _call(
             _main_execute(sandbox, approval=approval), "rm tmp.txt", request_approval=True
         )
-        sandbox.execute_cli.assert_not_awaited()
+        sandbox.execute_command.assert_not_awaited()
         assert result == _COMMAND_DECLINED_MESSAGE
 
     @pytest.mark.asyncio

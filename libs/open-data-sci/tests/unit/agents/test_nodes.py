@@ -112,6 +112,29 @@ class TestAgentNode:
         assert sent[1] is recap_message
         assert sent[2].content == to_text_content_blocks("q")
 
+    async def test_the_conversations_plan_is_recalled(self) -> None:
+        from opendatasci.memory.plans import Plan
+
+        from opendatasci.agents.chat_history import ChatHistoryBuilder
+        from opendatasci.memory.chat_memory import ChatTurnContext
+
+        mock_builder = MagicMock(spec=ChatHistoryBuilder)
+        mock_builder.build = AsyncMock(
+            return_value=ChatTurnContext(
+                messages=[], turn_summaries=[], chat_history_compaction=None
+            )
+        )
+        llm = AsyncMock()
+        llm.ainvoke = AsyncMock(return_value=AIMessage(content="ok"))
+        node = AgentNode(
+            get_llm_with_tools=lambda state: llm,
+            build_system_context=_one_system,
+            chat_history_builder=mock_builder,
+        )
+        plan = Plan(content="1. do X")
+        await node.ainvoke(AgentState(plan=plan))
+        assert mock_builder.build.call_args.kwargs["plan"] == plan
+
     async def test_build_system_context_called_without_recap_param(self) -> None:
         from opendatasci.agents.chat_history import ChatHistoryBuilder
         from opendatasci.memory.chat_memory import ChatTurnContext

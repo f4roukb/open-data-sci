@@ -15,8 +15,8 @@ Everything else has been extracted into focused sibling modules:
                  the SLASH_COMMANDS registry
   - config/    — pure-logic data model behind /config (alias /settings), /models
                  and the onboarding/secrets schema (no Textual)
-  - screens/   — the ModalScreens that render config/'s data (ConfigScreen,
-                 OnboardingScreen, StartupWizardScreen)
+  - screens/   — the ModalScreens: ConfigScreen, and the first-launch
+                 StartupWizardScreen and SetupScreen
   - style/     — theme palettes + styles.tcss
 """
 
@@ -56,6 +56,7 @@ from opendatasci._tui.chat.message_queue import PendingMessageQueue
 from opendatasci._tui.chat.presenter import _TurnPresenter, apply_usage_event
 from opendatasci._tui.config.config_tree import (
     CREDENTIAL_FIELDS,
+    TOOL_FIELD_PREFIX,
     build_config_tree,
     coerce_value,
 )
@@ -255,6 +256,7 @@ class CLIController:
                 workspace_path=workspace_path,
             )
 
+            ui.set_workspace_root(workspace_path)
             info = CLISessionInfo.from_path(self._workspace_path, workspace_path, cfg)
             ui.set_file_count(self._describe_data(info))
             ui.set_model_info(self._describe_model(cfg))
@@ -832,12 +834,7 @@ class CLIController:
     # ── Actions ───────────────────────────────────────────────────────────────
 
     async def clear_conv(self) -> None:
-        """Clear all conversation context.
-
-        No confirmation output: the conversation is cleared and the sole
-        remaining message is the "/clear" the user just entered, so they can
-        see what they ran without it competing with the (now-empty) chat.
-        """
+        """Clear all conversation context, leaving an empty chat."""
         if self._agent_running:
             # A still-running turn would write the cleared conversation back
             # into state (and schedule its summarization) when it finishes.
@@ -851,7 +848,6 @@ class CLIController:
                 logger.exception("Failed to clear service context")
         self._ui.clear_messages()
         self._ui.clear_turn_status()
-        await self._ui.add_message("user", "/clear").finish()
 
     async def compact(self) -> None:
         """Summarize the conversation, then clear the UI down to just "/compact".
@@ -885,9 +881,18 @@ class CLIController:
     def open_config_panel(self, start_path: list[str] | None = None) -> None:
         """Open the selection-driven config panel, optionally jumping to a sub-node."""
         cfg = self._cfg or self._base_config
-        root = build_config_tree()
+        tools = self._service.builtin_tools if self._service is not None else {}
+        root = build_config_tree(tools)
         values = build_initial_values(cfg, _theme.active_name)
         values["show_tool_calls"] = "on" if self._show_tool_calls else "off"
+        for name in tools:
+            values[TOOL_FIELD_PREFIX + name] = (
+                "off"
+                if name in cfg.disabled_tools
+                else "on"
+                if name in cfg.enabled_tools
+                else "default"
+            )
         initial_mcp_servers = load_global_mcp_servers()
         self._ui.open_config_panel(
             root, values, start_path or [], self._apply_config_changes, initial_mcp_servers
@@ -911,12 +916,24 @@ class CLIController:
             self._show_tool_calls = changes["show_tool_calls"] == "on"
             save_settings_values({"show_tool_calls": self._show_tool_calls})
 
+        tool_changes = {
+            k.removeprefix(TOOL_FIELD_PREFIX): v
+            for k, v in changes.items()
+            if k.startswith(TOOL_FIELD_PREFIX)
+        }
         raw_changes = {
-            k: v for k, v in changes.items() if k not in ("theme", "tips", "show_tool_calls")
+            k: v
+            for k, v in changes.items()
+            if k not in ("theme", "tips", "show_tool_calls") and not k.startswith(TOOL_FIELD_PREFIX)
         }
         config_changes, coerce_error = _coerce_config_values(raw_changes)
         if coerce_error is not None:
             return coerce_error
+        if tool_changes:
+            for field, state in (("disabled_tools", "off"), ("enabled_tools", "on")):
+                kept = set(getattr(self._base_config, field)) - tool_changes.keys()
+                chosen = {name for name, value in tool_changes.items() if value == state}
+                config_changes[field] = sorted(kept | chosen)
 
         if not config_changes and mcp_servers is None:
             return None
@@ -953,6 +970,13 @@ class CLIController:
             }
             if persistable:
                 save_settings_values(persistable)
+            if tool_changes:
+                save_settings_values(
+                    {
+                        "disabled_tools": new_cfg.disabled_tools,
+                        "enabled_tools": new_cfg.enabled_tools,
+                    }
+                )
             credentials = {k: v for k, v in raw_changes.items() if k in CREDENTIAL_FIELDS}
             if credentials:
                 save_secret_values(credentials)

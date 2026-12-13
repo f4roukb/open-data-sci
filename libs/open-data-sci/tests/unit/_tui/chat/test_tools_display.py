@@ -237,3 +237,9 @@ class TestAllToolNamesRegistered:
         # Filter out test-only keys injected by other tests in this session.
         orphans = {k for k in REGISTRY if k not in known and not k.startswith("__")}
         assert orphans == set(), f"Unexpected orphan keys in REGISTRY: {orphans}"
+
+
+def test_every_notebook_tool_has_a_label() -> None:
+    from opendatasci.tools.notebooks import NOTEBOOK_TOOL_NAMES
+
+    assert sorted(NOTEBOOK_TOOL_NAMES - REGISTRY.keys()) == []

@@ -12,16 +12,22 @@ from opendatasci.configs import OpenDataSciConfig
 from opendatasci.context.base import BaseContextStore
 from opendatasci.human_inputs.human_approval import HumanApprovalBaseManager
 from opendatasci.python_env.base import BasePythonEnv
-from opendatasci.sandbox.base import BaseSandbox, BaseSandboxFactory
+from opendatasci.sandbox.base import BaseStatelessSandbox, BaseStatelessSandboxFactory
 from opendatasci.skills.base import BaseSkillStore
 from opendatasci.tasks.desktop_task_manager import DesktopBackgroundTaskManager
 from opendatasci.tools.coding import ExecuteTool
 from opendatasci.tools.factory import (
+    create_default_mode_tools,
     create_execution_mode_tools,
+    create_notebook_mode_tools,
     create_plan_mode_tools,
     create_self_review_mode_tools,
+    toggleable_tools,
+    without_disabled_tools,
 )
+from opendatasci.tools.notebooks import NOTEBOOK_TOOL_NAMES
 from opendatasci.workspace.base import BaseWorkspace
+from tests.unit.notebooks.test_desktop import FakeKernels
 
 # ---------------------------------------------------------------------------
 # helpers
@@ -37,14 +43,14 @@ def _make_workspace(has_workspace: bool = False) -> MagicMock:
 
 
 def _make_sandbox() -> MagicMock:
-    sb = MagicMock(spec=BaseSandbox)
-    sb.execute = AsyncMock()
-    sb.execute_cli = AsyncMock()
+    sb = MagicMock(spec=BaseStatelessSandbox)
+    sb.execute_python = AsyncMock()
+    sb.execute_command = AsyncMock()
     return sb
 
 
 def _make_sandbox_factory() -> MagicMock:
-    return MagicMock(spec=BaseSandboxFactory)
+    return MagicMock(spec=BaseStatelessSandboxFactory)
 
 
 def _tools(
@@ -83,6 +89,11 @@ class TestCreateMainAgentTools:
             ),
         ):
             yield
+
+    def test_notebooks_with_a_notebook_manager(self, tmp_path: Path) -> None:
+        notebook_tools = NOTEBOOK_TOOL_NAMES | {"exit_notebook_mode"}
+        assert notebook_tools <= _names(notebook_manager=FakeKernels(tmp_path))
+        assert not notebook_tools & _names()
 
     def test_includes_core_tools(self) -> None:
         assert {
@@ -132,20 +143,10 @@ class TestCreateMainAgentTools:
         names = _names(datasci_config=OpenDataSciConfig(enable_image_rendering=True))
         assert "render_image" not in names
 
-    def test_includes_exit_plan_mode_when_context_and_session_id_provided(self) -> None:
-        names = _names(context_store=MagicMock(spec=BaseContextStore), session_id="sess1")
+    def test_plan_mode_needs_no_context_store(self) -> None:
+        names = _names()
         assert "switch_mode" in names
         assert "exit_plan_mode" in names
-
-    def test_excludes_exit_plan_mode_when_no_context(self) -> None:
-        names = _names(session_id="sess1")
-        assert "switch_mode" in names
-        assert "exit_plan_mode" not in names
-
-    def test_excludes_exit_plan_mode_when_no_session_id(self) -> None:
-        names = _names(context_store=MagicMock(spec=BaseContextStore))
-        assert "switch_mode" in names
-        assert "exit_plan_mode" not in names
 
     def test_excludes_agent_messaging_without_a_manager(self) -> None:
         tools = _tools()
@@ -256,7 +257,6 @@ class TestCreatePlanModeTools:
         assert "exit_self_review_mode" not in names
 
     def test_absent_exit_plan_mode_stays_absent(self) -> None:
-        """If plan mode was never wired up (no context store), there is nothing to add back in."""
         tools = _fake_tools("execute", "task", "switch_mode")
         names = {t.name for t in create_plan_mode_tools(tools)}
         assert "exit_plan_mode" not in names
@@ -278,3 +278,81 @@ class TestCreateSelfReviewModeTools:
     def test_excludes_exit_plan_mode(self) -> None:
         names = {t.name for t in create_self_review_mode_tools(_FULL_TOOL_SET)}
         assert "exit_plan_mode" not in names
+
+
+_WITH_NOTEBOOKS = _fake_tools(
+    "execute",
+    "task",
+    "read_file",
+    "switch_mode",
+    "exit_plan_mode",
+    "exit_self_review_mode",
+    "exit_notebook_mode",
+    "edit_cell",
+    "run_cell",
+)
+
+
+class TestNotebookModeTools:
+    def test_execution_mode_has_no_notebook_tools(self) -> None:
+        names = {t.name for t in create_default_mode_tools(_WITH_NOTEBOOKS)}
+        assert names == {
+            "execute",
+            "task",
+            "read_file",
+            "switch_mode",
+            "exit_plan_mode",
+            "exit_self_review_mode",
+        }
+
+    def test_notebook_mode_runs_cells_instead_of_commands(self) -> None:
+        names = {t.name for t in create_notebook_mode_tools(_WITH_NOTEBOOKS)}
+        assert names == {"read_file", "exit_notebook_mode", "edit_cell", "run_cell"}
+
+    def test_plan_and_self_review_have_no_notebook_tools(self) -> None:
+        assert {t.name for t in create_plan_mode_tools(_WITH_NOTEBOOKS)} == {
+            "execute",
+            "read_file",
+            "exit_plan_mode",
+        }
+        assert {t.name for t in create_self_review_mode_tools(_WITH_NOTEBOOKS)} == {
+            "execute",
+            "read_file",
+            "exit_self_review_mode",
+        }
+
+    def test_the_notebook_exit_follows_switch_mode(self) -> None:
+        assert "exit_notebook_mode" in {
+            t.name for t in without_disabled_tools(_WITH_NOTEBOOKS, ["exit_notebook_mode"])
+        }
+        assert "exit_notebook_mode" not in {
+            t.name for t in without_disabled_tools(_WITH_NOTEBOOKS, ["switch_mode"])
+        }
+        assert "exit_notebook_mode" not in toggleable_tools(_WITH_NOTEBOOKS)
+
+
+# ---------------------------------------------------------------------------
+# without_disabled_tools / toggleable_tools — /config > Tools
+# ---------------------------------------------------------------------------
+
+
+class TestDisabledTools:
+    def test_drops_the_disabled_tools(self) -> None:
+        names = {t.name for t in without_disabled_tools(_FULL_TOOL_SET, ["task"])}
+        assert names == {"execute", "switch_mode", "exit_plan_mode", "exit_self_review_mode"}
+
+    def test_a_mode_can_always_be_left_while_it_can_be_entered(self) -> None:
+        tools = without_disabled_tools(_FULL_TOOL_SET, ["exit_plan_mode"])
+        assert "exit_plan_mode" in {t.name for t in tools}
+
+    def test_disabling_switch_mode_drops_the_exits_too(self) -> None:
+        names = {t.name for t in without_disabled_tools(_FULL_TOOL_SET, ["switch_mode"])}
+        assert names == {"execute", "task"}
+
+    def test_the_exits_are_not_toggleable(self) -> None:
+        assert list(toggleable_tools(_FULL_TOOL_SET)) == ["execute", "task", "switch_mode"]
+
+    def test_each_comes_with_the_first_paragraph_of_its_description(self) -> None:
+        (tool,) = _fake_tools("execute")
+        tool.description = "Run Python code\nin the sandbox.\n\nDetails for the model."
+        assert toggleable_tools([tool]) == {"execute": "Run Python code in the sandbox."}

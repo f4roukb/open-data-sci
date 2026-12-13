@@ -1,12 +1,19 @@
 """Abstract base class for workspace containers."""
 
 from abc import ABC, abstractmethod
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from opendatasci._utils.pydantic_utils import FrozenStrictBaseModel
 
 OPENDATASCI_DIRNAME = ".opendatasci"
 """Workspace folder holding OpenDataSci's internal state, hidden from the agent."""
+
+OUTPUTS_DIRNAME = "opendatasci"
+"""Visible workspace folder for what the agent makes, which the user can browse."""
+ARTIFACTS_PATH = PurePosixPath(OUTPUTS_DIRNAME, "artifacts")
+"""Workspace-relative folder for outputs that are costly to reproduce."""
+NOTEBOOKS_PATH = PurePosixPath(OUTPUTS_DIRNAME, "notebooks")
+"""Workspace-relative folder for the agent's notebooks."""
 
 
 class WorkspaceConflictError(Exception):
