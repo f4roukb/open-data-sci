@@ -53,16 +53,8 @@ class FakeComputer(BaseComputerUseManager):
 
 
 class TestChooseApp:
-    def test_the_default_app_when_none_is_named(self) -> None:
-        assert choose_app([VSCODE, EDITOR], None) == EDITOR
-
     def test_the_named_app(self) -> None:
         assert choose_app([VSCODE, EDITOR], "code.desktop") == VSCODE
-
-    def test_no_default_app(self) -> None:
-        with pytest.raises(AppNotFoundError) as caught:
-            choose_app([VSCODE], None)
-        assert caught.value.apps == [VSCODE]
 
     def test_an_app_that_cannot_open_the_file(self) -> None:
         with pytest.raises(AppNotFoundError) as caught:
@@ -72,12 +64,6 @@ class TestChooseApp:
 
 
 class TestOpenFile:
-    async def test_opens_the_file_in_its_default_app(self, tmp_path: Path) -> None:
-        computer = FakeComputer(tmp_path / "shots")
-        (tmp_path / "a.ipynb").write_text("{}")
-        assert await computer.open_file(tmp_path / "a.ipynb") == EDITOR
-        assert computer.opened == [(tmp_path / "a.ipynb", EDITOR)]
-
     async def test_opens_the_file_in_the_app_named(self, tmp_path: Path) -> None:
         computer = FakeComputer(tmp_path / "shots")
         (tmp_path / "a.ipynb").write_text("{}")
@@ -90,19 +76,21 @@ class TestOpenFile:
         computer = FakeComputer(tmp_path / "shots")
         (tmp_path / "a.ipynb").write_text("{}")
         monkeypatch.chdir(tmp_path)
-        await computer.open_file(Path("a.ipynb"))
+        await computer.open_file(Path("a.ipynb"), "code.desktop")
         assert computer.opened[0][0] == tmp_path / "a.ipynb"
 
-    async def test_nothing_is_opened_without_an_app(self, tmp_path: Path) -> None:
+    async def test_nothing_is_opened_in_an_app_that_cannot_open_it(self, tmp_path: Path) -> None:
         computer = FakeComputer(tmp_path / "shots", apps=[VSCODE])
         (tmp_path / "a.ipynb").write_text("{}")
         with pytest.raises(AppNotFoundError):
-            await computer.open_file(tmp_path / "a.ipynb")
+            await computer.open_file(tmp_path / "a.ipynb", "editor.desktop")
         assert computer.opened == []
 
     async def test_a_missing_file(self, tmp_path: Path) -> None:
         with pytest.raises(FileNotFoundError):
-            await FakeComputer(tmp_path / "shots").open_file(tmp_path / "missing.ipynb")
+            await FakeComputer(tmp_path / "shots").open_file(
+                tmp_path / "missing.ipynb", "code.desktop"
+            )
 
 
 class TestTakeScreenshot:

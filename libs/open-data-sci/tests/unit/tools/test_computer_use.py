@@ -9,13 +9,14 @@ from unittest.mock import AsyncMock
 
 import pytest
 from PIL import Image
+from pydantic import ValidationError
 
 from opendatasci.computer_use import App, Window
 from opendatasci.human_inputs.human_approval import HumanApprovalBaseManager
 from opendatasci.memory.messages import MessageOrigin, ToolOutputMessage
 from opendatasci.tools.base import ToolOutputQueue
 from opendatasci.tools.computer_use import COMPUTER_USE_TOOL_NAMES, create_computer_use_tools
-from tests.unit.computer_use.test_base import EDITOR, VSCODE, FakeComputer
+from tests.unit.computer_use.test_base import VSCODE, FakeComputer
 
 _SAY = {"summary": "s", "communication": None}
 
@@ -68,38 +69,40 @@ def test_the_tools(tools: dict[str, Any]) -> None:
         set(tools)
         == COMPUTER_USE_TOOL_NAMES
         == {
-            "open_file",
+            "open_file_on_screen",
             "list_desktop_windows",
             "take_screenshot",
         }
     )
 
 
-class TestOpenFile:
-    async def test_opens_a_workspace_file_in_its_default_app(
+class TestOpenFileOnScreen:
+    async def test_opens_a_workspace_file_in_the_app_named(
         self, tools: dict[str, Any], computer: FakeComputer, workspace: Path
     ) -> None:
-        result = await _call(tools, "open_file", path=_NOTEBOOK)
-        assert computer.opened == [(workspace / _NOTEBOOK, EDITOR)]
-        assert "Text Editor" in result
+        result = await _call(tools, "open_file_on_screen", path=_NOTEBOOK, app_id="code.desktop")
+        assert computer.opened == [(workspace / _NOTEBOOK, VSCODE)]
+        assert "Visual Studio Code" in result
 
-    async def test_opens_it_in_the_app_named(
+    async def test_the_app_is_required(
         self, tools: dict[str, Any], computer: FakeComputer
     ) -> None:
-        await _call(tools, "open_file", path=_NOTEBOOK, app_id="code.desktop")
-        assert computer.opened[0][1] == VSCODE
+        """Not the file's default app: the user should see the app they expect."""
+        with pytest.raises(ValidationError, match="app_id"):
+            await _call(tools, "open_file_on_screen", path=_NOTEBOOK)
+        assert computer.opened == []
 
     async def test_opens_the_workspace_folder(
         self, tools: dict[str, Any], computer: FakeComputer, workspace: Path
     ) -> None:
-        await _call(tools, "open_file", path=".", app_id="code.desktop")
+        await _call(tools, "open_file_on_screen", path=".", app_id="code.desktop")
         assert computer.opened == [(workspace, VSCODE)]
 
-    async def test_without_a_default_app_lists_the_apps_to_choose_from(
+    async def test_an_unknown_app_lists_the_apps_to_choose_from(
         self, tools: dict[str, Any], computer: FakeComputer, approval: AsyncMock
     ) -> None:
         computer.apps = [VSCODE, App(id="cursor.desktop", name="Cursor")]
-        result = await _call(tools, "open_file", path=_NOTEBOOK)
+        result = await _call(tools, "open_file_on_screen", path=_NOTEBOOK, app_id="vscode")
         assert computer.opened == []
         approval.ask_for_approval.assert_not_awaited()
         assert "app_id" in result
@@ -112,14 +115,14 @@ class TestOpenFile:
     async def test_an_app_that_cannot_open_it_lists_those_that_can(
         self, tools: dict[str, Any], computer: FakeComputer
     ) -> None:
-        result = await _call(tools, "open_file", path=_NOTEBOOK, app_id="windsurf.desktop")
+        result = await _call(tools, "open_file_on_screen", path=_NOTEBOOK, app_id="windsurf.desktop")
         assert computer.opened == []
         assert "windsurf.desktop" in result
         assert "code.desktop" in result
 
     async def test_no_app_can_open_it(self, tools: dict[str, Any], computer: FakeComputer) -> None:
         computer.apps = []
-        result = await _call(tools, "open_file", path=_NOTEBOOK)
+        result = await _call(tools, "open_file_on_screen", path=_NOTEBOOK, app_id="code.desktop")
         assert "No app" in result
         assert "[" not in result
 
@@ -127,7 +130,7 @@ class TestOpenFile:
     async def test_only_opens_files_in_the_workspace(
         self, tools: dict[str, Any], computer: FakeComputer, path: str
     ) -> None:
-        result = await _call(tools, "open_file", path=path)
+        result = await _call(tools, "open_file_on_screen", path=path, app_id="code.desktop")
         assert "outside the workspace" in result
         assert computer.opened == []
 
@@ -136,18 +139,22 @@ class TestOpenFile:
     ) -> None:
         (tmp_path / "secret.txt").write_text("s")
         (workspace / "link.txt").symlink_to(tmp_path / "secret.txt")
-        assert "outside the workspace" in await _call(tools, "open_file", path="link.txt")
+        assert "outside the workspace" in await _call(
+            tools, "open_file_on_screen", path="link.txt", app_id="code.desktop"
+        )
         assert computer.opened == []
 
     async def test_a_missing_file(self, tools: dict[str, Any], computer: FakeComputer) -> None:
-        assert "not found" in await _call(tools, "open_file", path="missing.csv")
+        assert "not found" in await _call(
+            tools, "open_file_on_screen", path="missing.csv", app_id="code.desktop"
+        )
         assert computer.opened == []
 
     async def test_needs_the_users_approval_by_default(
         self, tools: dict[str, Any], computer: FakeComputer, approval: AsyncMock
     ) -> None:
         approval.ask_for_approval.return_value = False
-        result = await _call(tools, "open_file", path=_NOTEBOOK, app_id="code.desktop")
+        result = await _call(tools, "open_file_on_screen", path=_NOTEBOOK, app_id="code.desktop")
         assert computer.opened == []
         assert "declined" in result
         action, description = approval.ask_for_approval.await_args.args
@@ -158,7 +165,13 @@ class TestOpenFile:
     async def test_without_approval_when_the_user_asked(
         self, tools: dict[str, Any], computer: FakeComputer, approval: AsyncMock
     ) -> None:
-        await _call(tools, "open_file", path=_NOTEBOOK, request_approval=False)
+        await _call(
+            tools,
+            "open_file_on_screen",
+            path=_NOTEBOOK,
+            app_id="code.desktop",
+            request_approval=False,
+        )
         approval.ask_for_approval.assert_not_awaited()
         assert computer.opened
 
@@ -166,10 +179,11 @@ class TestOpenFile:
         async def fail(path: Path, app: App) -> None:
             from opendatasci.computer_use import ComputerUseError
 
-            raise ComputerUseError("Could not start Text Editor.")
+            raise ComputerUseError("Could not start Visual Studio Code.")
 
         computer._open = fail  # type: ignore[method-assign]
-        assert await _call(tools, "open_file", path=_NOTEBOOK) == "Could not start Text Editor."
+        result = await _call(tools, "open_file_on_screen", path=_NOTEBOOK, app_id="code.desktop")
+        assert result == "Could not start Visual Studio Code."
 
 
 class TestListDesktopWindows:

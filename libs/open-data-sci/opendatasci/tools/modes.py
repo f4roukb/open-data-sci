@@ -194,8 +194,8 @@ class SwitchModeTool(OpenDataSciBaseTool):
                 update={"messages": [ToolMessage(content=content, tool_call_id=tool_call_id)]}
             )
         content = (
-            "Computer use mode active. open_file opens a workspace file or folder in an app "
-            "on the user's computer, and take_screenshot shows you their screen; your other "
+            "Computer use mode active. open_file_on_screen opens a workspace file or folder in "
+            "an app on the user's screen, and take_screenshot shows you their screen; your other "
             "tools work as usual. Call exit_computer_use_mode when you no longer need the "
             "desktop."
         )

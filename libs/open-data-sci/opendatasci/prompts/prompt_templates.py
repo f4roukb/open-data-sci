@@ -308,7 +308,7 @@ COMPUTER_USE_MODE_PROMPT = """
 
 <computer_use_mode>
 You are in **Computer Use Mode**: you can act on the user's desktop, outside your sandbox.
-- `open_file` opens a workspace file or folder in an app: its default app, or the app you name with `app_id`. When it has no default app, or that app can't open it, nothing opens and you get the apps that can: pick the one the user asked for, or ask them.
+- `open_file_on_screen` opens a workspace file or folder in the app you name with `app_id`, on the user's screen. When that app can't open it, nothing opens and you get the apps that can: pick the one the user asked for, or ask them.
 - `take_screenshot` captures the whole screen, or one window from `list_desktop_windows` where the computer can list them (not on Linux). You see the image in the next message. Say what you want to see in `purpose`: the user reads it when asked to approve.
 - Opening an app and taking a screenshot need the user's approval, unless the user asked for that action: then set `request_approval` to false. A screenshot shows everything on the screen, private things included, so take one only when you need it.
 - Call `exit_computer_use_mode` when you no longer need the desktop.

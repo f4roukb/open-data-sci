@@ -354,14 +354,14 @@ _WITH_COMPUTER = _fake_tools(
     "exit_notebook_mode",
     "edit_notebook_cell",
     "exit_computer_use_mode",
-    "open_file",
+    "open_file_on_screen",
     "take_screenshot",
 )
 
 
 class TestComputerUseModeTools:
     def test_only_computer_use_mode_has_its_tools(self) -> None:
-        computer_use_tools = {"exit_computer_use_mode", "open_file", "take_screenshot"}
+        computer_use_tools = {"exit_computer_use_mode", "open_file_on_screen", "take_screenshot"}
         for mode_tools in (
             create_default_mode_tools,
             create_plan_mode_tools,
@@ -375,7 +375,7 @@ class TestComputerUseModeTools:
             "execute",
             "task",
             "exit_computer_use_mode",
-            "open_file",
+            "open_file_on_screen",
             "take_screenshot",
         }
 

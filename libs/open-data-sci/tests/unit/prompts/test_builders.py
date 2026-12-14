@@ -329,7 +329,7 @@ class TestSystemPromptBuilderComputerUse:
     def test_no_computer_use_without_a_computer(self) -> None:
         """Cloud agents, which have no computer to use, never hear of it."""
         text = _all_text(SystemPromptBuilder(config=OpenDataSciConfig()).build()).lower()
-        for word in ("computer use", "computer_use", "screenshot", "open_file"):
+        for word in ("computer use", "computer_use", "screenshot", "open_file_on_screen"):
             assert word not in text
 
 
@@ -373,7 +373,7 @@ class TestSystemPromptBuilderModes:
         text = _all_text(builder.build(is_computer_use_mode=True))
         assert "Computer Use Mode" in text
         for tool in (
-            "open_file",
+            "open_file_on_screen",
             "take_screenshot",
             "list_desktop_windows",
             "exit_computer_use_mode",

@@ -1,8 +1,10 @@
 """Unit tests for opendatasci.config.OpenDataSciConfig."""
 
+import re
 from pathlib import Path
 
 import pytest
+import yaml
 from pydantic_core import ValidationError
 
 from opendatasci.configs import (
@@ -12,6 +14,7 @@ from opendatasci.configs import (
     OpenDataSciConfig,
     OpenDataSciMode,
 )
+from opendatasci.tools.mcp import MCPServerSpec
 
 # ---------------------------------------------------------------------------
 # Basic construction and defaults
@@ -302,3 +305,48 @@ class TestDeepLearning:
     def test_reads_the_environment_variable(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("DEEP_LEARNING", "true")
         assert OpenDataSciConfig().deep_learning is True
+
+
+# ---------------------------------------------------------------------------
+# examples/configs: every field shown, set only to its default
+# ---------------------------------------------------------------------------
+
+_EXAMPLE_CONFIGS = sorted(
+    (Path(__file__).parents[2] / "examples" / "configs").glob("config_*.yaml")
+)
+# What an example may set to something other than the default: its provider
+# and models, and a lower compaction threshold for small local models.
+_EXAMPLE_CHOICES = {
+    "provider",
+    "model",
+    "secondary_provider",
+    "secondary_model",
+    "autocompaction_threshold",
+}
+
+
+def _shown_keys(path: Path) -> set[str]:
+    """The keys *path* sets or shows commented out (``# key:``), at any depth."""
+    return set(re.findall(r"^[#\s-]*([a-z_]+):", path.read_text(), flags=re.MULTILINE))
+
+
+@pytest.mark.parametrize("path", _EXAMPLE_CONFIGS, ids=lambda p: p.stem)
+class TestExampleConfigs:
+    def test_shows_every_field(self, path: Path) -> None:
+        missing = set(OpenDataSciConfig.model_fields) - _shown_keys(path)
+        assert not missing, f"{path.name} does not show {sorted(missing)}"
+
+    def test_shows_every_mcp_server_field(self, path: Path) -> None:
+        missing = set(MCPServerSpec.model_fields) - {"transport"} - _shown_keys(path)
+        assert "transport" in _shown_keys(path) or "type" in _shown_keys(path)
+        assert not missing, f"{path.name} does not show {sorted(missing)}"
+
+    def test_sets_defaults_except_its_choices(self, path: Path) -> None:
+        data = yaml.safe_load(path.read_text())
+        config = OpenDataSciConfig.from_yaml(path)
+        for key in set(data) - _EXAMPLE_CHOICES:
+            default = OpenDataSciConfig.model_fields[key].get_default(call_default_factory=True)
+            assert getattr(config, key) == default, f"{path.name}: {key}"
+
+    def test_provider_is_the_one_in_its_name(self, path: Path) -> None:
+        assert OpenDataSciConfig.from_yaml(path).provider == path.stem.removeprefix("config_")

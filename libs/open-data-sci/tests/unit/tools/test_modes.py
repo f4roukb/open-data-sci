@@ -381,7 +381,7 @@ class TestComputerUseMode:
         switch = SwitchModeTool(skill_store=_STORE, computer_use=True)
         entered = await _invoke_switch(switch, mode=AgentMode.COMPUTER_USE)
         assert entered.update["is_computer_use_mode"] is True
-        for tool in ("open_file", "take_screenshot", "exit_computer_use_mode"):
+        for tool in ("open_file_on_screen", "take_screenshot", "exit_computer_use_mode"):
             assert tool in _message_content(entered)
 
         exit_tool = ExitComputerUseModeTool()

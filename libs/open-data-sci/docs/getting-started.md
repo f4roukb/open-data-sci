@@ -308,9 +308,8 @@ model: claude-sonnet-5-5
 secondary_provider: openai
 secondary_model: gpt-6-luna
 
-
-worker_timeout_seconds: 600
-autocompaction_threshold: 80000
+worker_timeout_seconds: 300
+autocompaction_threshold: 250000
 ```
 
 ```python
@@ -318,6 +317,8 @@ from opendatasci import OpenDataSciConfig
 
 config = OpenDataSciConfig.from_yaml("opendatasci_config.yaml")
 ```
+
+The [example configs](https://github.com/f4roukb/open-data-sci/tree/main/libs/open-data-sci/examples/configs), one per provider, show every field with its default.
 
 ---
 

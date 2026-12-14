@@ -21,80 +21,79 @@ model: claude-sonnet-5-5
 secondary_provider: openai
 secondary_model: gpt-6-luna
 
+# ── Provider credentials & endpoints ──────────────────────────────────────────
+# Each falls back to the environment variable after it; prefer the variable to
+# a secret in this file.  Set here, a value overrides the variable.
+# anthropic_api_key: sk-ant-...      # ANTHROPIC_API_KEY
+# openai_api_key: sk-...             # OPENAI_API_KEY (also openai_compatible_server)
+# google_api_key: AIza...            # GOOGLE_API_KEY (gemini)
+# azure_api_key: ...                 # AZURE_OPENAI_API_KEY (azure; or a service principal)
+# aws_region: us-east-1               # REGION (bedrock); defaults to us-east-1
+# azure_endpoint: https://my-resource.openai.azure.com   # AZURE_OPENAI_ENDPOINT (azure)
+# google_cloud_project: my-gcp-project            # GOOGLE_CLOUD_PROJECT (vertexai)
+# google_cloud_location: us-central1              # GOOGLE_CLOUD_LOCATION (vertexai); defaults to us-central1
+# llm_server_base_url: http://localhost:11434     # LLM_SERVER_BASE_URL (ollama, openai_compatible_server)
+
 # ── Agent identity ────────────────────────────────────────────────────────────
 name: Sai
 
-# ── Parallelism ───────────────────────────────────────────────────────────────
-# Maximum wall-clock seconds for all spawned worker agents to finish.
-# Set to null to disable the timeout entirely (workers may hang indefinitely).
-worker_timeout_seconds: 600
+# ── Workers ───────────────────────────────────────────────────────────────────
+# Maximum seconds for all spawned worker agents to finish; null disables the
+# timeout (workers may then hang indefinitely).
+worker_timeout_seconds: 300
 
 # ── Context management ────────────────────────────────────────────────────────
 # Token count after which the agent's context is compacted mid-turn (execution mode only).
-autocompaction_threshold: 80000
+autocompaction_threshold: 250000
 
-# ── API keys & endpoints ──────────────────────────────────────────────────────
-# Per-provider API key fields — prefer setting the env var instead of
-# hardcoding a secret here.  Only set the field for the provider(s) you use:
-#   anthropic_api_key  → ANTHROPIC_API_KEY
-#   openai_api_key     → OPENAI_API_KEY  (also used by openai_compatible_server)
-#   google_api_key     → GOOGLE_API_KEY  (gemini only)
-#   azure_api_key      → AZURE_OPENAI_API_KEY  (or use service-principal vars; see below)
-# bedrock and vertexai do not use an API key; they use cloud-native auth (see below).
-# anthropic_api_key: sk-ant-...
+# ── Desktop sandbox ───────────────────────────────────────────────────────────
+# Maximum seconds for one command, and for one notebook cell.
+desktop_code_exec_timeout: 1800
+desktop_notebook_cell_timeout: 1800
 
-# aws_region: AWS region for Bedrock.
-#   Falls back to the REGION env var, then "us-east-1".
-#   Has no effect on other providers.
-# aws_region: us-east-1
+# ── Desktop Python environment ────────────────────────────────────────────────
+# Include the deep-learning frameworks (PyTorch, JAX, ...) and let sandboxed
+# code use the GPU; a large download.  Defaults to false.  Left unset, the TUI
+# asks on first launch.
+# deep_learning: false
 
-# azure_endpoint: Azure OpenAI resource endpoint URL. Required for "azure".
-#   Falls back to AZURE_OPENAI_ENDPOINT env var.
-# azure_endpoint: https://my-resource.openai.azure.com
+# ── Skills ────────────────────────────────────────────────────────────────────
+# A folder of custom skills, one <name>/SKILL.md each, added to the built-in
+# ones (a custom skill overrides a built-in one of the same name).
+# skills_directory: ./my-skills
+# Replaces the built-in skills bundled with the package; rarely needed.
+# builtin_skills_directory: /path/to/skills
 
-# google_cloud_project: GCP project ID for Vertex AI.
-#   Falls back to GOOGLE_CLOUD_PROJECT env var.
-# google_cloud_project: my-gcp-project
+# ── Tools ─────────────────────────────────────────────────────────────────────
+# Built-in tools turned off, and turned on even if a release ships them off
+# (also set per tool in the TUI's /config > Tools).
+disabled_tools: []
+enabled_tools: []
+# disabled_tools: [web_search, fetch_url]
 
-# google_cloud_location: Vertex AI region.
-#   Falls back to GOOGLE_CLOUD_LOCATION env var, then "us-central1".
-# google_cloud_location: us-central1
-
-# llm_server_base_url: Custom API endpoint. Required for "ollama" and
-# "openai_compatible_server" (any self-hosted OpenAI-compatible server, e.g. vLLM).
-# Falls back to LLM_SERVER_BASE_URL env var, then provider defaults:
-#   ollama                    → http://localhost:11434
-#   openai_compatible_server  → http://localhost:8000/v1
-# Has no effect on managed-API providers (anthropic, openai, gemini, vertexai, bedrock, azure).
-# llm_server_base_url: http://localhost:11434
-
-# ── Cloud authentication ──────────────────────────────────────────────────────
-# These are environment variables read by the underlying SDKs, not fields
-# in this file.  Set them in your shell or .env before launching the TUI.
-#
-# AWS Bedrock — boto3 credential chain (pick one):
-#   Long-lived IAM key   : AWS_ACCESS_KEY_ID + AWS_SECRET_ACCESS_KEY
-#   Temporary (aws-vault): add AWS_SESSION_TOKEN to the above two
-#   EC2 / ECS / Lambda   : credentials fetched from instance metadata automatically
-#
-# Google Vertex AI — Application Default Credentials chain (pick one):
-#   Service account key  : GOOGLE_APPLICATION_CREDENTIALS=/path/to/key.json
-#                          + GOOGLE_CLOUD_PROJECT=my-project
-#   User credentials     : run `gcloud auth application-default login`
-#   Cloud Run / GCE      : metadata server provides credentials automatically;
-#                          GOOGLE_CLOUD_PROJECT still required
-#
-# Azure OpenAI — pick API key OR service principal (not both):
-#   API key              : AZURE_OPENAI_API_KEY=...
-#   Service principal    : AZURE_TENANT_ID=... + AZURE_CLIENT_ID=...
-#                          + AZURE_CLIENT_SECRET=...
+# ── Databases (desktop) ───────────────────────────────────────────────────────
+# Name -> SQLAlchemy URL of each database the agent may query with
+# query_database.  Queries run outside the sandbox; the agent sees only names.
+# Prefer ~/.opendatasci/secrets/api.yaml for URLs holding passwords.
+database_connections: {}
+# database_connections:
+#   sales: postgresql+psycopg://analyst:password@db.internal:5432/sales
 
 # ── MCP tool servers ──────────────────────────────────────────────────────────
-# Alternatively, configure servers globally in ~/.opendatasci/integrations/mcp.json
-# (or live from the TUI's /config -> Integrations -> MCP Servers).
+# Remote MCP servers (http or sse) whose tools the agent discovers every turn.
+# Read by the SDK (OpenDataSciConfig.from_yaml, then create_desktop_agent).
+# The TUI uses ~/.opendatasci/integrations/mcp.json instead (same fields),
+# edited live from /config > Integrations > MCP Servers.
+mcp_servers: []
 # mcp_servers:
 #   - name: my-server
 #     url: http://localhost:3000/mcp
-#     transport: http
-#     enable_in_plan_mode: false   # any agentic mode: execution, plan, self_review, notebook, computer_use
-
+#     transport: http                    # or sse
+#     headers:
+#       Authorization: Bearer ...
+#     # The agentic modes the server's tools are offered in (all true by default):
+#     enable_in_execution_mode: true
+#     enable_in_plan_mode: true
+#     enable_in_self_review_mode: true
+#     enable_in_notebook_mode: true
+#     enable_in_computer_use_mode: true

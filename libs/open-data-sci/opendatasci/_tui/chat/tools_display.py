@@ -22,7 +22,7 @@ from opendatasci.tools.coding import (
 )
 from opendatasci.tools.computer_use import (
     ListDesktopWindowsTool,
-    OpenFileTool,
+    OpenFileOnScreenTool,
     TakeScreenshotTool,
 )
 from opendatasci.tools.databases import QueryDatabaseTool
@@ -186,7 +186,7 @@ register(
     ExitComputerUseModeTool.TOOL_NAME,
     ToolDisplay(label="Leaving computer use mode", summary_arg="summary"),
 )
-register(OpenFileTool.TOOL_NAME, ToolDisplay(label="Opening in an app", summary_arg="summary"))
+register(OpenFileOnScreenTool.TOOL_NAME, ToolDisplay(label="Opening in an app", summary_arg="summary"))
 register(
     ListDesktopWindowsTool.TOOL_NAME, ToolDisplay(label="Listing windows", summary_arg="summary")
 )

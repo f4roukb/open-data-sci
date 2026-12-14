@@ -58,7 +58,7 @@ class TestToolName:
             "restart_notebook_kernel",
             "interrupt_notebook_kernel",
             "exit_computer_use_mode",
-            "open_file",
+            "open_file_on_screen",
             "list_desktop_windows",
             "take_screenshot",
             "task",

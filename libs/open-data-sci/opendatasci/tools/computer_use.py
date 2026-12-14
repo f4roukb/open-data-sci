@@ -53,31 +53,31 @@ class _ComputerUseTool(OpenDataSciBaseTool):
         raise NotImplementedError
 
 
-class OpenFileTool(_ComputerUseTool):
-    """Open a workspace file or folder in an app on the user's computer."""
+class OpenFileOnScreenTool(_ComputerUseTool):
+    """Open a workspace file or folder in an app on the user's screen."""
 
     class CallArgs(BaseModel):
         path: str
+        app_id: str
         summary: str
         communication: str | None = None
-        app_id: str | None = None
         request_approval: bool = True
 
-    TOOL_NAME: ClassVar[str] = "open_file"
+    TOOL_NAME: ClassVar[str] = "open_file_on_screen"
     name: str = TOOL_NAME
     description: str = f"""\
-Open a file or folder of the workspace in an app on the user's computer, for the
+Open a file or folder of the workspace in an app on the user's screen, for the
 user to see or work with it: e.g. a notebook in VS Code, a chart in an image
 viewer, the workspace in a code editor. The app runs outside your sandbox.
 
-Without app_id, the file opens in its default app. When it has none, or app_id
-can't open it, nothing opens and you get the apps that can, as JSON: call again
-with the app_id of the one the user wants (ask them if they didn't say).
+If app_id can't open it, nothing opens and you get the apps that can, as JSON:
+call again with the app_id of the one the user wants (ask them if they didn't say).
 
 Args:
     path:             File or folder, relative to the workspace root (e.g.
                       "opendatasci/notebooks/churn.ipynb", or "." for the workspace).
-    app_id:           The app to open it in. Omit for its default app.
+    app_id:           The app to open it in (e.g. "code.desktop" on Linux,
+                      "com.microsoft.VSCode" on macOS).
     request_approval: True (default): the app opens only once the user approves.
                       Set False only when the user asked you to open it.
 {_SAY_ARGS}"""
@@ -90,7 +90,7 @@ Args:
     async def _act(
         self,
         path: str,
-        app_id: str | None = None,
+        app_id: str,
         request_approval: bool = True,
         **kwargs: Any,
     ) -> str:
@@ -223,7 +223,7 @@ def _image_block(path: Path) -> dict[str, Any]:
 
 
 COMPUTER_USE_TOOL_NAMES = frozenset(
-    {OpenFileTool.TOOL_NAME, ListDesktopWindowsTool.TOOL_NAME, TakeScreenshotTool.TOOL_NAME}
+    {OpenFileOnScreenTool.TOOL_NAME, ListDesktopWindowsTool.TOOL_NAME, TakeScreenshotTool.TOOL_NAME}
 )
 
 
@@ -243,7 +243,7 @@ def create_computer_use_tools(
         tool_outputs:     Where screenshots go, for the model to see after the tool step.
     """
     return [
-        OpenFileTool(
+        OpenFileOnScreenTool(
             manager=manager, approval_manager=approval_manager, workspace_dir=workspace_dir
         ),
         ListDesktopWindowsTool(manager=manager),

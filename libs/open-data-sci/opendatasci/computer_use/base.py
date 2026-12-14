@@ -41,25 +41,19 @@ class ComputerUseError(Exception):
 
 
 class AppNotFoundError(ComputerUseError):
-    """No app was named and the file has no default app, or the app named can't
-    open it. *apps* are those that can."""
+    """The app named can't open the file. *apps* are those that can."""
 
     def __init__(self, message: str, apps: list[App]) -> None:
         super().__init__(message)
         self.apps = apps
 
 
-def choose_app(apps: list[App], app_id: str | None) -> App:
-    """The app of *apps* with ID *app_id*, or the default app when *app_id* is ``None``.
+def choose_app(apps: list[App], app_id: str) -> App:
+    """The app of *apps* with ID *app_id*.
 
     Raises:
         AppNotFoundError: If there is no such app.
     """
-    if app_id is None:
-        default = next((app for app in apps if app.is_default), None)
-        if default is None:
-            raise AppNotFoundError("The file has no default app.", apps)
-        return default
     app = next((app for app in apps if app.id == app_id), None)
     if app is None:
         raise AppNotFoundError(f"No app {app_id!r} can open the file.", apps)
@@ -86,14 +80,13 @@ class BaseComputerUseManager(ABC):
         """The apps that can open the file or folder *path*, best first, its
         default app (if it has one) flagged."""
 
-    async def open_file(self, path: Path, app_id: str | None = None) -> App:
+    async def open_file(self, path: Path, app_id: str) -> App:
         """Open the file or folder *path* in the app *app_id* (one of
-        :meth:`list_apps`), or in its default app; return the app.
+        :meth:`list_apps`); return the app.
 
         Raises:
             FileNotFoundError: If *path* doesn't exist.
-            AppNotFoundError: If *app_id* can't open *path*, or is ``None`` and
-                *path* has no default app.
+            AppNotFoundError: If *app_id* can't open *path*.
             ComputerUseError: If the app doesn't start.
         """
         path = await asyncio.to_thread(path.resolve)
