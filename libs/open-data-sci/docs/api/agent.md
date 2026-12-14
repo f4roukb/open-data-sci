@@ -119,7 +119,7 @@ The tools the agent is given, by name: the names `disabled_tools` and `enabled_t
 | `web_search`, `fetch_url` | Search the web and read a page | Always |
 | `ask_user_mcq` | Asks the user a multiple-choice question, pausing the turn | Always |
 
-MCP servers' tools come on top of these ([Configuration](config.md#mcp)).
+MCP servers' tools come on top of these, in the agentic modes each server is enabled in ([Configuration](config.md#mcp)).
 
 ---
 
