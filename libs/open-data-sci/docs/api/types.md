@@ -32,7 +32,7 @@ existing `event.type == "token"` comparisons continue to work alongside
 
 | Class | `type` | Key fields | Description |
 |-------|--------|------------|-------------|
-| `ReasoningEvent` | `"reasoning"` | `content` | Thinking token (Anthropic / Bedrock only) |
+| `ReasoningEvent` | `"reasoning"` | `content` | Reasoning text, from providers that return it (not Claude models, whose reasoning text is no longer returned) |
 | `TokenEvent` | `"token"` | `content` | Incremental response text |
 | `ToolCallEvent` | `"tool_call"` | `content`, `tool`, `tool_call_id`, `summary`, `task_summaries` | Agent is invoking a tool |
 | `ToolCommunicationEvent` | `"tool_communication"` | `content`, `tool_call_id`, `tool_name` | In-progress status from a long-running tool |
@@ -41,7 +41,7 @@ existing `event.type == "token"` comparisons continue to work alongside
 | `TaskDoneEvent` | `"task_done"` | `task_idx`, `success` | A concurrent worker finished |
 | `SubagentEvent` | `"subagent_event"` | `content`, `task_idx`, `event_type`, `success`, `summary` | Lifecycle event from inside a running worker |
 | `InputRequiredEvent` | `"input_required"` | `content`, `choices` | Agent paused at a free-text/choice interrupt; call `agent.resume_with_input(answer)` to resume |
-| `ApprovalRequiredEvent` | `"approval_required"` | `command`, `description`, `heads_up` | Agent paused waiting for command approval; call `agent.resume_with_approval(True)` or `agent.resume_with_approval(False)` to resume |
+| `ApprovalRequiredEvent` | `"approval_required"` | `command`, `description`, `heads_up` | Agent paused waiting for approval of an action — a command or notebook cell to run, or a notebook cell to delete (`command` is the action); call `agent.resume_with_approval(True)` or `agent.resume_with_approval(False)` to resume |
 | `UsageEvent` | `"usage"` | `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_creation_tokens` | Token usage update (fields are `int \| None`) |
 | `ResponseEvent` | `"response"` | `content` | End-of-turn marker with the full assembled response |
 | `ErrorEvent` | `"error"` | `content` | Unrecoverable error |

@@ -1,26 +1,28 @@
 """Notebooks kept as ``.ipynb`` files in the workspace, run in the desktop sandbox."""
 
-import os
+import asyncio
 from pathlib import Path
 from typing import override
 
 import nbformat
 from nbformat import NotebookNode
 
-from opendatasci.notebooks.base import BaseIPythonNotebookManager
+from opendatasci.notebooks.base import BaseNotebookManager, NotebookChangedError
 from opendatasci.python_env.base import BasePythonEnv
 from opendatasci.sandbox.base import BaseStatefulSandbox
-from opendatasci.sandbox.desktop_ipython_sandbox import DesktopIPythonSandbox
-from opendatasci.sandbox.desktop_sandbox import sandbox_python
-from opendatasci.workspace.base import NOTEBOOKS_PATH
+from opendatasci.sandbox.desktop import DesktopIPythonSandbox, sandbox_python
+from opendatasci.workspace.base import NOTEBOOKS_PATH, WorkspaceConflictError
+from opendatasci.workspace.desktop import DesktopWorkspace
 
 
-class DesktopIPythonNotebookManager(BaseIPythonNotebookManager):
+class DesktopIPythonNotebookManager(BaseNotebookManager):
     """Notebooks in the workspace's ``opendatasci/notebooks/`` folder, which Jupyter,
     VS Code and other editors open as they are.
 
     Each notebook's cells run in its own :class:`DesktopIPythonSandbox`, in the
-    workspace and offline.
+    workspace and offline. Notebooks are saved with the workspace's conditional
+    writes (:meth:`DesktopWorkspace.write_file`), under the same lock as the
+    agents' file tools.
 
     Args:
         workspace_path: The workspace the notebooks belong to.
@@ -44,32 +46,43 @@ class DesktopIPythonNotebookManager(BaseIPythonNotebookManager):
         super().__init__()
         self._workspace_path = workspace_path
         self._folder = workspace_path / NOTEBOOKS_PATH
+        self._workspace = DesktopWorkspace(workspace_path)
         self._timeout = timeout
         self._python_env = python_env
 
     @override
     async def list_notebooks(self) -> list[str]:
+        return await asyncio.to_thread(self._list_notebooks)
+
+    def _list_notebooks(self) -> list[str]:
         return sorted(path.name for path in self._folder.glob("*.ipynb") if path.is_file())
 
     @override
-    async def _load(self, name: str) -> NotebookNode:
-        path = self._folder / name
-        if not path.is_file():
-            raise FileNotFoundError(f"No notebook {name!r}.")
-        notebook: NotebookNode = nbformat.read(path, as_version=4)
-        return notebook
+    async def _load(self, name: str) -> tuple[NotebookNode, str]:
+        try:
+            file = await self._workspace.read_file(str(NOTEBOOKS_PATH / name))
+        except FileNotFoundError:
+            raise FileNotFoundError(f"No notebook {name!r}.") from None
+        notebook: NotebookNode = nbformat.reads(file.content.decode("utf-8"), as_version=4)
+        return notebook, file.version
 
     @override
-    async def _save(self, name: str, notebook: NotebookNode) -> None:
-        self._folder.mkdir(parents=True, exist_ok=True)
-        # Written aside then moved in, so a crash never leaves half a notebook.
-        partial = self._folder / f".{name}.partial"
-        nbformat.write(notebook, partial)
-        os.replace(partial, self._folder / name)
+    async def _save(
+        self, name: str, notebook: NotebookNode, *, expected_version: str | None
+    ) -> None:
+        content = nbformat.writes(notebook) + "\n"  # as nbformat.write ends the file
+        try:
+            await self._workspace.write_file(
+                str(NOTEBOOKS_PATH / name),
+                content.encode("utf-8"),
+                expected_version=expected_version,
+            )
+        except WorkspaceConflictError as exc:
+            raise NotebookChangedError(f"{name} has changed.") from exc
 
     @override
-    def _new_kernel(self, name: str) -> BaseStatefulSandbox:
-        python_executable, expose_accelerators = sandbox_python(self._python_env)
+    async def _new_kernel(self, name: str) -> BaseStatefulSandbox:
+        python_executable, expose_accelerators = await sandbox_python(self._python_env)
         return DesktopIPythonSandbox(
             self._workspace_path,
             timeout=self._timeout,

@@ -1,4 +1,4 @@
-"""File tools: read_file, edit_file and write_file.
+"""File tools: read_file, edit_file, write_file and grep.
 
 An agent may only change an existing file it has read with ``read_file``
 since the file last changed. Each agent's tools remember the version of every
@@ -9,7 +9,11 @@ check and the write happen atomically in the workspace
 can never both overwrite the same version.
 """
 
+import asyncio
+import fnmatch
 import os
+import re
+from pathlib import Path
 from typing import Any, ClassVar, override
 
 from langchain_core.tools import BaseTool
@@ -19,7 +23,7 @@ from opendatasci.tools.base import OpenDataSciBaseTool
 from opendatasci.workspace.base import BaseWorkspace, WorkspaceConflictError
 
 _MAX_READ_BYTES = 10 * 1024 * 1024
-_DEFAULT_LINE_LIMIT = 2000
+_DEFAULT_LINE_LIMIT = 100
 
 
 class _ReadVersions:
@@ -268,6 +272,109 @@ Args:
             return self._stale(path)
         self.read_versions.set(path, version)
         return f"Wrote '{path}'."
+
+
+_GREP_MAX_MATCHES = 200
+_GREP_MAX_LINE_CHARS = 300
+_GREP_MAX_FILE_BYTES = 10 * 1024 * 1024
+
+
+class GrepTool(OpenDataSciBaseTool):
+    """Search the text files of the workspace for a regular expression."""
+
+    class CallArgs(BaseModel):
+        pattern: str
+        summary: str
+        communication: str | None = None
+        path: str = "."
+        glob: str | None = None
+        ignore_case: bool = False
+
+    TOOL_NAME: ClassVar[str] = "grep"
+    name: str = TOOL_NAME
+    description: str = f"""\
+Search the workspace's text files for a regular expression.
+
+Returns matching lines as ``path:line: text``, with paths relative to the
+workspace root, ready for read_file. Hidden files and directories
+(dot-prefixed), binary files and files over 10 MB are skipped. At most
+{_GREP_MAX_MATCHES} matches are returned; narrow the search with path or glob
+if the results are truncated.
+
+Args:
+    pattern:       Python regular expression (e.g. "def \\w+_loader", "TODO").
+    path:          File or directory to search, relative to the workspace root.
+                   Defaults to the whole workspace.
+    glob:          Only search files whose name matches this pattern (e.g. "*.py").
+    ignore_case:   Match case-insensitively. Defaults to false.
+    summary:       3-4 word status label (e.g. "Searching for loader").
+    communication: Optional update to the user that follows on from your previous ones:
+                   what you've found and what you're doing next. The user sees only
+                   these updates and your final answer, so keep them informed as you go,
+                   but leave it out when there's nothing new to say
+                   (e.g. "Let me find where the data is loaded.").\
+"""
+    args_schema: type[BaseModel] = CallArgs
+
+    workspace_path: Path | None
+
+    @override
+    async def _arun(
+        self,
+        pattern: str,
+        summary: str,
+        communication: str | None = None,
+        path: str = ".",
+        glob: str | None = None,
+        ignore_case: bool = False,
+        **kwargs: Any,
+    ) -> str:
+        if self.workspace_path is None:
+            return "No active workspace."
+        try:
+            regex = re.compile(pattern, re.IGNORECASE if ignore_case else 0)
+        except re.error as exc:
+            return f"Invalid pattern: {exc}"
+        return await asyncio.to_thread(_grep_workspace, self.workspace_path, path, regex, glob)
+
+
+def _grep_workspace(workspace: Path, path: str, regex: re.Pattern[str], glob: str | None) -> str:
+    root = workspace.resolve()
+    target = (root / path).resolve()
+    if not target.is_relative_to(root):
+        return f"'{path}' is outside the workspace."
+    if not target.exists():
+        return f"'{path}' not found."
+    return _grep(root, target, regex, glob)
+
+
+def _grep(root: Path, target: Path, regex: re.Pattern[str], glob: str | None) -> str:
+    files = [target] if target.is_file() else sorted(target.rglob("*"))
+    matches: list[str] = []
+    for file in files:
+        relative = file.relative_to(root)
+        if any(part.startswith(".") for part in relative.parts) or not file.is_file():
+            continue
+        if glob is not None and not fnmatch.fnmatch(file.name, glob):
+            continue
+        try:
+            if file.stat().st_size > _GREP_MAX_FILE_BYTES:
+                continue
+            content = file.read_bytes()
+        except OSError:
+            continue
+        if b"\x00" in content:
+            continue
+        text = content.decode("utf-8", errors="replace")
+        for number, line in enumerate(text.splitlines(), 1):
+            if regex.search(line):
+                if len(matches) == _GREP_MAX_MATCHES:
+                    matches.append(
+                        f"(truncated at {_GREP_MAX_MATCHES} matches; narrow path or glob)"
+                    )
+                    return "\n".join(matches)
+                matches.append(f"{relative}:{number}: {line[:_GREP_MAX_LINE_CHARS]}")
+    return "\n".join(matches) if matches else "No matches found."
 
 
 def create_file_tools(workspace: BaseWorkspace, *, agent_messaging: bool) -> list[BaseTool]:

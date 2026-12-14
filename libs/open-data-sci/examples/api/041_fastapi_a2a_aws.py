@@ -44,13 +44,13 @@ from opendatasci import Agent, OpenDataSciConfig
 from opendatasci.api.a2a import agent_card, create_a2a_routes
 from opendatasci.aws_credentials import assume_role_session
 from opendatasci.configs import OpenDataSciMode
-from opendatasci.context.aws_context_store import DynamoDBContextStore
-from opendatasci.integrations.aws_mcp_server_store import S3MCPServerStore
-from opendatasci.sandbox.aws_sandbox import AgentCoreSandboxFactory
-from opendatasci.skills.aws_skill_store import S3SkillStore
-from opendatasci.skills.desktop_store import DesktopSkillStore
-from opendatasci.tasks.aws_task_manager import DynamoDBBackgroundTaskManager
-from opendatasci.workspace.aws_workspace import S3Workspace
+from opendatasci.context.aws import DynamoDBContextStore
+from opendatasci.integrations.aws import S3MCPServerStore
+from opendatasci.sandbox.aws import AgentCoreSandboxFactory
+from opendatasci.skills.aws import S3SkillStore
+from opendatasci.skills.desktop import DesktopSkillStore
+from opendatasci.tasks.aws import DynamoDBBackgroundTaskManager
+from opendatasci.workspace.aws import S3Workspace
 
 RPC_URL = "/a2a"
 

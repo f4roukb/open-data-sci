@@ -1,5 +1,6 @@
 """File-based context stores backed by the workspace's ``.opendatasci`` directory."""
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -46,7 +47,7 @@ class DesktopContextStore(BaseContextStore):
 
     @asynccontextmanager
     async def session(self) -> AsyncGenerator[Self, None]:
-        self._root.mkdir(parents=True, exist_ok=True)
+        await asyncio.to_thread(self._root.mkdir, parents=True, exist_ok=True)
         yield self
 
     @property
@@ -63,11 +64,15 @@ class DesktopContextStore(BaseContextStore):
     # ── BaseContextStore: dataset storage ─────────────────────────────────────
 
     async def _resolve(self, dataset_path: str) -> tuple[str, str]:
+        path = await asyncio.to_thread(self._existing_path, dataset_path)
+        return str(path), await hash_path(path)
+
+    def _existing_path(self, dataset_path: str) -> Path:
         p = Path(dataset_path)
         path = (self._workspace_path / p).resolve() if not p.is_absolute() else p.resolve()
         if not path.exists():
             raise FileNotFoundError(f"Dataset path does not exist: {path}")
-        return str(path), await hash_path(path)
+        return path
 
     def _resource(self, path: str) -> str:
         """Return *path* relative to the workspace, or absolute if outside it."""
@@ -81,7 +86,10 @@ class DesktopContextStore(BaseContextStore):
         return self._knowledge_root / _DATASETS_DIR / hash_hex / f"{kind}.md"
 
     async def _read_concept(self, hash_hex: str, kind: ConceptKind) -> Concept | None:
-        path = self._concept_path(hash_hex, kind)
+        return await asyncio.to_thread(self._read_concept_file, self._concept_path(hash_hex, kind))
+
+    @staticmethod
+    def _read_concept_file(path: Path) -> Concept | None:
         if not path.exists():
             return None
         return split_frontmatter(path.read_text(encoding="utf-8"))
@@ -90,10 +98,13 @@ class DesktopContextStore(BaseContextStore):
         self, hash_hex: str, kind: ConceptKind, meta: dict[str, Any], body: str
     ) -> str:
         path = self._concept_path(hash_hex, kind)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(join_frontmatter(meta, body), encoding="utf-8")
-        self._write_index()
+        await asyncio.to_thread(self._write_concept_file, path, join_frontmatter(meta, body))
         return str(path)
+
+    def _write_concept_file(self, path: Path, content: str) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+        self._write_index()
 
     def _write_index(self) -> None:
         concepts = []

@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 from typing import override
 
@@ -26,15 +27,24 @@ class DesktopSkillStore(BaseSkillStore):
 
     @override
     async def _list_skills(self) -> dict[str, Skill]:
+        return await asyncio.to_thread(self._read_skills)
+
+    def _read_skills(self) -> dict[str, Skill]:
         return {name: _read_skill(name, folder) for name, folder in self._folders().items()}
 
     @override
     async def _load(self, name: str) -> Skill | None:
+        return await asyncio.to_thread(self._read_one_skill, name)
+
+    def _read_one_skill(self, name: str) -> Skill | None:
         folder = self._folders().get(name)
         return _read_skill(name, folder) if folder is not None else None
 
     @override
     async def _load_file(self, skill: str, path: str) -> SkillFile | None:
+        return await asyncio.to_thread(self._read_skill_file, skill, path)
+
+    def _read_skill_file(self, skill: str, path: str) -> SkillFile | None:
         folder = self._folders().get(skill)
         if folder is None:
             return None

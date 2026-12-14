@@ -3,6 +3,6 @@
 The desktop implementation is in :mod:`opendatasci.notebooks.desktop`.
 """
 
-from opendatasci.notebooks.base import BaseIPythonNotebookManager
+from opendatasci.notebooks.base import BaseNotebookManager
 
-__all__ = ["BaseIPythonNotebookManager"]
+__all__ = ["BaseNotebookManager"]

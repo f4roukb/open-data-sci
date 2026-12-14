@@ -3,11 +3,12 @@
 import asyncio
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import nbformat
 import pytest
 
+from opendatasci.notebooks.base import CellChangedError
 from opendatasci.notebooks.desktop import DesktopIPythonNotebookManager
 from opendatasci.python_env.base import BasePythonEnv
 from opendatasci.sandbox.base import BaseStatefulSandbox, StatefulExecResult
@@ -19,6 +20,9 @@ class FakeKernel(BaseStatefulSandbox):
         self.restarts = 0
         self.closed = False
         self.release: asyncio.Event | None = None
+        # Whether a cell is running, as interrupt() reports it.
+        self.running = False
+        self.interrupts = 0
 
     async def execute_python(self, code: str) -> StatefulExecResult:
         if self.release is not None:
@@ -28,6 +32,10 @@ class FakeKernel(BaseStatefulSandbox):
             execution_count=len(self.ran),
             outputs=[{"output_type": "stream", "name": "stdout", "text": f"ran {code}\n"}],
         )
+
+    async def interrupt(self) -> bool:
+        self.interrupts += 1
+        return self.running
 
     async def restart(self) -> None:
         self.restarts += 1
@@ -41,7 +49,7 @@ class FakeKernels(DesktopIPythonNotebookManager):
         super().__init__(workspace)
         self.kernels: dict[str, FakeKernel] = {}
 
-    def _new_kernel(self, name: str) -> BaseStatefulSandbox:
+    async def _new_kernel(self, name: str) -> BaseStatefulSandbox:
         self.kernels[name] = FakeKernel()
         return self.kernels[name]
 
@@ -53,6 +61,13 @@ def manager(tmp_path: Path) -> FakeKernels:
 
 def _on_disk(tmp_path: Path, name: str) -> Any:
     return nbformat.read(tmp_path / "opendatasci" / "notebooks" / name, as_version=4)
+
+
+def _change_on_disk(tmp_path: Path, name: str, source: str) -> None:
+    """Replace the first cell's source, as the user's editor would."""
+    notebook = _on_disk(tmp_path, name)
+    notebook.cells[0].source = source
+    nbformat.write(notebook, tmp_path / "opendatasci" / "notebooks" / name)
 
 
 class TestEditing:
@@ -112,6 +127,27 @@ class TestEditing:
         assert [c.get("outputs") for c in cells] == [[], None, []]
         assert [c.get("execution_count") for c in cells] == [None, None, None]
 
+    async def test_changing_a_cells_type_keeps_its_id_source_and_metadata(
+        self, manager: FakeKernels, tmp_path: Path
+    ) -> None:
+        cell_id = await manager.edit_cell("a", "x = 1")
+        await manager.run_cell("a", cell_id)
+        await manager.set_cell_type("a", cell_id, "markdown")
+        [cell] = _on_disk(tmp_path, "a.ipynb").cells
+        assert (cell.id, cell.cell_type, cell.source) == (cell_id, "markdown", "x = 1")
+        assert "outputs" not in cell
+        nbformat.validate(_on_disk(tmp_path, "a.ipynb"))
+        await manager.set_cell_type("a", cell_id, "code")
+        [cell] = _on_disk(tmp_path, "a.ipynb").cells
+        assert (cell.id, cell.cell_type, cell.outputs, cell.execution_count) == (
+            cell_id,
+            "code",
+            [],
+            None,
+        )
+        with pytest.raises(KeyError, match="nope"):
+            await manager.set_cell_type("a", "nope", "code")
+
     async def test_markdown_cells_have_no_outputs_to_clear(self, manager: FakeKernels) -> None:
         cell_id = await manager.edit_cell("a", "# Title", cell_type="markdown")
         with pytest.raises(ValueError, match="markdown"):
@@ -162,6 +198,50 @@ class TestEditing:
             await manager.edit_cell(name, "1")
 
 
+class TestChangesMadeElsewhere:
+    async def test_a_change_saved_while_editing_is_kept(
+        self, manager: FakeKernels, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        await manager.edit_cell("a", "1")
+        load = manager._load
+        loads = 0
+
+        async def load_then_the_user_saves(name: str) -> Any:
+            nonlocal loads
+            loaded = await load(name)
+            loads += 1
+            if loads == 1:  # between this edit's load and its save
+                _change_on_disk(tmp_path, name, "the user's change")
+            return loaded
+
+        monkeypatch.setattr(manager, "_load", load_then_the_user_saves)
+        added = await manager.edit_cell("a", "2")
+        cells = _on_disk(tmp_path, "a.ipynb").cells
+        assert [c.source for c in cells] == ["the user's change", "2"]
+        assert cells[1].id == added
+
+    async def test_a_cell_changed_since_it_was_seen_is_not_replaced_deleted_or_run(
+        self, manager: FakeKernels, tmp_path: Path
+    ) -> None:
+        cell_id = await manager.edit_cell("a", "1")
+        _change_on_disk(tmp_path, "a.ipynb", "the user's change")
+        with pytest.raises(CellChangedError):
+            await manager.edit_cell("a", "2", cell_id=cell_id, expected_source="1")
+        with pytest.raises(CellChangedError):
+            await manager.delete_cell("a", cell_id, expected_source="1")
+        with pytest.raises(CellChangedError):
+            await manager.run_cell("a", cell_id, expected_source="1")
+        assert [c.source for c in _on_disk(tmp_path, "a.ipynb").cells] == ["the user's change"]
+        assert "a.ipynb" not in manager.kernels
+
+    async def test_a_cell_as_it_was_seen_is_replaced_and_run(self, manager: FakeKernels) -> None:
+        cell_id = await manager.edit_cell("a", "1")
+        await manager.run_cell("a", cell_id, expected_source="1")
+        await manager.edit_cell("a", "2", cell_id=cell_id, expected_source="1")
+        await manager.delete_cell("a", cell_id, expected_source="2")
+        assert (await manager.read_notebook("a")).cells == []
+
+
 class TestRunning:
     async def test_outputs_and_count_are_saved_in_the_notebook(
         self, manager: FakeKernels, tmp_path: Path
@@ -200,6 +280,15 @@ class TestRunning:
         assert [c.id for c in cells] == [slow, added]
         assert cells[0].execution_count == 2
 
+    async def test_interrupt(self, manager: FakeKernels) -> None:
+        assert not await manager.interrupt_kernel("a")  # no kernel yet
+        await manager.run_cell("a", await manager.edit_cell("a", "1"))
+        kernel = manager.kernels["a.ipynb"]
+        assert not await manager.interrupt_kernel("a")
+        kernel.running = True
+        assert await manager.interrupt_kernel("a")
+        assert kernel.interrupts == 2
+
     async def test_restart_and_close(self, manager: FakeKernels) -> None:
         cell_id = await manager.edit_cell("a", "1")
         await manager.run_cell("a", cell_id)
@@ -211,20 +300,20 @@ class TestRunning:
         assert kernel.closed
 
 
-def test_the_desktop_kernels_run_in_the_workspace(tmp_path: Path) -> None:
+async def test_the_desktop_kernels_run_in_the_workspace(tmp_path: Path) -> None:
     manager = DesktopIPythonNotebookManager(tmp_path, timeout=9)
-    kernel = manager._new_kernel("a.ipynb")
+    kernel = await manager._new_kernel("a.ipynb")
     assert kernel._policy.workspace_path == tmp_path  # type: ignore[attr-defined]
     assert kernel._timeout == 9  # type: ignore[attr-defined]
     kernel._policy.remove()  # type: ignore[attr-defined]
 
 
-def test_the_kernels_use_the_agents_environment(tmp_path: Path) -> None:
+async def test_the_kernels_use_the_agents_environment(tmp_path: Path) -> None:
     env = MagicMock(spec=BasePythonEnv)
-    env.is_ready.return_value = True
+    env.is_ready = AsyncMock(return_value=True)
     env.python_executable = tmp_path / "bin" / "python"
-    env.installed_packages.return_value = frozenset({"pandas", "torch"})
-    kernel = DesktopIPythonNotebookManager(tmp_path, python_env=env)._new_kernel("a.ipynb")
+    env.installed_packages = AsyncMock(return_value=frozenset({"pandas", "torch"}))
+    kernel = await DesktopIPythonNotebookManager(tmp_path, python_env=env)._new_kernel("a.ipynb")
     assert kernel._policy.python_executable == env.python_executable  # type: ignore[attr-defined]
     assert kernel._policy.expose_accelerators  # type: ignore[attr-defined]
     kernel._policy.remove()  # type: ignore[attr-defined]

@@ -207,7 +207,7 @@ class TestWorkspaceSkills:
     async def test_written_skill_is_found_by_the_desktop_skill_store(
         self, workspace: DesktopWorkspace, tmp_path: Path
     ) -> None:
-        from opendatasci.skills.desktop_store import DesktopSkillStore
+        from opendatasci.skills.desktop import DesktopSkillStore
 
         skill_md = b"---\nname: churn\ndescription: Churn analysis playbook.\n---\nSteps.\n"
         await workspace.write_file(

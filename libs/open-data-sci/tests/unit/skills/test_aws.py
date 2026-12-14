@@ -1,4 +1,4 @@
-"""Unit tests for opendatasci.skills.aws_skill_store (S3SkillStore, against moto)."""
+"""Unit tests for opendatasci.skills.aws (S3SkillStore, against moto)."""
 
 from collections.abc import Iterator
 from pathlib import Path
@@ -10,8 +10,8 @@ from moto import mock_aws
 
 from opendatasci.configs import OpenDataSciMode
 from opendatasci.skills import Skill, SkillFile
-from opendatasci.skills.aws_skill_store import S3SkillStore
-from opendatasci.skills.desktop_store import DesktopSkillStore
+from opendatasci.skills.aws import S3SkillStore
+from opendatasci.skills.desktop import DesktopSkillStore
 
 _BUCKET = "test-bucket"
 

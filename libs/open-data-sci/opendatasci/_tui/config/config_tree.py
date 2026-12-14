@@ -51,6 +51,7 @@ FIELD_KINDS: dict[str, FieldKind] = {
     "worker_timeout_seconds": "optional_float",
     "autocompaction_threshold": "positive_int",
     "desktop_code_exec_timeout": "positive_int",
+    "desktop_notebook_cell_timeout": "positive_int",
 }
 
 # Provider credentials and endpoints: what onboarding collects, plus the
@@ -190,6 +191,7 @@ def _default_secondary_model_for(provider_value: str) -> str:
 
 
 def build_theme_leaf() -> ConfigLeaf:
+    """The colour-theme picker, one option per built-in theme."""
     return ConfigLeaf(
         field="theme",
         static_options=[
@@ -221,6 +223,8 @@ def build_tips_leaf() -> ConfigLeaf:
 
 
 def build_provider_leaf(field_name: str, linked_field: str) -> ConfigLeaf:
+    """A provider picker for *field_name*; picking one resets *linked_field*
+    (its model) to that provider's default."""
     linked_default = _default_model_for if linked_field == "model" else _default_secondary_model_for
     return ConfigLeaf(
         field=field_name,
@@ -231,6 +235,8 @@ def build_provider_leaf(field_name: str, linked_field: str) -> ConfigLeaf:
 
 
 def build_model_leaf(field_name: str, provider_field: str) -> ConfigLeaf:
+    """A model picker for *field_name*, offering the catalog of the provider
+    staged in *provider_field* (free text when it has none)."""
     return ConfigLeaf(
         field=field_name,
         options_provider=_model_options_for(provider_field),
@@ -492,6 +498,16 @@ def build_config_tree(tools: Mapping[str, str] | None = None) -> ConfigNode:
                         label="Code execution timeout",
                         leaf=build_text_leaf(
                             "desktop_code_exec_timeout",
+                            "Seconds",
+                            allow_empty=False,
+                            validate=_validate_positive_int,
+                        ),
+                    ),
+                    ConfigNode(
+                        key="desktop_notebook_cell_timeout",
+                        label="Notebook cell timeout",
+                        leaf=build_text_leaf(
+                            "desktop_notebook_cell_timeout",
                             "Seconds",
                             allow_empty=False,
                             validate=_validate_positive_int,

@@ -1,3 +1,5 @@
+"""The DynamoDB table schema shared by the AWS backends."""
+
 from typing import Any
 
 

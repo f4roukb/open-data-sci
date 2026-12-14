@@ -10,7 +10,7 @@ from opendatasci._utils.message_utils import get_message_text_content, to_text_c
 from opendatasci.agents.nodes import AgentNode, SynchronizationNode
 from opendatasci.agents.states import AgentState
 from opendatasci.memory.messages import AgentMessage, TaskMessage, UserMessage
-from opendatasci.tasks.desktop_task_manager import DesktopBackgroundTaskManager
+from opendatasci.tasks.desktop import DesktopBackgroundTaskManager
 
 
 def _make_state(messages: list | None = None) -> AgentState:
@@ -113,10 +113,9 @@ class TestAgentNode:
         assert sent[2].content == to_text_content_blocks("q")
 
     async def test_the_conversations_plan_is_recalled(self) -> None:
-        from opendatasci.memory.plans import Plan
-
         from opendatasci.agents.chat_history import ChatHistoryBuilder
         from opendatasci.memory.chat_memory import ChatTurnContext
+        from opendatasci.memory.plans import Plan
 
         mock_builder = MagicMock(spec=ChatHistoryBuilder)
         mock_builder.build = AsyncMock(
@@ -440,4 +439,29 @@ class TestSynchronizationNodeAgentMessages:
         text = message.content[0]["text"]
         assert "other" in text
         assert "done with notes.md" in text
+        assert await node.ainvoke(_make_state()) == {}
+
+
+class TestSynchronizationNodeToolOutputs:
+    async def test_delivers_what_tools_queued_before_the_other_updates(self) -> None:
+        from opendatasci.memory.messages import ToolOutputMessage
+        from opendatasci.tasks.base import BackgroundTaskStatus, BackgroundTaskUpdateKind
+        from opendatasci.tools.base import ToolOutputQueue
+
+        tasks = DesktopBackgroundTaskManager()
+        await tasks.record_task_update(
+            uuid.uuid4(),
+            BackgroundTaskUpdateKind.COMPLETED,
+            summary="s",
+            status=BackgroundTaskStatus.COMPLETED,
+            result="done",
+        )
+        outputs = ToolOutputQueue()
+        screenshot = ToolOutputMessage(content=to_text_content_blocks("screenshot"))
+        await outputs.put(screenshot)
+        node = SynchronizationNode(background_task_manager=tasks, tool_outputs=outputs)
+
+        first, second = (await node.ainvoke(_make_state()))["messages"]
+        assert first is screenshot
+        assert isinstance(second, TaskMessage)
         assert await node.ainvoke(_make_state()) == {}

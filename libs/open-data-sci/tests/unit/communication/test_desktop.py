@@ -3,18 +3,13 @@
 import json
 import multiprocessing
 import os
+import shutil
 import tempfile
-from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 
-from opendatasci.communication.base import (
-    AgentType,
-    InterAgentMessage,
-    new_agent_id,
-    to_agent_to_agent_message,
-)
+from opendatasci.communication.base import AgentType
 from opendatasci.communication.desktop import DesktopCrossSessionCommunicationManager
 
 Manager = DesktopCrossSessionCommunicationManager
@@ -58,6 +53,16 @@ class TestPresence:
             assert await a.list_agents() == []
         assert not dead.exists()
 
+    async def test_an_unreadable_presence_is_skipped(self, tmp_path: Path) -> None:
+        odd = _messaging_dir() / "odd"
+        (odd / "inbox").mkdir(parents=True)
+        (odd / "presence.json").write_text(json.dumps({"workspace": str(tmp_path.resolve())}))
+        try:
+            async with _manager(tmp_path, "a") as a:
+                assert await a.list_agents() == []
+        finally:
+            shutil.rmtree(odd, ignore_errors=True)
+
     async def test_agents_in_other_workspaces_are_not_listed(self, tmp_path: Path) -> None:
         async with (
             _manager(tmp_path / "one", "a") as a,
@@ -82,7 +87,7 @@ class TestMessaging:
     async def test_direct_message(self, tmp_path: Path) -> None:
         async with _manager(tmp_path, "a") as a, _manager(tmp_path, "b") as b:
             assert await a.send("hello", agent_id="b") == ["b"]
-            assert b.has_messages()
+            assert await b.has_messages()
             (message,) = await b.receive()
             assert (message.sender_id, message.content) == ("a", "hello")
             assert message.sent_at.tzinfo is not None
@@ -100,23 +105,11 @@ class TestMessaging:
             (message,) = await b.receive()
             assert message.message_id == message_id
 
-    def test_recipient_sees_metadata_then_who_messaged(self) -> None:
-        message = InterAgentMessage(
-            message_id="m1",
-            sender_id="3f9c2a7e",
-            content="Done with sales.csv.",
-            sent_at=datetime(2026, 12, 6, 9, 0, tzinfo=timezone.utc),
-        )
-        metadata, text = to_agent_to_agent_message(message).render().content
-        assert metadata["text"].startswith("<message_metadata><origin>agent</origin>")
-        assert text["text"] == "Agent 3f9c2a7e messaged you:\n\nDone with sales.csv."
-        assert text["text"] == message.for_recipient()
-
     async def test_receive_drains_the_inbox(self, tmp_path: Path) -> None:
         async with _manager(tmp_path, "a") as a, _manager(tmp_path, "b") as b:
             await a.send("hello", agent_id="b")
             await b.receive()
-            assert not b.has_messages()
+            assert not await b.has_messages()
             assert await b.receive() == []
 
     async def test_messages_arrive_in_order(self, tmp_path: Path) -> None:
@@ -173,13 +166,6 @@ class TestWorkers:
                 (parent,) = await worker.list_agents()
                 assert parent.agent_type == AgentType.AGENT
             assert await main.list_agents() == []
-
-
-class TestNewAgentId:
-    def test_short_and_unique(self) -> None:
-        ids = {new_agent_id() for _ in range(100)}
-        assert len(ids) == 100
-        assert all(len(i) == 8 and int(i, 16) >= 0 for i in ids)
 
 
 def _send_from_another_process(workspace: str) -> None:

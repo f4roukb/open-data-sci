@@ -1,11 +1,11 @@
-"""Unit tests for opendatasci.tools.files (read_file / edit_file / write_file)."""
+"""Unit tests for opendatasci.tools.files (read_file / edit_file / write_file / grep)."""
 
 from pathlib import Path
 
 import pytest
 from langchain_core.tools import BaseTool
 
-from opendatasci.tools.files import create_file_tools
+from opendatasci.tools.files import GrepTool, create_file_tools
 from opendatasci.workspace.desktop import DesktopWorkspace
 
 
@@ -49,6 +49,11 @@ class TestReadFile:
         result = await agent.read("a.txt", offset=4, limit=2)
         assert result.startswith("     4\tline 4\n     5\tline 5")
         assert "lines 4-5 of 10" in result
+
+    async def test_reads_100_lines_by_default(self, agent: Agent, tmp_path: Path) -> None:
+        (tmp_path / "a.txt").write_text("".join(f"line {i}\n" for i in range(1, 151)))
+        result = await agent.read("a.txt")
+        assert result.endswith("   100\tline 100\n\n(lines 1-100 of 150; pass offset to read more)")
 
     async def test_empty_file(self, agent: Agent, tmp_path: Path) -> None:
         (tmp_path / "empty.txt").write_text("")
@@ -190,3 +195,117 @@ class TestTwoAgents:
             result = await agent.edit("a.txt", "v2", "v3")
             assert ("list_agents" in result) is messaging
             assert ("message_agent" in result) is messaging
+
+
+async def _grep(workspace_path: Path | None, pattern: str, **kwargs) -> str:
+    args = {"pattern": pattern, "summary": "Searching", "communication": "searching", **kwargs}
+    return await GrepTool(workspace_path=workspace_path).ainvoke(args)
+
+
+# ---------------------------------------------------------------------------
+# grep
+# ---------------------------------------------------------------------------
+
+
+class TestGrep:
+    @pytest.mark.asyncio
+    async def test_no_workspace_path_returns_no_active_workspace(self) -> None:
+        assert "No active workspace" in await _grep(None, "x")
+
+    @pytest.mark.asyncio
+    async def test_reports_matches_with_relative_path_and_line_number(self, tmp_path: Path) -> None:
+        (tmp_path / "src").mkdir()
+        (tmp_path / "src" / "a.py").write_text("import os\nx = load_data()\n")
+        result = await _grep(tmp_path, "load_data")
+        assert "src/a.py:2: x = load_data()" in result
+        assert "import os" not in result
+
+    @pytest.mark.asyncio
+    async def test_pattern_is_a_regex(self, tmp_path: Path) -> None:
+        (tmp_path / "a.txt").write_text("foo1\nfoo\nbar22\n")
+        result = await _grep(tmp_path, r"\w+\d+")
+        assert "a.txt:1: foo1" in result
+        assert "a.txt:3: bar22" in result
+        assert "a.txt:2:" not in result
+
+    @pytest.mark.asyncio
+    async def test_invalid_regex_returns_error(self, tmp_path: Path) -> None:
+        assert "Invalid pattern" in await _grep(tmp_path, "(")
+
+    @pytest.mark.asyncio
+    async def test_no_match_says_so(self, tmp_path: Path) -> None:
+        (tmp_path / "a.txt").write_text("hello\n")
+        assert "No matches" in await _grep(tmp_path, "absent")
+
+    @pytest.mark.asyncio
+    async def test_ignore_case(self, tmp_path: Path) -> None:
+        (tmp_path / "a.txt").write_text("Hello\n")
+        assert "No matches" in await _grep(tmp_path, "hello")
+        assert "a.txt:1: Hello" in await _grep(tmp_path, "hello", ignore_case=True)
+
+    @pytest.mark.asyncio
+    async def test_glob_filters_file_names(self, tmp_path: Path) -> None:
+        (tmp_path / "sub").mkdir()
+        (tmp_path / "sub" / "a.py").write_text("target\n")
+        (tmp_path / "b.md").write_text("target\n")
+        result = await _grep(tmp_path, "target", glob="*.py")
+        assert "sub/a.py:1:" in result
+        assert "b.md" not in result
+
+    @pytest.mark.asyncio
+    async def test_path_restricts_search_to_a_subdirectory(self, tmp_path: Path) -> None:
+        (tmp_path / "sub").mkdir()
+        (tmp_path / "sub" / "a.txt").write_text("target\n")
+        (tmp_path / "b.txt").write_text("target\n")
+        result = await _grep(tmp_path, "target", path="sub")
+        assert "sub/a.txt:1:" in result
+        assert "b.txt" not in result
+
+    @pytest.mark.asyncio
+    async def test_path_may_be_a_single_file(self, tmp_path: Path) -> None:
+        (tmp_path / "a.txt").write_text("target\n")
+        (tmp_path / "b.txt").write_text("target\n")
+        result = await _grep(tmp_path, "target", path="a.txt")
+        assert "a.txt:1:" in result
+        assert "b.txt" not in result
+
+    @pytest.mark.asyncio
+    async def test_path_outside_workspace_is_refused(self, tmp_path: Path) -> None:
+        workspace = tmp_path / "ws"
+        workspace.mkdir()
+        (tmp_path / "secret.txt").write_text("target\n")
+        result = await _grep(workspace, "target", path="../secret.txt")
+        assert "outside the workspace" in result
+        assert "secret.txt:1:" not in result
+
+    @pytest.mark.asyncio
+    async def test_missing_path_returns_error(self, tmp_path: Path) -> None:
+        assert "not found" in await _grep(tmp_path, "x", path="nope")
+
+    @pytest.mark.asyncio
+    async def test_skips_hidden_files_and_directories(self, tmp_path: Path) -> None:
+        (tmp_path / ".opendatasci").mkdir()
+        (tmp_path / ".opendatasci" / "state.json").write_text("target\n")
+        (tmp_path / ".env").write_text("target\n")
+        assert "No matches" in await _grep(tmp_path, "target")
+
+    @pytest.mark.asyncio
+    async def test_skips_binary_files(self, tmp_path: Path) -> None:
+        (tmp_path / "blob.bin").write_bytes(b"target\x00\xff\xfe")
+        (tmp_path / "a.txt").write_text("target\n")
+        result = await _grep(tmp_path, "target")
+        assert "a.txt:1:" in result
+        assert "blob.bin" not in result
+
+    @pytest.mark.asyncio
+    async def test_truncates_long_lines(self, tmp_path: Path) -> None:
+        (tmp_path / "a.txt").write_text("target" + "x" * 5000 + "\n")
+        result = await _grep(tmp_path, "target")
+        assert len(result) < 1000
+
+    @pytest.mark.asyncio
+    async def test_caps_the_number_of_matches(self, tmp_path: Path) -> None:
+        (tmp_path / "a.txt").write_text("target\n" * 1000)
+        result = await _grep(tmp_path, "target")
+        assert result.count("a.txt:") == 200
+        assert "truncated" in result

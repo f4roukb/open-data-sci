@@ -1,10 +1,10 @@
 """Dataset context tools and profiling code generation.
 
 Exposes:
-- ``build_profile_code(path)``    – sandbox-ready profiling snippet generator.
-- ``get_load_dataset_info_tool(session)``  – load persistent dataset info.
-- ``get_profile_dataset_tool(session)``    – profile a dataset and cache the card.
-- ``get_data_context_tools(session)``      – all three tools as a list.
+- ``build_profile_code(path)``                   – sandbox-ready profiling snippet generator.
+- ``create_read_dataset_info_tools(store)``       – load persistent dataset info.
+- ``create_profile_dataset_tools(store, sandbox)`` – profile a dataset and cache the card.
+- ``create_update_dataset_info_tools(store)``     – record findings about a dataset.
 """
 
 from typing import Any, ClassVar, override

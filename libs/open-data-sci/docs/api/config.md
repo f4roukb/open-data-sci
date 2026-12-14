@@ -52,7 +52,7 @@ config = OpenDataSciConfig.from_yaml("opendatasci_config.yaml")
 | `anthropic_api_key` | `ANTHROPIC_API_KEY` | Anthropic API key |
 | `openai_api_key` | `OPENAI_API_KEY` | OpenAI / vLLM API key |
 | `google_api_key` | `GOOGLE_API_KEY` | Google Gemini API key |
-| `azure_api_key` | `AZURE_OPENAI_API_KEY` | Azure OpenAI API key |
+| `azure_api_key` | `AZURE_OPENAI_API_KEY` | Azure OpenAI API key. If unset, a service principal is used (`AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`) |
 
 ### Cloud / endpoint settings
 
@@ -84,6 +84,7 @@ config = OpenDataSciConfig.from_yaml("opendatasci_config.yaml")
 | Field | Env var | Default | Description |
 |-------|---------|---------|-------------|
 | `desktop_code_exec_timeout` | `CODE_EXEC_TIMEOUT` | `1800` | Max seconds for a single execution in the desktop sandbox |
+| `desktop_notebook_cell_timeout` | `NOTEBOOK_CELL_TIMEOUT` | `1800` | Max seconds a notebook cell runs in the desktop sandbox before it is interrupted |
 | `deep_learning` | `DEEP_LEARNING` | `False` | Include the deep-learning frameworks (PyTorch, JAX, ...) in the desktop Python environment, and let sandboxed code use the machine's GPU. A large download; the TUI asks on first launch when this is unset. Desktop mode only |
 
 ### MCP
@@ -91,9 +92,9 @@ config = OpenDataSciConfig.from_yaml("opendatasci_config.yaml")
 | Field | Env var | Default | Description |
 |-------|---------|---------|-------------|
 | `database_connections` | `DATABASE_CONNECTIONS` | `{}` | Name → SQLAlchemy URL of each database a desktop agent may query with `query_database` (see the [README](https://github.com/f4roukb/open-data-sci/tree/main/libs/open-data-sci#databases)); queries run outside the sandbox and the agent sees only the names |
-| `disabled_tools` | `DISABLED_TOOLS` | `[]` | Names of built-in tools the agent is not given; set per tool in the TUI's `/config` > Tools. Disabling `switch_mode` also removes the plan, self-review and notebook modes |
-| `enabled_tools` | `ENABLED_TOOLS` | `[]` | Names of built-in tools kept on even if a release ships them off; a tool whose requirement is missing (e.g. `query_database` without `database_connections`) is still left out. A tool in neither list is as shipped |
-| `mcp_servers` | `MCP_SERVERS` | `[]` | MCP servers for a desktop agent (`create_desktop_agent`); an `Agent` you wire yourself gets them from its `mcp_server_store` ([Deploying on AWS](cloud.md#mcp-servers)) |
+| `disabled_tools` | `DISABLED_TOOLS` | `[]` | Names of [built-in tools](agent.md#built-in-tools) the agent is not given; set per tool in the TUI's `/config` > Tools. Disabling `switch_mode` also removes the plan, self-review, notebook and computer-use modes |
+| `enabled_tools` | `ENABLED_TOOLS` | `[]` | Names of [built-in tools](agent.md#built-in-tools) kept on even if a release ships them off; a tool whose requirement is missing (e.g. `query_database` without `database_connections`) is still left out. A tool in neither list is as shipped |
+| `mcp_servers` | `MCP_SERVERS` | `[]` | MCP servers for a desktop agent (`create_desktop_agent`); an `Agent` you wire yourself gets them from its `mcp_server_store` ([Deploying on AWS](cloud.md#mcp-servers-s3mcpserverstore)) |
 
 ---
 

@@ -1,18 +1,28 @@
-"""SRT-backed sandbox for OpenDataSci sessions.
+"""SRT-backed sandboxes for OpenDataSci sessions.
 
 Platform support: the underlying Sandbox Runtime only sandboxes on macOS and
 Linux. Windows is unsupported: ``sandbox_runtime`` imports the Unix-only
 ``resource`` module at import time, so this module fails to import at all on
-Windows; this class is therefore exercised only under mocks on such hosts.
+Windows; the sandboxes here are therefore exercised only under mocks on such hosts.
 
 Accelerator (GPU/NPU) passthrough for deep-learning frameworks is Linux
-only and opt-in — see ``_inject_accelerator_devices`` below for the mechanism
+only and opt-in — see the "Accelerator" section below for the mechanism
 and the security tradeoff it logs a warning about. Tested on native Linux and
 WSL2 with an NVIDIA GPU; macOS has no accelerator passthrough, so deep
 learning there runs on CPU only.
+
+The module also holds :class:`DesktopIPythonSandbox`, the stateful sandbox:
+one long-lived IPython interpreter (``_ipython_kernel.py``) wrapped by the same
+:class:`DesktopSandboxPolicy` as :class:`DesktopSandbox`'s Python code. It may
+write only the workspace (``.opendatasci/`` excepted), has no network, and gets
+the GPU when deep learning is on. Cells and their outputs travel as JSON lines
+over its stdin/stdout, which work through the sandbox on Linux and macOS,
+unlike Jupyter's ZMQ sockets.
 """
 
 import asyncio
+import itertools
+import json
 import logging
 import os
 import shlex
@@ -26,7 +36,7 @@ import warnings
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, AsyncIterator, Awaitable, Callable
+from typing import IO, Any, AsyncIterator, Awaitable, Callable
 
 from sandbox_runtime import SandboxManager, SandboxRuntimeConfig
 from sandbox_runtime.utils.platform import get_platform
@@ -48,9 +58,11 @@ from opendatasci.python_env.requirements import DEEP_LEARNING_PACKAGES
 from opendatasci.sandbox.base import (
     PAYLOAD_SENTINEL,
     RUNNER_SCRIPT,
+    BaseStatefulSandbox,
     BaseStatelessSandbox,
     BaseStatelessSandboxFactory,
     SandboxExecResult,
+    StatefulExecResult,
     parse_runner_payload,
     runner_env,
 )
@@ -232,7 +244,7 @@ def _inject_accelerator_devices(wrapped_command: str) -> str:
     """Append ``--dev-bind`` for discovered accelerator devices to a wrapped bwrap command.
 
     ``sandbox_runtime`` always emits a literal ``--dev /dev`` token on Linux
-    (see module docstring), which this appends immediately after — bwrap
+    (see the comment above), which this appends immediately after — bwrap
     applies bind mounts in argument order, so a later ``--dev-bind`` for a
     specific node inside ``/dev`` takes effect over the synthetic devtmpfs
     ``--dev`` created for that same path. If the sandbox isn't restricting
@@ -659,7 +671,7 @@ class DesktopSandbox(BaseStatelessSandbox):
             policy.remove()
 
 
-def sandbox_python(python_env: BasePythonEnv | None) -> tuple[Path | None, bool]:
+async def sandbox_python(python_env: BasePythonEnv | None) -> tuple[Path | None, bool]:
     """The interpreter sandboxed code runs with (``None``: the host's own), and
     whether it gets the GPU/NPU, which it does when it has a deep learning
     framework.
@@ -671,10 +683,10 @@ def sandbox_python(python_env: BasePythonEnv | None) -> tuple[Path | None, bool]
         return None, host_has_deep_learning_framework()
     # Building takes minutes and downloads gigabytes: the user opts in
     # during TUI setup (or calls ``python_env.ensure()``), never mid-run.
-    if not python_env.is_ready():
+    if not await python_env.is_ready():
         raise PythonEnvSetupError(NOT_SET_UP_MESSAGE)
     return python_env.python_executable, bool(
-        python_env.installed_packages() & DEEP_LEARNING_PACKAGES
+        await python_env.installed_packages() & DEEP_LEARNING_PACKAGES
     )
 
 
@@ -715,7 +727,7 @@ class DesktopSandboxFactory(BaseStatelessSandboxFactory):
     @asynccontextmanager
     async def create(self, workspace: str | None = None) -> AsyncIterator[DesktopSandbox]:
         check_sandbox_dependencies()
-        python_executable, expose_accelerators = sandbox_python(self._python_env)
+        python_executable, expose_accelerators = await sandbox_python(self._python_env)
         sandbox = DesktopSandbox(
             workspace_path=Path(workspace) if workspace is not None else None,
             command_timeout=self._command_timeout,
@@ -726,3 +738,193 @@ class DesktopSandboxFactory(BaseStatelessSandboxFactory):
             yield sandbox
         finally:
             await sandbox.close()
+
+
+# --- Stateful sandbox: one long-lived IPython interpreter ---
+
+_KERNEL_SCRIPT = Path(__file__).parent / "_ipython_kernel.py"
+
+# How long an interrupted cell may take to stop before the kernel is killed.
+_INTERRUPT_GRACE_SECONDS = 5
+
+# Largest single reply (all of a cell's outputs, figures included).
+_REPLY_LIMIT_BYTES = 256 * 1024 * 1024
+
+
+def _error(ename: str, evalue: str) -> dict[str, Any]:
+    return {"output_type": "error", "ename": ename, "evalue": evalue, "traceback": []}
+
+
+class _KernelDiedError(Exception):
+    """The kernel exited or sent something other than a reply."""
+
+
+class DesktopIPythonSandbox(BaseStatefulSandbox):
+    """A sandboxed IPython interpreter whose state lasts until :meth:`restart`.
+
+    Started on the first :meth:`execute_python`, and again after a restart or
+    a crash. Its stderr goes to ``kernel.log`` in the session folder.
+
+    Args:
+        workspace_path: Where cells run and what they may write; ``None``
+            uses a private session folder.
+        timeout: Seconds a cell may run before it is interrupted.
+        python_executable: The agent environment's interpreter, which needs
+            ``ipython``. Defaults to the host's own.
+        expose_accelerators: Give cells the GPU/NPU (Linux), for deep learning.
+    """
+
+    def __init__(
+        self,
+        workspace_path: Path | None = None,
+        *,
+        timeout: float | None = None,
+        python_executable: Path | None = None,
+        expose_accelerators: bool = False,
+    ) -> None:
+        self._policy = DesktopSandboxPolicy(
+            workspace_path,
+            python_executable=python_executable,
+            expose_accelerators=expose_accelerators,
+        )
+        self._timeout = timeout if timeout is not None else _DEFAULT_COMMAND_TIMEOUT
+        self._kernel_path = self._policy.session_dir / "ipython_kernel.py"
+        self._process: asyncio.subprocess.Process | None = None
+        self._log: IO[bytes] | None = None
+        self._lock = asyncio.Lock()
+        self._ids = itertools.count(1)
+
+    async def execute_python(self, code: str) -> StatefulExecResult:
+        async with self._lock:
+            process = await self._running_kernel()
+            request_id = next(self._ids)
+            try:
+                await self._send(process, {"id": request_id, "code": code})
+                return await asyncio.wait_for(self._reply(process, request_id), self._timeout)
+            except TimeoutError:
+                return await self._interrupt_after_timeout(process, request_id)
+            except asyncio.CancelledError:
+                # Its reply, when it comes, is skipped by the next call (see _reply).
+                await self._send_interrupt(process)
+                raise
+            except _KernelDiedError as exc:
+                await self._stop()
+                return StatefulExecResult(
+                    outputs=[
+                        _error(
+                            "KernelDied",
+                            f"{exc} Its variables are lost; the next cell starts a new kernel.",
+                        )
+                    ]
+                )
+
+    async def interrupt(self) -> bool:
+        # Not under the lock, which the running cell holds.
+        process = self._process
+        if not self._lock.locked() or process is None or process.returncode is not None:
+            return False
+        await self._send_interrupt(process)
+        return True
+
+    async def restart(self) -> None:
+        async with self._lock:
+            await self._stop()
+
+    async def close(self) -> None:
+        await self.restart()
+        self._policy.remove()
+
+    async def _running_kernel(self) -> asyncio.subprocess.Process:
+        if self._process is not None and self._process.returncode is None:
+            return self._process
+        await self._stop()
+        await self._policy.prepare()
+        await asyncio.to_thread(shutil.copy2, _KERNEL_SCRIPT, self._kernel_path)
+        python = shlex.quote(str(self._policy.python_executable))
+        command = f"{python} -I -u {shlex.quote(str(self._kernel_path))}"
+        log_path = self._policy.session_dir / "kernel.log"
+        self._log = await asyncio.to_thread(open, log_path, "ab")  # closed in _stop
+        self._process = await asyncio.create_subprocess_shell(
+            await self._policy.wrap(command, cli=False),
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=self._log,
+            env=self._policy.env(),
+            cwd=str(self._policy.working_dir),
+            limit=_REPLY_LIMIT_BYTES,
+            **spawn_kwargs(),
+        )
+        return self._process
+
+    async def _interrupt_after_timeout(
+        self, process: asyncio.subprocess.Process, request_id: int
+    ) -> StatefulExecResult:
+        await self._send_interrupt(process)
+        try:
+            result = await asyncio.wait_for(
+                self._reply(process, request_id), _INTERRUPT_GRACE_SECONDS
+            )
+        except (TimeoutError, _KernelDiedError):
+            await self._stop()
+            return StatefulExecResult(
+                outputs=[
+                    _error(
+                        "TimeoutError",
+                        f"The cell ran past {self._timeout:g}s and could not be interrupted, so "
+                        "the kernel was restarted: its variables are lost.",
+                    )
+                ]
+            )
+        result.outputs.append(
+            _error(
+                "TimeoutError",
+                f"The cell ran past {self._timeout:g}s and was interrupted; variables are kept.",
+            )
+        )
+        return result
+
+    @staticmethod
+    async def _send(process: asyncio.subprocess.Process, message: dict[str, Any]) -> None:
+        assert process.stdin is not None
+        try:
+            process.stdin.write((json.dumps(message) + "\n").encode())
+            await process.stdin.drain()
+        except (BrokenPipeError, ConnectionResetError) as exc:
+            raise _KernelDiedError("The kernel stopped.") from exc
+
+    async def _send_interrupt(self, process: asyncio.subprocess.Process) -> None:
+        try:
+            await self._send(process, {"interrupt": True})
+        except _KernelDiedError:
+            pass
+
+    @staticmethod
+    async def _reply(process: asyncio.subprocess.Process, request_id: int) -> StatefulExecResult:
+        """The result of request *request_id*, skipping replies to earlier,
+        cancelled ones."""
+        assert process.stdout is not None
+        while True:
+            try:
+                line = await process.stdout.readline()
+            except ValueError as exc:  # a reply over _REPLY_LIMIT_BYTES
+                raise _KernelDiedError("The cell's output was too large.") from exc
+            if not line:
+                raise _KernelDiedError("The kernel stopped.")
+            try:
+                reply = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise _KernelDiedError("The kernel sent an unreadable reply.") from exc
+            if reply.get("id") == request_id:
+                return StatefulExecResult(
+                    execution_count=reply["execution_count"], outputs=reply["outputs"]
+                )
+
+    async def _stop(self) -> None:
+        process, self._process = self._process, None
+        if process is not None:
+            if process.stdin is not None:
+                process.stdin.close()
+            await terminate_process_tree(process)
+        if self._log is not None:
+            self._log.close()
+            self._log = None

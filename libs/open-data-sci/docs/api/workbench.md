@@ -29,23 +29,25 @@ ws = DesktopWorkspace("data/")
 
 The agent's `read_file`, `edit_file` and `write_file` tools go through the workspace. `read_file(path)` returns the file's content with a *version* (a hash of the content). `write_file(path, content, expected_version=...)` writes only if the file is still at that version, or doesn't exist yet when `expected_version=None`, and raises `WorkspaceConflictError` otherwise. The check and the write are atomic, even across processes.
 
-This lets the tools refuse to change a file the agent hasn't read since it last changed — e.g. because the user or another agent edited it in the meantime — instead of silently overwriting that work. Paths are relative to the workspace root; paths outside it and the internal `.opendatasci/` directory raise `PermissionError`.
+This lets the tools refuse to change a file the agent hasn't read since it last changed — e.g. because the user or another agent edited it in the meantime — instead of silently overwriting that work. Paths are relative to the workspace root; paths outside it and the internal `.opendatasci/` directory raise `PermissionError` (`DesktopWorkspace` lets the agent write its own skills in `.opendatasci/skills/`).
 
 ## Custom workspaces
 
-Subclass `BaseWorkspace` to implement a custom backend (S3, GCS, a database, etc.). Implement `get_reference()`, a string identifier that the rest of the stack understands, and the two file methods; `write_file` must check `expected_version` and write atomically (e.g. an S3 conditional write). Override `local_directory` only if the workspace is a directory on this machine: the agent then also gets the tools that work on local files (listing the workspace, rendering images).
+Subclass `BaseWorkspace` to implement a custom backend (GCS, a database, etc.). Implement `get_reference()`, a string identifier that the rest of the stack understands, and the three file methods (`read_file`, `get_version`, `write_file`); `write_file` must check `expected_version` and write atomically (e.g. an S3 conditional write). Override `local_directory` only if the workspace is a directory on this machine: the agent then also gets the tools that work on local files (listing the workspace, profiling datasets, querying databases).
 
 ```python
 from opendatasci.workspace.base import BaseWorkspace, WorkspaceFile
 
-class S3Workspace(BaseWorkspace):
+class GCSWorkspace(BaseWorkspace):
     def __init__(self, bucket: str, prefix: str) -> None:
-        self._ref = f"s3://{bucket}/{prefix}"
+        self._ref = f"gs://{bucket}/{prefix}"
 
     def get_reference(self) -> str:
         return self._ref
 
     async def read_file(self, path: str) -> WorkspaceFile: ...
+
+    async def get_version(self, path: str) -> str: ...
 
     async def write_file(
         self, path: str, content: bytes, *, expected_version: str | None

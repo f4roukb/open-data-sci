@@ -3,6 +3,7 @@
 from unittest.mock import MagicMock
 
 from langchain_anthropic import ChatAnthropic
+from langchain_aws import ChatBedrockConverse
 from pydantic import BaseModel
 
 from opendatasci.models.factory import bind_structured_output
@@ -17,6 +18,11 @@ class TestBindStructuredOutput:
         # Current Claude models reject forced tool_choice, so the forced-tool-call
         # method must not be used for Anthropic models.
         llm = MagicMock(spec=ChatAnthropic)
+        bind_structured_output(llm, _Schema)
+        llm.with_structured_output.assert_called_once_with(_Schema, method="json_schema")
+
+    def test_bedrock_uses_native_json_schema(self) -> None:
+        llm = MagicMock(spec=ChatBedrockConverse)
         bind_structured_output(llm, _Schema)
         llm.with_structured_output.assert_called_once_with(_Schema, method="json_schema")
 

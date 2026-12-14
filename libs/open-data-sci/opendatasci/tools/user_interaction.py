@@ -3,10 +3,9 @@
 from typing import Any, ClassVar, override
 
 from langchain_core.tools import BaseTool
-from langgraph.types import interrupt
 from pydantic import BaseModel, PrivateAttr
 
-from opendatasci.agents.interrupts import InterruptKind
+from opendatasci.agents.interrupts import InputRequest, ask_user
 from opendatasci.tools.base import OpenDataSciBaseTool
 
 
@@ -77,12 +76,8 @@ Args:
         if key in self._cache:
             return self._cache[key]
 
-        answer: str = interrupt(
-            {
-                "kind": InterruptKind.INPUT_REQUIRED,
-                "question": question,
-                "choices": [choice_a, choice_b, choice_c],
-            }
+        answer: str = ask_user(
+            InputRequest(question=question, choices=[choice_a, choice_b, choice_c])
         )
         self._cache[key] = answer
         return answer

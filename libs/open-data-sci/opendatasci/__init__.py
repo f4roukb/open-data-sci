@@ -14,15 +14,25 @@ Package layout::
 
     opendatasci/
         configs.py      OpenDataSciConfig — all settings in one place
-        agents/         agent orchestration: graph, state, memory, streaming
-        workspace/      BaseWorkspace ABC and its desktop and S3 implementations
-        context/        dataset context and session plan stores
+        aws_credentials.py  a tenant's AWS credentials, as a boto3 session
+        agents/         agent orchestration: graph, state, interrupts, workers
+        api/            serving agents over A2A
+        communication/  messaging between agents in the same workspace
+        computer_use/   opening files in the user's apps, and screenshots of their screen
+        context/        dataset context stores
+        human_inputs/   asking the user to approve actions
+        integrations/   where the agent finds its MCP servers
+        memory/         chat history, its summaries and the plan
         models/         LLM provider factory and per-provider adapters
-        sandbox/        sandbox abstraction and its SRT and AgentCore implementations
+        notebooks/      the notebooks the agent writes and runs, and their kernels
+        prompts/        system prompt templates and builders
+        python_env/     the desktop's managed Python environment
+        sandbox/        sandbox abstraction and its SRT, IPython and AgentCore implementations
         skills/         skill loading and registry
         streaming/      AgentStreamEvent types and stream processors
-        tasks/          background task tracking (BackgroundTaskManagerBase, DesktopBackgroundTaskManager, BackgroundTaskRecord)
+        tasks/          background task tracking (BackgroundTaskManagerBase and its implementations)
         tools/          LangChain tools available to the agent
+        workspace/      BaseWorkspace ABC and its desktop and S3 implementations
 """
 
 from typing import TYPE_CHECKING, Any

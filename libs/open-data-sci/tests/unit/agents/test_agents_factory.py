@@ -57,7 +57,7 @@ class TestCreateDesktopAgent:
 
         from opendatasci.agents.agents_factory import create_desktop_agent
         from opendatasci.context.desktop import DesktopContextStore
-        from opendatasci.tasks.desktop_task_manager import (
+        from opendatasci.tasks.desktop import (
             DesktopBackgroundTaskManager,
             worker_outputs_dir,
         )
@@ -135,14 +135,30 @@ class TestCreateDesktopAgentNotebooks:
         from opendatasci.configs import OpenDataSciConfig
         from opendatasci.notebooks.desktop import DesktopIPythonNotebookManager
 
-        config = OpenDataSciConfig(desktop_code_exec_timeout=42)
+        config = OpenDataSciConfig(desktop_code_exec_timeout=42, desktop_notebook_cell_timeout=7)
         agent = create_desktop_agent(str(tmp_path), config=config)
 
         manager = agent._notebook_manager
         assert isinstance(manager, DesktopIPythonNotebookManager)
         assert manager._workspace_path == tmp_path.resolve()
         assert manager._python_env is agent._python_env
-        assert manager._timeout == 42
+        assert manager._timeout == 7
+
+
+class TestCreateDesktopAgentComputerUse:
+    def test_uses_this_computer_with_screenshots_in_the_sessions_temp_folder(
+        self, tmp_path: Path
+    ) -> None:
+        from opendatasci._utils.fs_utils import SCREENSHOTS_DIR, desktop_session_temp_dir
+        from opendatasci.agents.agents_factory import create_desktop_agent
+
+        computer = MagicMock()
+        with patch(
+            "opendatasci.agents.agents_factory.create_computer_use_manager", return_value=computer
+        ) as create:
+            agent = create_desktop_agent(str(tmp_path))
+        create.assert_called_once_with(desktop_session_temp_dir() / SCREENSHOTS_DIR)
+        assert agent._computer_use_manager is computer
 
 
 class TestCreateDesktopAgentSkills:

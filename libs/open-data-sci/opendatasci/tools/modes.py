@@ -1,7 +1,7 @@
-"""Agentic-mode tools: switching into Plan/Self-Review mode, and exiting them.
+"""Agentic-mode tools: switching into a mode, and exiting it.
 
-Centralises every tool that mutates ``AgentState.is_plan_mode`` /
-``is_self_review_mode`` so the mode lifecycle lives in one place. Entry is a
+Centralises every tool that mutates the ``AgentState.is_*_mode`` flags so the
+mode lifecycle lives in one place. Entry is a
 single tool (``switch_mode``) that picks the target mode via
 :class:`AgentMode`; exit stays mode-specific (``exit_plan_mode`` records the
 plan, ``exit_self_review_mode`` records the review) since each returns
@@ -30,6 +30,7 @@ class AgentMode(str, Enum):
     PLAN = "plan"
     SELF_REVIEW = "self_review"
     NOTEBOOK = "notebook"
+    COMPUTER_USE = "computer_use"
 
 
 def _active_mode(state: AgentState) -> AgentMode | None:
@@ -39,11 +40,43 @@ def _active_mode(state: AgentState) -> AgentMode | None:
         return AgentMode.SELF_REVIEW
     if state.is_notebook_mode:
         return AgentMode.NOTEBOOK
+    if state.is_computer_use_mode:
+        return AgentMode.COMPUTER_USE
     return None
 
 
+_SWITCH_MODE_DESCRIPTION = """\
+Switch into {modes}. See the "Modes" section of your system prompt for when to
+use each. Only one mode is active at a time: leave it with its exit tool
+({exits}) before entering another.
+
+Args:
+    mode:          Which mode to enter: {values}.
+    summary:       3-4 word status label (e.g. "Planning next steps").
+    communication: Optional update to the user that follows on from your previous ones:
+                   what you've found and what you're doing next. The user sees only
+                   these updates and your final answer, so keep them informed as you go,
+                   but leave it out when there's nothing new to say
+                   (e.g. "This task has several interdependent steps — let me plan it first.").
+    skill:         Optional skill profile to load before reviewing, only used
+                   when mode is "self_review" (e.g. "data-science"). Omit to
+                   keep the current skill.\
+"""
+
+_MODE_NAMES = {
+    AgentMode.PLAN: "Plan Mode",
+    AgentMode.SELF_REVIEW: "Self-Review Mode",
+    AgentMode.NOTEBOOK: "Notebook Mode",
+    AgentMode.COMPUTER_USE: "Computer Use Mode",
+}
+
+
+def _join(items: list[str]) -> str:
+    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} or {items[-1]}"
+
+
 class SwitchModeTool(OpenDataSciBaseTool):
-    """Switch into Plan Mode or Self-Review Mode."""
+    """Switch into another mode."""
 
     class CallArgs(BaseModel):
         model_config = ConfigDict(arbitrary_types_allowed=True)
@@ -57,47 +90,29 @@ class SwitchModeTool(OpenDataSciBaseTool):
 
     TOOL_NAME: ClassVar[str] = "switch_mode"
     name: str = TOOL_NAME
-    description: str = """\
-Switch into Plan Mode or Self-Review Mode. See the "Modes" section of your \
-system prompt for when to use each. Call ``exit_plan_mode`` or \
-``exit_self_review_mode`` (whichever matches the mode you entered) to return \
-to execution.
-
-Args:
-    mode:          Which mode to enter: "plan" or "self_review".
-    summary:       3-4 word status label (e.g. "Planning next steps").
-    communication: Optional update to the user that follows on from your previous ones:
-                   what you've found and what you're doing next. The user sees only
-                   these updates and your final answer, so keep them informed as you go,
-                   but leave it out when there's nothing new to say
-                   (e.g. "This task has several interdependent steps — let me plan it first.").
-    skill:         Optional skill profile to load before reviewing, only used
-                   when mode is "self_review" (e.g. "data-science"). Omit to
-                   keep the current skill.\
-"""
+    # Set from the modes the agent has (see _describe_modes).
+    description: str = ""
     args_schema: type[BaseModel] = CallArgs
 
     skill_store: BaseSkillStore
-    # Whether the agent has notebooks (BaseIPythonNotebookManager) to work in.
+    # Whether the agent has notebooks (BaseNotebookManager) to work in.
     notebooks: bool = False
+    # Whether the agent can use the user's computer (BaseComputerUseManager).
+    computer_use: bool = False
 
     @model_validator(mode="after")
-    def _describe_notebook_mode(self) -> "SwitchModeTool":
-        if self.notebooks:
-            self.description = (
-                self.description.replace(
-                    "Switch into Plan Mode or Self-Review Mode.",
-                    "Switch into Plan Mode, Self-Review Mode or Notebook Mode.",
-                )
-                .replace(
-                    'Which mode to enter: "plan" or "self_review".',
-                    'Which mode to enter: "plan", "self_review" or "notebook".',
-                )
-                .replace(
-                    "to return to execution.",
-                    "to return to execution, or ``exit_notebook_mode`` to leave notebook mode.",
-                )
-            )
+    def _describe_modes(self) -> "SwitchModeTool":
+        modes = [
+            mode
+            for mode in AgentMode
+            if (mode is not AgentMode.NOTEBOOK or self.notebooks)
+            and (mode is not AgentMode.COMPUTER_USE or self.computer_use)
+        ]
+        self.description = _SWITCH_MODE_DESCRIPTION.format(
+            modes=_join([_MODE_NAMES[mode] for mode in modes]),
+            exits=", ".join(f"``{_exit_tool_name(mode)}``" for mode in modes),
+            values=_join([f'"{mode.value}"' for mode in modes]),
+        )
         return self
 
     @override
@@ -133,6 +148,8 @@ Args:
             return self._enter_plan_mode(tool_call_id)
         if mode is AgentMode.NOTEBOOK:
             return self._enter_notebook_mode(tool_call_id)
+        if mode is AgentMode.COMPUTER_USE:
+            return self._enter_computer_use_mode(tool_call_id)
         return await self._enter_self_review_mode(skill, tool_call_id)
 
     def _enter_plan_mode(self, tool_call_id: str) -> Command[AgentState]:
@@ -158,13 +175,33 @@ Args:
                 update={"messages": [ToolMessage(content=content, tool_call_id=tool_call_id)]}
             )
         content = (
-            "Notebook mode active. Work in notebooks: edit_cell writes cells and run_cell "
-            "runs them in the notebook's kernel, which keeps variables between cells. "
+            "Notebook mode active. Work in notebooks: edit_notebook_cell writes cells and "
+            "execute_notebook_cell runs them in the notebook's kernel, which keeps variables "
+            "between cells. "
             "Call exit_notebook_mode to go back to running commands with execute."
         )
         return Command(
             update={
                 "is_notebook_mode": True,
+                "messages": [ToolMessage(content=content, tool_call_id=tool_call_id)],
+            }
+        )
+
+    def _enter_computer_use_mode(self, tool_call_id: str) -> Command[AgentState]:
+        if not self.computer_use:
+            content = "Computer use mode is unavailable in this session (no desktop)."
+            return Command(
+                update={"messages": [ToolMessage(content=content, tool_call_id=tool_call_id)]}
+            )
+        content = (
+            "Computer use mode active. open_file opens a workspace file or folder in an app "
+            "on the user's computer, and take_screenshot shows you their screen; your other "
+            "tools work as usual. Call exit_computer_use_mode when you no longer need the "
+            "desktop."
+        )
+        return Command(
+            update={
+                "is_computer_use_mode": True,
                 "messages": [ToolMessage(content=content, tool_call_id=tool_call_id)],
             }
         )
@@ -350,30 +387,69 @@ Args:
         )
 
 
-_EXIT_TOOL_NAMES = {
-    AgentMode.PLAN: ExitPlanModeTool.TOOL_NAME,
-    AgentMode.SELF_REVIEW: ExitSelfReviewModeTool.TOOL_NAME,
-    AgentMode.NOTEBOOK: ExitNotebookModeTool.TOOL_NAME,
-}
+class ExitComputerUseModeTool(OpenDataSciBaseTool):
+    """Leave Computer Use Mode."""
+
+    class CallArgs(BaseModel):
+        summary: str
+        communication: str | None = None
+        tool_call_id: Annotated[str, InjectedToolCallId]
+
+    TOOL_NAME: ClassVar[str] = "exit_computer_use_mode"
+    name: str = TOOL_NAME
+    description: str = """\
+Leave Computer Use Mode, back to execution mode. Apps you opened stay open.
+
+Args:
+    summary:       3-4 word status label (e.g. "Done with the desktop").
+    communication: Optional update to the user that follows on from your previous ones:
+                   what you've found and what you're doing next. The user sees only
+                   these updates and your final answer, so keep them informed as you go,
+                   but leave it out when there's nothing new to say.\
+"""
+    args_schema: type[BaseModel] = CallArgs
+
+    @override
+    async def _arun(
+        self, summary: str, tool_call_id: str, communication: str | None = None, **kwargs: Any
+    ) -> Command[AgentState]:
+        content = "You are back in execution mode."
+        return Command(
+            update={
+                "is_computer_use_mode": False,
+                "messages": [ToolMessage(content=content, tool_call_id=tool_call_id)],
+            }
+        )
 
 
 def _exit_tool_name(mode: AgentMode) -> str:
-    return _EXIT_TOOL_NAMES[mode]
+    return {
+        AgentMode.PLAN: ExitPlanModeTool.TOOL_NAME,
+        AgentMode.SELF_REVIEW: ExitSelfReviewModeTool.TOOL_NAME,
+        AgentMode.NOTEBOOK: ExitNotebookModeTool.TOOL_NAME,
+        AgentMode.COMPUTER_USE: ExitComputerUseModeTool.TOOL_NAME,
+    }[mode]
 
 
-def create_mode_tools(skill_store: BaseSkillStore, *, notebooks: bool = False) -> list[BaseTool]:
+def create_mode_tools(
+    skill_store: BaseSkillStore, *, notebooks: bool = False, computer_use: bool = False
+) -> list[BaseTool]:
     """Return the mode-switching tools for a session.
 
     Args:
-        skill_store: Skill store used to resolve the optional ``skill`` argument.
-        notebooks:   Whether the agent has notebooks, for notebook mode
-                     (``exit_notebook_mode``).
+        skill_store:  Skill store used to resolve the optional ``skill`` argument.
+        notebooks:    Whether the agent has notebooks, for notebook mode
+                      (``exit_notebook_mode``).
+        computer_use: Whether the agent can use the user's computer, for
+                      computer-use mode (``exit_computer_use_mode``).
     """
     tools: list[BaseTool] = [
-        SwitchModeTool(skill_store=skill_store, notebooks=notebooks),
+        SwitchModeTool(skill_store=skill_store, notebooks=notebooks, computer_use=computer_use),
         ExitSelfReviewModeTool(),
         ExitPlanModeTool(),
     ]
     if notebooks:
         tools.append(ExitNotebookModeTool())
+    if computer_use:
+        tools.append(ExitComputerUseModeTool())
     return tools

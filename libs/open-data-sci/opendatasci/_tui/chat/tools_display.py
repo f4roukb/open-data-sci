@@ -6,7 +6,8 @@ knowing anything about tool internals.
 
 Usage::
 
-    from opendatasci._tui.tools_display import REGISTRY, ToolDisplay
+    from opendatasci._tui.chat.tools_display import REGISTRY, ToolDisplay
+    from opendatasci.tools.coding import ExecuteTool
 
     display = REGISTRY.get(ExecuteTool.TOOL_NAME, ToolDisplay(label="Command"))
     print(display.label)  # Command
@@ -19,30 +20,39 @@ from opendatasci.tools.coding import (
     ExecuteTool,
     ListPythonPackagesTool,
 )
+from opendatasci.tools.computer_use import (
+    ListDesktopWindowsTool,
+    OpenFileTool,
+    TakeScreenshotTool,
+)
 from opendatasci.tools.databases import QueryDatabaseTool
 from opendatasci.tools.dataset_info import (
     ProfileDatasetTool,
     ReadDatasetInfoTool,
     UpdateDatasetInfoTool,
 )
-from opendatasci.tools.files import EditFileTool, ReadFileTool, WriteFileTool
+from opendatasci.tools.files import EditFileTool, GrepTool, ReadFileTool, WriteFileTool
 from opendatasci.tools.messaging import ListAgentsTool, MessageAgentTool
 from opendatasci.tools.modes import (
+    ExitComputerUseModeTool,
     ExitNotebookModeTool,
     ExitPlanModeTool,
     ExitSelfReviewModeTool,
     SwitchModeTool,
 )
 from opendatasci.tools.notebooks import (
-    ClearCellOutputTool,
-    DeleteCellTool,
-    EditCellTool,
+    ClearNotebookOutputsTool,
+    DeleteNotebookCellTool,
+    EditNotebookCellTool,
+    ExecuteNotebookCellTool,
     GrepNotebookTool,
+    InterruptNotebookKernelTool,
     ListNotebooksTool,
-    MoveCellTool,
-    ReadCellTool,
-    RestartKernelTool,
-    RunCellTool,
+    ModifyNotebookCellTypeTool,
+    MoveNotebookCellTool,
+    ReadNotebookCellTool,
+    ReadNotebookTool,
+    RestartNotebookKernelTool,
 )
 from opendatasci.tools.python_env import InstallFromPyPITool
 from opendatasci.tools.skills import ListSkillsTool, LoadSkillTool
@@ -55,7 +65,7 @@ from opendatasci.tools.tasks import (
 )
 from opendatasci.tools.user_interaction import AskUserMcqTool
 from opendatasci.tools.web import FetchUrlTool, WebSearchTool
-from opendatasci.tools.workspace import GrepTool, ListWorkspaceFilesTool
+from opendatasci.tools.workspace import ListWorkspaceFilesTool
 
 
 class ToolDisplay(FrozenStrictBaseModel):
@@ -172,14 +182,41 @@ register(
     ExitNotebookModeTool.TOOL_NAME,
     ToolDisplay(label="Leaving notebook mode", summary_arg="summary"),
 )
+register(
+    ExitComputerUseModeTool.TOOL_NAME,
+    ToolDisplay(label="Leaving computer use mode", summary_arg="summary"),
+)
+register(OpenFileTool.TOOL_NAME, ToolDisplay(label="Opening in an app", summary_arg="summary"))
+register(
+    ListDesktopWindowsTool.TOOL_NAME, ToolDisplay(label="Listing windows", summary_arg="summary")
+)
+register(
+    TakeScreenshotTool.TOOL_NAME, ToolDisplay(label="Taking a screenshot", summary_arg="summary")
+)
 register(ListNotebooksTool.TOOL_NAME, ToolDisplay(label="Listing notebooks", summary_arg="summary"))
 register(GrepNotebookTool.TOOL_NAME, ToolDisplay(label="Searching notebook", summary_arg="summary"))
-register(ReadCellTool.TOOL_NAME, ToolDisplay(label="Reading cell", summary_arg="summary"))
-register(EditCellTool.TOOL_NAME, ToolDisplay(label="Editing cell", summary_arg="summary"))
-register(DeleteCellTool.TOOL_NAME, ToolDisplay(label="Deleting cell", summary_arg="summary"))
-register(MoveCellTool.TOOL_NAME, ToolDisplay(label="Moving cell", summary_arg="summary"))
+register(ReadNotebookTool.TOOL_NAME, ToolDisplay(label="Reading notebook", summary_arg="summary"))
+register(ReadNotebookCellTool.TOOL_NAME, ToolDisplay(label="Reading cell", summary_arg="summary"))
 register(
-    ClearCellOutputTool.TOOL_NAME, ToolDisplay(label="Clearing outputs", summary_arg="summary")
+    ModifyNotebookCellTypeTool.TOOL_NAME,
+    ToolDisplay(label="Changing cell type", summary_arg="summary"),
 )
-register(RunCellTool.TOOL_NAME, ToolDisplay(label="Running cell", summary_arg="summary"))
-register(RestartKernelTool.TOOL_NAME, ToolDisplay(label="Restarting kernel", summary_arg="summary"))
+register(EditNotebookCellTool.TOOL_NAME, ToolDisplay(label="Editing cell", summary_arg="summary"))
+register(
+    DeleteNotebookCellTool.TOOL_NAME, ToolDisplay(label="Deleting cell", summary_arg="summary")
+)
+register(MoveNotebookCellTool.TOOL_NAME, ToolDisplay(label="Moving cell", summary_arg="summary"))
+register(
+    ClearNotebookOutputsTool.TOOL_NAME, ToolDisplay(label="Clearing outputs", summary_arg="summary")
+)
+register(
+    ExecuteNotebookCellTool.TOOL_NAME, ToolDisplay(label="Running cell", summary_arg="summary")
+)
+register(
+    RestartNotebookKernelTool.TOOL_NAME,
+    ToolDisplay(label="Restarting kernel", summary_arg="summary"),
+)
+register(
+    InterruptNotebookKernelTool.TOOL_NAME,
+    ToolDisplay(label="Interrupting kernel", summary_arg="summary"),
+)

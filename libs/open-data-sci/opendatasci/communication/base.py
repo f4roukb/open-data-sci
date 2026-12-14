@@ -114,8 +114,8 @@ class BaseCrossSessionCommunicationManager(ABC):
         """Remove and return the messages received so far, oldest first."""
 
     @abstractmethod
-    def has_messages(self) -> bool:
-        """Cheap, non-blocking check: ``True`` iff :meth:`receive` would return messages."""
+    async def has_messages(self) -> bool:
+        """Cheap check: ``True`` iff :meth:`receive` would return messages."""
 
     async def __aenter__(self) -> Self:
         await self.start()

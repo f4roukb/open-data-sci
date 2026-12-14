@@ -54,10 +54,10 @@ async with create_desktop_agent(path, config=config) as agent:
                 print(event.content, end="", flush=True)
             elif event.type == "response":
                 final = event.content
-        # The agent may pause to ask a question or to have a command approved.
-        if agent.is_approval_required():
+        # The agent may pause to ask a question or to have an action approved.
+        if await agent.is_approval_required():
             events = agent.resume_with_approval(False)
-        elif agent.is_user_input_required():
+        elif await agent.is_user_input_required():
             events = agent.resume_with_input("Use your best judgment.")
         else:
             break
@@ -73,7 +73,7 @@ Run the agent as a service: a FastAPI app that mounts the A2A routes from
 | File | What it shows |
 |------|---------------|
 | [`api/040_fastapi_a2a_local.py`](api/040_fastapi_a2a_local.py) | The app on your machine: one workspace directory per tenant, a `/healthz` route |
-| [`api/041_fastapi_a2a_aws.py`](api/041_fastapi_a2a_aws.py) | The same app as a stateless, multi-tenant AWS service: S3 workspace and skills, DynamoDB sessions, context, tasks and checkpoints, AgentCore sandbox, Bedrock models |
+| [`api/041_fastapi_a2a_aws.py`](api/041_fastapi_a2a_aws.py) | The same app as a stateless, multi-tenant AWS service: S3 workspace and skills, DynamoDB context, tasks and checkpoints, AgentCore sandbox, Bedrock models |
 | [`api/042_a2a_client.py`](api/042_a2a_client.py) | A plain-`httpx` client sending a message and reading the response |
 
 ```bash

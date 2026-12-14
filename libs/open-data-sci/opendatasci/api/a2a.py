@@ -105,7 +105,9 @@ def create_a2a_routes(
     *task_store* holds A2A task records; the in-memory default suits a single
     process — pass a shared store (e.g. the SDK's ``DatabaseTaskStore``) when
     running several replicas. *context_builder* lets your app put the
-    authenticated user and tenant on each request.    Whatever the store, tasks are kept per tenant: it sees each request's user
+    authenticated user and tenant on each request.
+
+    Whatever the store, tasks are kept per tenant: it sees each request's user
     named after the tenant too, and the SDK's stores keep tasks per user.
     """
     handler = DefaultRequestHandler(
@@ -186,11 +188,11 @@ class _AgentExecutor(AgentExecutor):
         await updater.start_work()
         text = context.get_user_input()
         async with self._agent_factory(context.tenant, context.context_id) as agent:
-            if not agent.is_user_input_required():
+            if not await agent.is_user_input_required():
                 events = agent.astream(Invocation.from_text(text))
                 await _report(events, updater)
                 return
-            if agent.is_approval_required():
+            if await agent.is_approval_required():
                 approved = text.strip().lower() in _APPROVALS
                 await _report(agent.resume_with_approval(approved), updater)
             else:

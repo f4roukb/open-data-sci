@@ -17,6 +17,7 @@ from opendatasci.communication.base import (
 from opendatasci.memory.messages import AgentMessage
 from opendatasci.models.factory import _RetryRunnable
 from opendatasci.tasks.base import BackgroundTaskManagerBase, BackgroundTaskUpdate
+from opendatasci.tools.base import ToolOutputQueue
 
 BuildSystemContext = Callable[[AgentState], list[SystemMessage]]
 
@@ -90,20 +91,27 @@ class AgentNode(BaseNode):
 
 
 class SynchronizationNode(BaseNode):
-    """Graph node that folds finished background tasks, and messages from
-    other agents in the workspace, into context mid-turn."""
+    """Graph node that folds what arrived during a tool step into context
+    mid-turn: what the tools left for the model (e.g. screenshots), finished
+    background tasks, and messages from other agents in the workspace."""
 
     def __init__(
         self,
         background_task_manager: BackgroundTaskManagerBase | None = None,
         cross_session_manager: BaseCrossSessionCommunicationManager | None = None,
+        tool_outputs: ToolOutputQueue | None = None,
     ) -> None:
         self._background_task_manager = background_task_manager
         self._cross_session_manager = cross_session_manager
+        self._tool_outputs = tool_outputs
 
     async def ainvoke(
         self, state: AgentState, config: Optional[RunnableConfig] = None
     ) -> dict[str, Any]:
+        # The step's own outputs come first, right after its tool results.
+        messages: list[Any] = (
+            await self._tool_outputs.pull() if self._tool_outputs is not None else []
+        )
         updates = (
             await self._background_task_manager.pull_task_updates()
             if self._background_task_manager is not None
@@ -112,7 +120,7 @@ class SynchronizationNode(BaseNode):
         grouped: dict[UUID, list[BackgroundTaskUpdate]] = defaultdict(list)
         for update in updates:
             grouped[update.task_id].append(update)
-        messages: list[Any] = [merge_task_updates(group) for group in grouped.values()]
+        messages.extend(merge_task_updates(group) for group in grouped.values())
         if self._cross_session_manager is not None:
             received = await self._cross_session_manager.receive()
             messages.extend(to_agent_to_agent_message(m) for m in received)

@@ -1,7 +1,7 @@
 """Sandbox backed by an Amazon Bedrock AgentCore Code Interpreter session.
 
 Python snippets run through the same ``sandbox/_runner.py`` as
-:class:`~opendatasci.sandbox.desktop_sandbox.DesktopSandbox` (fresh subprocess per call, JSON
+:class:`~opendatasci.sandbox.desktop.DesktopSandbox` (fresh subprocess per call, JSON
 payload after :data:`~opendatasci.sandbox.base.PAYLOAD_SENTINEL`), so results
 match the desktop sandbox.
 
@@ -265,7 +265,8 @@ class AgentCoreSandbox(BaseStatelessSandbox):
         async with self._lock:
             if self._initialized:
                 return
-            runner_b64 = base64.b64encode(RUNNER_SCRIPT.read_bytes()).decode("ascii")
+            runner = await asyncio.to_thread(RUNNER_SCRIPT.read_bytes)
+            runner_b64 = base64.b64encode(runner).decode("ascii")
             await self._python(
                 _SETUP_SNIPPET.format(
                     workspace=self._workspace, runner=self._runner, runner_b64=runner_b64

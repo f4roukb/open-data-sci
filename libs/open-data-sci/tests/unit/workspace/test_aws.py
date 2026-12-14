@@ -1,4 +1,4 @@
-"""Unit tests for opendatasci.workspace.aws_workspace (S3Workspace, against moto)."""
+"""Unit tests for opendatasci.workspace.aws (S3Workspace, against moto)."""
 
 from collections.abc import Iterator
 from typing import Any
@@ -9,7 +9,7 @@ from botocore.stub import Stubber
 from moto import mock_aws
 
 from opendatasci.workspace import WorkspaceConflictError
-from opendatasci.workspace.aws_workspace import S3Workspace
+from opendatasci.workspace.aws import S3Workspace
 
 _BUCKET = "test-bucket"
 

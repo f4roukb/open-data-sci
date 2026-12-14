@@ -10,10 +10,11 @@ DESKTOP_MODULES = [
     "opendatasci.communication.desktop",
     "opendatasci.context.desktop",
     "opendatasci.integrations.desktop",
+    "opendatasci.notebooks.desktop",
     "opendatasci.python_env.desktop",
-    "opendatasci.sandbox.desktop_sandbox",
-    "opendatasci.skills.desktop_store",
-    "opendatasci.tasks.desktop_task_manager",
+    "opendatasci.sandbox.desktop",
+    "opendatasci.skills.desktop",
+    "opendatasci.tasks.desktop",
     "opendatasci.workspace.desktop",
 ]
 
@@ -36,7 +37,11 @@ def _loaded_desktop_modules(code: str) -> list[str]:
         "import opendatasci.agents.agents",
         "import opendatasci.context, opendatasci.skills",
         "import opendatasci.tasks, opendatasci.sandbox, opendatasci.workspace",
-        "import opendatasci.integrations",
+        "from opendatasci.skills import BaseSkillStore, Skill, SkillFile",
+        "from opendatasci.tasks import BackgroundTaskManagerBase, BackgroundTaskRecord, "
+        "BackgroundTaskStatus",
+        "from opendatasci.integrations import BaseMCPServerStore, StaticMCPServerStore",
+        "from opendatasci.notebooks import BaseNotebookManager",
     ],
 )
 def test_the_agent_and_interfaces_load_no_desktop_code(code: str) -> None:

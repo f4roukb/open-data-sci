@@ -1,6 +1,6 @@
 # create_desktop_agent
 
-`create_desktop_agent` is the recommended entry point for the Python SDK on the desktop. It constructs a fully-wired [`Agent`](agent.md) from a path to a file or directory on the desktop's filesystem, wiring up the desktop workspace, SRT sandbox, managed Python environment, skill store, agent messaging and persistence stores. To serve agents from the cloud, wire `Agent` yourself ([Deploying on AWS](cloud.md)).
+`create_desktop_agent` is the recommended entry point for the Python SDK on the desktop. It constructs a fully-wired [`Agent`](agent.md) from a path to a file or directory on the desktop's filesystem, wiring up the desktop workspace, sandbox, managed Python environment, skill store, agent messaging, notebook manager and persistence stores. To serve agents from the cloud, wire `Agent` yourself ([Deploying on AWS](cloud.md)).
 
 ## Usage
 

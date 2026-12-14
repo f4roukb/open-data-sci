@@ -117,7 +117,7 @@ async with Agent(
 
 ---
 
-::: opendatasci.skills.desktop_store.DesktopSkillStore
+::: opendatasci.skills.desktop.DesktopSkillStore
     options:
       show_root_heading: true
       show_source: false

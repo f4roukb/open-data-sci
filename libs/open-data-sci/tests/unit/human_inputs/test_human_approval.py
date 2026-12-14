@@ -63,13 +63,33 @@ class TestManagerConstruction:
         mock_base_llm.with_structured_output.assert_called_once_with(_CommandImpactAssessment)
 
 
+class TestAskForApproval:
+    @pytest.mark.asyncio
+    async def test_asks_with_the_callers_description_without_assessing(self) -> None:
+        manager, mock_structured_llm = _make_manager()
+        with patch("opendatasci.agents.interrupts.interrupt", return_value=False) as mock_intr:
+            approved = await manager.ask_for_approval(
+                "delete cell", "Deletes the cell.", heads_up="It is gone."
+            )
+        assert approved is False
+        mock_structured_llm.ainvoke.assert_not_called()
+        mock_intr.assert_called_once_with(
+            {
+                "kind": InterruptKind.APPROVAL_REQUIRED,
+                "command": "delete cell",
+                "description": "Deletes the cell.",
+                "heads_up": "It is gone.",
+            }
+        )
+
+
 class TestAskForCommandApproval:
     @pytest.mark.asyncio
     async def test_interrupt_payload_carries_assessment(self) -> None:
         manager, _ = _make_manager(
             description="Deletes tmp.txt.", has_negative_impact=True, heads_up="File is gone."
         )
-        with patch(f"{_MODULE}.interrupt", return_value=True) as mock_intr:
+        with patch("opendatasci.agents.interrupts.interrupt", return_value=True) as mock_intr:
             await manager.ask_for_command_approval("rm tmp.txt")
         mock_intr.assert_called_once_with(
             {
@@ -83,26 +103,26 @@ class TestAskForCommandApproval:
     @pytest.mark.asyncio
     async def test_heads_up_empty_when_no_negative_impact(self) -> None:
         manager, _ = _make_manager(has_negative_impact=False, heads_up="spurious warning")
-        with patch(f"{_MODULE}.interrupt", return_value=True) as mock_intr:
+        with patch("opendatasci.agents.interrupts.interrupt", return_value=True) as mock_intr:
             await manager.ask_for_command_approval("ls")
         assert mock_intr.call_args[0][0]["heads_up"] == ""
 
     @pytest.mark.asyncio
     async def test_yes_answer_returns_true(self) -> None:
         manager, _ = _make_manager()
-        with patch(f"{_MODULE}.interrupt", return_value=True):
+        with patch("opendatasci.agents.interrupts.interrupt", return_value=True):
             assert await manager.ask_for_command_approval("ls") is True
 
     @pytest.mark.asyncio
     async def test_no_answer_returns_false(self) -> None:
         manager, _ = _make_manager()
-        with patch(f"{_MODULE}.interrupt", return_value=False):
+        with patch("opendatasci.agents.interrupts.interrupt", return_value=False):
             assert await manager.ask_for_command_approval("ls") is False
 
     @pytest.mark.asyncio
     async def test_llm_receives_system_and_human_messages(self) -> None:
         manager, mock_structured_llm = _make_manager()
-        with patch(f"{_MODULE}.interrupt", return_value=True):
+        with patch("opendatasci.agents.interrupts.interrupt", return_value=True):
             await manager.ask_for_command_approval("ls -la")
         messages = mock_structured_llm.ainvoke.call_args[0][0]
         assert any(isinstance(m, SystemMessage) for m in messages)
@@ -111,7 +131,7 @@ class TestAskForCommandApproval:
     @pytest.mark.asyncio
     async def test_command_is_embedded_in_human_message(self) -> None:
         manager, mock_structured_llm = _make_manager()
-        with patch(f"{_MODULE}.interrupt", return_value=True):
+        with patch("opendatasci.agents.interrupts.interrupt", return_value=True):
             await manager.ask_for_command_approval("grep -r secret .")
         human_msg = next(
             m for m in mock_structured_llm.ainvoke.call_args[0][0] if isinstance(m, HumanMessage)
@@ -124,7 +144,7 @@ class TestAskForCommandApproval:
         showing the raw command and a fallback warning."""
         manager, mock_structured_llm = _make_manager()
         mock_structured_llm.ainvoke.side_effect = RuntimeError("LLM unavailable")
-        with patch(f"{_MODULE}.interrupt", return_value=True) as mock_intr:
+        with patch("opendatasci.agents.interrupts.interrupt", return_value=True) as mock_intr:
             approved = await manager.ask_for_command_approval("rm tmp.txt")
         assert approved is True
         payload = mock_intr.call_args[0][0]
@@ -137,13 +157,13 @@ class TestAskForCommandApproval:
     async def test_assessment_failure_respects_decline(self) -> None:
         manager, mock_structured_llm = _make_manager()
         mock_structured_llm.ainvoke.side_effect = RuntimeError("LLM unavailable")
-        with patch(f"{_MODULE}.interrupt", return_value=False):
+        with patch("opendatasci.agents.interrupts.interrupt", return_value=False):
             assert await manager.ask_for_command_approval("rm tmp.txt") is False
 
     @pytest.mark.asyncio
     async def test_manager_is_stateless_across_calls(self) -> None:
         manager, mock_structured_llm = _make_manager()
-        with patch(f"{_MODULE}.interrupt", return_value=True):
+        with patch("opendatasci.agents.interrupts.interrupt", return_value=True):
             await manager.ask_for_command_approval("ls")
             await manager.ask_for_command_approval("ls")
         assert mock_structured_llm.ainvoke.await_count == 2

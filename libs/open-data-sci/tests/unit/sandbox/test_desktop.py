@@ -1,4 +1,4 @@
-"""Unit tests for opendatasci.sandbox.desktop_sandbox — the native sandbox dependency check
+"""Unit tests for opendatasci.sandbox.desktop — the native sandbox dependency check
 and its wiring into DesktopSandboxFactory.create()."""
 
 import asyncio
@@ -15,10 +15,17 @@ import pytest
 
 from opendatasci._utils.fs_utils import find_maybe_sensitive_paths
 from opendatasci.python_env.base import BasePythonEnv, PythonEnvSetupError
-from opendatasci.sandbox.base import PAYLOAD_SENTINEL, parse_runner_payload, runner_env
-from opendatasci.sandbox.desktop_sandbox import (
+from opendatasci.sandbox.base import (
+    PAYLOAD_SENTINEL,
+    StatefulExecResult,
+    parse_runner_payload,
+    runner_env,
+)
+from opendatasci.sandbox.desktop import (
+    DesktopIPythonSandbox,
     DesktopSandbox,
     DesktopSandboxFactory,
+    _KernelDiedError,
     check_sandbox_dependencies,
 )
 
@@ -45,7 +52,7 @@ def _mock_proc(stdout_lines: list[bytes], stderr: bytes = b"", returncode: int =
 class TestCheckSandboxDependencies:
     def test_passes_when_dependencies_available(self) -> None:
         with patch(
-            "opendatasci.sandbox.desktop_sandbox.SandboxManager.check_dependencies",
+            "opendatasci.sandbox.desktop.SandboxManager.check_dependencies",
             return_value=True,
         ):
             check_sandbox_dependencies()  # must not raise
@@ -53,14 +60,14 @@ class TestCheckSandboxDependencies:
     def test_raises_on_unsupported_platform(self) -> None:
         with (
             patch(
-                "opendatasci.sandbox.desktop_sandbox.SandboxManager.check_dependencies",
+                "opendatasci.sandbox.desktop.SandboxManager.check_dependencies",
                 return_value=False,
             ),
             patch(
-                "opendatasci.sandbox.desktop_sandbox.SandboxManager.is_supported_platform",
+                "opendatasci.sandbox.desktop.SandboxManager.is_supported_platform",
                 return_value=False,
             ),
-            patch("opendatasci.sandbox.desktop_sandbox.get_platform", return_value="windows"),
+            patch("opendatasci.sandbox.desktop.get_platform", return_value="windows"),
         ):
             with pytest.raises(RuntimeError, match="not supported on platform 'windows'"):
                 check_sandbox_dependencies()
@@ -68,14 +75,14 @@ class TestCheckSandboxDependencies:
     def test_raises_with_macos_install_hint(self) -> None:
         with (
             patch(
-                "opendatasci.sandbox.desktop_sandbox.SandboxManager.check_dependencies",
+                "opendatasci.sandbox.desktop.SandboxManager.check_dependencies",
                 return_value=False,
             ),
             patch(
-                "opendatasci.sandbox.desktop_sandbox.SandboxManager.is_supported_platform",
+                "opendatasci.sandbox.desktop.SandboxManager.is_supported_platform",
                 return_value=True,
             ),
-            patch("opendatasci.sandbox.desktop_sandbox.get_platform", return_value="macos"),
+            patch("opendatasci.sandbox.desktop.get_platform", return_value="macos"),
         ):
             with pytest.raises(RuntimeError) as exc_info:
                 check_sandbox_dependencies()
@@ -86,14 +93,14 @@ class TestCheckSandboxDependencies:
     def test_raises_with_linux_install_hint(self) -> None:
         with (
             patch(
-                "opendatasci.sandbox.desktop_sandbox.SandboxManager.check_dependencies",
+                "opendatasci.sandbox.desktop.SandboxManager.check_dependencies",
                 return_value=False,
             ),
             patch(
-                "opendatasci.sandbox.desktop_sandbox.SandboxManager.is_supported_platform",
+                "opendatasci.sandbox.desktop.SandboxManager.is_supported_platform",
                 return_value=True,
             ),
-            patch("opendatasci.sandbox.desktop_sandbox.get_platform", return_value="linux"),
+            patch("opendatasci.sandbox.desktop.get_platform", return_value="linux"),
         ):
             with pytest.raises(RuntimeError) as exc_info:
                 check_sandbox_dependencies()
@@ -108,11 +115,11 @@ class TestCheckSandboxDependencies:
 # ---------------------------------------------------------------------------
 
 
-class TestSRTSandboxFactoryCreate:
+class TestDesktopSandboxFactoryCreate:
     async def test_create_raises_before_constructing_sandbox_when_deps_missing(self) -> None:
         factory = DesktopSandboxFactory()
         with patch(
-            "opendatasci.sandbox.desktop_sandbox.check_sandbox_dependencies",
+            "opendatasci.sandbox.desktop.check_sandbox_dependencies",
             side_effect=RuntimeError("missing deps"),
         ):
             with pytest.raises(RuntimeError, match="missing deps"):
@@ -122,8 +129,8 @@ class TestSRTSandboxFactoryCreate:
     async def test_create_yields_sandbox_when_deps_available(self) -> None:
         factory = DesktopSandboxFactory()
         with (
-            patch("opendatasci.sandbox.desktop_sandbox.check_sandbox_dependencies"),
-            patch("opendatasci.sandbox.desktop_sandbox.DesktopSandbox") as sandbox_cls,
+            patch("opendatasci.sandbox.desktop.check_sandbox_dependencies"),
+            patch("opendatasci.sandbox.desktop.DesktopSandbox") as sandbox_cls,
         ):
             sandbox_instance = MagicMock()
             sandbox_instance.close = AsyncMock()
@@ -143,13 +150,13 @@ class _FakePythonEnv(BasePythonEnv):
     def python_executable(self) -> Path:
         return Path("/envs/default/bin/python")
 
-    def is_ready(self) -> bool:
+    async def is_ready(self) -> bool:
         return self.ready
 
     async def ensure(self, on_output: Callable[[str], None] | None = None) -> None:
         self.ensure_calls += 1
 
-    def installed_packages(self) -> frozenset[str]:
+    async def installed_packages(self) -> frozenset[str]:
         return self.packages
 
     async def install(self, requirements: Sequence[str]) -> str:
@@ -169,7 +176,7 @@ class TestPythonExecutable:
                     AsyncMock(return_value=(PAYLOAD_SENTINEL + payload, "", 0)),
                 ),
                 patch(
-                    "opendatasci.sandbox.desktop_sandbox.SandboxManager.wrap_with_sandbox",
+                    "opendatasci.sandbox.desktop.SandboxManager.wrap_with_sandbox",
                     AsyncMock(return_value="wrapped"),
                 ) as wrap,
             ):
@@ -191,8 +198,8 @@ class TestPythonExecutable:
         python_env = _FakePythonEnv()
         factory = DesktopSandboxFactory(python_env=python_env)
         with (
-            patch("opendatasci.sandbox.desktop_sandbox.check_sandbox_dependencies"),
-            patch("opendatasci.sandbox.desktop_sandbox.DesktopSandbox") as sandbox_cls,
+            patch("opendatasci.sandbox.desktop.check_sandbox_dependencies"),
+            patch("opendatasci.sandbox.desktop.DesktopSandbox") as sandbox_cls,
         ):
             sandbox_cls.return_value.close = AsyncMock()
 
@@ -204,7 +211,7 @@ class TestPythonExecutable:
     async def test_factory_never_builds_the_environment(self) -> None:
         python_env = _FakePythonEnv(ready=False)
         factory = DesktopSandboxFactory(python_env=python_env)
-        with patch("opendatasci.sandbox.desktop_sandbox.check_sandbox_dependencies"):
+        with patch("opendatasci.sandbox.desktop.check_sandbox_dependencies"):
             with pytest.raises(PythonEnvSetupError, match="not set up"):
                 async with factory.create(workspace=None):
                     pass
@@ -224,8 +231,8 @@ class TestPythonExecutable:
     ) -> None:
         factory = DesktopSandboxFactory(python_env=_FakePythonEnv(packages))
         with (
-            patch("opendatasci.sandbox.desktop_sandbox.check_sandbox_dependencies"),
-            patch("opendatasci.sandbox.desktop_sandbox.DesktopSandbox") as sandbox_cls,
+            patch("opendatasci.sandbox.desktop.check_sandbox_dependencies"),
+            patch("opendatasci.sandbox.desktop.DesktopSandbox") as sandbox_cls,
         ):
             sandbox_cls.return_value.close = AsyncMock()
             async with factory.create(workspace=None):
@@ -236,10 +243,10 @@ class TestPythonExecutable:
     async def test_without_an_environment_accelerators_follow_the_host_frameworks(self) -> None:
         factory = DesktopSandboxFactory()
         with (
-            patch("opendatasci.sandbox.desktop_sandbox.check_sandbox_dependencies"),
-            patch("opendatasci.sandbox.desktop_sandbox.DesktopSandbox") as sandbox_cls,
+            patch("opendatasci.sandbox.desktop.check_sandbox_dependencies"),
+            patch("opendatasci.sandbox.desktop.DesktopSandbox") as sandbox_cls,
             patch(
-                "opendatasci.sandbox.desktop_sandbox.host_has_deep_learning_framework",
+                "opendatasci.sandbox.desktop.host_has_deep_learning_framework",
                 return_value=True,
             ),
         ):
@@ -262,11 +269,11 @@ class TestPythonExecutable:
                     AsyncMock(return_value=(PAYLOAD_SENTINEL + payload, "", 0)),
                 ),
                 patch(
-                    "opendatasci.sandbox.desktop_sandbox.SandboxManager.wrap_with_sandbox",
+                    "opendatasci.sandbox.desktop.SandboxManager.wrap_with_sandbox",
                     AsyncMock(return_value="wrapped"),
                 ),
                 patch(
-                    "opendatasci.sandbox.desktop_sandbox._inject_accelerator_devices",
+                    "opendatasci.sandbox.desktop._inject_accelerator_devices",
                     return_value="injected",
                 ) as inject,
             ):
@@ -279,8 +286,8 @@ class TestPythonExecutable:
     async def test_factory_without_an_environment_uses_the_host_interpreter(self) -> None:
         factory = DesktopSandboxFactory()
         with (
-            patch("opendatasci.sandbox.desktop_sandbox.check_sandbox_dependencies"),
-            patch("opendatasci.sandbox.desktop_sandbox.DesktopSandbox") as sandbox_cls,
+            patch("opendatasci.sandbox.desktop.check_sandbox_dependencies"),
+            patch("opendatasci.sandbox.desktop.DesktopSandbox") as sandbox_cls,
         ):
             sandbox_cls.return_value.close = AsyncMock()
 
@@ -303,7 +310,7 @@ class TestCommands:
             patch.object(sandbox, "_ensure_initialized", AsyncMock()),
             patch.object(sandbox, "_run_subprocess", run),
             patch(
-                "opendatasci.sandbox.desktop_sandbox.SandboxManager.wrap_with_sandbox",
+                "opendatasci.sandbox.desktop.SandboxManager.wrap_with_sandbox",
                 AsyncMock(side_effect=lambda command, **_: command),
             ),
         ):
@@ -346,11 +353,11 @@ class TestRunSubprocessCancellation:
 
             with (
                 patch(
-                    "opendatasci.sandbox.desktop_sandbox.asyncio.create_subprocess_shell",
+                    "opendatasci.sandbox.desktop.asyncio.create_subprocess_shell",
                     AsyncMock(return_value=proc),
                 ),
                 patch(
-                    "opendatasci.sandbox.desktop_sandbox.terminate_process_tree", AsyncMock()
+                    "opendatasci.sandbox.desktop.terminate_process_tree", AsyncMock()
                 ) as terminate_mock,
             ):
                 with pytest.raises(asyncio.CancelledError):
@@ -375,11 +382,11 @@ class TestRunSubprocessCancellation:
 
             with (
                 patch(
-                    "opendatasci.sandbox.desktop_sandbox.asyncio.create_subprocess_shell",
+                    "opendatasci.sandbox.desktop.asyncio.create_subprocess_shell",
                     AsyncMock(return_value=proc),
                 ),
                 patch(
-                    "opendatasci.sandbox.desktop_sandbox.terminate_process_tree", AsyncMock()
+                    "opendatasci.sandbox.desktop.terminate_process_tree", AsyncMock()
                 ) as terminate_mock,
             ):
                 with pytest.raises(TimeoutError):
@@ -491,7 +498,7 @@ class TestRunSubprocessStreaming:
                 seen.append(line)
 
             with patch(
-                "opendatasci.sandbox.desktop_sandbox.asyncio.create_subprocess_shell",
+                "opendatasci.sandbox.desktop.asyncio.create_subprocess_shell",
                 AsyncMock(return_value=proc),
             ):
                 stdout_str, stderr_str, returncode = await sandbox._run_subprocess(
@@ -512,7 +519,7 @@ class TestRunSubprocessStreaming:
             proc = _mock_proc(stdout_lines=[b"out\n"], stderr=b"warn", returncode=1)
 
             with patch(
-                "opendatasci.sandbox.desktop_sandbox.asyncio.create_subprocess_shell",
+                "opendatasci.sandbox.desktop.asyncio.create_subprocess_shell",
                 AsyncMock(return_value=proc),
             ):
                 stdout_str, stderr_str, returncode = await sandbox._run_subprocess(
@@ -531,7 +538,7 @@ class TestRunSubprocessStreaming:
             proc = _mock_proc(stdout_lines=[b"quiet output\n"])
 
             with patch(
-                "opendatasci.sandbox.desktop_sandbox.asyncio.create_subprocess_shell",
+                "opendatasci.sandbox.desktop.asyncio.create_subprocess_shell",
                 AsyncMock(return_value=proc),
             ):
                 stdout_str, _, _ = await sandbox._run_subprocess("echo hi", env={}, cwd=".")
@@ -589,7 +596,7 @@ class TestInternalStateIsReadOnly:
 
     @staticmethod
     def _config(sandbox: DesktopSandbox, cli: bool = False) -> dict:
-        with patch("opendatasci.sandbox.desktop_sandbox.SandboxRuntimeConfig", side_effect=dict):
+        with patch("opendatasci.sandbox.desktop.SandboxRuntimeConfig", side_effect=dict):
             return sandbox._policy.config(cli=cli)  # type: ignore[return-value]
 
     @classmethod
@@ -686,7 +693,7 @@ class TestPinnedBehaviour:
 
     @staticmethod
     def _config(sandbox: DesktopSandbox, cli: bool) -> dict:
-        with patch("opendatasci.sandbox.desktop_sandbox.SandboxRuntimeConfig", side_effect=dict):
+        with patch("opendatasci.sandbox.desktop.SandboxRuntimeConfig", side_effect=dict):
             return sandbox._policy.config(cli=cli)  # type: ignore[return-value]
 
     @staticmethod
@@ -695,10 +702,10 @@ class TestPinnedBehaviour:
     ) -> tuple[AsyncMock, object]:
         wrap = AsyncMock(side_effect=lambda command, **_: f"WRAPPED[{command}]")
         with (
-            patch("opendatasci.sandbox.desktop_sandbox.SandboxRuntimeConfig", side_effect=dict),
+            patch("opendatasci.sandbox.desktop.SandboxRuntimeConfig", side_effect=dict),
             patch.object(sandbox, "_ensure_initialized", AsyncMock()),
             patch.object(sandbox, "_run_subprocess", run),
-            patch("opendatasci.sandbox.desktop_sandbox.SandboxManager.wrap_with_sandbox", wrap),
+            patch("opendatasci.sandbox.desktop.SandboxManager.wrap_with_sandbox", wrap),
         ):
             result = await getattr(sandbox, method)(arg)
         return wrap, result
@@ -794,10 +801,48 @@ class TestPinnedBehaviour:
         run = AsyncMock(return_value=(stdout, "", 0))
         try:
             with patch(
-                "opendatasci.sandbox.desktop_sandbox._inject_accelerator_devices",
+                "opendatasci.sandbox.desktop._inject_accelerator_devices",
                 side_effect=lambda wrapped: f"GPU[{wrapped}]",
             ):
                 await self._run(sandbox, method, arg, run)
         finally:
             shutil.rmtree(sandbox._policy.session_dir, ignore_errors=True)
         assert run.await_args.args[0].startswith("GPU[") is expose
+
+
+# ---------------------------------------------------------------------------
+# DesktopIPythonSandbox: reading the kernel's replies
+# ---------------------------------------------------------------------------
+
+
+def _kernel(*lines: bytes | Exception) -> MagicMock:
+    process = MagicMock()
+    process.stdout.readline = AsyncMock(side_effect=lines)
+    return process
+
+
+class TestIPythonReplies:
+    """The kernel runs for real in tests/component/test_sandbox_desktop_ipython.py."""
+
+    async def test_replies_to_earlier_cancelled_cells_are_skipped(self) -> None:
+        kernel = _kernel(
+            b'{"id": 1, "execution_count": 1, "outputs": []}\n',
+            b'{"id": 2, "execution_count": 2, "outputs": [{"output_type": "stream"}]}\n',
+        )
+        assert await DesktopIPythonSandbox._reply(kernel, 2) == StatefulExecResult(
+            execution_count=2, outputs=[{"output_type": "stream"}]
+        )
+
+    @pytest.mark.parametrize(
+        ("line", "message"),
+        [
+            (b"", "stopped"),
+            (b"not json\n", "unreadable"),
+            (ValueError("line too long"), "too large"),
+        ],
+    )
+    async def test_a_kernel_that_cannot_reply_is_dead(
+        self, line: bytes | Exception, message: str
+    ) -> None:
+        with pytest.raises(_KernelDiedError, match=message):
+            await DesktopIPythonSandbox._reply(_kernel(line), 1)

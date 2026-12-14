@@ -66,9 +66,9 @@ On your own machine, the agent's code runs in a Python environment of its own, c
 
 The agent can add more from an allowlist of trusted packages (MLflow, LightGBM, XGBoost, Optuna, SHAP, ...) with its `install_from_pypi` tool. Only plain PyPI requirements are accepted, installed as prebuilt wheels with your API keys withheld from the installer. The built-in **`python-environment`** skill documents the environment and the installable libraries, including MLflow experiment tracking. This applies on the desktop; an agent served from the cloud runs code in a sandbox that brings its own packages, which the agent can list with `list_python_packages` but not change.
 
-**Deep learning** (PyTorch, JAX, Flax, Transformers, Sentence-Transformers) is off by default because it adds several gigabytes. The first launch asks whether to include it; or set `DEEP_LEARNING=true` (or `deep_learning: true` in a config file). It is required for the built-in **Deep Learning** skill. It needs Linux, or macOS 14+ on Apple Silicon: PyTorch has no wheels for Intel Macs.
+**Deep learning** (PyTorch, JAX, Flax, Transformers, Sentence-Transformers) is off by default because it adds several gigabytes. The first launch asks whether to include it; or set `DEEP_LEARNING=true` (or `deep_learning: true` in a config file). It is required for the built-in **`deep-learning`** skill. It needs Linux, or macOS 14+ on Apple Silicon: PyTorch has no wheels for Intel Macs.
 
-> **GPU access inside the sandbox is opt-in, and it's a real host-kernel exposure.** When the environment contains a deep-learning framework (`torch`, `jax`, `transformers`, `sentence-transformers`), the sandbox bind-mounts the host's accelerator device nodes (`/dev/nvidia*`, `/dev/dri/renderD*`, `/dev/dxg` for WSL2, and `/dev/accel/*` for NPUs on Linux) so those frameworks can actually use the hardware — otherwise sandboxed code has no path to accelerator hardware at all. This is a materially different risk than the sandbox's filesystem/network isolation: it hands sandboxed code direct `ioctl` access to the host kernel's GPU driver (GPU driver ioctl surfaces have a real CVE history), and there's no GPU-equivalent of the CPU/memory resource limits the sandbox otherwise enforces. A warning is logged whenever this activates. See the module docstring in `opendatasci/sandbox/desktop_sandbox.py` for the full detail — deep learning on macOS runs on CPU only, with no accelerator passthrough. Leave deep learning off to disable this entirely.
+> **GPU access inside the sandbox is opt-in, and it's a real host-kernel exposure.** When the environment contains a deep-learning framework (`torch`, `jax`, `transformers`, `sentence-transformers`), the sandbox bind-mounts the host's accelerator device nodes (`/dev/nvidia*`, `/dev/dri/renderD*`, `/dev/dxg` for WSL2, and `/dev/accel/*` for NPUs on Linux) so those frameworks can actually use the hardware — otherwise sandboxed code has no path to accelerator hardware at all. This is a materially different risk than the sandbox's filesystem/network isolation: it hands sandboxed code direct `ioctl` access to the host kernel's GPU driver (GPU driver ioctl surfaces have a real CVE history), and there's no GPU-equivalent of the CPU/memory resource limits the sandbox otherwise enforces. A warning is logged whenever this activates. See the module docstring in `opendatasci/sandbox/desktop.py` for the full detail — deep learning on macOS runs on CPU only, with no accelerator passthrough. Leave deep learning off to disable this entirely.
 
 Libraries the agent's code needs (e.g. `yfinance` for the built-in **`finance-yahoo-com`** skill) are not extras: the agent installs them into its own Python environment when needed. Combine extras freely:
 
@@ -83,7 +83,7 @@ pip install "open-data-sci[aws,gcp]"
 OpenDataSci works with every major LLM provider. Choose one by passing a `--config`
 file that sets the `provider` field in `OpenDataSciConfig` (see
 [`examples/configs/`](../examples/configs/) for an annotated file per provider) —
-or leave it unset and the TUI's onboarding wizard prompts for a choice interactively
+or leave it unset and the TUI's setup wizard prompts for a choice interactively
 on first launch.
 
 | Provider | `provider` value | Default model | Auth |
@@ -183,7 +183,7 @@ opendatasci data.csv --config opendatasci_config.yaml
 ```
 
 Anything a config file doesn't set — including the colour theme — is picked
-interactively by the TUI's onboarding wizard on first launch, and can be changed
+interactively by the TUI's setup wizard on first launch, and can be changed
 later from `/config` (or `/settings`) without relaunching.
 
 ### All TUI options
@@ -260,7 +260,7 @@ async with create_desktop_agent("data.parquet", config=config) as agent:
 
 ### Consuming stream events
 
-`agent.astream()` takes a single `Invocation` or a `list[Invocation]` and yields [`AgentStreamEvent`](api/types.md) objects. A list is not multiple separate requests — every item is folded into one turn, producing exactly one response. Each event has a `type` and `content` string, plus optional `metadata`.
+`agent.astream()` takes a single `Invocation` or a `list[Invocation]` and yields [`AgentStreamEvent`](api/types.md) objects. A list is not multiple separate requests — every item is folded into one turn, producing exactly one response. Each event has a `type`, plus fields of its own (`content`, `task_idx`, ...).
 
 ```python
 async for event in agent.astream(invocation):
@@ -269,24 +269,22 @@ async for event in agent.astream(invocation):
             # Incremental response text
             print(event.content, end="", flush=True)
         case "reasoning":
-            # Thinking token (Anthropic / Bedrock only)
+            # Reasoning text, from providers that return it (not Claude)
             pass
         case "tool_call":
             print(f"\n[tool] {event.content}")
         case "tool_result":
             pass
         case "task_done":
-            idx = event.metadata["task_idx"]
-            ok = event.metadata["success"]
-            print(f"\n[worker {idx}] {'ok' if ok else 'failed'}")
+            print(f"\n[worker {event.task_idx}] {'ok' if event.success else 'failed'}")
         case "input_required":
             # Agent needs a choice from the user — resume with resume_with_input()
             choice = input(event.content + " ")
             async for follow_up in agent.resume_with_input(choice):
                 pass  # handle follow_up events as usual
         case "approval_required":
-            # Agent needs yes/no approval before running a command — resume with resume_with_approval()
-            answer = input(event.content + " Allow? (y/n): ")
+            # Agent needs yes/no approval, e.g. to run a command — resume with resume_with_approval()
+            answer = input(event.description + " Allow? (y/n): ")
             async for follow_up in agent.resume_with_approval(answer.strip().lower().startswith("y")):
                 pass  # handle follow_up events as usual
         case "response":
@@ -331,9 +329,10 @@ OpenDataSci reads from and writes to a **workspace** — a directory on your mac
 my-project/
 ├── data.csv
 ├── data2.parquet
+├── opendatasci/
+│   ├── artifacts/            # outputs the agent's code writes
+│   └── notebooks/            # notebooks the agent writes in notebook mode (desktop)
 └── .opendatasci/            # managed by OpenDataSci
-    ├── session.json         # session-to-thread mapping (auto-managed)
-    ├── plans/                # persisted agent plans (auto-managed)
     ├── knowledge/            # dataset profiles and notes, as an OKF bundle (auto-managed)
     └── skills/               # optional — custom skill folders (see below)
 ```
@@ -377,7 +376,7 @@ Create `.opendatasci/skills/` in your workspace and add skill folders in the ope
 | `ANTHROPIC_API_KEY` | Anthropic API key |
 | `OPENAI_API_KEY` | OpenAI / OpenAI-compatible server API key |
 | `GOOGLE_API_KEY` | Google Gemini API key |
-| `AZURE_OPENAI_API_KEY` | Azure OpenAI API key |
+| `AZURE_OPENAI_API_KEY` | Azure OpenAI API key. If unset, a service principal is used (`AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`) |
 | `AZURE_OPENAI_ENDPOINT` | Azure OpenAI resource URL (requests use the v1 GA API, `{endpoint}/openai/v1/`) |
 | `REGION` | Cloud region (Bedrock, default: `us-east-1`) |
 | `GOOGLE_CLOUD_PROJECT` | GCP project ID (Vertex AI) |
@@ -385,10 +384,14 @@ Create `.opendatasci/skills/` in your workspace and add skill folders in the ope
 | `LLM_SERVER_BASE_URL` | Custom endpoint (Ollama / OpenAI-compatible server) |
 | `NAME` | Display name for the agent (default: `Sai`) |
 | `MCP_SERVERS` | MCP servers the agent may connect to |
+| `DATABASE_CONNECTIONS` | Databases a desktop agent may query, as JSON `{"name": "sqlalchemy-url"}` |
+| `DISABLED_TOOLS` / `ENABLED_TOOLS` | Built-in tools turned off / on (see [OpenDataSciConfig](api/config.md)) |
 | `SKILLS_DIRECTORY` | Path to a directory of custom skill folders, loaded in addition to built-ins |
 | `BUILTIN_SKILLS_DIRECTORY` | Override the bundled built-in skills directory |
 | `WORKER_TIMEOUT_SECONDS` | Max seconds to wait for spawned workers to finish (default: `300`) |
 | `AUTOCOMPACTION_THRESHOLD` | Token count at which context is compacted mid-turn (default: `250000`) |
 | `CODE_EXEC_TIMEOUT` | Max seconds for one sandbox execution (default: `1800`) |
+| `NOTEBOOK_CELL_TIMEOUT` | Max seconds a notebook cell runs before it is interrupted (default: `1800`) |
+| `DEEP_LEARNING` | Include the deep-learning frameworks in the desktop Python environment (default: `false`) |
 
 A `.env` file in the current working directory is loaded automatically on startup.

@@ -3,12 +3,13 @@
 import pytest
 from langchain_core.messages import ToolMessage
 from langgraph.types import Command
-from opendatasci.memory.plans import Plan
 
 from opendatasci.agents.states import AgentState
-from opendatasci.skills.desktop_store import DesktopSkillStore
+from opendatasci.memory.plans import Plan
+from opendatasci.skills.desktop import DesktopSkillStore
 from opendatasci.tools.modes import (
     AgentMode,
+    ExitComputerUseModeTool,
     ExitNotebookModeTool,
     ExitPlanModeTool,
     ExitSelfReviewModeTool,
@@ -348,3 +349,66 @@ class TestNotebookMode:
         )
         assert "already in notebook mode" in _message_content(result)
         assert "exit_notebook_mode" in _message_content(result)
+
+
+# ---------------------------------------------------------------------------
+# computer-use mode
+# ---------------------------------------------------------------------------
+
+
+class TestComputerUseMode:
+    def test_offered_only_with_a_computer(self) -> None:
+        with_computer = create_mode_tools(_STORE, computer_use=True)
+        assert "exit_computer_use_mode" in {t.name for t in with_computer}
+        assert '"computer_use"' in with_computer[0].description
+        without = create_mode_tools(_STORE)
+        assert "exit_computer_use_mode" not in {t.name for t in without}
+        assert "computer_use" not in without[0].description
+
+    def test_switch_mode_names_every_mode_it_can_enter(self) -> None:
+        both = create_mode_tools(_STORE, notebooks=True, computer_use=True)[0].description
+        for mode in ('"plan"', '"self_review"', '"notebook"', '"computer_use"'):
+            assert mode in both
+        assert "exit_notebook_mode" in both
+        assert "exit_computer_use_mode" in both
+
+    async def test_unavailable_without_a_computer(self) -> None:
+        result = await _invoke_switch(_switch_tool(), mode=AgentMode.COMPUTER_USE)
+        assert "is_computer_use_mode" not in result.update
+        assert "unavailable" in _message_content(result)
+
+    async def test_enter_and_exit(self) -> None:
+        switch = SwitchModeTool(skill_store=_STORE, computer_use=True)
+        entered = await _invoke_switch(switch, mode=AgentMode.COMPUTER_USE)
+        assert entered.update["is_computer_use_mode"] is True
+        for tool in ("open_file", "take_screenshot", "exit_computer_use_mode"):
+            assert tool in _message_content(entered)
+
+        exit_tool = ExitComputerUseModeTool()
+        exited = await exit_tool.ainvoke(
+            {
+                "name": exit_tool.name,
+                "id": _CALL_ID,
+                "args": {"summary": "s", "communication": "c"},
+                "type": "tool_call",
+            }
+        )
+        assert exited.update["is_computer_use_mode"] is False
+
+    async def test_no_other_mode_from_computer_use_mode(self) -> None:
+        switch = SwitchModeTool(skill_store=_STORE, notebooks=True, computer_use=True)
+        result = await switch.ainvoke(
+            {
+                "name": switch.name,
+                "id": _CALL_ID,
+                "args": {
+                    "mode": "notebook",
+                    "summary": "s",
+                    "communication": "c",
+                    "state": AgentState(is_computer_use_mode=True),
+                },
+                "type": "tool_call",
+            }
+        )
+        assert "already in computer-use mode" in _message_content(result)
+        assert "exit_computer_use_mode" in _message_content(result)

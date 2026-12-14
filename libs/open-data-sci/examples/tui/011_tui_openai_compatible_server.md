@@ -117,11 +117,12 @@ cloud providers; only the setup differs.
 |---------|--------------|
 | `/cancel-all-messages` | Cancel all messages queued while the agent was busy |
 | `/cancel-message` | Cancel the most recently queued message |
-| `/compact` | Summarise and compress the conversation to free context |
+| `/compact` | Summarise and compress the conversation to free context; text after it says what to remember (`/compact keep the model scores`) |
 | `/clear` | Clear conversation history |
 | `/ls-workspace` | List every file in the workspace |
-| `/models` | Show primary and secondary model in use |
+| `/models` | Pick the primary and secondary provider and model |
 | `/config` (alias `/settings`) | Open the configuration panel (display, models, personalization, and more) |
+| `/when-done` | Send the text after it only once the agent has given its final answer (`/when-done now write the report`) |
 | `/exit` | Quit |
 
 ---

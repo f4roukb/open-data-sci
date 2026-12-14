@@ -86,8 +86,8 @@ async def test_the_base_environment_is_created_and_works(tmp_path: Path) -> None
 
     await env.ensure()
 
-    assert env.is_ready()
-    assert _names(BASE_REQUIREMENTS) <= env.installed_packages()
+    assert await env.is_ready()
+    assert _names(BASE_REQUIREMENTS) <= await env.installed_packages()
     result = subprocess.run(
         [str(env.python_executable), "-c", SMOKE_TEST],
         cwd=tmp_path,
@@ -106,7 +106,9 @@ async def test_the_deep_learning_environment_is_created_and_works(tmp_path: Path
 
     await env.ensure()
 
-    assert _names((*BASE_REQUIREMENTS, *DEEP_LEARNING_REQUIREMENTS)) <= env.installed_packages()
+    assert (
+        _names((*BASE_REQUIREMENTS, *DEEP_LEARNING_REQUIREMENTS)) <= await env.installed_packages()
+    )
     code = "import torch, jax, flax, optax, transformers, sentence_transformers; print('ok')"
     result = subprocess.run(
         [str(env.python_executable), "-c", code], capture_output=True, text=True

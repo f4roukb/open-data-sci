@@ -1,14 +1,15 @@
 """File-based messaging between agents running on this machine."""
 
 import asyncio
-import json
 import os
 import shutil
 import time
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Any, override
+from typing import override
+
+from pydantic import BaseModel, ConfigDict
 
 from opendatasci._utils.datetime_utils import datetime_now
 from opendatasci._utils.fs_utils import (
@@ -34,8 +35,16 @@ def agent_messaging_dir() -> Path:
     return path
 
 
-def _write_json(path: Path, data: dict[str, Any]) -> None:
-    atomic_write(path, json.dumps(data).encode("utf-8"))
+class _Presence(BaseModel):
+    """What ``presence.json`` says of a running agent. Unknown fields are
+    ignored, so agents of different versions see each other."""
+
+    model_config = ConfigDict(frozen=True)
+
+    pid: int
+    workspace: str
+    agent_type: AgentType = AgentType.AGENT
+    started_at: datetime
 
 
 def _is_running(pid: int) -> bool:
@@ -93,20 +102,21 @@ class DesktopCrossSessionCommunicationManager(BaseCrossSessionCommunicationManag
 
     @override
     async def start(self) -> None:
+        await asyncio.to_thread(self._start)
+
+    def _start(self) -> None:
         self._inbox.mkdir(parents=True, exist_ok=True)
-        _write_json(
-            self._own_dir / _PRESENCE_FILE,
-            {
-                "pid": os.getpid(),
-                "workspace": str(self._workspace_path),
-                "agent_type": self._agent_type,
-                "started_at": datetime_now().isoformat(),
-            },
+        presence = _Presence(
+            pid=os.getpid(),
+            workspace=str(self._workspace_path),
+            agent_type=self._agent_type,
+            started_at=datetime_now(),
         )
+        atomic_write(self._own_dir / _PRESENCE_FILE, presence.model_dump_json().encode("utf-8"))
 
     @override
     async def stop(self) -> None:
-        shutil.rmtree(self._own_dir, ignore_errors=True)
+        await asyncio.to_thread(shutil.rmtree, self._own_dir, ignore_errors=True)
 
     @override
     async def list_agents(self) -> list[AgentInfo]:
@@ -126,6 +136,10 @@ class DesktopCrossSessionCommunicationManager(BaseCrossSessionCommunicationManag
             content=content,
             sent_at=datetime_now(),
         )
+        return await asyncio.to_thread(self._deliver, message, recipients)
+
+    def _deliver(self, message: InterAgentMessage, recipients: list[str]) -> list[str]:
+        """Put *message* in each recipient's inbox; return those it reached."""
         data = message.model_dump_json().encode("utf-8")
         delivered = []
         for recipient in recipients:
@@ -139,6 +153,9 @@ class DesktopCrossSessionCommunicationManager(BaseCrossSessionCommunicationManag
 
     @override
     async def receive(self) -> list[InterAgentMessage]:
+        return await asyncio.to_thread(self._receive)
+
+    def _receive(self) -> list[InterAgentMessage]:
         messages = []
         for path in self._pending():
             messages.append(InterAgentMessage.model_validate_json(path.read_bytes()))
@@ -146,8 +163,8 @@ class DesktopCrossSessionCommunicationManager(BaseCrossSessionCommunicationManag
         return messages
 
     @override
-    def has_messages(self) -> bool:
-        return bool(self._pending())
+    async def has_messages(self) -> bool:
+        return bool(await asyncio.to_thread(self._pending))
 
     def _pending(self) -> list[Path]:
         if not self._inbox.is_dir():
@@ -162,19 +179,19 @@ class DesktopCrossSessionCommunicationManager(BaseCrossSessionCommunicationManag
             if folder.name == self.agent_id:
                 continue
             try:
-                presence = json.loads((folder / _PRESENCE_FILE).read_text(encoding="utf-8"))
+                presence = _Presence.model_validate_json((folder / _PRESENCE_FILE).read_bytes())
             except (OSError, ValueError):
                 continue  # starting up, or not an agent folder
-            if not _is_running(presence["pid"]):
+            if not _is_running(presence.pid):
                 shutil.rmtree(folder, ignore_errors=True)
                 continue
-            if presence.get("workspace") != str(self._workspace_path):
+            if presence.workspace != str(self._workspace_path):
                 continue  # an agent working in another workspace
             agents.append(
                 AgentInfo(
                     agent_id=folder.name,
-                    agent_type=AgentType(presence.get("agent_type", AgentType.AGENT)),
-                    started_at=datetime.fromisoformat(presence["started_at"]),
+                    agent_type=presence.agent_type,
+                    started_at=presence.started_at,
                 )
             )
         return agents

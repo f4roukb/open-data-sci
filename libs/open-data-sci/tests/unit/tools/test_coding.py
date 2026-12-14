@@ -44,6 +44,9 @@ class _FakeApprovalManager(HumanApprovalBaseManager):
         self.commands.append(command)
         return self.approve
 
+    async def ask_for_approval(self, action: str, description: str, heads_up: str = "") -> bool:
+        raise AssertionError("execute asks for command approval only")
+
 
 def _worker_execute(sandbox: MagicMock) -> BaseTool:
     """The foreground-only ``execute`` workers get."""

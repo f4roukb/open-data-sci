@@ -137,6 +137,10 @@ class OpenDataSciConfig(BaseSettings):
                          code-execution run in the desktop sandbox
                          (``CODE_EXEC_TIMEOUT``).  Defaults to
                          ``1800`` (30 minutes).
+        desktop_notebook_cell_timeout: Maximum seconds a notebook cell may
+                         run in the desktop sandbox before it is interrupted
+                         (``NOTEBOOK_CELL_TIMEOUT``).  Defaults to ``1800``
+                         (30 minutes).
     Cloud authentication (environment variables read by the underlying SDKs):
 
     **AWS Bedrock** — boto3 credential chain (pick one):
@@ -247,6 +251,12 @@ class OpenDataSciConfig(BaseSettings):
         alias="CODE_EXEC_TIMEOUT",
         gt=0,
         description="Maximum seconds allowed for a single code-execution run in the desktop sandbox.",
+    )
+    desktop_notebook_cell_timeout: int = Field(
+        default=1800,  # 30 minutes
+        alias="NOTEBOOK_CELL_TIMEOUT",
+        gt=0,
+        description="Maximum seconds a notebook cell may run in the desktop sandbox.",
     )
 
     @model_validator(mode="after")

@@ -23,6 +23,7 @@ class MessageOrigin(StrEnum):
     HARNESS = auto()
     AGENT = auto()
     TASK = auto()
+    TOOL = auto()
 
 
 def _with_metadata_tag(content: list[dict[str, Any]], tag: str) -> list[dict[str, Any]]:
@@ -148,6 +149,37 @@ class TaskMessage(HumanMessage, RenderableMessageMixin["TaskMessage"]):
         return _with_metadata_tag(self.content, tag)
 
     def render(self) -> "TaskMessage":
+        return self.model_copy(update={"content": self._get_content()}, deep=True)
+
+
+@final
+class ToolOutputMessage(HumanMessage, RenderableMessageMixin["ToolOutputMessage"]):
+    """What a tool gives the model after its step, as a user message: what
+    providers don't take in a tool result, such as a screenshot."""
+
+    content: list[dict[str, Any]]  # type: ignore[assignment]
+    origin: MessageOrigin = MessageOrigin.TOOL
+    created_at: datetime = Field(default_factory=datetime_now)
+
+    @field_validator("content")
+    @classmethod
+    def _validate_content_blocks(cls, blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if not all(isinstance(block, dict) and "type" in block for block in blocks):
+            raise ValueError(
+                "content must be a list of content-block dicts, each with a 'type' key"
+            )
+        return blocks
+
+    def _get_content(self) -> list[dict[str, Any]]:
+        tag = (
+            f"<message_metadata>"
+            f"<origin>{self.origin}</origin>"
+            f"<timestamp>{to_local_timezone(self.created_at).isoformat()}</timestamp>"
+            f"</message_metadata>"
+        )
+        return _with_metadata_tag(self.content, tag)
+
+    def render(self) -> "ToolOutputMessage":
         return self.model_copy(update={"content": self._get_content()}, deep=True)
 
 

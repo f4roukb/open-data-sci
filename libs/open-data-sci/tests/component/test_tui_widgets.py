@@ -572,6 +572,34 @@ class TestSmartInput:
         await pilot.press("tab")
         assert app.tab_completes == [1]
 
+    @pytest.mark.parametrize(
+        ("value", "hint"),
+        [("/when-done", "what to do next?"), ("/compact ", "what should I remember?")],
+    )
+    async def test_a_commands_hint_shows_but_is_never_typed(
+        self, harness, value: str, hint: str
+    ) -> None:
+        app, pilot, pane = harness
+        inp = app.query_one("#user-input", SmartInput)
+        inp.focus()
+        inp.value = value
+        inp.cursor_position = len(value)
+        await pilot.pause()
+        await pilot.pause()
+        assert hint in inp.render_line(0).text
+
+        await pilot.press("right")
+        assert inp.value == value
+
+    async def test_the_hint_goes_once_the_user_types_an_argument(self, harness) -> None:
+        app, pilot, pane = harness
+        inp = app.query_one("#user-input", SmartInput)
+        inp.focus()
+        inp.value = "/when-done run the tests"
+        await pilot.pause()
+        await pilot.pause()
+        assert "what to do next?" not in inp.render_line(0).text
+
     async def test_history_navigation_round_trip(self, harness) -> None:
         app, pilot, pane = harness
         inp = app.query_one("#user-input", SmartInput)

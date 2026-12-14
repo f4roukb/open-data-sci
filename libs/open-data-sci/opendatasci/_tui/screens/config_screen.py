@@ -343,7 +343,7 @@ class _MCPFormAction(Static, can_focus=True):
 
 
 class ConfigScreen(ModalScreen[None]):
-    """Tree-navigable settings panel: Display, Integrations, Models, Personalization, Subagents."""
+    """Tree-navigable settings panel; staged changes are applied on leaving, if saved."""
 
     DEFAULT_CSS = """
     ConfigScreen {

@@ -6,6 +6,7 @@ from typing import Any, override
 from langchain_core.tools import BaseTool
 
 from opendatasci._utils.casing_utils import camel_to_snake_keys
+from opendatasci.memory.messages import ToolOutputMessage
 
 
 class OpenDataSciBaseTool(BaseTool):
@@ -49,3 +50,26 @@ class OpenDataSciBaseTool(BaseTool):
         if isinstance(tool_input, dict):
             tool_input = camel_to_snake_keys(tool_input)
         return super()._parse_input(tool_input, tool_call_id)
+
+
+class ToolOutputQueue:
+    """Messages tools leave for the model, delivered after their step.
+
+    Some outputs can't go in a tool result: most providers take images only in
+    user messages, and a user message can't come between the results of one
+    step's tool calls. Tools put such outputs here, and the agent's
+    synchronization step delivers them, with the other updates that arrive
+    mid-turn (finished background tasks, messages from other agents).
+    """
+
+    def __init__(self) -> None:
+        self._messages: list[ToolOutputMessage] = []
+
+    async def put(self, message: ToolOutputMessage) -> None:
+        """Leave *message* for the model."""
+        self._messages.append(message)
+
+    async def pull(self) -> list[ToolOutputMessage]:
+        """The messages left since the last pull, oldest first."""
+        messages, self._messages = self._messages, []
+        return messages

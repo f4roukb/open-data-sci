@@ -1,4 +1,4 @@
-"""Unit tests for opendatasci.tasks.desktop_task_manager.DesktopBackgroundTaskManager."""
+"""Unit tests for opendatasci.tasks.desktop.DesktopBackgroundTaskManager."""
 
 import asyncio
 import re
@@ -15,7 +15,7 @@ from opendatasci.tasks.base import (
     BackgroundTaskUpdate,
     BackgroundTaskUpdateKind,
 )
-from opendatasci.tasks.desktop_task_manager import (
+from opendatasci.tasks.desktop import (
     _MAX_RECORDS,
     DesktopBackgroundTaskManager,
 )
@@ -848,6 +848,6 @@ class TestTaskUpdates:
 class TestWorkerOutputsDir:
     def test_uses_the_desktop_session_temp_dir(self) -> None:
         from opendatasci._utils.fs_utils import desktop_session_temp_dir
-        from opendatasci.tasks.desktop_task_manager import worker_outputs_dir
+        from opendatasci.tasks.desktop import worker_outputs_dir
 
         assert worker_outputs_dir() == desktop_session_temp_dir() / "outputs" / "workers"

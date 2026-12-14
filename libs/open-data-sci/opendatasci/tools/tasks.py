@@ -376,9 +376,9 @@ class CheckTaskTool(OpenDataSciBaseTool):
     name: str = TOOL_NAME
     description: str = """
 Check the status of a background task started with `run_mode="background"` (by `execute`,
-`run_cell` or `task`). Returns the task's summary, status, timestamps, its activity log, and
-its active monitors (see `monitor_task`), plus its result or error once it reaches a
-terminal state.
+`execute_notebook_cell` or `task`). Returns the task's summary, status, timestamps, its
+activity log, and its active monitors (see `monitor_task`), plus its result or error once it
+reaches a terminal state.
 
 Args:
     task_id: The task ID returned when the background task was scheduled.
@@ -411,8 +411,9 @@ class ListTasksTool(OpenDataSciBaseTool):
     TOOL_NAME: ClassVar[str] = "list_tasks"
     name: str = TOOL_NAME
     description: str = """
-List background tasks started with `run_mode="background"` (by `execute`, `run_cell` or
-`task`), filtered by status. Returns task_id, summary, status, and start time for each.
+List background tasks started with `run_mode="background"` (by `execute`,
+`execute_notebook_cell` or `task`), filtered by status. Returns task_id, summary, status,
+and start time for each.
 
 Args:
     status_in:         Set of statuses to include (e.g. {"running"}, {"completed", "failed"}).
@@ -463,8 +464,8 @@ class StopTaskTool(OpenDataSciBaseTool):
     TOOL_NAME: ClassVar[str] = "stop_task"
     name: str = TOOL_NAME
     description: str = """
-Stop a background task started with `run_mode="background"` (by `execute`, `run_cell` or
-`task`).
+Stop a background task started with `run_mode="background"` (by `execute`,
+`execute_notebook_cell` or `task`).
 
 Stopping is best-effort: a worker deep inside a tool call may take a moment to unwind, and its
 result is discarded once stopped.
@@ -496,10 +497,11 @@ class MonitorTaskTool(OpenDataSciBaseTool):
     name: str = TOOL_NAME
     description: str = """
 Register one or more regex monitors against the activity log of a background task started
-with `run_mode="background"` (by `execute`, `run_cell` or `task`). Each monitor fires exactly
-once: the first activity entry that matches its pattern triggers an update and the monitor is then
-gone — call `monitor_task` again if you need to keep watching for that pattern. Use
-`check_task`/`list_tasks` to see which monitors are currently active and their IDs.
+with `run_mode="background"` (by `execute`, `execute_notebook_cell` or `task`). Each monitor
+fires exactly once: the first activity entry that matches its pattern triggers an update and
+the monitor is then gone — call `monitor_task` again if you need to keep watching for that
+pattern. Use `check_task`/`list_tasks` to see which monitors are currently active and their
+IDs.
 
 Each registered pattern gets its own monitor ID, even if the same regex is reused across
 different tasks or across multiple calls on the same task.

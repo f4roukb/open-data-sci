@@ -27,10 +27,11 @@ from opendatasci._utils.pydantic_utils import FrozenStrictBaseModel
 from opendatasci._utils.streaming_utils import format_stream_error
 from opendatasci.agents.chat_history import ChatHistoryBuilder
 from opendatasci.agents.graphs import AgentCompiledGraph, AgentGraphFactory
-from opendatasci.agents.interrupts import InterruptKind
+from opendatasci.agents.interrupts import ApprovalRequest, InterruptRequest, pending_request
 from opendatasci.agents.nodes import SynchronizationNode
 from opendatasci.agents.states import AgentState
 from opendatasci.communication.base import BaseCrossSessionCommunicationManager, new_agent_id
+from opendatasci.computer_use import BaseComputerUseManager
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.context.base import BaseContextStore
 from opendatasci.integrations.base import BaseMCPServerStore
@@ -48,7 +49,7 @@ from opendatasci.models.factory import (
     create_secondary_model,
     with_retry,
 )
-from opendatasci.notebooks.base import BaseIPythonNotebookManager
+from opendatasci.notebooks.base import BaseNotebookManager
 from opendatasci.prompts.builders import SystemContextBuilder
 from opendatasci.python_env.base import BasePythonEnv
 from opendatasci.sandbox.base import BaseStatelessSandbox, BaseStatelessSandboxFactory
@@ -63,7 +64,9 @@ from opendatasci.streaming import (
     ResponseEvent,
 )
 from opendatasci.tasks.base import BackgroundTaskManagerBase
+from opendatasci.tools.base import ToolOutputQueue
 from opendatasci.tools.factory import (
+    create_computer_use_mode_tools,
     create_default_mode_tools,
     create_execution_mode_tools,
     create_notebook_mode_tools,
@@ -113,6 +116,8 @@ class Invocation(FrozenStrictBaseModel):
 
 
 class BaseOpenDataSciAgent(ABC):
+    """What a caller (the TUI, a service) needs to drive an agent's conversation."""
+
     @abstractmethod
     def astream(
         self, invocation: Invocation | list[Invocation]
@@ -125,10 +130,10 @@ class BaseOpenDataSciAgent(ABC):
     def resume_with_approval(self, approved: bool) -> AsyncIterator[AgentStreamEvent]: ...
 
     @abstractmethod
-    def is_user_input_required(self) -> bool: ...
+    async def is_user_input_required(self) -> bool: ...
 
     @abstractmethod
-    def is_approval_required(self) -> bool: ...
+    async def is_approval_required(self) -> bool: ...
 
     @abstractmethod
     async def rewind_turn(self) -> None: ...
@@ -137,7 +142,7 @@ class BaseOpenDataSciAgent(ABC):
     async def clear_chat_history(self) -> None: ...
 
     @abstractmethod
-    async def compact_chat_history(self) -> str: ...
+    async def compact_chat_history(self, instructions: str | None = None) -> str: ...
 
     @property
     @abstractmethod
@@ -167,7 +172,7 @@ class Agent(BaseOpenDataSciAgent):
     and closed on exit::
 
         async with Agent(...) as agent:
-            async for event in agent.astream("analyse the data"):
+            async for event in agent.astream(Invocation.from_text("analyse the data")):
                 ...
 
     Every dependency that holds state is passed in, so the same class serves
@@ -212,6 +217,10 @@ class Agent(BaseOpenDataSciAgent):
         notebook_manager: The notebooks the agent writes and runs in notebook
             mode; their kernels close with the agent.  ``None`` disables
             notebook mode.
+        computer_use_manager: The user's computer, where the agent opens the
+            workspace's files in apps and takes screenshots in computer-use mode
+            (with the user's approval).  Needs a workspace with a
+            ``local_directory``.  ``None`` disables computer-use mode.
     """
 
     def __init__(
@@ -231,7 +240,8 @@ class Agent(BaseOpenDataSciAgent):
         mcp_server_store: BaseMCPServerStore | None = None,
         python_env: BasePythonEnv | None = None,
         agent_id: str | None = None,
-        notebook_manager: BaseIPythonNotebookManager | None = None,
+        notebook_manager: BaseNotebookManager | None = None,
+        computer_use_manager: BaseComputerUseManager | None = None,
     ) -> None:
         self.agent_id = agent_id or new_agent_id()
         self._workspace = workspace
@@ -256,6 +266,9 @@ class Agent(BaseOpenDataSciAgent):
         )
         self._python_env = python_env
         self._notebook_manager = notebook_manager
+        self._computer_use_manager = computer_use_manager
+        # What the tools leave for the model after their step (e.g. screenshots).
+        self._tool_outputs = ToolOutputQueue()
         # Counts clear_chat_history() calls, so a running turn can tell it was cleared.
         self._clears = 0
 
@@ -286,6 +299,8 @@ class Agent(BaseOpenDataSciAgent):
                 cross_session_manager=self._cross_session_manager,
                 python_env=self._python_env,
                 notebook_manager=self._notebook_manager,
+                computer_use_manager=self._computer_use_manager,
+                tool_outputs=self._tool_outputs,
             )
             self._builtin_tools = toggleable_tools(builtin_tools)
             self._non_mcp_tools = without_disabled_tools(builtin_tools, self._config.disabled_tools)
@@ -297,6 +312,7 @@ class Agent(BaseOpenDataSciAgent):
             config=self._config,
             agent_messaging=self._cross_session_manager is not None,
             notebooks=self._notebook_manager is not None,
+            computer_use=self._has_computer_use,
         )
         self._chat_history_builder = ChatHistoryBuilder(
             summarizer_llm=self._summarizer_llm,
@@ -306,6 +322,7 @@ class Agent(BaseOpenDataSciAgent):
         self._synchronization_node = SynchronizationNode(
             background_task_manager=self._background_task_manager,
             cross_session_manager=self._cross_session_manager,
+            tool_outputs=self._tool_outputs,
         )
 
         self._graph: AgentCompiledGraph = self._build_graph(self._checkpointer)
@@ -327,12 +344,23 @@ class Agent(BaseOpenDataSciAgent):
     @property
     @override
     def builtin_tools(self) -> dict[str, str]:
+        """The built-in tools a user may turn on or off, enabled or not: name to
+        short description."""
         return self._builtin_tools
 
     @property
     @override
     def cross_session_manager(self) -> BaseCrossSessionCommunicationManager | None:
+        """This agent's messaging with the other agents in its workspace, if any."""
         return self._cross_session_manager
+
+    @property
+    def _has_computer_use(self) -> bool:
+        """Whether the agent can use the user's computer: its tools need the
+        workspace on this machine."""
+        return (
+            self._computer_use_manager is not None and self._workspace.local_directory is not None
+        )
 
     @property
     def _thread_key(self) -> str:
@@ -350,6 +378,7 @@ class Agent(BaseOpenDataSciAgent):
 
     @property
     def graph(self) -> AgentCompiledGraph:
+        """The compiled LangGraph graph that runs the agent's turns."""
         return self._graph
 
     def _get_active_llm_with_tools(self, state: AgentState) -> _RetryRunnable:
@@ -359,6 +388,8 @@ class Agent(BaseOpenDataSciAgent):
             return self._llm_with_tools_plan
         if state.is_notebook_mode:
             return self._llm_with_tools_notebook
+        if state.is_computer_use_mode:
+            return self._llm_with_tools_computer_use
         return self._llm_with_tools
 
     def _build_system_context(self, state: AgentState) -> list[SystemMessage]:
@@ -368,6 +399,7 @@ class Agent(BaseOpenDataSciAgent):
             is_plan_mode=state.is_plan_mode,
             is_self_review_mode=state.is_self_review_mode,
             is_notebook_mode=state.is_notebook_mode,
+            is_computer_use_mode=state.is_computer_use_mode,
         )
 
     async def _find_mcp_tools(self) -> list[BaseTool] | None:
@@ -412,6 +444,7 @@ class Agent(BaseOpenDataSciAgent):
         self._tools_in_plan_mode = create_plan_mode_tools(tools)
         self._tools_in_self_review_mode = create_self_review_mode_tools(tools)
         self._tools_in_notebook_mode = create_notebook_mode_tools(tools)
+        self._tools_in_computer_use_mode = create_computer_use_mode_tools(tools)
         self._llm_with_tools = with_retry(self._llm.bind_tools(self._tools_in_default_mode))
         self._llm_with_tools_plan = with_retry(self._llm.bind_tools(self._tools_in_plan_mode))
         self._llm_with_tools_self_review = with_retry(
@@ -419,6 +452,9 @@ class Agent(BaseOpenDataSciAgent):
         )
         self._llm_with_tools_notebook = with_retry(
             self._llm.bind_tools(self._tools_in_notebook_mode)
+        )
+        self._llm_with_tools_computer_use = with_retry(
+            self._llm.bind_tools(self._tools_in_computer_use_mode)
         )
 
     def _build_graph(self, checkpointer: BaseCheckpointSaver[Any] | None) -> AgentCompiledGraph:
@@ -448,25 +484,18 @@ class Agent(BaseOpenDataSciAgent):
         return [cls._message_from_invocation(item) for item in items]
 
     @classmethod
-    def _pending_interrupt_value(cls, graph_state: Any) -> dict[str, Any] | None:
+    def _pending_request(cls, graph_state: Any) -> InterruptRequest | None:
         if not is_interrupt_state_snapshot(graph_state):
             return None
-        return graph_state.tasks[0].interrupts[0].value  # type: ignore[no-any-return]
+        return pending_request(graph_state.tasks[0].interrupts[0].value)
 
-    @classmethod
-    def _is_approval_interrupt(cls, intr_value: dict[str, Any]) -> bool:
-        return (
-            isinstance(intr_value, dict)
-            and intr_value.get("kind") == InterruptKind.APPROVAL_REQUIRED
-        )
-
-    def _require_pending_interrupt(self, *, approval: bool) -> None:
-        intr_value = self._pending_interrupt_value(self._graph.get_state(self._graph_config))
-        if intr_value is None:
+    async def _require_pending_interrupt(self, *, approval: bool) -> None:
+        request = self._pending_request(await self._graph.aget_state(self._graph_config))
+        if request is None:
             raise RuntimeError(
                 "no interrupt is currently pending; call astream() to run a turn instead"
             )
-        is_approval = self._is_approval_interrupt(intr_value)
+        is_approval = isinstance(request, ApprovalRequest)
         if is_approval != approval:
             expected = "resume_with_approval()" if is_approval else "resume_with_input()"
             raise RuntimeError(f"a different kind of input is pending; call {expected} instead")
@@ -502,7 +531,7 @@ class Agent(BaseOpenDataSciAgent):
         :class:`~opendatasci.streaming.ApprovalRequiredEvent` — resume it with
         :meth:`resume_with_input` or :meth:`resume_with_approval` instead.
         """
-        if self.is_user_input_required():
+        if await self.is_user_input_required():
             raise RuntimeError(
                 "the agent is awaiting a response to a pending question or approval "
                 "request; call resume_with_input() or resume_with_approval() instead"
@@ -516,7 +545,8 @@ class Agent(BaseOpenDataSciAgent):
             "active_skill_files": [],
             "is_plan_mode": False,
             "is_self_review_mode": False,
-            # is_notebook_mode is kept: the next turn carries on in the notebook.
+            # is_notebook_mode and is_computer_use_mode are kept: the next turn
+            # carries on in the notebook, or on the desktop.
         }
 
         async for event in self._stream_turn(graph_input):
@@ -529,7 +559,7 @@ class Agent(BaseOpenDataSciAgent):
         Raises :class:`RuntimeError` if the agent isn't currently paused on a
         free-text/choice question.
         """
-        self._require_pending_interrupt(approval=False)
+        await self._require_pending_interrupt(approval=False)
         async for event in self._stream_turn(Command(resume=answer)):
             yield event
 
@@ -540,20 +570,20 @@ class Agent(BaseOpenDataSciAgent):
         Raises :class:`RuntimeError` if the agent isn't currently paused on a
         command-approval request.
         """
-        self._require_pending_interrupt(approval=True)
+        await self._require_pending_interrupt(approval=True)
         async for event in self._stream_turn(Command(resume=approved)):
             yield event
 
     @override
-    def is_user_input_required(self) -> bool:
+    async def is_user_input_required(self) -> bool:
         """True iff the agent is paused awaiting the user's answer to a pending question or approval request."""
-        return is_interrupt_state_snapshot(self._graph.get_state(self._graph_config))
+        return is_interrupt_state_snapshot(await self._graph.aget_state(self._graph_config))
 
     @override
-    def is_approval_required(self) -> bool:
+    async def is_approval_required(self) -> bool:
         """True iff the pending request is a command approval, answered with :meth:`resume_with_approval`."""
-        intr_value = self._pending_interrupt_value(self._graph.get_state(self._graph_config))
-        return intr_value is not None and self._is_approval_interrupt(intr_value)
+        request = self._pending_request(await self._graph.aget_state(self._graph_config))
+        return isinstance(request, ApprovalRequest)
 
     async def _stream_turn(self, graph_input: Any) -> AsyncIterator[AgentStreamEvent]:
         clears = self._clears
@@ -582,20 +612,15 @@ class Agent(BaseOpenDataSciAgent):
         if self._clears != clears:
             return
 
-        graph_state = self._graph.get_state(config)
-        intr_value = self._pending_interrupt_value(graph_state)
-        if intr_value is not None:
-            if self._is_approval_interrupt(intr_value):
-                yield ApprovalRequiredEvent(
-                    command=intr_value["command"],
-                    description=intr_value["description"],
-                    heads_up=intr_value["heads_up"],
-                )
-            else:
-                yield InputRequiredEvent(
-                    content=intr_value["question"],
-                    choices=intr_value["choices"],
-                )
+        graph_state = await self._graph.aget_state(config)
+        request = self._pending_request(graph_state)
+        if isinstance(request, ApprovalRequest):
+            yield ApprovalRequiredEvent(
+                command=request.command, description=request.description, heads_up=request.heads_up
+            )
+            return
+        if request is not None:
+            yield InputRequiredEvent(content=request.question, choices=request.choices)
             return
 
         completed_turn_messages = graph_state.values["messages"]
@@ -618,7 +643,7 @@ class Agent(BaseOpenDataSciAgent):
         kept_messages = rewinder.rewind_last_turn(ongoing_turn_messages)
         removed = ongoing_turn_messages[len(kept_messages) :]
         if removed:
-            self._graph.update_state(
+            await self._graph.aupdate_state(
                 self._graph_config,
                 {"messages": [RemoveMessage(id=msg.id) for msg in removed]},
             )
@@ -640,7 +665,7 @@ class Agent(BaseOpenDataSciAgent):
         await self._checkpointer.adelete_thread(self._thread_key)
 
     @override
-    async def compact_chat_history(self) -> str:
+    async def compact_chat_history(self, instructions: str | None = None) -> str:
         """Fold the rolling turn summaries into a single compaction summary.
 
         Includes any existing compaction, all turn summaries, and the current
@@ -648,9 +673,13 @@ class Agent(BaseOpenDataSciAgent):
         and replaces any existing compaction with the new one. An ongoing (incomplete)
         turn is left untouched.
 
+        Args:
+            instructions: The user's instructions for the compaction, e.g. what to
+                keep ("the AUC of each model"). Added to the compaction prompt.
+
         Returns the compaction text, or a placeholder when there is nothing to compact.
         """
-        snapshot = self._graph.get_state(self._graph_config)
+        snapshot = await self._graph.aget_state(self._graph_config)
         turn_summaries = snapshot.values.get("turn_summaries", [])
         existing_compaction = snapshot.values.get("chat_history_compaction", None)
         current_messages = snapshot.values.get("messages", [])
@@ -668,6 +697,7 @@ class Agent(BaseOpenDataSciAgent):
                 existing_compaction=existing_compaction,
                 turn_summaries=turn_summaries,
                 completed_messages=completed_messages,
+                instructions=instructions,
             )
         except ValueError:
             return "(no conversation to compact)"
@@ -679,5 +709,5 @@ class Agent(BaseOpenDataSciAgent):
         }
         if completed_messages:
             updates["messages"] = [RemoveMessage(id=msg.id) for msg in completed_messages]
-        self._graph.update_state(self._graph_config, updates)
+        await self._graph.aupdate_state(self._graph_config, updates)
         return compaction_summary.content

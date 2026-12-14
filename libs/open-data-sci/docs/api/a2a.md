@@ -36,11 +36,11 @@ See [`examples/api/`](https://github.com/f4roukb/open-data-sci/tree/main/libs/op
 | Tool calls during the turn | `working` status updates (streamed with `SendStreamingMessage`) |
 | Final answer | A `response` artifact, then `completed` |
 | Agent error | `failed`, with the error as the status message |
-| A question or a command needing approval | `input-required`; the client's next message on the task answers it (`yes`/`no` for approvals) |
+| A question, or an action needing approval (a command, a notebook cell) | `input-required`; the client's next message on the task answers it (`yes`/`no` for approvals) |
 
 ## Stateless deployment
 
-Each request builds a fresh agent from your factory and closes it when the turn ends or pauses for input, so the service keeps no state of its own — as long as the agent's state lives in shared stores. For several replicas, build the agent with stores partitioned by `tenant` and keyed by `context_id` (a shared checkpointer and session manager in particular, so a conversation paused for input on one replica resumes on another), and pass `create_a2a_routes(..., task_store=...)` a shared A2A task store such as the SDK's `DatabaseTaskStore`; the default keeps A2A task records in memory. Whatever the store, the routes keep tasks per tenant: the store sees each request's user named after its tenant too, and the SDK's stores keep tasks per user, so a task id from one tenant finds nothing in another.
+Each request builds a fresh agent from your factory and closes it when the turn ends or pauses for input, so the service keeps no state of its own — as long as the agent's state lives in shared stores. For several replicas, build the agent with stores partitioned by `tenant` and keyed by `context_id` (a shared checkpointer in particular, so a conversation paused for input on one replica resumes on another), and pass `create_a2a_routes(..., task_store=...)` a shared A2A task store such as the SDK's `DatabaseTaskStore`; the default keeps A2A task records in memory. Whatever the store, the routes keep tasks per tenant: the store sees each request's user named after its tenant too, and the SDK's stores keep tasks per user, so a task id from one tenant finds nothing in another.
 
 ## Security
 

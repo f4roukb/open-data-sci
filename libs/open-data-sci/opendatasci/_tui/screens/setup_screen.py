@@ -26,7 +26,7 @@ from opendatasci._tui.screens._wizard_layout import WIZARD_BOX_WIDTH, hints
 from opendatasci._tui.style.theme import active as theme
 from opendatasci._utils.system_dependency_utils import running_package_managers
 from opendatasci.python_env.base import BasePythonEnv, PythonEnvSetupError
-from opendatasci.sandbox.desktop_sandbox import (
+from opendatasci.sandbox.desktop import (
     build_auto_install_command,
     get_system_dependency_status,
 )
@@ -105,7 +105,8 @@ class SetupScreen(ModalScreen[None]):
 
     # ── Steps ─────────────────────────────────────────────────────────────────
 
-    def _next(self) -> None:
+    @work(exclusive=True, group="setup-step")
+    async def _next(self) -> None:
         """Start the first part of the setup that isn't done yet, or finish."""
         if self._install_system_packages:
             status = get_system_dependency_status()
@@ -114,7 +115,7 @@ class SetupScreen(ModalScreen[None]):
                     status.platform, status.description, status.manual_install_hint
                 )
                 return
-        if self._python_env is not None and not self._python_env.is_ready():
+        if self._python_env is not None and not await self._python_env.is_ready():
             self._show_building()
             self._build(self._python_env)
             return
@@ -147,7 +148,9 @@ class SetupScreen(ModalScreen[None]):
     async def _install(self) -> None:
         assert self._install_argv is not None
         try:
-            with self.app.suspend():  # sudo asks for the password in the terminal
+            # sudo asks for the password in the terminal, so the app stops until
+            # it's done: nothing else runs at setup, and nothing may draw meanwhile.
+            with self.app.suspend():
                 subprocess.run(self._install_argv, check=True)
         except Exception:
             logger.exception("Installing the system packages failed")

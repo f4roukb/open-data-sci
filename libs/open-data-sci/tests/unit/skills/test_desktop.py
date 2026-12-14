@@ -8,7 +8,7 @@ import pytest
 from opendatasci._utils.frontmatter import split_frontmatter
 from opendatasci.configs import BUILTIN_SKILLS_DIRECTORY, OpenDataSciMode
 from opendatasci.skills import Skill, SkillFile
-from opendatasci.skills.desktop_store import DesktopSkillStore
+from opendatasci.skills.desktop import DesktopSkillStore
 
 # Built-in skills and the reference files each one bundles.
 _BUILTIN_REFERENCES: dict[str, set[str]] = {
@@ -139,26 +139,7 @@ class TestDesktopSkillStore:
 
 
 class TestModes:
-    """``metadata.opendatasci-modes`` restricts a skill to some modes; by default it has every mode."""
-
-    def test_every_mode_by_default(self) -> None:
-        skill = Skill.parse("s", "---\ndescription: d\n---\nBody.")
-        assert skill.modes == frozenset()
-        assert all(skill.available_in(mode) for mode in OpenDataSciMode)
-
-    def test_restricted_to_the_listed_modes(self) -> None:
-        skill = Skill.parse("s", "---\nmetadata:\n  opendatasci-modes: desktop\n---\nBody.")
-        assert skill.modes == frozenset({OpenDataSciMode.DESKTOP})
-        assert skill.available_in(OpenDataSciMode.DESKTOP)
-        assert not skill.available_in(OpenDataSciMode.CLOUD)
-
-    def test_modes_are_space_separated(self) -> None:
-        skill = Skill.parse("s", "---\nmetadata:\n  opendatasci-modes: desktop cloud\n---\nB")
-        assert skill.modes == frozenset(OpenDataSciMode)
-
-    def test_unknown_mode_is_rejected(self) -> None:
-        with pytest.raises(ValueError):
-            Skill.parse("s", "---\nmetadata:\n  opendatasci-modes: server\n---\nBody.")
+    """A store built with a mode hides the skills not available in it."""
 
     async def test_store_hides_skills_of_other_modes(self, tmp_path: Path) -> None:
         _write_skill(tmp_path, "everywhere")
@@ -217,17 +198,6 @@ class TestLoadFile:
         store = DesktopSkillStore([tmp_path / "a", tmp_path / "b"])
         loaded = await store.load_file("s", "notes.md")
         assert loaded is not None and loaded.content == "from b"
-
-
-class TestDataModels:
-    def test_skill_equality(self) -> None:
-        assert Skill(name="s", content="x") == Skill(name="s", description="", content="x")
-        assert Skill(name="s", content="x") != Skill(name="s", content="y")
-
-    def test_skill_file_equality(self) -> None:
-        a = SkillFile(skill="s", path="p.md", content="x")
-        assert a == SkillFile(skill="s", path="p.md", content="x")
-        assert a != SkillFile(skill="s", path="q.md", content="x")
 
 
 # ---------------------------------------------------------------------------

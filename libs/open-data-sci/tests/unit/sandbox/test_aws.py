@@ -16,8 +16,8 @@ from typing import Any, Callable
 
 import pytest
 
-from opendatasci.sandbox import aws_sandbox
-from opendatasci.sandbox.aws_sandbox import AgentCoreSandbox, AgentCoreSandboxFactory
+from opendatasci.sandbox import aws as aws_sandbox
+from opendatasci.sandbox.aws import AgentCoreSandbox, AgentCoreSandboxFactory
 from opendatasci.sandbox.base import PAYLOAD_SENTINEL
 
 
@@ -215,7 +215,7 @@ def _exec_setup_too(
 # ---------------------------------------------------------------------------
 
 
-async def test_execute_cli_runs_any_command() -> None:
+async def test_execute_command_runs_any_command() -> None:
     client = FakeClient(lambda kind, kw: _result("True\n", stdout="True\n", exitCode=0))
     async with AgentCoreSandboxFactory(client=client).create() as sandbox:
         result = await sandbox.execute_command("python3 -c 'import sys; print(1 > 0)'")
@@ -224,7 +224,7 @@ async def test_execute_cli_runs_any_command() -> None:
     assert cmd["arguments"]["command"].endswith("&& python3 -c 'import sys; print(1 > 0)'")
 
 
-async def test_execute_cli_reports_output_lines_after_the_run() -> None:
+async def test_execute_command_reports_output_lines_after_the_run() -> None:
     client = FakeClient(lambda kind, kw: _result("", stdout="a\nb\n", exitCode=0))
     lines: list[str] = []
 
@@ -241,7 +241,7 @@ async def test_runs_on_linux() -> None:
         assert sandbox.platform == "Linux"
 
 
-async def test_execute_cli_runs_command_in_workspace() -> None:
+async def test_execute_command_runs_command_in_workspace() -> None:
     client = FakeClient(
         lambda kind, kw: _result("a.csv\n", stdout="a.csv\n", stderr="", exitCode=0)
     )
@@ -254,7 +254,7 @@ async def test_execute_cli_runs_command_in_workspace() -> None:
     assert cmd["arguments"]["command"].endswith("&& ls -la")
 
 
-async def test_execute_cli_nonzero_exit() -> None:
+async def test_execute_command_nonzero_exit() -> None:
     client = FakeClient(lambda kind, kw: _result("", stdout="", stderr="nope", exitCode=2))
     async with AgentCoreSandboxFactory(client=client).create() as sandbox:
         result = await sandbox.execute_command("cat missing.txt")

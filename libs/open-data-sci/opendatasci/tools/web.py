@@ -1,5 +1,6 @@
 """Web tools: web_search and fetch_url."""
 
+import asyncio
 import re
 from collections.abc import Coroutine
 from functools import lru_cache
@@ -46,7 +47,6 @@ def _clean_html(content: str) -> str:
     return text
 
 
-@lru_cache(maxsize=16)
 async def _web_search_impl(query: str, limit: int) -> str:
     try:
         from duckduckgo_search import DDGS
@@ -55,7 +55,8 @@ async def _web_search_impl(query: str, limit: int) -> str:
 
     n = max(1, min(int(limit), _SEARCH_limit))
     try:
-        results = [r async for r in DDGS().atext(query, limit=n)]  # type: ignore[attr-defined]
+        # DDGS is synchronous: search in a thread, off the event loop.
+        results = await asyncio.to_thread(DDGS().text, query, max_results=n)
     except Exception as exc:
         return f"Error performing web search: {type(exc).__name__}: {exc}"
 

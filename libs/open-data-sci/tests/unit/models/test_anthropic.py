@@ -114,7 +114,7 @@ class TestCachedSystemPrompt:
 
 
 class TestStreamedStopDetails:
-    """Refusal logging (``models.rejections``) reads ``stop_details`` from the
+    """Refusal logging (``models._rejections``) reads ``stop_details`` from the
     response metadata.  langchain-anthropic keeps it on streamed responses
     since 1.9; this runs the real library so an upgrade that drops it fails
     here instead of silently losing refusal categories."""

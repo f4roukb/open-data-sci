@@ -56,6 +56,18 @@ class TestOpenDataSciServiceInit:
         svc, agent, _ = _make_service()
         assert svc.cross_session_manager is agent.cross_session_manager
 
+    def test_exposes_the_agents_builtin_tools(self) -> None:
+        svc, agent, _ = _make_service()
+        agent.builtin_tools = {"bash": "Run a shell command"}
+        assert svc.builtin_tools == {"bash": "Run a shell command"}
+
+
+class TestOpenDataSciServiceIsUserInputRequired:
+    async def test_awaits_the_agent(self) -> None:
+        svc, agent, _ = _make_service()
+        agent.is_user_input_required = AsyncMock(return_value=True)
+        assert await svc.is_user_input_required() is True
+
 
 # ---------------------------------------------------------------------------
 # Async context manager
@@ -203,6 +215,11 @@ class TestOpenDataSciServiceCompactConversation:
         result = await svc.compact_chat_history()
         agent.compact_chat_history.assert_awaited_once()
         assert result == "agent summary"
+
+    async def test_compact_chat_history_forwards_instructions(self) -> None:
+        svc, agent, _ = _make_service()
+        await svc.compact_chat_history("keep the AUCs")
+        agent.compact_chat_history.assert_awaited_once_with(instructions="keep the AUCs")
 
 
 # ---------------------------------------------------------------------------

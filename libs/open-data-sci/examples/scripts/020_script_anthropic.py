@@ -80,13 +80,14 @@ async def analyse(csv_path: Path, config: OpenDataSciConfig, output_dir: Path) -
                 elif event.type == "error":
                     log.error("Agent error for %s: %s", csv_path.name, event.content)
                     return
-            # The agent can pause mid-turn to ask a question or to get a command
-            # approved. Nobody is watching a batch run, so refuse approvals and
-            # tell the agent to carry on alone; otherwise the turn would end here.
-            if agent.is_approval_required():
-                log.warning("   denied a command the agent asked to run")
+            # The agent can pause mid-turn to ask a question or to get an action
+            # approved (risky code, deleting a notebook cell). Nobody is watching
+            # a batch run, so refuse approvals and tell the agent to carry on
+            # alone; otherwise the turn would end here.
+            if await agent.is_approval_required():
+                log.warning("   denied an action the agent asked to take")
                 events = agent.resume_with_approval(False)
-            elif agent.is_user_input_required():
+            elif await agent.is_user_input_required():
                 log.warning("   the agent asked a question; telling it to use its judgment")
                 events = agent.resume_with_input("No one is available. Use your best judgment.")
             else:

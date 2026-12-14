@@ -39,7 +39,7 @@ from opendatasci._tui.screens.setup_screen import SetupScreen
 from opendatasci._tui.screens.startup_wizard_screen import StartupWizardScreen
 from opendatasci.configs import DEFAULT_MODEL, OpenDataSciConfig
 from opendatasci.models.providers import Provider
-from opendatasci.sandbox.desktop_sandbox import SystemDependencyStatus
+from opendatasci.sandbox.desktop import SystemDependencyStatus
 
 # ---------------------------------------------------------------------------
 # OpenDataSciApp with a stubbed controller
@@ -439,7 +439,7 @@ class _Setup:
         self.controller = _make_controller_stub(str(tmp_path))
         self.controller.base_config = config
         self.python_env = MagicMock()
-        self.python_env.is_ready.return_value = bool(env_ready)
+        self.python_env.is_ready = AsyncMock(return_value=bool(env_ready))
         self.python_env.ensure = AsyncMock()
         self.factory = MagicMock(return_value=self.python_env)
         self.packages_installed = packages_installed

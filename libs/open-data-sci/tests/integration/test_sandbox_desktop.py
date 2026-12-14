@@ -10,8 +10,11 @@ from pathlib import Path
 
 import pytest
 
-from opendatasci.sandbox.desktop_ipython_sandbox import DesktopIPythonSandbox
-from opendatasci.sandbox.desktop_sandbox import DesktopSandboxFactory, check_sandbox_dependencies
+from opendatasci.sandbox.desktop import (
+    DesktopIPythonSandbox,
+    DesktopSandboxFactory,
+    check_sandbox_dependencies,
+)
 
 
 def _srt_available() -> bool:

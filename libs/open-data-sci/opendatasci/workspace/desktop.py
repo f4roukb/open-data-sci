@@ -70,7 +70,7 @@ class DesktopWorkspace(BaseWorkspace):
     @override
     async def get_version(self, path: str) -> str:
         target = self._resolve(path)
-        if not target.exists():
+        if not await asyncio.to_thread(target.exists):
             raise FileNotFoundError(f"'{path}' not found.")
         return await hash_path(target)
 

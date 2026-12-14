@@ -1,10 +1,8 @@
 """
 File-format detection and extension registry.
 
-Centralising format metadata here means ``DesktopWorkspace`` does not grow when new
-formats are added — only this module changes.  Any other module that needs to
-know which extensions are supported can import from here rather than
-re-declaring its own sets.
+Any module that needs to know which extensions are supported imports them from
+here rather than re-declaring its own sets.
 """
 
 from pathlib import Path

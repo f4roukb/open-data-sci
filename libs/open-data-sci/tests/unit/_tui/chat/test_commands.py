@@ -1,6 +1,7 @@
 """Unit tests for opendatasci._tui.chat.commands — pure string-formatting logic."""
 
 from opendatasci._tui.chat.commands import (
+    SLASH_COMMAND_ARGUMENT_HINTS,
     SLASH_COMMAND_DESCRIPTIONS,
     SLASH_COMMANDS,
     format_help_message,
@@ -60,6 +61,12 @@ class TestFormatHelpMessage:
         msg = format_help_message()
         assert "/help" in msg
 
+    def test_quit_shortcut_is_ctrl_q(self) -> None:
+        # Ctrl+D deletes right in the input; Textual's quit key is Ctrl+Q.
+        msg = format_help_message()
+        assert "Ctrl+Q" in msg
+        assert "Ctrl+D" not in msg
+
 
 # ---------------------------------------------------------------------------
 # SLASH_COMMANDS registry invariants
@@ -95,6 +102,18 @@ class TestSlashCommandsRegistry:
 
     def test_providers_command_not_registered(self) -> None:
         assert "/providers" not in SLASH_COMMANDS
+
+    def test_when_done_command_registered(self) -> None:
+        assert "/when-done" in SLASH_COMMANDS
+
+    def test_reset_command_not_registered(self) -> None:
+        assert "/reset" not in SLASH_COMMANDS
+
+    def test_argument_hints_are_for_registered_commands(self) -> None:
+        assert set(SLASH_COMMAND_ARGUMENT_HINTS) <= set(SLASH_COMMANDS)
+
+    def test_compact_and_when_done_have_argument_hints(self) -> None:
+        assert SLASH_COMMAND_ARGUMENT_HINTS.keys() >= {"/compact", "/when-done"}
 
 
 # ---------------------------------------------------------------------------

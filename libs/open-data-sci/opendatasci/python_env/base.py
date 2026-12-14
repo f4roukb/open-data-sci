@@ -30,7 +30,7 @@ class BasePythonEnv(ABC):
         """Interpreter that sandboxed code should run with."""
 
     @abstractmethod
-    def is_ready(self) -> bool:
+    async def is_ready(self) -> bool:
         """Whether the environment is already set up, so :meth:`ensure` returns at once.
 
         Only :meth:`ensure` builds the environment; running code and installing
@@ -49,7 +49,7 @@ class BasePythonEnv(ABC):
         """
 
     @abstractmethod
-    def installed_packages(self) -> frozenset[str]:
+    async def installed_packages(self) -> frozenset[str]:
         """Canonical names of the packages currently installed (empty before creation)."""
 
     @abstractmethod

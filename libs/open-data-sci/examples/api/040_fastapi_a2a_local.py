@@ -29,9 +29,9 @@ from opendatasci import Agent, OpenDataSciConfig
 from opendatasci.api.a2a import agent_card, create_a2a_routes
 from opendatasci.configs import OpenDataSciMode
 from opendatasci.context.desktop import DesktopContextStore
-from opendatasci.sandbox.desktop_sandbox import DesktopSandboxFactory
-from opendatasci.skills.desktop_store import DesktopSkillStore
-from opendatasci.tasks.desktop_task_manager import DesktopBackgroundTaskManager
+from opendatasci.sandbox.desktop import DesktopSandboxFactory
+from opendatasci.skills.desktop import DesktopSkillStore
+from opendatasci.tasks.desktop import DesktopBackgroundTaskManager
 from opendatasci.workspace.desktop import DesktopWorkspace
 
 RPC_URL = "/a2a"

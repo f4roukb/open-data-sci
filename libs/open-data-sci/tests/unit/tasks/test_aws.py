@@ -1,4 +1,4 @@
-"""Unit tests for opendatasci.tasks.aws_task_manager.DynamoDBBackgroundTaskManager (moto-backed)."""
+"""Unit tests for opendatasci.tasks.aws.DynamoDBBackgroundTaskManager (moto-backed)."""
 
 import asyncio
 import json
@@ -12,7 +12,7 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from opendatasci.tasks.aws_task_manager import (
+from opendatasci.tasks.aws import (
     DynamoDBBackgroundTaskManager,
     create_table,
 )

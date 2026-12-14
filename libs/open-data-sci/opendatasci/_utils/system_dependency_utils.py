@@ -1,7 +1,7 @@
 """Generic OS package-manager detection, reusable by any subsystem that needs
 to offer installing missing native dependencies.
 
-Pure and dependency-free by design -- unlike ``opendatasci.sandbox.desktop_sandbox``,
+Pure and dependency-free by design -- unlike ``opendatasci.sandbox.desktop``,
 nothing here imports ``sandbox_runtime`` or knows what packages a particular
 subsystem needs. See ``accelerator_utils.py`` for the same split applied to
 accelerator device discovery: detection lives here, backend-specific glue

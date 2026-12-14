@@ -5,6 +5,7 @@ import stat
 import pytest
 
 from opendatasci._tui.config import secrets
+from opendatasci._utils.fs_utils import opendatasci_home_dir
 
 
 @pytest.fixture
@@ -12,6 +13,10 @@ def secrets_path(tmp_path, monkeypatch):
     path = tmp_path / "secrets" / "api.yaml"
     monkeypatch.setattr(secrets, "SECRETS_PATH", path)
     return path
+
+
+def test_secrets_live_under_the_opendatasci_home() -> None:
+    assert secrets.SECRETS_PATH == opendatasci_home_dir() / "secrets" / "api.yaml"
 
 
 def _mode(path) -> int:

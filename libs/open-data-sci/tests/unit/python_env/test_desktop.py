@@ -122,19 +122,19 @@ class TestEnsureProgress:
 
     async def test_is_ready_once_set_up(self, tmp_path: Path) -> None:
         env = _env(tmp_path, FakeRunner())
-        assert not env.is_ready()
+        assert not await env.is_ready()
 
         await env.ensure()
 
-        assert env.is_ready()
-        assert _env(tmp_path, FakeRunner()).is_ready()  # visible to a fresh instance too
+        assert await env.is_ready()
+        assert await _env(tmp_path, FakeRunner()).is_ready()  # visible to a fresh instance too
 
     async def test_is_not_ready_after_a_failed_setup(self, tmp_path: Path) -> None:
         env = _env(tmp_path, FakeRunner(fail_on="install"))
         with pytest.raises(PythonEnvSetupError):
             await env.ensure()
 
-        assert not env.is_ready()
+        assert not await env.is_ready()
 
 
 class TestRunCommand:
@@ -287,12 +287,12 @@ class TestInstalledPackages:
             f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n"
         )
 
-    def test_reports_canonical_names_of_what_is_installed(self, tmp_path: Path) -> None:
+    async def test_reports_canonical_names_of_what_is_installed(self, tmp_path: Path) -> None:
         env = _env(tmp_path, FakeRunner())
         self._install(tmp_path / "env", "Sentence_Transformers")
         self._install(tmp_path / "env", "numpy")
 
-        assert env.installed_packages() == {"sentence-transformers", "numpy"}
+        assert await env.installed_packages() == {"sentence-transformers", "numpy"}
 
-    def test_empty_before_the_environment_exists(self, tmp_path: Path) -> None:
-        assert _env(tmp_path, FakeRunner()).installed_packages() == frozenset()
+    async def test_empty_before_the_environment_exists(self, tmp_path: Path) -> None:
+        assert await _env(tmp_path, FakeRunner()).installed_packages() == frozenset()

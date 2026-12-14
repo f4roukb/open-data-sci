@@ -32,6 +32,8 @@ def truncate_activity(entry: str) -> str:
 
 
 class BackgroundTaskStatus(StrEnum):
+    """Lifecycle state of a background task: running, then one terminal state."""
+
     RUNNING = auto()
     COMPLETED = auto()
     FAILED = auto()
@@ -50,6 +52,8 @@ class RunMode(StrEnum):
 
 
 class BackgroundTaskUpdateKind(StrEnum):
+    """What a :class:`BackgroundTaskUpdate` reports: a monitor match or a finished task."""
+
     PROGRESS = auto()
     COMPLETED = auto()
 

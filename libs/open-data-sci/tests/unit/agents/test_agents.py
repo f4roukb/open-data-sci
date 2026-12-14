@@ -35,7 +35,7 @@ from opendatasci.memory.plans import Plan
 from opendatasci.sandbox.base import BaseStatelessSandboxFactory
 from opendatasci.skills import BaseSkillStore
 from opendatasci.skills.base import Skill
-from opendatasci.tasks.desktop_task_manager import DesktopBackgroundTaskManager
+from opendatasci.tasks.desktop import DesktopBackgroundTaskManager
 from opendatasci.tools.mcp import MCPServerSpec, MCPTool
 from tests.unit.notebooks.test_desktop import FakeKernels
 
@@ -135,10 +135,11 @@ async def _agent_with_overrides_ctx(**kwargs: object) -> AsyncIterator[Agent]:
     factory, _sandbox = _make_mock_factory()
     mock_llm = _make_mock_llm()
     builtin_tools = kwargs.pop("builtin_tools", [])
+    create_tools = kwargs.pop("create_tools", MagicMock(return_value=builtin_tools))
 
     with (
         patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x),
-        patch("opendatasci.agents.agents.create_execution_mode_tools", return_value=builtin_tools),
+        patch("opendatasci.agents.agents.create_execution_mode_tools", new=create_tools),
         patch("opendatasci.agents.agents.create_model", return_value=mock_llm),
         patch("opendatasci.agents.agents.create_secondary_model", return_value=mock_llm),
     ):
@@ -160,6 +161,59 @@ async def _agent_with_overrides_ctx(**kwargs: object) -> AsyncIterator[Agent]:
         )
         async with agent:
             yield agent
+
+
+class _AsyncOnlySaver(MemorySaver):
+    """A checkpointer that, like a remote one (DynamoDB), must only be used
+    asynchronously: a synchronous call would block the event loop."""
+
+    def get_tuple(self, config: Any) -> Any:
+        raise AssertionError("checkpoint read synchronously")
+
+    def list(self, *args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("checkpoints listed synchronously")
+
+    def put(self, *args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("checkpoint written synchronously")
+
+    def put_writes(self, *args: Any, **kwargs: Any) -> None:
+        raise AssertionError("checkpoint written synchronously")
+
+    async def aget_tuple(self, config: Any) -> Any:
+        return MemorySaver.get_tuple(self, config)
+
+    async def alist(self, *args: Any, **kwargs: Any) -> Any:
+        for item in MemorySaver.list(self, *args, **kwargs):
+            yield item
+
+    async def aput(self, *args: Any, **kwargs: Any) -> Any:
+        return MemorySaver.put(self, *args, **kwargs)
+
+    async def aput_writes(self, *args: Any, **kwargs: Any) -> None:
+        MemorySaver.put_writes(self, *args, **kwargs)
+
+
+class TestAsyncCheckpointing:
+    """The agent only reaches its checkpointer asynchronously."""
+
+    async def test_a_turn_its_state_and_its_maintenance(self) -> None:
+        async with _agent_with_overrides_ctx(checkpointer=_AsyncOnlySaver()) as agent:
+            agent._llm_with_tools.ainvoke = AsyncMock(return_value=AIMessage(content="answer"))
+            events = [event async for event in agent.astream(Invocation.from_text("hello"))]
+            assert any(type(event).__name__ == "ResponseEvent" for event in events)
+
+            assert await agent.is_user_input_required() is False
+            assert await agent.is_approval_required() is False
+            with pytest.raises(RuntimeError, match="no interrupt"):
+                async for _ in agent.resume_with_input("x"):
+                    pass
+
+            agent._llm.ainvoke = AsyncMock(return_value=AIMessage(content="compact summary"))
+            assert await agent.compact_chat_history() == "compact summary"
+
+            agent._llm_with_tools.ainvoke = AsyncMock(return_value=AIMessage(content="again"))
+            [event async for event in agent.astream(Invocation.from_text("hello again"))]
+            await agent.rewind_turn()
 
 
 # ---------------------------------------------------------------------------
@@ -189,12 +243,12 @@ class TestAgentInit:
     async def test_notebook_tools_only_in_notebook_mode(self, tmp_path: Path) -> None:
         builtin = [
             StructuredTool.from_function(lambda: "", name=n, description=n)
-            for n in ("execute", "run_cell", "exit_notebook_mode", "read_file")
+            for n in ("execute", "execute_notebook_cell", "exit_notebook_mode", "read_file")
         ]
         async with _agent_with_overrides_ctx(builtin_tools=builtin) as agent:
             assert [t.name for t in agent._tools_in_default_mode] == ["execute", "read_file"]
             assert [t.name for t in agent._tools_in_notebook_mode] == [
-                "run_cell",
+                "execute_notebook_cell",
                 "exit_notebook_mode",
                 "read_file",
             ]
@@ -247,7 +301,7 @@ class TestAgentInit:
             assert agent.task_manager is agent._background_task_manager
 
     async def test_task_manager_property_returns_explicit_override(self) -> None:
-        from opendatasci.tasks.desktop_task_manager import DesktopBackgroundTaskManager
+        from opendatasci.tasks.desktop import DesktopBackgroundTaskManager
 
         explicit_manager = DesktopBackgroundTaskManager()
         async with _agent_with_overrides_ctx(background_task_manager=explicit_manager) as agent:
@@ -356,10 +410,6 @@ class TestAgentConversation:
             await agent.clear_chat_history()
             assert _get_state_value(agent, "plan", None) is None
 
-    async def test_plan_mode_is_offered_without_a_context_store(self) -> None:
-        async with _make_agent_ctx(context_store=None) as agent:
-            assert "exit_plan_mode" in {t.name for t in agent._tools}
-
     async def test_compact_chat_history_returns_placeholder_for_empty_history(self) -> None:
         async with _make_agent_ctx() as agent:
             result = await agent.compact_chat_history()
@@ -411,6 +461,24 @@ class TestAgentConversation:
             compaction = _get_state_value(agent, "chat_history_compaction")
             assert compaction is not None
             assert compaction.content == "compact summary"
+
+    async def test_compact_chat_history_follows_the_users_instructions(self) -> None:
+        _dt = datetime(2024, 1, 1, tzinfo=timezone.utc)
+        async with _make_agent_ctx() as agent:
+            summary = ChatTurnSummary(
+                turn_start_timestamp=_dt,
+                turn_end_timestamp=_dt,
+                user_message="question",
+                step_batches=[],
+                agent_response="answer",
+            )
+            agent.graph.update_state(agent._graph_config, {"turn_summaries": [summary]})
+            agent._llm.ainvoke = AsyncMock(return_value=AIMessage(content="compact summary"))
+
+            await agent.compact_chat_history(instructions="Keep the AUC")
+
+            system = agent._llm.ainvoke.call_args.args[0][0]
+            assert system.content.endswith("Compaction instructions from the user:\n\nKeep the AUC")
 
     async def test_compact_chat_history_wipes_ongoing_turn_messages(self) -> None:
 
@@ -598,6 +666,13 @@ class TestActiveLlmWithToolsDispatch:
             assert (
                 agent._get_active_llm_with_tools(AgentState(is_notebook_mode=True))
                 is agent._llm_with_tools_notebook
+            )
+
+    async def test_computer_use_mode_returns_computer_use_binding(self) -> None:
+        async with _make_agent_ctx() as agent:
+            assert (
+                agent._get_active_llm_with_tools(AgentState(is_computer_use_mode=True))
+                is agent._llm_with_tools_computer_use
             )
 
     async def test_self_review_mode_takes_priority_over_plan_mode(self) -> None:
@@ -821,22 +896,22 @@ def _approval_interrupt_value() -> dict:
 class TestAgentIsUserInputRequired:
     async def test_false_when_idle(self) -> None:
         async with _make_agent_ctx() as agent:
-            agent.graph.get_state = MagicMock(return_value=_fake_state_snapshot(None))
-            assert agent.is_user_input_required() is False
+            agent.graph.aget_state = AsyncMock(return_value=_fake_state_snapshot(None))
+            assert await agent.is_user_input_required() is False
 
     async def test_true_when_input_interrupt_pending(self) -> None:
         async with _make_agent_ctx() as agent:
-            agent.graph.get_state = MagicMock(
+            agent.graph.aget_state = AsyncMock(
                 return_value=_fake_state_snapshot(_INPUT_INTERRUPT_VALUE)
             )
-            assert agent.is_user_input_required() is True
+            assert await agent.is_user_input_required() is True
 
     async def test_true_when_approval_interrupt_pending(self) -> None:
         async with _make_agent_ctx() as agent:
-            agent.graph.get_state = MagicMock(
+            agent.graph.aget_state = AsyncMock(
                 return_value=_fake_state_snapshot(_approval_interrupt_value())
             )
-            assert agent.is_user_input_required() is True
+            assert await agent.is_user_input_required() is True
 
 
 class TestAgentIsApprovalRequired:
@@ -846,14 +921,14 @@ class TestAgentIsApprovalRequired:
     )
     async def test_only_a_pending_approval(self, interrupt: Any, expected: bool) -> None:
         async with _make_agent_ctx() as agent:
-            agent.graph.get_state = MagicMock(return_value=_fake_state_snapshot(interrupt))
-            assert agent.is_approval_required() is expected
+            agent.graph.aget_state = AsyncMock(return_value=_fake_state_snapshot(interrupt))
+            assert await agent.is_approval_required() is expected
 
 
 class TestAgentAstreamRaisesOnInterrupt:
     async def test_astream_raises_when_input_interrupt_pending(self) -> None:
         async with _make_agent_ctx() as agent:
-            agent.graph.get_state = MagicMock(
+            agent.graph.aget_state = AsyncMock(
                 return_value=_fake_state_snapshot(_INPUT_INTERRUPT_VALUE)
             )
             with pytest.raises(RuntimeError):
@@ -862,7 +937,7 @@ class TestAgentAstreamRaisesOnInterrupt:
 
     async def test_astream_raises_when_approval_interrupt_pending(self) -> None:
         async with _make_agent_ctx() as agent:
-            agent.graph.get_state = MagicMock(
+            agent.graph.aget_state = AsyncMock(
                 return_value=_fake_state_snapshot(_approval_interrupt_value())
             )
             with pytest.raises(RuntimeError):
@@ -873,14 +948,14 @@ class TestAgentAstreamRaisesOnInterrupt:
 class TestAgentResumeMethods:
     async def test_resume_with_input_raises_when_nothing_pending(self) -> None:
         async with _make_agent_ctx() as agent:
-            agent.graph.get_state = MagicMock(return_value=_fake_state_snapshot(None))
+            agent.graph.aget_state = AsyncMock(return_value=_fake_state_snapshot(None))
             with pytest.raises(RuntimeError):
                 async for _ in agent.resume_with_input("answer"):
                     pass
 
     async def test_resume_with_approval_raises_when_nothing_pending(self) -> None:
         async with _make_agent_ctx() as agent:
-            agent.graph.get_state = MagicMock(return_value=_fake_state_snapshot(None))
+            agent.graph.aget_state = AsyncMock(return_value=_fake_state_snapshot(None))
             with pytest.raises(RuntimeError):
                 async for _ in agent.resume_with_approval(True):
                     pass
@@ -888,7 +963,7 @@ class TestAgentResumeMethods:
     async def test_resume_with_input_raises_when_approval_pending(self) -> None:
         """Calling the free-text resume while an approval is pending must fail loud."""
         async with _make_agent_ctx() as agent:
-            agent.graph.get_state = MagicMock(
+            agent.graph.aget_state = AsyncMock(
                 return_value=_fake_state_snapshot(_approval_interrupt_value())
             )
             with pytest.raises(RuntimeError):
@@ -898,7 +973,7 @@ class TestAgentResumeMethods:
     async def test_resume_with_approval_raises_when_input_pending(self) -> None:
         """Calling the approval resume while a free-text question is pending must fail loud."""
         async with _make_agent_ctx() as agent:
-            agent.graph.get_state = MagicMock(
+            agent.graph.aget_state = AsyncMock(
                 return_value=_fake_state_snapshot(_INPUT_INTERRUPT_VALUE)
             )
             with pytest.raises(RuntimeError):
@@ -954,7 +1029,7 @@ class TestAstreamDoesNotAutoDrainTaskManagerAtTurnStart:
     async def test_pending_task_updates_are_left_untouched(self) -> None:
         from opendatasci.streaming.events import TokenEvent
         from opendatasci.tasks.base import BackgroundTaskStatus, BackgroundTaskUpdateKind
-        from opendatasci.tasks.desktop_task_manager import DesktopBackgroundTaskManager
+        from opendatasci.tasks.desktop import DesktopBackgroundTaskManager
 
         manager = DesktopBackgroundTaskManager()
         await manager.record_task_update(
@@ -1659,3 +1734,43 @@ class TestMCPServers:
             async with _agent_with_overrides_ctx(config=config):
                 pass
         discover.assert_not_awaited()
+
+
+# ---------------------------------------------------------------------------
+# computer use
+# ---------------------------------------------------------------------------
+
+
+class TestComputerUse:
+    async def test_what_its_tools_queue_reaches_the_model_after_their_step(
+        self, tmp_path: Path
+    ) -> None:
+        from opendatasci.memory.messages import ToolOutputMessage
+        from tests.unit.computer_use.test_base import FakeComputer
+
+        computer = FakeComputer(tmp_path)
+        create_tools = MagicMock(return_value=[])
+        async with _agent_with_overrides_ctx(
+            computer_use_manager=computer, create_tools=create_tools
+        ) as agent:
+            kwargs = create_tools.call_args.kwargs
+            assert kwargs["computer_use_manager"] is computer
+            screenshot = ToolOutputMessage(content=to_text_content_blocks("screenshot"))
+            await kwargs["tool_outputs"].put(screenshot)
+            update = await agent._synchronization_node.ainvoke(AgentState())
+        assert update["messages"] == [screenshot]
+
+    async def test_the_system_prompt_offers_computer_use_mode(self, tmp_path: Path) -> None:
+        from tests.unit.computer_use.test_base import FakeComputer
+
+        async with _agent_with_overrides_ctx(computer_use_manager=FakeComputer(tmp_path)) as agent:
+            offered = agent._build_system_context(AgentState())
+            active = agent._build_system_context(AgentState(is_computer_use_mode=True))
+        assert 'switch_mode(mode="computer_use")' in str(offered[0].content)
+        assert "Computer Use Mode" not in str(offered[0].content)
+        assert "Computer Use Mode" in str(active[0].content)
+
+    async def test_no_computer_use_without_a_computer(self) -> None:
+        async with _make_agent_ctx() as agent:
+            offered = agent._build_system_context(AgentState())
+        assert "computer_use" not in str(offered[0].content)

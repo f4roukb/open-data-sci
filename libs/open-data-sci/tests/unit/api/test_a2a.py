@@ -38,10 +38,10 @@ class _FakeAgent:
     async def __aexit__(self, *exc: object) -> None:
         return None
 
-    def is_user_input_required(self) -> bool:
+    async def is_user_input_required(self) -> bool:
         return self._pending is not None
 
-    def is_approval_required(self) -> bool:
+    async def is_approval_required(self) -> bool:
         return self._pending == "approval"
 
     async def _turn(self) -> AsyncIterator[AgentStreamEvent]:

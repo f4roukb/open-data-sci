@@ -39,6 +39,8 @@ _PASSTHROUGH = frozenset(
 
 @dataclass(frozen=True)
 class CommandResult:
+    """Exit code and combined stdout/stderr of a finished command."""
+
     returncode: int
     output: str
 
@@ -121,7 +123,10 @@ class DesktopPythonEnv(BasePythonEnv):
         return self._root / "bin" / "python"
 
     @override
-    def installed_packages(self) -> frozenset[str]:
+    async def installed_packages(self) -> frozenset[str]:
+        return await asyncio.to_thread(self._installed_packages)
+
+    def _installed_packages(self) -> frozenset[str]:
         site_packages = [str(path) for path in self._root.glob("lib/python*/site-packages")]
         return frozenset(
             canonicalize_name(dist.metadata["Name"])
@@ -130,29 +135,29 @@ class DesktopPythonEnv(BasePythonEnv):
         )
 
     @override
-    def is_ready(self) -> bool:
-        return (self._root / _READY_MARKER).exists()
+    async def is_ready(self) -> bool:
+        return await asyncio.to_thread((self._root / _READY_MARKER).exists)
 
     @override
     async def ensure(self, on_output: LineCallback | None = None) -> None:
         async with self._lock:
-            if self.is_ready():
+            if await self.is_ready():
                 return
             # Anything here without the marker is a half-built leftover.
-            shutil.rmtree(self._root, ignore_errors=True)
+            await asyncio.to_thread(shutil.rmtree, self._root, ignore_errors=True)
             await self._checked(
                 [self._uv, "venv", "--python", self._python, str(self._root)],
                 "create environment",
                 on_output,
             )
             await self._pip_install(["-r", str(self._requirements_file)], on_output)
-            (self._root / _READY_MARKER).touch()
+            await asyncio.to_thread((self._root / _READY_MARKER).touch)
 
     @override
     async def install(self, requirements: Sequence[str]) -> str:
         requirements = validate_requirements(requirements, self._trusted)
         async with self._lock:
-            if not self.is_ready():
+            if not await self.is_ready():
                 raise PythonEnvSetupError(NOT_SET_UP_MESSAGE)
             return await self._pip_install(requirements)
 

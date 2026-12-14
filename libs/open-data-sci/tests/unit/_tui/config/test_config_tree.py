@@ -121,6 +121,7 @@ class TestCoerceValue:
             ("worker_timeout_seconds", "", None),
             ("autocompaction_threshold", "64000", 64000),
             ("desktop_code_exec_timeout", "600", 600),
+            ("desktop_notebook_cell_timeout", "3600", 3600),
             ("aws_region", "eu-west-1", "eu-west-1"),
             ("name", "Ada", "Ada"),
         ],
@@ -135,6 +136,7 @@ class TestCoerceValue:
             ("autocompaction_threshold", "0"),
             ("autocompaction_threshold", "1.5"),
             ("desktop_code_exec_timeout", "abc"),
+            ("desktop_notebook_cell_timeout", "0"),
             ("worker_timeout_seconds", "-1"),
             ("worker_timeout_seconds", "soon"),
         ],
@@ -158,7 +160,8 @@ class TestValidators:
         assert leaf.allow_empty
 
     @pytest.mark.parametrize(
-        "field_name", ["autocompaction_threshold", "desktop_code_exec_timeout"]
+        "field_name",
+        ["autocompaction_threshold", "desktop_code_exec_timeout", "desktop_notebook_cell_timeout"],
     )
     def test_positive_ints_are_required(self, field_name: str) -> None:
         leaf = self._leaf(field_name)

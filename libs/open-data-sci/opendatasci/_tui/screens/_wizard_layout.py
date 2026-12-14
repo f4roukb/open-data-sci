@@ -18,4 +18,5 @@ def hint_chip(key: str, label: str) -> str:
 
 
 def hints(*chips: tuple[str, str]) -> str:
+    """A row of hint chips, one per ``(key, label)`` pair."""
     return "    ".join(hint_chip(key, label) for key, label in chips)

@@ -17,6 +17,7 @@ from textual.binding import Binding
 from textual.containers import Horizontal, ScrollableContainer, Vertical
 from textual.css.query import NoMatches
 from textual.message import Message
+from textual.suggester import Suggester
 from textual.timer import Timer
 from textual.widget import Widget
 from textual.widgets import Input, Static
@@ -29,7 +30,7 @@ except ImportError:
     _TUIImage = None
 
 from opendatasci._tui import tips
-from opendatasci._tui.chat.commands import SLASH_COMMANDS
+from opendatasci._tui.chat.commands import SLASH_COMMAND_ARGUMENT_HINTS, SLASH_COMMANDS
 from opendatasci._tui.chat.models import SPINNER, SPINNER_INTERVAL
 from opendatasci._tui.chat.path_links import path_link_parser
 from opendatasci._tui.style.theme import active as theme
@@ -522,6 +523,20 @@ class _InputHistory:
         return self._history[-(self._index + 1)]
 
 
+class _CommandArgumentHints(Suggester):
+    """Shows what a command takes after it (e.g. "/compact what should I
+    remember?") until the user starts typing it."""
+
+    def __init__(self) -> None:
+        super().__init__(use_cache=False, case_sensitive=True)
+
+    async def get_suggestion(self, value: str) -> str | None:
+        hint = SLASH_COMMAND_ARGUMENT_HINTS.get(value.rstrip(" "))
+        if hint is None or value.count(" ") > 1:
+            return None
+        return f"{value.rstrip(' ')} {hint}"
+
+
 class SmartInput(Input):
     """Input widget that converts multi-line paste events into a typed Pasted message.
 
@@ -533,6 +548,8 @@ class SmartInput(Input):
     Tab is intercepted here (at the focused-widget level) so it fires before
     the Screen's default ``focus_next`` binding, enabling completion cycling.
     Up/Down navigate the submission history when no completion popup is active.
+    After a command that takes text (``/compact``, ``/when-done``), a dimmed hint
+    says what to type.
     """
 
     BINDINGS = [
@@ -554,8 +571,13 @@ class SmartInput(Input):
             super().__init__()
 
     def __init__(self, *args: object, **kwargs: object) -> None:
-        super().__init__(*args, **kwargs)  # type: ignore[arg-type]
+        super().__init__(*args, suggester=_CommandArgumentHints(), **kwargs)  # type: ignore[arg-type]
         self._input_history = _InputHistory()
+
+    def action_cursor_right(self, select: bool = False) -> None:
+        # The only suggestions are hints of what to type, not text to accept.
+        if select or not self.cursor_at_end:
+            super().action_cursor_right(select)
 
     def push_history(self, text: str) -> None:
         """Store a submitted text in history."""

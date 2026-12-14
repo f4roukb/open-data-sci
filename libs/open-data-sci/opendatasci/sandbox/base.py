@@ -227,6 +227,15 @@ class BaseStatefulSandbox(ABC):
         """
 
     @abstractmethod
+    async def interrupt(self) -> bool:
+        """Interrupt the running code, as Jupyter's interrupt does: it stops with
+        a ``KeyboardInterrupt`` error output and the state is kept.
+
+        Returns:
+            Whether code was running.
+        """
+
+    @abstractmethod
     async def restart(self) -> None:
         """Start over with a new interpreter: all state is lost."""
 

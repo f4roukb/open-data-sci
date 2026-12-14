@@ -30,11 +30,11 @@ This background-scheduling layer is backed by `opendatasci.tasks`.
 
 While a turn is already in progress, the agent drains its own task manager automatically as work completes, so a result can change what it does next within the same turn rather than sitting unused until the turn ends. Starting a *new* turn to deliver a result — when the agent is otherwise idle, or once the current turn wraps up — is the driving caller's job: the bundled TUI does this for you by watching `listen_task_updates()` and kicking off a turn as soon as one is warranted, so if you're using the TUI you never need to think about this at all.
 
-**Bringing your own task tracking.** `BackgroundTaskManagerBase` is an abstract interface, not a hardwired implementation. The bundled **`DesktopBackgroundTaskManager`** runs tasks in-process via `asyncio` (pass `output_root` to its constructor to also persist each result to `<output_root>/<task_id>.md`), but a deployment that already tracks work elsewhere — a database, a job queue, a message broker — can back `agent.task_manager` with its own implementation instead, as long as it satisfies the same interface. Driving a turn's start is always the caller's job regardless of implementation: build an `Invocation` tagged `origin=MessageOrigin.TASK` for a finished task's result and pass it to `astream()` alongside (or instead of) user text — see [Agent](agent.md).
+**Bringing your own task tracking.** `BackgroundTaskManagerBase` is an abstract interface, not a hardwired implementation. The bundled **`DesktopBackgroundTaskManager`** runs tasks in-process via `asyncio` (pass `output_root` to its constructor to also persist each result to `<output_root>/<task_id>.md`), and **`DynamoDBBackgroundTaskManager`** keeps task state in DynamoDB (see [Deploying on AWS](cloud.md)), but a deployment that already tracks work elsewhere — a database, a job queue, a message broker — can back `agent.task_manager` with its own implementation instead, as long as it satisfies the same interface. Driving a turn's start is always the caller's job regardless of implementation: build an `Invocation` tagged `origin=MessageOrigin.TASK` for a finished task's result and pass it to `astream()` alongside (or instead of) user text — see [Agent](agent.md).
 
 ## Activity log
 
-Every background task accumulates a plain-text `activity` log on its `BackgroundTaskRecord`: one entry per tool call the worker makes, appended as each call completes. It's capped at 200 entries and 32KB per entry (oldest entries/characters dropped first) to bound memory on a long-running worker, and it's readable through the `check_task` tool without any extra setup.
+Every background task accumulates a plain-text `activity` log on its `BackgroundTaskRecord`: one entry per tool call the worker makes, appended as each call completes. It's capped at 200 entries (oldest dropped first) and 32,768 characters per entry (the rest of a longer entry is cut and marked `... (truncated)`) to bound memory on a long-running worker, and it's readable through the `check_task` tool without any extra setup.
 
 ## Monitoring task activity
 
@@ -87,7 +87,7 @@ This is exposed to the agent as the `monitor_task` tool, alongside `check_task`/
 
 ---
 
-::: opendatasci.tasks.desktop_task_manager.DesktopBackgroundTaskManager
+::: opendatasci.tasks.desktop.DesktopBackgroundTaskManager
     options:
       show_root_heading: true
       show_source: false

@@ -24,10 +24,9 @@ from langgraph.checkpoint.memory import MemorySaver
 from opendatasci import Agent, Invocation, OpenDataSciConfig
 from opendatasci.configs import OpenDataSciMode
 from opendatasci.context.desktop import DesktopContextStore
-from opendatasci.sandbox.desktop_sandbox import DesktopSandboxFactory
-from opendatasci.session.desktop_session_manager import DesktopSessionManager
-from opendatasci.skills.desktop_store import DesktopSkillStore
-from opendatasci.tasks.desktop_task_manager import DesktopBackgroundTaskManager, worker_outputs_dir
+from opendatasci.sandbox.desktop import DesktopSandboxFactory
+from opendatasci.skills.desktop import DesktopSkillStore
+from opendatasci.tasks.desktop import DesktopBackgroundTaskManager, worker_outputs_dir
 from opendatasci.workspace.desktop import DesktopWorkspace
 
 path = Path("./data").resolve()
@@ -35,7 +34,6 @@ async with Agent(
     workspace=DesktopWorkspace(path),
     session_id="s1",
     tenant_id="me",  # who the agent works for: create_desktop_agent uses the OS user
-    session_manager=DesktopSessionManager(path, "s1"),
     context_store=DesktopContextStore(path),
     skill_store=DesktopSkillStore(mode=OpenDataSciMode.DESKTOP),  # the built-in skills
     background_task_manager=DesktopBackgroundTaskManager(output_root=worker_outputs_dir()),
@@ -59,7 +57,7 @@ Each agent has an `agent_id`, set on creation (`Agent(agent_id=...)`, a new shor
 
 ### Handling an interrupt
 
-Some tools pause the agent and ask the user something before continuing — a free-text or multiple-choice question, or a yes/no command-approval request. While paused, `astream()` cannot be used to start a new turn; resume with the dedicated method matching the event you received instead:
+Some tools pause the agent and ask the user something before continuing — a free-text or multiple-choice question, or a yes/no approval request (to run a command or a notebook cell, or to delete a notebook cell). While paused, `astream()` cannot be used to start a new turn; resume with the dedicated method matching the event you received instead:
 
 ```python
 async for event in agent.astream(invocation):
@@ -69,7 +67,7 @@ async for event in agent.astream(invocation):
             # process follow_up events as usual
             ...
     elif event.type == "approval_required":
-        answer = input(f"{event.content} Allow? (y/n): ")
+        answer = input(f"{event.description} Allow? (y/n): ")
         async for follow_up in agent.resume_with_approval(answer.strip().lower().startswith("y")):
             ...
     elif event.type == "token":
@@ -78,19 +76,52 @@ async for event in agent.astream(invocation):
         print()
 ```
 
+Approvals are asked by a `HumanApprovalBaseManager`, which implements `ask_for_command_approval(command)`, for commands and notebook cells, and `ask_for_approval(action, description, heads_up="")`, for actions the caller describes itself. The built-in `HumanApprovalManager` pauses the graph with `ask_user()` and an `ApprovalRequest`, as the `ask_user_mcq` tool does with an `InputRequest` (`opendatasci.agents.interrupts`); the request is stored in the checkpoint as plain JSON, so any checkpointer can hold it, and `pending_request()` reads it back.
+
 ## Managing conversation history
 
 | Method | Description |
 |--------|-------------|
 | `clear_chat_history()` | Remove all messages and rolling memory summaries. |
 | `rewind_turn()` | Remove only the last turn (user message + agent response) from the conversation. |
-| `compact_chat_history()` | Fold all turn summaries and any existing compaction into a single `ChatHistoryCompaction` record. Returns the compaction text. Use this instead of `clear_chat_history` when you want to preserve context across a long session. |
+| `compact_chat_history(instructions=None)` | Fold all turn summaries and any existing compaction into a single `ChatHistoryCompaction` record, following the user's `instructions` if given (e.g. what to keep). Returns the compaction text. Use this instead of `clear_chat_history` when you want to preserve context across a long session. |
 
 ```python
 # After many turns, compact instead of clearing:
 summary = await agent.compact_chat_history()
 print("Compacted:", summary)
+
+# Say what the summary must keep:
+summary = await agent.compact_chat_history(instructions="Keep each model's AUC")
 ```
+
+## Built-in tools
+
+The tools the agent is given, by name: the names `disabled_tools` and `enabled_tools` take ([Configuration](config.md#mcp)), and `agent.builtin_tools` lists, each with a short description. Some are given only when the agent has what they need.
+
+| Tool | What it does | Given |
+|------|--------------|-------|
+| `execute` | Runs a shell command in the sandbox, in the foreground or the background; asks for approval when the command could affect the user's device or work | Always |
+| `install_from_pypi` | Installs Python packages into the environment `execute` runs in | With a managed Python environment (desktop) |
+| `list_python_packages` | Lists the sandbox's Python libraries and versions | Without a managed Python environment |
+| `read_file`, `edit_file`, `write_file` | Read, edit and write the workspace's text files; edits and overwrites need a read since the file last changed | Always |
+| `grep`, `list_workspace_files` | Search the workspace's text files; list its files and folders | Local workspaces |
+| `profile_dataset` | Profiles a dataset (shape, types, nulls, distributions) | Local workspaces |
+| `read_dataset_info`, `update_dataset_info` | Read and record what is known about a dataset, across sessions | Always |
+| `query_database` | Runs SQL on a database of `database_connections`, outside the sandbox | Desktop, with `database_connections` |
+| `list_skills`, `load_skill` | List the skills and load one, or a file bundled with it ([Skills](skills.md)) | Always |
+| `switch_mode` | Enters plan, self-review, notebook or computer-use mode; `exit_plan_mode`, `exit_self_review_mode`, `exit_notebook_mode` and `exit_computer_use_mode` leave them and go with it | Always (notebook mode with a notebook manager, computer-use mode with a computer-use manager) |
+| `list_notebooks`, `grep_notebook`, `read_notebook`, `read_notebook_cell`, `edit_notebook_cell`, `modify_notebook_cell_type`, `delete_notebook_cell`, `move_notebook_cell`, `clear_notebook_outputs`, `execute_notebook_cell`, `restart_notebook_kernel`, `interrupt_notebook_kernel` | Work in notebooks ([Notebooks](session.md#notebooks)) | In notebook mode, with a notebook manager |
+| `open_file`, `list_desktop_windows`, `take_screenshot` | Open workspace files in the user's apps and see their screen ([Computer Use](computer_use.md)) | In computer-use mode, with a computer-use manager and a local workspace |
+| `task` | Spawns workers for independent subtasks ([Background Tasks](tasks.md)) | Always |
+| `check_task`, `list_tasks`, `monitor_task`, `stop_task` | Follow and stop background tasks | Always |
+| `list_agents`, `message_agent` | List and message the other agents in the workspace ([Agent Messaging](communication.md)) | With a `cross_session_manager` |
+| `web_search`, `fetch_url` | Search the web and read a page | Always |
+| `ask_user_mcq` | Asks the user a multiple-choice question, pausing the turn | Always |
+
+MCP servers' tools come on top of these ([Configuration](config.md#mcp)).
+
+---
 
 ## Reference
 
@@ -103,50 +134,17 @@ print("Compacted:", summary)
         - resume_with_input
         - resume_with_approval
         - is_user_input_required
+        - is_approval_required
+        - builtin_tools
         - rewind_turn
         - clear_chat_history
         - compact_chat_history
 
 ---
 
-## Session manager
+## Conversation state
 
-A session manager tracks the mapping from a session to its conversation threads in the graph checkpointer. Clearing the conversation (`clear_chat_history`) creates a new thread, so no prior state is visible to the LLM on the next turn.
-
-`create_desktop_agent()` uses `DesktopSessionManager`, which persists this mapping to `.opendatasci/session.json` inside the workspace. For cloud or multi-process deployments — where two agent instances must share a conversation — replace it with a custom `BaseSessionManager` backed by shared storage:
-
-```python
-import uuid
-from opendatasci.session.base import BaseSessionManager
-
-class RedisSessionManager(BaseSessionManager):
-    async def get_or_create_thread(self) -> uuid.UUID: ...
-    async def create_thread(self) -> uuid.UUID: ...
-    async def get_current_thread(self) -> uuid.UUID: ...
-
-from opendatasci import Agent
-
-async with Agent(
-    workspace=workspace,
-    session_id="s1",
-    tenant_id="me",
-    session_manager=RedisSessionManager(),
-    # ...and the other dependencies, as in Agent
-) as agent:
-    ...
-```
-
-::: opendatasci.session.base.BaseSessionManager
-    options:
-      show_root_heading: true
-      show_source: false
-
----
-
-::: opendatasci.session.desktop_session_manager.DesktopSessionManager
-    options:
-      show_root_heading: true
-      show_source: false
+The conversation lives in the graph checkpointer, keyed by `tenant_id` and `session_id`: agents given the same pair and a shared checkpointer carry on the same conversation, so a turn paused for input on one replica can be resumed on another. `clear_chat_history()` deletes the session's checkpoints, so the checkpointer must support `adelete_thread`. `create_desktop_agent()` uses an in-memory `MemorySaver`; for cloud or multi-process deployments, pass a shared one (e.g. DynamoDB, see [Deploying on AWS](cloud.md#checkpoints-dynamodbsaver)).
 
 ---
 

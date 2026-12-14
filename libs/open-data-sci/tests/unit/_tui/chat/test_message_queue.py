@@ -254,3 +254,45 @@ class TestPendingMessageQueueState:
         q.enqueue("q2", "d2")
         assert len(q) == 1
         assert not q.is_empty()
+
+
+# ---------------------------------------------------------------------------
+# /when-done messages: held until the agent is done
+# ---------------------------------------------------------------------------
+
+
+class TestPendingMessageQueueWhenDone:
+    def test_messages_are_sent_as_soon_as_possible_by_default(self) -> None:
+        q = PendingMessageQueue()
+        assert q.enqueue("q", "d").when_done is False
+
+    def test_drain_ready_leaves_when_done_messages(self) -> None:
+        q = PendingMessageQueue()
+        later = q.enqueue("later", "later", when_done=True)
+        now = q.enqueue("now", "now")
+
+        assert q.drain_ready() == [now]
+        assert not q.has_ready()
+        assert q.pop_when_done() is later
+        assert q.is_empty()
+
+    def test_has_ready_ignores_when_done_messages(self) -> None:
+        q = PendingMessageQueue()
+        q.enqueue("later", "later", when_done=True)
+        assert not q.has_ready()
+        q.enqueue("now", "now")
+        assert q.has_ready()
+
+    def test_pop_when_done_takes_the_oldest(self) -> None:
+        q = PendingMessageQueue()
+        first = q.enqueue("first", "first", when_done=True)
+        second = q.enqueue("second", "second", when_done=True)
+        assert q.pop_when_done() is first
+        assert q.pop_when_done() is second
+        assert q.pop_when_done() is None
+
+    def test_cancel_last_includes_when_done_messages(self) -> None:
+        q = PendingMessageQueue()
+        q.enqueue("now", "now")
+        later = q.enqueue("later", "later", when_done=True)
+        assert q.cancel_last() is later

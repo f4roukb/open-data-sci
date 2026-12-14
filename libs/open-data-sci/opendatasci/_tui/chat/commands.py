@@ -13,19 +13,27 @@ SLASH_COMMANDS: list[str] = [
     "/ls-workspace",
     "/models",
     "/settings",
+    "/when-done",
 ]
 
 SLASH_COMMAND_DESCRIPTIONS: dict[str, str] = {
     "/cancel-all-messages": "Cancel all queued messages",
     "/cancel-message": "Cancel the most recently queued message",
     "/clear": "Clear conversation context",
-    "/compact": "Summarize conversation history",
+    "/compact": "Summarize conversation history, keeping what you say",
     "/config": "Open the configuration panel (display, models, personalization, and more)",
     "/exit": "Exit OpenDataSci",
     "/help": "Show all commands",
     "/ls-workspace": "List workspace files",
     "/models": "Pick the primary and secondary provider and model",
     "/settings": "Same as /config",
+    "/when-done": "Tell the agent what to do once it has answered",
+}
+
+# What a command takes after it, shown dimmed in the input until the user types it.
+SLASH_COMMAND_ARGUMENT_HINTS: dict[str, str] = {
+    "/compact": "what should I remember?",
+    "/when-done": "what to do next?",
 }
 
 # Keyboard shortcuts that duplicate a slash command, keyed by that command.
@@ -50,20 +58,27 @@ _COMMAND_HELP_TEXT: dict[str, str] = {
     "/cancel-all-messages": "Cancel all messages queued while the agent was busy",
     "/cancel-message": "Cancel the most recently queued message",
     "/clear": "Clear all conversation context",
-    "/compact": "Summarize and compress the conversation history",
+    "/compact": (
+        "Summarize and compress the conversation history; text after it says what to "
+        "remember (e.g. `/compact keep the model scores`)"
+    ),
     "/config": "Open the configuration panel (display, models, personalization, and more)",
     "/exit": "Exit OpenDataSci",
     "/help": "Show this help message",
     "/ls-workspace": "List files in the workspace",
     "/models": "Pick the primary and secondary provider and model",
     "/settings": "Same as /config",
+    "/when-done": (
+        "Send a message only once the agent has given its final answer, after anything "
+        "else queued (e.g. `/when-done now write the report`)"
+    ),
 }
 
 # Global keyboard shortcuts with no slash-command equivalent (see
 # OpenDataSciApp.BINDINGS in _tui/app.py, kept in sync by hand).
 _GENERAL_SHORTCUTS: list[tuple[str, str]] = [
     ("Ctrl+C", "Stop the running agent turn, or quit (press twice while idle)"),
-    ("Ctrl+D", "Quit"),
+    ("Ctrl+Q", "Quit"),
     ("Escape", "Focus the input box; cancel a pending choice or completion popup"),
     ("Tab", "Cycle @file and /command completions"),
 ]

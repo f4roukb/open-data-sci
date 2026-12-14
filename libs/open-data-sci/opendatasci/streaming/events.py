@@ -101,11 +101,13 @@ class InputRequiredEvent(BaseAgentStreamEvent):
 
 
 class ApprovalRequiredEvent(BaseAgentStreamEvent):
-    """The agent is paused waiting for the user to approve a command.
+    """The agent is paused waiting for the user to approve an action: a
+    command, a notebook cell to run, a cell to delete.
 
-    ``description`` is an LLM-generated plain-language summary of what the
-    command does; ``heads_up`` warns about potential negative impact and is
-    empty when none was identified.  Resume with ``resume_with_approval(approved)``.
+    ``command`` is the action, ``description`` a plain-language summary of
+    what it does (LLM-generated for commands), and ``heads_up`` warns about
+    potential negative impact, empty when none was identified.  Resume with
+    ``resume_with_approval(approved)``.
     """
 
     type: ClassVar[str] = "approval_required"

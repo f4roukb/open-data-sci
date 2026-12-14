@@ -3,7 +3,7 @@
 A service resolves each tenant to the IAM role holding that tenant's
 permissions, and builds what touches the tenant's data from
 :func:`assume_role_session`: the sandbox (see
-:class:`~opendatasci.sandbox.aws_sandbox.AgentCoreSandboxFactory`), and the
+:class:`~opendatasci.sandbox.aws.AgentCoreSandboxFactory`), and the
 clients of the stores holding the tenant's data. How a tenant maps to a role
 (one role per tenant or group, or one shared role with session ``tags`` that
 its policies match on) is the service's choice.

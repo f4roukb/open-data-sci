@@ -40,7 +40,8 @@ class BaseWorkspace(ABC):
 
     File paths are relative to the workspace root. Implementations refuse
     (``PermissionError``) paths outside the workspace and the workspace's
-    internal :data:`OPENDATASCI_DIRNAME` state.
+    internal :data:`OPENDATASCI_DIRNAME` state, except what an implementation
+    lets agents edit there (``DesktopWorkspace`` allows its ``skills/`` folder).
     """
 
     @abstractmethod

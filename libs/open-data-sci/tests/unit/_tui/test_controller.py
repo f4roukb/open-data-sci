@@ -948,7 +948,7 @@ class TestBackgroundTaskWatcher:
         mock_service.task_manager.listen_task_updates = MagicMock(
             return_value=self._doorbell(update)
         )
-        mock_service.is_user_input_required = MagicMock(return_value=True)
+        mock_service.is_user_input_required = AsyncMock(return_value=True)
         loaded_controller._agent_running = False
 
         await loaded_controller._watch_background_tasks()
@@ -1276,7 +1276,7 @@ class TestResumeMethods:
         self, loaded_controller: CLIController, mock_service: MagicMock, mock_ui: MagicMock
     ) -> None:
         mock_service.astream.return_value = _aiter()
-        mock_service.is_user_input_required = MagicMock(return_value=True)
+        mock_service.is_user_input_required = AsyncMock(return_value=True)
         mock_service.task_manager.has_task_updates = MagicMock(return_value=True)
 
         await loaded_controller.run_agent("query")
@@ -2194,7 +2194,7 @@ class TestAgentMessageDelivery:
             for i, c in enumerate(contents)
         ]
         manager = MagicMock()
-        manager.has_messages = MagicMock(side_effect=lambda: bool(messages))
+        manager.has_messages = AsyncMock(side_effect=lambda: bool(messages))
 
         async def receive() -> list[InterAgentMessage]:
             drained = list(messages)

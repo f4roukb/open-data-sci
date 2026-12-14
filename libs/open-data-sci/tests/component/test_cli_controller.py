@@ -284,7 +284,7 @@ def _make_service_stub(
     svc.astream = _astream
     svc.resume_with_input = _resume
     svc.resume_with_approval = _resume
-    svc.is_user_input_required = MagicMock(side_effect=lambda: state["input_required"])
+    svc.is_user_input_required = AsyncMock(side_effect=lambda: state["input_required"])
     svc.task_manager = MagicMock()
     svc.task_manager.has_task_updates = MagicMock(return_value=False)
     svc.cross_session_manager = None
@@ -749,6 +749,132 @@ class TestPendingMessageQueueDrain:
         # The queue still has the pending message because we're waiting for a choice.
         assert not ctrl._pending_queue.is_empty()
         assert ctrl.awaiting_choice is True
+
+
+def _record_turns(svc: MagicMock, events: list) -> list[list[str]]:
+    """Make *svc* answer every turn with *events*; return each turn's message texts."""
+    turns: list[list[str]] = []
+
+    async def _astream(query):
+        invocations = query if isinstance(query, list) else [query]
+        turns.append(
+            [
+                "".join(block["text"] for block in invocation.content if block["type"] == "text")
+                for invocation in invocations
+            ]
+        )
+        for ev in events:
+            yield ev
+
+    svc.astream = _astream
+    return turns
+
+
+class TestWhenDone:
+    """/when-done messages go to the agent only once it has given its final answer."""
+
+    async def test_queued_while_the_agent_works(self):
+        ctrl, ui = _make_controller(service=_make_service_stub())
+        ctrl._agent_running = True
+
+        action, _ = await ctrl.on_submit("/when-done run the tests")
+
+        assert action == ""
+        assert [m.text for m in ui.pending_messages] == ["/when-done run the tests"]
+
+    async def test_runs_now_when_the_agent_is_idle(self):
+        ctrl, ui = _make_controller(service=_make_service_stub())
+
+        action, query = await ctrl.on_submit("/when-done run the tests")
+
+        assert (action, query) == ("run", "run the tests")
+        assert ctrl._pending_queue.is_empty()
+
+    async def test_without_text_says_what_it_takes(self):
+        ctrl, ui = _make_controller(service=_make_service_stub())
+        ctrl._agent_running = True
+
+        action, _ = await ctrl.on_submit("/when-done   ")
+
+        assert action == ""
+        assert ctrl._pending_queue.is_empty()
+        assert "/when-done" in ui.messages[-1].text
+
+    async def test_sent_after_the_final_answer_and_after_other_queued_messages(self):
+        svc = _make_service_stub()
+        turns = _record_turns(svc, [ResponseEvent(content="done")])
+        ctrl, ui = _make_controller(service=svc)
+        ctrl._agent_running = True
+        await ctrl.on_submit("/when-done run the tests")
+        await ctrl.on_submit("also check the nulls")
+        ctrl._agent_running = False
+
+        await ctrl.run_agent("clean the data")
+
+        assert turns == [["clean the data"], ["also check the nulls"], ["run the tests"]]
+        assert ctrl._pending_queue.is_empty()
+        assert all(pill.removed for pill in ui.pending_messages)
+
+    async def test_each_is_sent_once_the_agent_is_done_with_the_previous(self):
+        svc = _make_service_stub()
+        turns = _record_turns(svc, [ResponseEvent(content="done")])
+        ctrl, ui = _make_controller(service=svc)
+        ctrl._agent_running = True
+        await ctrl.on_submit("/when-done first")
+        await ctrl.on_submit("/when-done second")
+        ctrl._agent_running = False
+
+        await ctrl.run_agent("start")
+
+        assert turns == [["start"], ["first"], ["second"]]
+
+    async def test_kept_when_the_turn_ends_without_a_final_answer(self):
+        svc = _make_service_stub()
+        turns = _record_turns(svc, [ErrorEvent(content="boom")])
+        ctrl, ui = _make_controller(service=svc)
+        ctrl._agent_running = True
+        await ctrl.on_submit("/when-done run the tests")
+        ctrl._agent_running = False
+
+        await ctrl.run_agent("clean the data")
+
+        assert turns == [["clean the data"]]
+        assert not ctrl._pending_queue.is_empty()
+
+    async def test_kept_while_the_agent_asks_the_user(self):
+        svc = _make_service_stub(
+            astream_events=[InputRequiredEvent(content="Which?", choices=["A", "B"])]
+        )
+        ctrl, ui = _make_controller(service=svc)
+        await ctrl.run_agent("clean the data")
+        assert ctrl.awaiting_choice
+
+        action, _ = await ctrl.on_submit("/when-done run the tests")
+
+        assert action == ""
+        assert ctrl.awaiting_choice  # not taken as the answer
+        assert [m.text for m in ui.pending_messages] == ["/when-done run the tests"]
+
+
+class TestCompactInstructions:
+    async def test_compact_passes_the_users_instructions(self):
+        svc = _make_service_stub()
+        ctrl, ui = _make_controller(service=svc)
+
+        await ctrl.on_submit("/compact keep the AUC and the feature list")
+
+        svc.compact_chat_history.assert_awaited_once_with(
+            instructions="keep the AUC and the feature list"
+        )
+        assert ui.messages[-1].text == "/compact keep the AUC and the feature list"
+
+    async def test_compact_without_instructions(self):
+        svc = _make_service_stub()
+        ctrl, ui = _make_controller(service=svc)
+
+        await ctrl.on_submit("/compact")
+
+        svc.compact_chat_history.assert_awaited_once_with(instructions=None)
 
 
 class TestCancelPendingMessages:

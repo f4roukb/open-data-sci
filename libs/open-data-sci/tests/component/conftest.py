@@ -69,8 +69,8 @@ from opendatasci.sandbox.base import (
     BaseStatelessSandboxFactory,
     SandboxExecResult,
 )
-from opendatasci.skills.desktop_store import DesktopSkillStore
-from opendatasci.tasks.desktop_task_manager import DesktopBackgroundTaskManager
+from opendatasci.skills.desktop import DesktopSkillStore
+from opendatasci.tasks.desktop import DesktopBackgroundTaskManager
 from opendatasci.tools.factory import create_execution_mode_tools
 from opendatasci.workspace.desktop import DesktopWorkspace
 

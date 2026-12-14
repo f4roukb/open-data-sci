@@ -15,7 +15,11 @@ OpenDataSci keeps conversation history as rolling turn summaries rather than raw
 Turn summaries and the compaction record live in `AgentState` and can be read from a graph snapshot:
 
 ```python
-snapshot = agent.graph.get_state({"configurable": {"thread_id": session_id}})
+import json
+
+# The conversation's thread id is its tenant and session, as JSON.
+thread_id = json.dumps([agent.tenant_id, session_id])
+snapshot = agent.graph.get_state({"configurable": {"thread_id": thread_id}})
 turn_summaries = snapshot.values.get("turn_summaries", [])
 for record in turn_summaries:
     print(record.to_content())
@@ -37,6 +41,7 @@ if compaction is not None:
 | `SummaryMessage` | `HumanMessage` | A harness message carrying a turn-summary recall block. |
 | `PlanMessage` | `HumanMessage` | A harness message carrying the current session plan. |
 | `TaskMessage` | `HumanMessage` | A worker's output delivered back to the main agent (e.g. a finished background task). |
+| `ToolOutputMessage` | `HumanMessage` | What a tool leaves for the model after its step, such as a screenshot ([Computer Use](computer_use.md)). |
 | `AgentMessage` | `AIMessage` | A message produced by the LLM agent. |
 
 ## Reference
@@ -77,6 +82,13 @@ if compaction is not None:
 ---
 
 ::: opendatasci.memory.messages.TaskMessage
+    options:
+      show_root_heading: true
+      show_source: false
+
+---
+
+::: opendatasci.memory.messages.ToolOutputMessage
     options:
       show_root_heading: true
       show_source: false

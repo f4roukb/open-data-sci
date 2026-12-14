@@ -6,16 +6,18 @@ from pathlib import Path
 
 from langgraph.checkpoint.memory import MemorySaver
 
+from opendatasci._utils.fs_utils import SCREENSHOTS_DIR, desktop_session_temp_dir
 from opendatasci.agents.agents import Agent
 from opendatasci.communication.desktop import DesktopCrossSessionCommunicationManager
+from opendatasci.computer_use import create_computer_use_manager
 from opendatasci.configs import OpenDataSciConfig, OpenDataSciMode
 from opendatasci.context.desktop import DesktopContextStore
 from opendatasci.integrations.base import StaticMCPServerStore
 from opendatasci.notebooks.desktop import DesktopIPythonNotebookManager
 from opendatasci.python_env.desktop import create_desktop_python_env
-from opendatasci.sandbox.desktop_sandbox import DesktopSandboxFactory
-from opendatasci.skills.desktop_store import DesktopSkillStore
-from opendatasci.tasks.desktop_task_manager import DesktopBackgroundTaskManager, worker_outputs_dir
+from opendatasci.sandbox.desktop import DesktopSandboxFactory
+from opendatasci.skills.desktop import DesktopSkillStore
+from opendatasci.tasks.desktop import DesktopBackgroundTaskManager, worker_outputs_dir
 from opendatasci.workspace.base import OPENDATASCI_DIRNAME
 from opendatasci.workspace.desktop import WORKSPACE_SKILLS_DIRNAME, DesktopWorkspace
 
@@ -42,13 +44,16 @@ def create_desktop_agent(
             async for event in agent.astream(Invocation.from_text("summarise the data")):
                 ...
 
-    Everything is kept on the desktop: plans and dataset knowledge in the
-    workspace's ``.opendatasci/`` folder, the conversation in memory. Code runs in the SRT sandbox, in a managed Python
-    environment the agent can install packages into, and agents in the same
-    workspace can message each other. In notebook mode, the agent writes and
-    runs notebooks in the workspace's ``opendatasci/notebooks/`` folder. The agent offers the built-in skills,
-    the workspace's own ``.opendatasci/skills/`` and the configured
-    ``skills_directory``, in increasing precedence.
+    Everything is kept on the desktop: dataset knowledge in the workspace's
+    ``.opendatasci/`` folder, the conversation and its plan in memory. Code
+    runs in the SRT sandbox, in a managed Python environment the agent can
+    install packages into, and agents in the same workspace can message each
+    other. In notebook mode, the agent writes and runs notebooks in the
+    workspace's ``opendatasci/notebooks/`` folder. On macOS and on a Linux
+    desktop, computer-use mode opens the workspace's files in the user's apps
+    and takes screenshots, kept in the session's temporary folder. The agent
+    offers the built-in skills, the workspace's own ``.opendatasci/skills/``
+    and the configured ``skills_directory``, in increasing precedence.
 
     Args:
         path: Path to the data file or workspace directory to load.
@@ -86,6 +91,9 @@ def create_desktop_agent(
         mcp_server_store=StaticMCPServerStore(config.mcp_servers),
         python_env=python_env,
         notebook_manager=DesktopIPythonNotebookManager(
-            directory, timeout=config.desktop_code_exec_timeout, python_env=python_env
+            directory, timeout=config.desktop_notebook_cell_timeout, python_env=python_env
+        ),
+        computer_use_manager=create_computer_use_manager(
+            desktop_session_temp_dir() / SCREENSHOTS_DIR
         ),
     )

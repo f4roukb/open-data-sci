@@ -19,7 +19,7 @@ from textual.widgets import ProgressBar
 import opendatasci._tui.screens.setup_screen as setup_screen_module
 from opendatasci._tui.screens.setup_screen import SetupScreen
 from opendatasci.python_env.base import BasePythonEnv, PythonEnvSetupError
-from opendatasci.sandbox.desktop_sandbox import SystemDependencyStatus
+from opendatasci.sandbox.desktop import SystemDependencyStatus
 from tests.component.test_startup_wizard_screen import Host, option_ids, static_text
 
 _ARGV = ["sudo", "apt-get", "install", "-y", "socat"]
@@ -38,10 +38,10 @@ class FakePythonEnv(BasePythonEnv):
     def python_executable(self) -> Path:
         return Path("/envs/default/bin/python")
 
-    def is_ready(self) -> bool:
+    async def is_ready(self) -> bool:
         return False
 
-    def installed_packages(self) -> frozenset[str]:
+    async def installed_packages(self) -> frozenset[str]:
         return frozenset()
 
     async def ensure(self, on_output: Callable[[str], None] | None = None) -> None:

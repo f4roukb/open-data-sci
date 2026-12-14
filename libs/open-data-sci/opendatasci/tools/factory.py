@@ -3,24 +3,28 @@
 from langchain_core.tools import BaseTool
 
 from opendatasci.communication.base import BaseCrossSessionCommunicationManager
+from opendatasci.computer_use import BaseComputerUseManager
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.context.base import BaseContextStore
 from opendatasci.human_inputs.human_approval import HumanApprovalManager
-from opendatasci.notebooks.base import BaseIPythonNotebookManager
+from opendatasci.notebooks.base import BaseNotebookManager
 from opendatasci.python_env.base import BasePythonEnv
 from opendatasci.sandbox.base import BaseStatelessSandbox, BaseStatelessSandboxFactory
 from opendatasci.skills import BaseSkillStore
 from opendatasci.tasks.base import BackgroundTaskManagerBase
+from opendatasci.tools.base import ToolOutputQueue
 from opendatasci.tools.coding import ExecuteTool, create_coding_tools
+from opendatasci.tools.computer_use import COMPUTER_USE_TOOL_NAMES, create_computer_use_tools
 from opendatasci.tools.databases import create_database_tools
 from opendatasci.tools.dataset_info import (
     create_profile_dataset_tools,
     create_read_dataset_info_tools,
     create_update_dataset_info_tools,
 )
-from opendatasci.tools.files import create_file_tools
+from opendatasci.tools.files import GrepTool, create_file_tools
 from opendatasci.tools.messaging import create_messaging_tools
 from opendatasci.tools.modes import (
+    ExitComputerUseModeTool,
     ExitNotebookModeTool,
     ExitPlanModeTool,
     ExitSelfReviewModeTool,
@@ -47,7 +51,9 @@ def create_execution_mode_tools(
     datasci_config: OpenDataSciConfig | None = None,
     cross_session_manager: BaseCrossSessionCommunicationManager | None = None,
     python_env: BasePythonEnv | None = None,
-    notebook_manager: BaseIPythonNotebookManager | None = None,
+    notebook_manager: BaseNotebookManager | None = None,
+    computer_use_manager: BaseComputerUseManager | None = None,
+    tool_outputs: ToolOutputQueue | None = None,
 ) -> list[BaseTool]:
     """Return the main agent's full tool set, every mode's tools included.
 
@@ -64,10 +70,15 @@ def create_execution_mode_tools(
     other agents in its workspace. With a *python_env*, it can install packages
     into it; without one, the sandbox's libraries are fixed and it can list them.
     With a *notebook_manager*, it can switch to notebook mode and work in notebooks.
+    With a *computer_use_manager* and a local workspace, it can switch to
+    computer-use mode, open the workspace's files in the user's apps and take
+    screenshots, which reach the model through *tool_outputs*.
 
     Tools that work on local files are offered only for a workspace with a
     :attr:`~opendatasci.workspace.base.BaseWorkspace.local_directory`.
     """
+    if computer_use_manager is not None and tool_outputs is None:
+        raise ValueError("computer_use_manager needs tool_outputs, for its screenshots")
     datasci_config = datasci_config or OpenDataSciConfig()
     agent_messaging = cross_session_manager is not None
     approval_manager = HumanApprovalManager(datasci_config)
@@ -85,6 +96,7 @@ def create_execution_mode_tools(
     ]
     if (directory := workspace.local_directory) is not None:
         tools.extend(create_workspace_tools(directory))
+        tools.append(GrepTool(workspace_path=directory))
         tools.extend(create_profile_dataset_tools(context_store, sandbox))
     if cross_session_manager is not None:
         tools.extend(create_messaging_tools(cross_session_manager))
@@ -107,7 +119,24 @@ def create_execution_mode_tools(
                 approval_manager=approval_manager,
             )
         )
-    tools.extend(create_mode_tools(skill_store, notebooks=notebook_manager is not None))
+    computer_use_tools = (
+        create_computer_use_tools(
+            computer_use_manager,
+            workspace_dir=directory,
+            approval_manager=approval_manager,
+            tool_outputs=tool_outputs,
+        )
+        if computer_use_manager is not None and directory is not None and tool_outputs is not None
+        else []
+    )
+    tools.extend(computer_use_tools)
+    tools.extend(
+        create_mode_tools(
+            skill_store,
+            notebooks=notebook_manager is not None,
+            computer_use=bool(computer_use_tools),
+        )
+    )
     tools.extend(
         create_task_tools(
             workspace,
@@ -128,9 +157,12 @@ _MODE_EXITS = {
     ExitPlanModeTool.TOOL_NAME,
     ExitSelfReviewModeTool.TOOL_NAME,
     ExitNotebookModeTool.TOOL_NAME,
+    ExitComputerUseModeTool.TOOL_NAME,
 }
 # Only offered in notebook mode.
 _NOTEBOOK_MODE_ONLY = NOTEBOOK_TOOL_NAMES | {ExitNotebookModeTool.TOOL_NAME}
+# Only offered in computer-use mode.
+_COMPUTER_USE_MODE_ONLY = COMPUTER_USE_TOOL_NAMES | {ExitComputerUseModeTool.TOOL_NAME}
 
 
 def without_disabled_tools(tools: list[BaseTool], disabled: list[str]) -> list[BaseTool]:
@@ -168,6 +200,7 @@ def create_plan_mode_tools(execution_tools: list[BaseTool]) -> list[BaseTool]:
         SwitchModeTool.TOOL_NAME,
         ExitSelfReviewModeTool.TOOL_NAME,
         *_NOTEBOOK_MODE_ONLY,
+        *_COMPUTER_USE_MODE_ONLY,
     }
     return [tool for tool in execution_tools if tool.name not in excluded]
 
@@ -184,6 +217,7 @@ def create_self_review_mode_tools(execution_tools: list[BaseTool]) -> list[BaseT
         SwitchModeTool.TOOL_NAME,
         ExitPlanModeTool.TOOL_NAME,
         *_NOTEBOOK_MODE_ONLY,
+        *_COMPUTER_USE_MODE_ONLY,
     }
     return [tool for tool in execution_tools if tool.name not in excluded]
 
@@ -192,9 +226,10 @@ def create_default_mode_tools(execution_tools: list[BaseTool]) -> list[BaseTool]
     """Return the tool subset the LLM sees in execution mode, the default.
 
     Derived from *execution_tools* (see ``create_execution_mode_tools``):
-    drops the notebook tools, which only notebook mode has.
+    drops the notebook and computer-use tools, which only their modes have.
     """
-    return [tool for tool in execution_tools if tool.name not in _NOTEBOOK_MODE_ONLY]
+    excluded = _NOTEBOOK_MODE_ONLY | _COMPUTER_USE_MODE_ONLY
+    return [tool for tool in execution_tools if tool.name not in excluded]
 
 
 def create_notebook_mode_tools(execution_tools: list[BaseTool]) -> list[BaseTool]:
@@ -211,5 +246,23 @@ def create_notebook_mode_tools(execution_tools: list[BaseTool]) -> list[BaseTool
         SwitchModeTool.TOOL_NAME,
         ExitPlanModeTool.TOOL_NAME,
         ExitSelfReviewModeTool.TOOL_NAME,
+        *_COMPUTER_USE_MODE_ONLY,
+    }
+    return [tool for tool in execution_tools if tool.name not in excluded]
+
+
+def create_computer_use_mode_tools(execution_tools: list[BaseTool]) -> list[BaseTool]:
+    """Return the tool subset the LLM should see while in Computer Use Mode.
+
+    Derived from *execution_tools* (see ``create_execution_mode_tools``):
+    execution mode's tools and the computer-use tools, without ``switch_mode``
+    and the other modes' exits (only ``exit_computer_use_mode`` is a legal way
+    out of this mode).
+    """
+    excluded = {
+        SwitchModeTool.TOOL_NAME,
+        ExitPlanModeTool.TOOL_NAME,
+        ExitSelfReviewModeTool.TOOL_NAME,
+        *_NOTEBOOK_MODE_ONLY,
     }
     return [tool for tool in execution_tools if tool.name not in excluded]

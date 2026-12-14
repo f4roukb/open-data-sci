@@ -77,8 +77,9 @@ class AgentState(BaseAgentState):
     # Recorded by exit_plan_mode and recalled on every turn until /clear.
     plan: Plan | None = None
     is_self_review_mode: bool = False
-    # Kept from one turn to the next, unlike the other modes.
+    # Kept from one turn to the next, unlike plan and self-review modes.
     is_notebook_mode: bool = False
+    is_computer_use_mode: bool = False
 
 
 @dataclass

@@ -61,6 +61,8 @@ Most "AI for data" tools turn you into the bottleneck. Every experiment starts w
 | **Full workflow** | EDA, cleaning, feature engineering, modelling, evaluation, visualisation, reporting |
 | **Self-correcting** | Reviews and revises its own steps, and recovers from wrong turns without starting over |
 | **Sandboxed execution** | Runs shell commands, Python included, safely inside your workspace |
+| **Notebooks** | Works step by step in Jupyter notebooks you can open: code, outputs and charts, reproducible, and your own edits are kept |
+| **Computer use** | Opens its work in your apps (e.g., a notebook in VS Code) and looks at your screen, with your approval |
 | **Parallel agents** | Up to 3 concurrent subagents running parallel code executions — in the background, non-blocking |
 | **Per-project knowledge accumulation** | Data schema, profiles, and notes carry over across sessions |
 | **Skills** | Built-in skills (e.g., Data Science, Machine Learning) plus your own in the open [Agent Skills](https://agentskills.io/specification) format, in `.opendatasci/skills/`. The agent can write them too |
@@ -101,7 +103,7 @@ OpenDataSci runs both on your desktop and in the AWS cloud. Every stateful depen
   <img src="design/architecture.png" alt="OpenDataSci architecture" width="100%" />
 </div>
 
-The agent is one LangGraph state machine (plan, execute, self-review) that is handed every dependency it relies on. The desktop and AWS columns show what each dependency is backed by in each mode. The TUI, the Python SDK and the A2A routes are the three ways in.
+The agent is one LangGraph state machine (plan, execute, notebook, computer use, self-review) that is handed every dependency it relies on. The desktop and AWS columns show what each dependency is backed by in each mode. The TUI, the Python SDK and the A2A routes are the three ways in.
 
 ---
 
@@ -114,23 +116,6 @@ No setup friction. On the desktop, the agent's code runs in a managed Python env
 | Preinstalled | Polars, Pandas, DuckDB, NumPy, SciPy, scikit-learn, statsmodels, matplotlib, seaborn, plotly, Excel/Parquet/Feather readers, lxml |
 | Installed by the agent when needed | LightGBM, XGBoost, CatBoost, Optuna, SHAP, MLflow, Prophet, PyOD, imbalanced-learn, UMAP, NetworkX, category-encoders, InterpretML, and database/cloud clients |
 | Deep learning *(optional)* | PyTorch, JAX, Flax, Optax, Transformers, Sentence-Transformers |
-
---------|-----------|
-| DataFrames | Polars, Pandas |
-| Database connectivity | DuckDB |
-| File formats | Excel/Parquet/Feather (via Pandas), XML (lxml) |
-| Numerics | NumPy, SciPy |
-| Classical ML | scikit-learn, LightGBM, CatBoost, XGBoost, statsmodels |
-| Deep learning *(optional)* | PyTorch, JAX, Flax, Optax, Transformers, Sentence-Transformers |
-| AutoML / tuning | Optuna |
-| Forecasting | Prophet |
-| Interpretability | SHAP |
-| Anomaly detection | PyOD |
-| Imbalanced data | imbalanced-learn |
-| Dimensionality reduction | UMAP |
-| Graph analysis | NetworkX |
-| Feature engineering | category-encoders |
-| Visualisation | matplotlib, seaborn, plotly |
 
 ---
 
@@ -169,5 +154,5 @@ The benchmark above was a from-scratch run with no expert guidance. With yours, 
 ---
 
 <div align="center">
-  <sub>Licensed under Apache 2.0 · Copyright 2026 Farouk Boukil</sub>
+  <sub>Licensed under Apache 2.0 · Copyright 2027 Farouk Boukil</sub>
 </div>

@@ -1,4 +1,4 @@
-"""Execution tools: running commands, listing Python libraries, reviewing code."""
+"""Execution tools: running commands and listing Python libraries."""
 
 from typing import Any, ClassVar, override
 from uuid import UUID

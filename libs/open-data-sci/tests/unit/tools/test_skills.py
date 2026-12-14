@@ -9,7 +9,7 @@ from langgraph.types import Command
 from opendatasci.agents.states import AgentState
 from opendatasci.skills import Skill, SkillFile
 from opendatasci.skills.base import BaseSkillStore
-from opendatasci.skills.desktop_store import DesktopSkillStore
+from opendatasci.skills.desktop import DesktopSkillStore
 from opendatasci.tools.skills import create_skill_tools
 
 _CALL_ID = "test_call_id"

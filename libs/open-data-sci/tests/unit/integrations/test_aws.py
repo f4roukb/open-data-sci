@@ -1,4 +1,4 @@
-"""Unit tests for opendatasci.integrations.aws_mcp_server_store (S3MCPServerStore, against moto)."""
+"""Unit tests for opendatasci.integrations.aws (S3MCPServerStore, against moto)."""
 
 import json
 from collections.abc import Iterator
@@ -8,7 +8,7 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from opendatasci.integrations.aws_mcp_server_store import S3MCPServerStore
+from opendatasci.integrations.aws import S3MCPServerStore
 from opendatasci.tools.mcp import MCPServerSpec, MCPTransport
 
 _BUCKET = "test-bucket"

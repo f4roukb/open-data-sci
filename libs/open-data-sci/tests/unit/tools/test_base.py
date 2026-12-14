@@ -4,7 +4,8 @@ import inspect
 from typing import Any, ClassVar, get_args
 
 import opendatasci.tools.factory  # noqa: F401  (imports every tool module)
-from opendatasci.tools.base import OpenDataSciBaseTool
+from opendatasci.memory.messages import ToolOutputMessage
+from opendatasci.tools.base import OpenDataSciBaseTool, ToolOutputQueue
 
 
 class _EchoTool(OpenDataSciBaseTool):
@@ -46,13 +47,20 @@ class TestToolName:
             "exit_notebook_mode",
             "list_notebooks",
             "grep_notebook",
-            "read_cell",
-            "edit_cell",
-            "delete_cell",
-            "move_cell",
-            "clear_cell_output",
-            "run_cell",
-            "restart_kernel",
+            "read_notebook",
+            "read_notebook_cell",
+            "edit_notebook_cell",
+            "modify_notebook_cell_type",
+            "delete_notebook_cell",
+            "move_notebook_cell",
+            "clear_notebook_outputs",
+            "execute_notebook_cell",
+            "restart_notebook_kernel",
+            "interrupt_notebook_kernel",
+            "exit_computer_use_mode",
+            "open_file",
+            "list_desktop_windows",
+            "take_screenshot",
             "task",
             "check_task",
             "list_tasks",
@@ -147,3 +155,22 @@ def test_every_communication_says_it_can_be_left_out() -> None:
         and _LEAVE_OUT not in " ".join(cls.model_fields["description"].default.split())
     ]
     assert undescribed == []
+
+
+def _output(text: str) -> ToolOutputMessage:
+    return ToolOutputMessage(content=[{"type": "text", "text": text}])
+
+
+class TestToolOutputQueue:
+    async def test_pull_returns_the_messages_oldest_first(self) -> None:
+        queue = ToolOutputQueue()
+        first, second = _output("first"), _output("second")
+        await queue.put(first)
+        await queue.put(second)
+        assert await queue.pull() == [first, second]
+
+    async def test_pull_empties_the_queue(self) -> None:
+        queue = ToolOutputQueue()
+        await queue.put(_output("screenshot"))
+        await queue.pull()
+        assert await queue.pull() == []

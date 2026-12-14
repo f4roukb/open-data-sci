@@ -63,6 +63,8 @@ dependencies = [
     # Creates and extends the Python environment the agent's code runs in
     "uv>=0.13.15,<1.0.0",
     "packaging>=26.4,<27.0",
+    # D-Bus, for screenshots on Linux (xdg-desktop-portal); pure Python
+    "jeepney>=0.9.0,<1.0.0",
 ]
 
 [project.optional-dependencies]
@@ -161,6 +163,7 @@ module = [
     "docker",
     "sandbox_runtime", "sandbox_runtime.*",
     "google.cloud.*", "google.oauth2.*",
+    "jeepney", "jeepney.*",
 ]
 ignore_missing_imports = true
 

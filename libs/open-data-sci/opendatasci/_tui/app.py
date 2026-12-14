@@ -61,7 +61,7 @@ from opendatasci.configs import OpenDataSciConfig
 from opendatasci.models.providers import Provider
 from opendatasci.python_env.base import BasePythonEnv
 from opendatasci.python_env.desktop import create_desktop_python_env
-from opendatasci.sandbox.desktop_sandbox import (
+from opendatasci.sandbox.desktop import (
     build_auto_install_command,
     get_system_dependency_status,
 )
@@ -162,11 +162,11 @@ class OpenDataSciApp(App[None]):
             yield ChatPane()
         yield Footer()
 
-    def on_mount(self) -> None:
+    async def on_mount(self) -> None:
         self._quit_requested = False
         self._quit_timer: Timer | None = None
         self.query_one("#user-input", Input).focus()
-        self._prepare_setup()
+        await self._prepare_setup()
         staged = self._initial_staged
         if self._install_packages or self._build_python_env or self._wizard_steps(staged):
             self._open_wizard(staged)
@@ -179,7 +179,7 @@ class OpenDataSciApp(App[None]):
     # on its last page are packages installed, the Python environment built
     # and the choices saved, so quitting part way leaves no half-done setup.
 
-    def _prepare_setup(self) -> None:
+    async def _prepare_setup(self) -> None:
         """Work out what the setup has to ask and do."""
         config = self._initial_datasci_config
         self._secrets = load_secrets()
@@ -189,7 +189,7 @@ class OpenDataSciApp(App[None]):
         )
         self._build_python_env = (
             self._create_python_env is not None
-            and not self._create_python_env(config.deep_learning).is_ready()
+            and not await self._create_python_env(config.deep_learning).is_ready()
         )
         # Ask only when the user never chose (config file, env var or saved setting).
         self._ask_deep_learning = (

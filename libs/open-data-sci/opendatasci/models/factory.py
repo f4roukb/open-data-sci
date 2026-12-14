@@ -10,8 +10,8 @@ from typing import Any
 from langchain_core.language_models import BaseChatModel
 
 from opendatasci.configs import OpenDataSciConfig
+from opendatasci.models._rejections import API_REJECTION_LOGGER, is_transient_error
 from opendatasci.models.providers import Provider
-from opendatasci.models.rejections import API_REJECTION_LOGGER, is_transient_error
 
 _LOG = logging.getLogger(__name__)
 

@@ -52,7 +52,7 @@ from opendatasci._tui.chat.file_refs import (
     _parse_file_refs,
     _split_existing_file_refs,
 )
-from opendatasci._tui.chat.message_queue import PendingMessageQueue
+from opendatasci._tui.chat.message_queue import PendingMessage, PendingMessageQueue
 from opendatasci._tui.chat.presenter import _TurnPresenter, apply_usage_event
 from opendatasci._tui.config.config_tree import (
     CREDENTIAL_FIELDS,
@@ -105,6 +105,8 @@ _SESSION_ONLY_FIELDS = frozenset({"skills_directory"})
 # How often the header's "running background tasks" line refreshes.
 _BACKGROUND_STATUS_POLL_SECONDS = 2
 _AGENT_MESSAGES_POLL_SECONDS = 1
+# Sends what follows it once the agent has given its final answer.
+_WHEN_DONE = "/when-done"
 
 
 def _coerce_config_values(
@@ -161,6 +163,9 @@ class CLIController:
         self._active_turn_status: TurnStatusHandle | None = None
         self._agent_running: bool = False
         self._pending_queue = PendingMessageQueue()
+        # Whether the last turn ended with the agent's final answer: /when-done
+        # messages wait for it.
+        self._answered = False
         self._pending_handles: dict[int, PendingMessageHandle] = {}
         self._background_watcher_task: asyncio.Task[None] | None = None
         self._background_status_task: asyncio.Task[None] | None = None
@@ -371,7 +376,20 @@ class CLIController:
         self._paste_attachment = None
         self._ui.hide_attachment()
 
-        if self._awaiting_choice:
+        # /when-done text waits for the agent's final answer, so it can be queued
+        # even while the agent asks the user something.
+        when_done = raw.split(maxsplit=1)[:1] == [_WHEN_DONE]
+        if when_done:
+            raw = raw[len(_WHEN_DONE) :].strip()
+            if not raw and attachment is None:
+                await self._ui.add_message(
+                    "agent",
+                    "Say what the agent should do once it has answered, e.g. "
+                    "`/when-done now write the report`.",
+                ).finish()
+                return SubmitAction.NONE, ""
+
+        if self._awaiting_choice and not when_done:
             if not raw:
                 return SubmitAction.NONE, ""
             if raw.split()[0] in {"/exit", "/clear"}:
@@ -383,7 +401,7 @@ class CLIController:
                 return SubmitAction.RESUME_INPUT, answer
             return SubmitAction.NONE, ""
 
-        if self._awaiting_approval:
+        if self._awaiting_approval and not when_done:
             # The decision is made in the approval prompt widget (↑/↓ + Enter);
             # typed input is ignored except for quitting the app.
             if raw.split() and raw.split()[0] == "/exit":
@@ -393,7 +411,7 @@ class CLIController:
         if not raw and attachment is None:
             return SubmitAction.NONE, ""
 
-        if raw.startswith("/"):
+        if raw.startswith("/") and not when_done:
             should_quit = await self._handle_slash(raw)
             return (SubmitAction.QUIT if should_quit else SubmitAction.NONE), ""
 
@@ -414,17 +432,21 @@ class CLIController:
             display = attachment.pill_markup + ("\n" + display if display else "")
             agent_query = (agent_query + "\n\n" if agent_query else "") + attachment.xml_tag
 
-        if self._agent_running:
-            self._enqueue_pending(agent_query, display)
+        if when_done:
+            display = f"{_WHEN_DONE} {display}"
+        busy = self._agent_running or self._awaiting_choice or self._awaiting_approval
+        if self._agent_running or (when_done and busy):
+            self._enqueue_pending(agent_query, display, when_done=when_done)
             return SubmitAction.NONE, ""
 
         self._ui.add_message("user", display)
         self._active_turn_status = self._ui.add_turn_status_bar()
         return SubmitAction.RUN, agent_query
 
-    def _enqueue_pending(self, agent_query: str, display: str) -> None:
-        """Queue *agent_query* for when the agent is free, pinned in the UI as pending."""
-        message = self._pending_queue.enqueue(agent_query, display)
+    def _enqueue_pending(self, agent_query: str, display: str, *, when_done: bool = False) -> None:
+        """Queue *agent_query* for when the agent is free (or, *when_done*, has
+        answered), pinned in the UI as pending."""
+        message = self._pending_queue.enqueue(agent_query, display, when_done=when_done)
         self._pending_handles[message.id] = self._ui.add_pending_message(display)
 
     # ── Agent run ─────────────────────────────────────────────────────────────
@@ -506,35 +528,44 @@ class CLIController:
     async def _drain_loop(self) -> None:
         """Keep starting new turns until nothing is left to send or a prompt opens.
 
-        Drains the user-message queue, then any task-manager content and
-        messages from other agents the agent hasn't picked up yet, so none of
-        them has to wait for an unrelated future event to surface.
+        Sends, in this order: the user's queued messages, then any
+        task-manager content and messages from other agents the agent hasn't
+        picked up yet (so none of them waits for an unrelated future event),
+        then, once the agent has given its final answer, the next
+        ``/when-done`` message.
         """
         assert self._service is not None
         while not (
             self._awaiting_choice
             or self._awaiting_approval
-            or self._service.is_user_input_required()
+            or await self._service.is_user_input_required()
         ):
-            if not self._pending_queue.is_empty():
-                batch = self._drain_pending_batch()
-                await self._run_turn(self._service.astream(batch))
-                continue
-            batch = []
-            if self._service.task_manager.has_task_updates():
-                batch = await self._drain_task_updates_batch()
-            if not batch:
-                batch = await self._drain_agent_messages_batch()
+            batch = await self._next_batch()
             if not batch:
                 return
             self._active_turn_status = self._ui.add_turn_status_bar()
             await self._run_turn(self._service.astream(batch))
 
+    async def _next_batch(self) -> list[Invocation]:
+        """The messages for the next turn (see ``_drain_loop``), or ``[]``."""
+        assert self._service is not None
+        if self._pending_queue.has_ready():
+            return self._take_pending(self._pending_queue.drain_ready())
+        if self._service.task_manager.has_task_updates():
+            batch = await self._drain_task_updates_batch()
+            if batch:
+                return batch
+        batch = await self._drain_agent_messages_batch()
+        if batch:
+            return batch
+        message = self._pending_queue.pop_when_done() if self._answered else None
+        return self._take_pending([message]) if message is not None else []
+
     async def _drain_agent_messages_batch(self) -> list[Invocation]:
         """Drain messages from other agents in the workspace, tagged for the model."""
         assert self._service is not None
         manager = self._service.cross_session_manager
-        if manager is None or not manager.has_messages():
+        if manager is None or not await manager.has_messages():
             return []
         return [
             Invocation.from_text(
@@ -550,7 +581,7 @@ class CLIController:
         waiting on the user's answer must not be interrupted.
         """
         assert self._service is not None
-        if self._agent_running or self._service.is_user_input_required():
+        if self._agent_running or await self._service.is_user_input_required():
             return
         batch = await self._drain_agent_messages_batch()
         if batch:
@@ -578,7 +609,7 @@ class CLIController:
         """
         assert self._service is not None
         async for _event in self._service.task_manager.listen_task_updates():
-            if self._agent_running or self._service.is_user_input_required():
+            if self._agent_running or await self._service.is_user_input_required():
                 continue
             batch = await self._drain_task_updates_batch()
             if not batch:
@@ -606,13 +637,9 @@ class CLIController:
             self._last_background_status = description
             self._ui.set_background_tasks(description)
 
-    def _drain_pending_batch(self) -> list[Invocation]:
-        """Drain every queued user message, surface each in the UI, and return the batch.
-
-        Messages are shown in the order they arrived.
-        """
-        messages = self._pending_queue.drain_all()
-        assert messages  # caller already checked the queue is non-empty
+    def _take_pending(self, messages: list[PendingMessage]) -> list[Invocation]:
+        """Show queued *messages* as sent, in the order they arrived, and return
+        them for the agent."""
         batch: list[Invocation] = []
         for message in messages:
             handle = self._pending_handles.pop(message.id, None)
@@ -626,11 +653,11 @@ class CLIController:
                     created_at=message.created_at,
                 )
             )
-        self._active_turn_status = self._ui.add_turn_status_bar()
         return batch
 
     async def _run_turn(self, stream: AsyncIterator[AgentStreamEvent]) -> None:
         self._agent_running = True
+        self._answered = False
         presenter = _TurnPresenter(self._ui, show_tool_calls=self._show_tool_calls)
         try:
             async for event in stream:
@@ -639,6 +666,7 @@ class CLIController:
                     continue
                 await self._dispatch_stream_event(event, presenter)
                 if isinstance(event, (ResponseEvent, ErrorEvent)):
+                    self._answered = isinstance(event, ResponseEvent)
                     break
         except Exception as exc:
             await presenter.handle_exception(exc)
@@ -803,7 +831,7 @@ class CLIController:
         elif cmd == "/clear":
             await self.clear_conv()
         elif cmd == "/compact":
-            await self.compact()
+            await self.compact(raw[len(cmd) :].strip() or None)
         elif cmd == "/ls-workspace":
             await self.ls_workspace()
         elif cmd == "/cancel-all-messages":
@@ -846,8 +874,9 @@ class CLIController:
         self._ui.clear_messages()
         self._ui.clear_turn_status()
 
-    async def compact(self) -> None:
-        """Summarize the conversation, then clear the UI down to just "/compact".
+    async def compact(self, instructions: str | None = None) -> None:
+        """Summarize the conversation, following the user's *instructions* if
+        any, then clear the UI down to just the "/compact" command.
 
         The compaction itself still runs against the agent's real memory; a
         turn-status bar shows live progress the same way an agent turn does.
@@ -858,7 +887,7 @@ class CLIController:
             return
         compact_timer: TurnStatusHandle | None = self._ui.add_turn_status_bar()
         try:
-            await self._service.compact_chat_history()
+            await self._service.compact_chat_history(instructions=instructions)
         except Exception:
             logger.exception("Failed to compact chat history")
             return
@@ -867,7 +896,8 @@ class CLIController:
                 compact_timer.stop()
         self._ui.clear_messages()
         self._ui.clear_turn_status()
-        await self._ui.add_message("user", "/compact").finish()
+        command = f"/compact {instructions}" if instructions else "/compact"
+        await self._ui.add_message("user", escape_markup(command)).finish()
 
     async def show_help(self) -> None:
         """Display all available slash commands with descriptions."""

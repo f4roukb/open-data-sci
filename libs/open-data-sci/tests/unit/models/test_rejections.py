@@ -1,4 +1,4 @@
-"""Unit tests for opendatasci.models.rejections (API rejection logging)."""
+"""Unit tests for opendatasci.models._rejections (API rejection logging)."""
 
 import asyncio
 import logging
@@ -12,9 +12,9 @@ from langchain_core.outputs import ChatGeneration, LLMResult
 
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.models import factory
-from opendatasci.models.rejections import API_REJECTION_LOGGER, ApiRejectionLogger
+from opendatasci.models._rejections import API_REJECTION_LOGGER, ApiRejectionLogger
 
-_LOGGER = "opendatasci.models.rejections"
+_LOGGER = "opendatasci.models._rejections"
 
 
 def _result(response_metadata: dict, llm_output: dict | None = None) -> LLMResult:

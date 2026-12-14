@@ -71,6 +71,7 @@ nav:
       - Sandbox & Execution: api/session.md
       - Background Tasks: api/tasks.md
       - Agent Messaging: api/communication.md
+      - Computer Use: api/computer_use.md
       - Python Environment: api/python_env.md
       - Events & Types: api/types.md
       - Serving over A2A: api/a2a.md

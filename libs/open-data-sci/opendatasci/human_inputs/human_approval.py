@@ -10,11 +10,10 @@ import logging
 from abc import ABC, abstractmethod
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from langgraph.types import interrupt
 from pydantic import BaseModel, Field
 
 from opendatasci._utils.pydantic_utils import FrozenStrictBaseModel
-from opendatasci.agents.interrupts import InterruptKind
+from opendatasci.agents.interrupts import ApprovalRequest, ask_user
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.models.factory import bind_structured_output, create_secondary_model
 
@@ -104,6 +103,15 @@ class HumanApprovalBaseManager(ABC):
         Returns ``True`` when the user approves execution, ``False`` otherwise.
         """
 
+    @abstractmethod
+    async def ask_for_approval(self, action: str, description: str, heads_up: str = "") -> bool:
+        """Pause the agent and ask the user to approve *action*, which the
+        caller describes itself: *description* says what it does, *heads_up*
+        warns of its consequences, if any.
+
+        Returns ``True`` when the user approves it, ``False`` otherwise.
+        """
+
 
 class HumanApprovalManager(HumanApprovalBaseManager):
     """LLM-backed approval manager using LangGraph's ``interrupt()`` mechanism.
@@ -137,13 +145,13 @@ class HumanApprovalManager(HumanApprovalBaseManager):
                 description=f"The agent wants to run this command in your workspace: {command}",
                 heads_up=_FALLBACK_HEADS_UP,
             )
-        consent: bool = interrupt(
-            {
-                "kind": InterruptKind.APPROVAL_REQUIRED,
-                "command": command,
-                "description": assessment.description,
-                "heads_up": assessment.heads_up or "",
-            }
+        return await self.ask_for_approval(
+            command, assessment.description, heads_up=assessment.heads_up or ""
+        )
+
+    async def ask_for_approval(self, action: str, description: str, heads_up: str = "") -> bool:
+        consent: bool = ask_user(
+            ApprovalRequest(command=action, description=description, heads_up=heads_up)
         )
         return consent
 

@@ -14,9 +14,12 @@ from opendatasci.human_inputs.human_approval import HumanApprovalBaseManager
 from opendatasci.python_env.base import BasePythonEnv
 from opendatasci.sandbox.base import BaseStatelessSandbox, BaseStatelessSandboxFactory
 from opendatasci.skills.base import BaseSkillStore
-from opendatasci.tasks.desktop_task_manager import DesktopBackgroundTaskManager
+from opendatasci.tasks.desktop import DesktopBackgroundTaskManager
+from opendatasci.tools.base import ToolOutputQueue
 from opendatasci.tools.coding import ExecuteTool
+from opendatasci.tools.computer_use import COMPUTER_USE_TOOL_NAMES
 from opendatasci.tools.factory import (
+    create_computer_use_mode_tools,
     create_default_mode_tools,
     create_execution_mode_tools,
     create_notebook_mode_tools,
@@ -27,6 +30,7 @@ from opendatasci.tools.factory import (
 )
 from opendatasci.tools.notebooks import NOTEBOOK_TOOL_NAMES
 from opendatasci.workspace.base import BaseWorkspace
+from tests.unit.computer_use.test_base import FakeComputer
 from tests.unit.notebooks.test_desktop import FakeKernels
 
 # ---------------------------------------------------------------------------
@@ -94,6 +98,26 @@ class TestCreateMainAgentTools:
         notebook_tools = NOTEBOOK_TOOL_NAMES | {"exit_notebook_mode"}
         assert notebook_tools <= _names(notebook_manager=FakeKernels(tmp_path))
         assert not notebook_tools & _names()
+
+    def test_computer_use_with_a_computer_and_a_desktop_workspace(self, tmp_path: Path) -> None:
+        computer_use_tools = COMPUTER_USE_TOOL_NAMES | {"exit_computer_use_mode"}
+        computer = FakeComputer(tmp_path)
+        assert computer_use_tools <= _names(
+            workspace=_make_workspace(has_workspace=True),
+            computer_use_manager=computer,
+            tool_outputs=ToolOutputQueue(),
+        )
+        assert not computer_use_tools & _names(
+            computer_use_manager=computer, tool_outputs=ToolOutputQueue()
+        )
+        assert not computer_use_tools & _names(workspace=_make_workspace(has_workspace=True))
+
+    def test_screenshots_need_somewhere_to_go(self, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match="tool_outputs"):
+            _tools(
+                workspace=_make_workspace(has_workspace=True),
+                computer_use_manager=FakeComputer(tmp_path),
+            )
 
     def test_includes_core_tools(self) -> None:
         assert {
@@ -272,8 +296,8 @@ _WITH_NOTEBOOKS = _fake_tools(
     "exit_plan_mode",
     "exit_self_review_mode",
     "exit_notebook_mode",
-    "edit_cell",
-    "run_cell",
+    "edit_notebook_cell",
+    "execute_notebook_cell",
 )
 
 
@@ -291,7 +315,12 @@ class TestNotebookModeTools:
 
     def test_notebook_mode_runs_cells_instead_of_commands(self) -> None:
         names = {t.name for t in create_notebook_mode_tools(_WITH_NOTEBOOKS)}
-        assert names == {"read_file", "exit_notebook_mode", "edit_cell", "run_cell"}
+        assert names == {
+            "read_file",
+            "exit_notebook_mode",
+            "edit_notebook_cell",
+            "execute_notebook_cell",
+        }
 
     def test_plan_and_self_review_have_no_notebook_tools(self) -> None:
         assert {t.name for t in create_plan_mode_tools(_WITH_NOTEBOOKS)} == {
@@ -313,6 +342,50 @@ class TestNotebookModeTools:
             t.name for t in without_disabled_tools(_WITH_NOTEBOOKS, ["switch_mode"])
         }
         assert "exit_notebook_mode" not in toggleable_tools(_WITH_NOTEBOOKS)
+
+
+_WITH_COMPUTER = _fake_tools(
+    "execute",
+    "task",
+    "switch_mode",
+    "exit_plan_mode",
+    "exit_self_review_mode",
+    "exit_notebook_mode",
+    "edit_notebook_cell",
+    "exit_computer_use_mode",
+    "open_file",
+    "take_screenshot",
+)
+
+
+class TestComputerUseModeTools:
+    def test_only_computer_use_mode_has_its_tools(self) -> None:
+        computer_use_tools = {"exit_computer_use_mode", "open_file", "take_screenshot"}
+        for mode_tools in (
+            create_default_mode_tools,
+            create_plan_mode_tools,
+            create_self_review_mode_tools,
+            create_notebook_mode_tools,
+        ):
+            assert not computer_use_tools & {t.name for t in mode_tools(_WITH_COMPUTER)}
+
+    def test_computer_use_mode_adds_the_desktop_to_execution(self) -> None:
+        assert {t.name for t in create_computer_use_mode_tools(_WITH_COMPUTER)} == {
+            "execute",
+            "task",
+            "exit_computer_use_mode",
+            "open_file",
+            "take_screenshot",
+        }
+
+    def test_the_computer_use_exit_follows_switch_mode(self) -> None:
+        assert "exit_computer_use_mode" in {
+            t.name for t in without_disabled_tools(_WITH_COMPUTER, ["exit_computer_use_mode"])
+        }
+        assert "exit_computer_use_mode" not in {
+            t.name for t in without_disabled_tools(_WITH_COMPUTER, ["switch_mode"])
+        }
+        assert "exit_computer_use_mode" not in toggleable_tools(_WITH_COMPUTER)
 
 
 # ---------------------------------------------------------------------------

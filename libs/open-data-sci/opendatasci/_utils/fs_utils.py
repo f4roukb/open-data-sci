@@ -150,6 +150,7 @@ AGENT_MESSAGING_DIR = Path("agent_messaging")
 # Per desktop session (desktop_session_temp_dir), or shared in cloud mode:
 SANDBOXES_DIR = Path("sandboxes")
 WORKER_OUTPUTS_DIR = Path("outputs") / "workers"
+SCREENSHOTS_DIR = Path("screenshots")
 
 
 def opendatasci_temp_dir() -> Path:
@@ -168,7 +169,7 @@ def desktop_session_id() -> str:
 
 def desktop_session_temp_dir() -> Path:
     """The folder for this desktop session's own temporary data (sandbox session
-    folders, worker outputs), so that sessions don't mix theirs:
+    folders, worker outputs, screenshots), so that sessions don't mix theirs:
     ``<tmp>/opendatasci-<desktop_session_id>``. Created if missing."""
     path = Path(tempfile.gettempdir()) / f"opendatasci-{desktop_session_id()}"
     path.mkdir(exist_ok=True)

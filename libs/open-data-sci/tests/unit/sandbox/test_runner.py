@@ -8,10 +8,12 @@ payload it emits to stdout.
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
 from opendatasci.sandbox.base import RUNNER_SCRIPT, parse_runner_payload, runner_env
+from opendatasci.workspace.base import ARTIFACTS_PATH
 
 
 def _run(code: str, workspace: str) -> dict:
@@ -59,6 +61,11 @@ class TestRunnerSuccess:
         payload = _run("save_result('answer', 42)", workspace)
         assert payload["success"] is True
         assert "answer" in payload["saved_results"]
+
+    def test_artifacts_directory_is_the_workspace_artifacts_folder(self, workspace) -> None:
+        payload = _run("result = str(artifacts_directory)", workspace)
+        assert payload["result"] == repr(str(Path(workspace) / ARTIFACTS_PATH))
+        assert not (Path(workspace) / ".opendatasci").exists()
 
 
 class TestRunnerNoStatePersistence:

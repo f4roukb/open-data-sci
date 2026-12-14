@@ -13,6 +13,7 @@ from langchain_core.messages import SystemMessage
 
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.prompts.builders import SystemContextBuilder as SystemPromptBuilder
+from opendatasci.prompts.builders import modes_prompt
 from opendatasci.prompts.prompt_templates import MAIN_SYSTEM_PROMPT, PLAN_MODE_SYSTEM_PROMPT
 from opendatasci.skills.base import Skill, SkillFile
 
@@ -67,7 +68,9 @@ class TestSystemPromptBuilderBuild:
 
     def test_normal_mode_uses_system_prompt(self) -> None:
         builder = self._make()
-        assert MAIN_SYSTEM_PROMPT.format(name="Sai") in _all_text(builder.build())
+        assert MAIN_SYSTEM_PROMPT.format(name="Sai", modes=modes_prompt()) in _all_text(
+            builder.build()
+        )
 
     def test_plan_mode_uses_plan_prompt(self) -> None:
         builder = self._make(is_plan_mode=True)
@@ -120,7 +123,7 @@ class TestSystemPromptBuilderBuild:
         ):
             builder = self._make(provider=provider)
             text = _all_text(builder.build())
-            assert MAIN_SYSTEM_PROMPT.format(name="Sai") in text, provider
+            assert MAIN_SYSTEM_PROMPT.format(name="Sai", modes=modes_prompt()) in text, provider
 
     def test_only_base_message_when_no_skill(self) -> None:
         builder = self._make()
@@ -318,5 +321,61 @@ class TestSystemPromptBuilderNotebooks:
         builder = SystemPromptBuilder(config=OpenDataSciConfig(), notebooks=True)
         text = _all_text(builder.build(is_notebook_mode=True))
         assert "Notebook Mode" in text
-        assert "run_cell" in text
+        assert "execute_notebook_cell" in text
         assert "exit_notebook_mode" in text
+
+
+class TestSystemPromptBuilderComputerUse:
+    def test_no_computer_use_without_a_computer(self) -> None:
+        """Cloud agents, which have no computer to use, never hear of it."""
+        text = _all_text(SystemPromptBuilder(config=OpenDataSciConfig()).build()).lower()
+        for word in ("computer use", "computer_use", "screenshot", "open_file"):
+            assert word not in text
+
+
+class TestSystemPromptBuilderModes:
+    """The modes overview: a short paragraph on what each mode the agent has is for."""
+
+    @staticmethod
+    def _modes(**builder_args: bool) -> str:
+        text = _all_text(SystemPromptBuilder(config=OpenDataSciConfig(), **builder_args).build())
+        return text[text.index("<modes>") : text.index("</modes>")]
+
+    def test_every_mode_the_agent_has(self) -> None:
+        modes = self._modes(notebooks=True, computer_use=True)
+        for entry in (
+            "**Execute**",
+            'switch_mode(mode="plan")',
+            'switch_mode(mode="self_review")',
+            'switch_mode(mode="notebook")',
+            'switch_mode(mode="computer_use")',
+        ):
+            assert entry in modes
+
+    def test_only_the_modes_the_agent_has(self) -> None:
+        modes = self._modes()
+        assert 'mode="notebook"' not in modes
+        assert 'mode="computer_use"' not in modes
+
+    def test_says_what_notebook_mode_enables(self) -> None:
+        modes = self._modes(notebooks=True)
+        assert ".ipynb" in modes
+        assert "run" in modes
+
+    def test_says_what_computer_use_mode_enables(self) -> None:
+        modes = self._modes(computer_use=True)
+        assert "screenshot" in modes
+        assert "app" in modes
+
+    def test_computer_use_mode_guidance(self) -> None:
+        builder = SystemPromptBuilder(config=OpenDataSciConfig(), computer_use=True)
+        assert "Computer Use Mode" not in _all_text(builder.build())
+        text = _all_text(builder.build(is_computer_use_mode=True))
+        assert "Computer Use Mode" in text
+        for tool in (
+            "open_file",
+            "take_screenshot",
+            "list_desktop_windows",
+            "exit_computer_use_mode",
+        ):
+            assert tool in text

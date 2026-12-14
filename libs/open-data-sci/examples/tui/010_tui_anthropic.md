@@ -54,8 +54,9 @@ to specify the format; it infers it from the file extension.
 ```
 
 OpenDataSci writes Python to compute QoQ growth, executes it in an isolated sandbox, and
-reports back the numbers. If it generates a chart it saves it to the workspace and
-tells you the path.
+reports back the numbers. For step-by-step analysis and charts it works in a notebook,
+saved in `opendatasci/notebooks/` in your workspace: open it in Jupyter to see the
+code, outputs and charts.
 
 ---
 
@@ -87,15 +88,18 @@ Type `/` and press **Tab** to autocomplete. All commands take effect immediately
 |---------|--------------|
 | `/cancel-all-messages` | Cancels all messages queued while the agent was busy |
 | `/cancel-message` | Cancels the most recently queued message |
-| `/compact` | Summarises the conversation and replaces it with a compressed version — use this when sessions get long instead of losing context |
+| `/compact` | Summarises the conversation and replaces it with a compressed version — use this when sessions get long instead of losing context; text after it says what to remember (`/compact keep the model scores`) |
 | `/clear` | Clears conversation history |
 | `/ls-workspace` | Lists every file in the current workspace |
-| `/models` | Shows which primary model and secondary model are in use |
+| `/models` | Picks the primary and secondary provider and model |
 | `/config` (alias `/settings`) | Opens the configuration panel (display, models, personalization, and more) |
 | `/help` | Prints all available commands with descriptions |
+| `/when-done` | Sends the text after it only once the agent has given its final answer (`/when-done now write the report`) |
 | `/exit` | Quit |
 
-Sending a message while the agent is busy doesn't get rejected — it's pinned above the input box and runs automatically once the agent is free (unless it's waiting on your answer to a question). Use `/cancel-message` or `/cancel-all-messages` to drop queued messages instead.
+Sending a message while the agent is busy doesn't get rejected — it's pinned above the input box and runs automatically once the agent is free (unless it's waiting on your answer to a question). Use `/cancel-message` or `/cancel-all-messages` to drop queued messages instead. A `/when-done` message waits longer: until the agent has given its final answer, after everything else queued.
+
+File and folder paths in the agent's messages are links: click one to show it in your file manager.
 
 **When to use `/compact` vs `/clear`:** Use `/compact` to free up context while
 keeping the thread going — OpenDataSci summarises what happened and continues. Use `/clear`
@@ -118,7 +122,7 @@ Works for `.py`, `.sql`, `.md`, `.ipynb`, and plain text files.
 
 ## Switching providers
 
-Pass a `--config` file to pick a different provider — the TUI's onboarding
+Pass a `--config` file to pick a different provider — the TUI's setup wizard
 prompts for anything the file doesn't set. See [`examples/configs/`](../configs/)
 for an annotated file per provider.
 
@@ -152,8 +156,10 @@ AWS Bedrock, Azure OpenAI, and Google Vertex AI are also supported — see
 |-----|--------|
 | `Enter` | Submit question |
 | `Ctrl+L` | Clear conversation |
-| `Ctrl+C` (twice) | Quit |
-| `Esc` | Focus input / cancel a pending choice |
+| `Ctrl+C` | Stop the running turn; press twice while idle to quit |
+| `Ctrl+Q` | Quit |
+| `Tab` | Cycle `@file` and `/command` completions |
+| `Esc` | Focus input / cancel a pending choice or completion popup |
 
 ---
 
@@ -165,6 +171,8 @@ Come back and type a follow-up when you're ready.
 **Concurrent workers:** For tasks that benefit from concurrency, OpenDataSci may spawn worker agents
 automatically. You'll see their output stream in as each one finishes.
 
-**Project-level skills:** Drop a `.md` file into `.opendatasci/skills/` in your project
-directory to give OpenDataSci domain-specific methodology for that project only
-(e.g. a file describing your company's KPI definitions or preferred modelling approach).
+**Project-level skills:** Add a skill folder holding a `SKILL.md` to `.opendatasci/skills/`
+in your project directory (`.opendatasci/skills/<skill-name>/SKILL.md`) to give
+OpenDataSci domain-specific methodology for that project only (e.g. your company's KPI
+definitions or preferred modelling approach). You can also ask the agent to write one.
+See [Skills](../../docs/api/skills.md) for the format.

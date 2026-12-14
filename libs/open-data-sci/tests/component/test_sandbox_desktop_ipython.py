@@ -14,9 +14,9 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from opendatasci.sandbox import desktop_ipython_sandbox
+from opendatasci.sandbox import desktop as desktop_sandbox
 from opendatasci.sandbox.base import StatefulExecResult
-from opendatasci.sandbox.desktop_ipython_sandbox import DesktopIPythonSandbox
+from opendatasci.sandbox.desktop import DesktopIPythonSandbox
 
 
 @pytest.fixture
@@ -143,7 +143,7 @@ class TestLifecycle:
     async def test_a_kernel_ignoring_the_interrupt_is_restarted(
         self, kernel: DesktopIPythonSandbox, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(desktop_ipython_sandbox, "_INTERRUPT_GRACE_SECONDS", 1)
+        monkeypatch.setattr(desktop_sandbox, "_INTERRUPT_GRACE_SECONDS", 1)
         kernel._timeout = 1
         await kernel.execute_python("y = 5")
         error = _error(
@@ -181,3 +181,18 @@ class TestLifecycle:
         with pytest.raises(asyncio.CancelledError):
             await running
         assert _result(await asyncio.wait_for(kernel.execute_python("y"), 10)) == "5"
+
+    async def test_interrupt_stops_the_running_cell_and_keeps_the_kernel(
+        self, kernel: DesktopIPythonSandbox
+    ) -> None:
+        assert not await kernel.interrupt()  # nothing running
+        await kernel.execute_python("y = 5")
+        running = asyncio.create_task(
+            kernel.execute_python("import time\nprint('started')\ntime.sleep(30)")
+        )
+        await asyncio.sleep(1)
+        assert await kernel.interrupt()
+        result = await asyncio.wait_for(running, 10)
+        assert result.outputs[0]["text"] == "started\n"
+        assert _error(result)["ename"] == "KeyboardInterrupt"
+        assert _result(await kernel.execute_python("y")) == "5"

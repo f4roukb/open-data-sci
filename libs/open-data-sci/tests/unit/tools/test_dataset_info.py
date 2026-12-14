@@ -336,7 +336,7 @@ class TestProfileDatasetTool:
 
 
 # ---------------------------------------------------------------------------
-# update_dataset_info (via create_data_context_tools)
+# update_dataset_info
 # ---------------------------------------------------------------------------
 
 
