@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 from opendatasci._utils.fs_utils import opendatasci_home_dir
-from opendatasci.tools.mcp import MCPServerSpec, parse_mcp_servers
+from opendatasci.tools.mcp import AGENTIC_MODE_TOGGLES, MCPServerSpec, parse_mcp_servers
 
 _MCP_GLOBAL_CONFIG_PATH = opendatasci_home_dir() / "integrations" / "mcp.json"
 
@@ -22,12 +22,18 @@ def load_global_mcp_servers() -> list[MCPServerSpec]:
                     "type": "http",
                     "headers": {"Authorization": "Bearer ..."}
                 },
-                "another": { "url": "http://localhost:9000", "type": "sse" }
+                "another": {
+                    "url": "http://localhost:9000",
+                    "type": "sse",
+                    "enable_in_execution_mode": false
+                }
             }
         }
 
     ``type`` defaults to ``"http"`` and ``headers`` defaults to ``{}`` when
-    omitted. Returns an empty list when the file is absent, empty, or
+    omitted. A server is enabled in every agentic mode unless an
+    ``enable_in_<mode>_mode`` key (see :data:`~opendatasci.tools.mcp.AGENTIC_MODE_TOGGLES`)
+    turns it off there. Returns an empty list when the file is absent, empty, or
     malformed (a warning is printed to stderr in the latter case).
     """
     config_path = _MCP_GLOBAL_CONFIG_PATH
@@ -59,6 +65,7 @@ def save_global_mcp_servers(servers: list[MCPServerSpec]) -> None:
                 "url": server.url,
                 "type": server.transport.value,
                 **({"headers": server.headers} if server.headers else {}),
+                **{toggle: False for toggle in AGENTIC_MODE_TOGGLES if not getattr(server, toggle)},
             }
             for server in servers
         }

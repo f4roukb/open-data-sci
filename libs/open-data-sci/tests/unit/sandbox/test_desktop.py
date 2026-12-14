@@ -607,7 +607,9 @@ class TestInternalStateIsReadOnly:
         sandbox = DesktopSandbox(workspace_path=tmp_path)
         try:
             assert self._config(sandbox)["network"]["allowed_domains"] == []
-            assert "github.com" in self._config(sandbox, cli=True)["network"]["allowed_domains"]
+            assert {"github.com"} <= set(
+                self._config(sandbox, cli=True)["network"]["allowed_domains"]
+            )
         finally:
             shutil.rmtree(sandbox._policy.session_dir, ignore_errors=True)
 
@@ -763,7 +765,9 @@ class TestPinnedBehaviour:
         wrap, result = await self._run(sandbox, "execute_command", "ls -la", run)
         assert result.success  # type: ignore[attr-defined]
         assert wrap.await_args.args[0] == "ls -la"
-        assert "github.com" in wrap.await_args.kwargs["custom_config"]["network"]["allowed_domains"]
+        assert {"github.com"} <= set(
+            wrap.await_args.kwargs["custom_config"]["network"]["allowed_domains"]
+        )
         assert run.await_args.args[0] == "WRAPPED[ls -la]"
         assert run.await_args.kwargs["cwd"] == str(tmp_path)
         assert "OPENAI_API_KEY" not in run.await_args.kwargs["env"]

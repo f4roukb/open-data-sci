@@ -1704,7 +1704,7 @@ class TestMCPServers:
     async def test_new_mcp_tools_reach_every_mode(self) -> None:
         store = _Servers(MCPServerSpec(name="a", url="http://a"))
         found = MagicMock(spec=MCPTool)
-        found.name = "lookup"
+        found.name, found.server = "lookup", store.servers[0]
         with patch(
             "opendatasci.agents.agents.discover_mcp_tools", AsyncMock(return_value=[])
         ) as discover:
@@ -1719,6 +1719,28 @@ class TestMCPServers:
                     agent._tools_in_notebook_mode,
                 ):
                     assert "lookup" in {tool.name for tool in tools}
+
+    async def test_a_server_turned_off_in_a_mode_leaves_it_next_turn(self) -> None:
+        server = MCPServerSpec(name="a", url="http://a")
+        store = _Servers(server)
+
+        def lookup(spec: MCPServerSpec) -> MagicMock:
+            tool = MagicMock(spec=MCPTool)
+            tool.name, tool.server = "lookup", spec
+            return tool
+
+        with patch(
+            "opendatasci.agents.agents.discover_mcp_tools", AsyncMock(return_value=[])
+        ) as discover:
+            async with _agent_with_overrides_ctx(mcp_server_store=store) as agent:
+                with patch.object(agent, "_build_graph"):  # a mock tool can't be graphed
+                    discover.return_value = [lookup(server)]
+                    await agent._discover_mcp_tools()
+                    off = server.model_copy(update={"enable_in_plan_mode": False})
+                    discover.return_value = [lookup(off)]
+                    await agent._discover_mcp_tools()
+                assert "lookup" in {tool.name for tool in agent._tools_in_default_mode}
+                assert "lookup" not in {tool.name for tool in agent._tools_in_plan_mode}
 
     async def test_a_failing_store_leaves_the_agent_without_mcp_tools(self) -> None:
         store = _Servers(error=RuntimeError("S3 down"))

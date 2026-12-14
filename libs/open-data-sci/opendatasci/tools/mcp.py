@@ -53,7 +53,8 @@ class MCPTransport(StrEnum):
 
 
 class MCPServerSpec(BaseModel):
-    """One configured MCP server: how to connect to it and what to call it."""
+    """One configured MCP server: how to connect to it, what to call it, and
+    the agentic modes its tools are offered in (every mode by default)."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -61,6 +62,21 @@ class MCPServerSpec(BaseModel):
     url: str
     transport: MCPTransport = MCPTransport.HTTP
     headers: dict[str, str] = Field(default_factory=dict)
+    enable_in_execution_mode: bool = True
+    enable_in_plan_mode: bool = True
+    enable_in_self_review_mode: bool = True
+    enable_in_notebook_mode: bool = True
+    enable_in_computer_use_mode: bool = True
+
+
+AGENTIC_MODE_TOGGLES: dict[str, str] = {
+    "enable_in_execution_mode": "Execution mode",
+    "enable_in_plan_mode": "Plan mode",
+    "enable_in_self_review_mode": "Self-review mode",
+    "enable_in_notebook_mode": "Notebook mode",
+    "enable_in_computer_use_mode": "Computer use mode",
+}
+"""Each :class:`MCPServerSpec` field turning a server on or off in an agentic mode, with the mode's label."""
 
 
 def _sanitize_tool_name_part(value: str) -> str:
@@ -237,12 +253,18 @@ def parse_mcp_servers(data: dict[str, Any]) -> list[MCPServerSpec]:
         except ValueError:
             transport = MCPTransport.HTTP
         headers = entry.get("headers")
+        modes = {
+            toggle: entry[toggle]
+            for toggle in AGENTIC_MODE_TOGGLES
+            if isinstance(entry.get(toggle), bool)
+        }
         specs.append(
             MCPServerSpec(
                 name=name,
                 url=entry["url"],
                 transport=transport,
                 headers=headers if isinstance(headers, dict) else {},
+                **modes,
             )
         )
     return specs

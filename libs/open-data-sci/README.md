@@ -224,7 +224,7 @@ Run `/config` (or `/settings` — same command, either name works) to open a nav
 |---------|--------------|
 | **Context** | Autocompaction threshold (tokens after which the context is compacted mid-turn) |
 | **Display** | Theme; Tips (toggle the rotating footer hints); Tool calls (show each tool the agent runs — off by default, so only the agent's running commentary on what it is doing is shown) |
-| **Integrations** | **MCP Servers** — add, verify, or remove [MCP servers](#mcp-servers) the agent can call, either by loading candidates from an `mcp.json` file or entering one manually (name, URL, transport, headers); **Custom skills** — point at a folder of [custom skills](#custom-skills) (applies to the current session only) |
+| **Integrations** | **MCP Servers** — add, verify, or remove [MCP servers](#mcp-servers) the agent can call, either by loading candidates from an `mcp.json` file or entering one manually (name, URL, transport, headers), and pick the agentic modes each server is enabled in; **Custom skills** — point at a folder of [custom skills](#custom-skills) (applies to the current session only) |
 | **Models** | Grouped under **Primary Model** (provider, model) and **Secondary Model** (provider, model) — picking a new provider resets its paired model to that provider's default, and the model choices offered depend on whichever provider is currently selected |
 | **Personalization** | Agent display name |
 | **Providers** | Credentials and endpoints per provider: Anthropic / OpenAI / Google API keys, Azure OpenAI API key and endpoint, Bedrock region, Vertex AI project and location, and the server URL for Ollama / OpenAI-compatible servers. API keys are masked, and credentials are saved to `~/.opendatasci/secrets/api.yaml` (owner-only) |
@@ -348,9 +348,27 @@ Connect the agent to external [Model Context Protocol](https://modelcontextproto
 
 ### From the TUI
 
-The easiest path: `/config` → Integrations → MCP Servers. Load candidate servers from an existing `mcp.json` file (pick which to add — these are added as-is, with no connectivity check), or add one manually (name, URL, transport, headers) — a manually-added server is tested and must connect successfully before it's kept.
+The easiest path: `/config` → Integrations → MCP Servers. Load candidate servers from an existing `mcp.json` file (pick which to add — these are added as-is, with no connectivity check), or add one manually (name, URL, transport, headers) — a manually-added server is tested and must connect successfully before it's kept. Select a server to choose the agentic modes it is enabled in (execution, plan, self-review, notebook, computer use; all by default), or to remove it.
 
 Tools are (re)discovered from every configured server at the start of each turn, not just once at startup, so enabling/disabling tools on the server side takes effect without restarting OpenDataSci.
+
+### Per agentic mode
+
+A server is enabled in every agentic mode unless one of its `enable_in_execution_mode`, `enable_in_plan_mode`, `enable_in_self_review_mode`, `enable_in_notebook_mode` or `enable_in_computer_use_mode` settings is off; its tools are offered only in the modes it is enabled in. For example, a server for driving desktop apps can be kept to computer use mode:
+
+```json
+{
+  "mcpServers": {
+    "desktop-apps": {
+      "url": "http://localhost:8080/mcp",
+      "enable_in_execution_mode": false,
+      "enable_in_plan_mode": false,
+      "enable_in_self_review_mode": false,
+      "enable_in_notebook_mode": false
+    }
+  }
+}
+```
 
 ### Via the SDK
 

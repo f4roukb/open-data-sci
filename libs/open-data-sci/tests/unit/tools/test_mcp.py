@@ -10,6 +10,7 @@ import pytest
 from mcp.types import TextContent
 
 from opendatasci.tools.mcp import (
+    AGENTIC_MODE_TOGGLES,
     MCPServerSpec,
     MCPTool,
     MCPTransport,
@@ -83,6 +84,21 @@ class TestParseMcpServers:
 
     def test_no_mcp_servers_key_returns_empty(self) -> None:
         assert parse_mcp_servers({"other": {}}) == []
+
+    def test_servers_are_enabled_in_every_mode_by_default(self) -> None:
+        [spec] = parse_mcp_servers({"mcpServers": {"a": {"url": "http://localhost:8080"}}})
+        assert all(getattr(spec, toggle) for toggle in AGENTIC_MODE_TOGGLES)
+
+    def test_reads_mode_flags(self) -> None:
+        entry = {"url": "http://localhost:8080", "enable_in_execution_mode": False}
+        [spec] = parse_mcp_servers({"mcpServers": {"a": entry}})
+        assert spec.enable_in_execution_mode is False
+        assert spec.enable_in_computer_use_mode is True
+
+    def test_non_boolean_mode_flag_keeps_the_default(self) -> None:
+        entry = {"url": "http://localhost:8080", "enable_in_plan_mode": "no"}
+        [spec] = parse_mcp_servers({"mcpServers": {"a": entry}})
+        assert spec.enable_in_plan_mode is True
 
 
 # ---------------------------------------------------------------------------

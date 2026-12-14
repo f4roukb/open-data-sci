@@ -2,8 +2,8 @@
 
 from unittest.mock import MagicMock
 
+import pytest
 from langchain_anthropic import ChatAnthropic
-from langchain_aws import ChatBedrockConverse
 from pydantic import BaseModel
 
 from opendatasci.models.factory import bind_structured_output
@@ -22,7 +22,9 @@ class TestBindStructuredOutput:
         llm.with_structured_output.assert_called_once_with(_Schema, method="json_schema")
 
     def test_bedrock_uses_native_json_schema(self) -> None:
-        llm = MagicMock(spec=ChatBedrockConverse)
+        # langchain-aws ships with the optional ``aws`` extra.
+        chat_bedrock_converse = pytest.importorskip("langchain_aws").ChatBedrockConverse
+        llm = MagicMock(spec=chat_bedrock_converse)
         bind_structured_output(llm, _Schema)
         llm.with_structured_output.assert_called_once_with(_Schema, method="json_schema")
 

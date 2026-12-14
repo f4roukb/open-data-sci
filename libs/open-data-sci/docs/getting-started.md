@@ -357,6 +357,8 @@ MCP servers aren't configured per-workspace. Add them either:
 
 - Or by setting `mcp_servers` directly in `OpenDataSciConfig`.
 
+A server is enabled in every agentic mode unless one of its `enable_in_execution_mode`, `enable_in_plan_mode`, `enable_in_self_review_mode`, `enable_in_notebook_mode` or `enable_in_computer_use_mode` keys is `false`; in the TUI, select the server under `/config` → Integrations → MCP Servers to tick its modes.
+
 Only the `http` and `sse` transports are supported.
 
 ### Skills

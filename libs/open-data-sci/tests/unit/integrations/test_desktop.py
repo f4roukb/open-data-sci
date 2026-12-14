@@ -89,6 +89,26 @@ class TestSaveGlobalMcpServers:
         save_global_mcp_servers(servers)
         assert load_global_mcp_servers() == servers
 
+    def test_writes_only_the_modes_a_server_is_off_in(self, _global_mcp_path: Path) -> None:
+        server = MCPServerSpec(name="a", url="http://x", enable_in_plan_mode=False)
+        save_global_mcp_servers([server])
+        entry = json.loads(_global_mcp_path.read_text())["mcpServers"]["a"]
+        assert entry == {"url": "http://x", "type": "http", "enable_in_plan_mode": False}
+
+    def test_mode_flags_round_trip_through_load(self, _global_mcp_path: Path) -> None:
+        servers = [
+            MCPServerSpec(
+                name="a",
+                url="http://x",
+                enable_in_execution_mode=False,
+                enable_in_plan_mode=False,
+                enable_in_self_review_mode=False,
+                enable_in_notebook_mode=False,
+            )
+        ]
+        save_global_mcp_servers(servers)
+        assert load_global_mcp_servers() == servers
+
 
 class TestLoadNamedMcpServers:
     def test_raises_for_missing_file(self, tmp_path: Path) -> None:

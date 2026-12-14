@@ -132,7 +132,7 @@ Each tenant's MCP servers, in the desktop's `mcp.json` format at `s3://<bucket>/
 }}}
 ```
 
-A server whose secret cannot be read is left out, and a missing or malformed file lists none; both are logged. The service needs `s3:GetObject` on the file and `secretsmanager:GetSecretValue` on `arn:aws:secretsmanager:<region>:<account>:secret:opendatasci/*`. An `Agent` without a `mcp_server_store` uses no MCP servers: `OpenDataSciConfig.mcp_servers` is read only by `create_desktop_agent()`. For another backend, implement `BaseMCPServerStore.list_servers()`.
+As on the desktop, `enable_in_<mode>_mode` keys set to `false` keep a server's tools out of those agentic modes. A server whose secret cannot be read is left out, and a missing or malformed file lists none; both are logged. The service needs `s3:GetObject` on the file and `secretsmanager:GetSecretValue` on `arn:aws:secretsmanager:<region>:<account>:secret:opendatasci/*`. An `Agent` without a `mcp_server_store` uses no MCP servers: `OpenDataSciConfig.mcp_servers` is read only by `create_desktop_agent()`. For another backend, implement `BaseMCPServerStore.list_servers()`.
 
 ### Code execution — `AgentCoreSandboxFactory`
 

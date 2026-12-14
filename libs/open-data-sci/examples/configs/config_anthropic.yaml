@@ -96,4 +96,5 @@ autocompaction_threshold: 80000
 #   - name: my-server
 #     url: http://localhost:3000/mcp
 #     transport: http
+#     enable_in_plan_mode: false   # any agentic mode: execution, plan, self_review, notebook, computer_use
 

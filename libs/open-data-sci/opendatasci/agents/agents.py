@@ -75,7 +75,7 @@ from opendatasci.tools.factory import (
     toggleable_tools,
     without_disabled_tools,
 )
-from opendatasci.tools.mcp import MCPTool, discover_mcp_tools
+from opendatasci.tools.mcp import MCPServerSpec, MCPTool, discover_mcp_tools
 from opendatasci.workspace.base import BaseWorkspace
 
 logger = logging.getLogger(__name__)
@@ -429,9 +429,13 @@ class Agent(BaseOpenDataSciAgent):
             return
 
         assert self._tools is not None  # set in __aenter__ before any turn can run
-        current_names = {t.name for t in self._tools if isinstance(t, MCPTool)}
-        new_names = {t.name for t in mcp_tools}
-        if current_names == new_names:
+
+        # A tool's server is compared too: its modes may change, not its tools.
+        def by_name(tools: list[BaseTool]) -> list[tuple[str, MCPServerSpec]]:
+            pairs = [(t.name, t.server) for t in tools if isinstance(t, MCPTool)]
+            return sorted(pairs, key=lambda pair: pair[0])
+
+        if by_name(self._tools) == by_name(mcp_tools):
             return
 
         self._bind_tools([*self._non_mcp_tools, *mcp_tools])

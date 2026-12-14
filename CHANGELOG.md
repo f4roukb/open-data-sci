@@ -18,6 +18,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Serve an agent over the A2A protocol with the new `a2a` extra.
 - The agent can write and improve skills under `.opendatasci/skills/`.
 - Skills can be limited to some modes with `opendatasci-modes: desktop` in their metadata.
+- MCP servers can be limited to some agentic modes with `enable_in_execution_mode`, `enable_in_plan_mode`, `enable_in_self_review_mode`, `enable_in_notebook_mode` and `enable_in_computer_use_mode` (all on by default), in `mcp.json`, `MCPServerSpec` or the TUI's `/config` → Integrations → MCP Servers, where selecting a server now opens its modes and Remove.
 - Model API rejections and refusals are logged at ERROR level.
 - Local models: Qwen 3.5 up to Qwen 4 on `ollama` and `openai_compatible_server`.
 - Most settings are now editable in `/config`, including API keys and provider settings.

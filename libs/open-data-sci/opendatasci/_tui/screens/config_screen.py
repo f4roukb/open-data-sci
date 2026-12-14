@@ -31,17 +31,22 @@ from textual.widgets.option_list import Option
 from opendatasci._tui.config.config_tree import ConfigLeaf, ConfigNode, ConfigOption, diff_values
 from opendatasci._tui.style.theme import active as theme
 from opendatasci.integrations.desktop import load_named_mcp_servers
-from opendatasci.tools.mcp import MCPServerSpec, MCPTransport, check_mcp_server
+from opendatasci.tools.mcp import (
+    AGENTIC_MODE_TOGGLES,
+    MCPServerSpec,
+    MCPTransport,
+    check_mcp_server,
+)
 
 _SAVE = "Save changes"
 _DISCARD = "Discard changes"
 _KEEP_EDITING = "Keep editing"
 
 _MCP_TEXT_MODES = ("mcp_load_path",)
-# Every mode that belongs to an "add a server" sub-flow (load-from-file or
-# manual) — Back/Escape from any of these cancels the whole sub-flow rather
-# than stepping back one field at a time.
-_MCP_WIZARD_MODES = (*_MCP_TEXT_MODES, "mcp_load_select", "mcp_manual_form")
+# Every mode under the MCP server list: adding a server (from a file or
+# manually) or a server's own page — Back/Escape from any of these returns to
+# the list rather than stepping back one field at a time.
+_MCP_WIZARD_MODES = (*_MCP_TEXT_MODES, "mcp_load_select", "mcp_manual_form", "mcp_server")
 _MCP_TRANSPORT_LABELS = {
     MCPTransport.HTTP: "HTTP (Streamable, recommended)",
     MCPTransport.SSE: "SSE (Server-Sent Events, legacy)",
@@ -342,6 +347,12 @@ class _MCPFormAction(Static, can_focus=True):
         self.post_message(_FormNavUp())
 
 
+def _modes_off(server: MCPServerSpec) -> str:
+    """ " · not in: <modes>" for the modes *server* is off in; empty when it is in all."""
+    off = [label for toggle, label in AGENTIC_MODE_TOGGLES.items() if not getattr(server, toggle)]
+    return f" · not in: {', '.join(off)}" if off else ""
+
+
 class ConfigScreen(ModalScreen[None]):
     """Tree-navigable settings panel; staged changes are applied on leaving, if saved."""
 
@@ -437,6 +448,8 @@ class ConfigScreen(ModalScreen[None]):
         self._mcp_candidates: list[MCPServerSpec] = []
         self._mcp_selected: set[int] = set()
         self._mcp_select_cursor: int = 0
+        # The server whose page (its modes, and removing it) is open.
+        self._mcp_server_index: int = 0
         self._mcp_checking: bool = False
         # Fields staged live from the manual-add form (name, url, transport,
         # headers all shown at once) before the final connectivity check.
@@ -483,8 +496,10 @@ class ConfigScreen(ModalScreen[None]):
             hint = _hint_bar([("↑↓", "move"), ("Enter", "select"), ("Esc", "keep editing")])
         elif self._mode == "mcp_list":
             hint = _hint_bar(
-                [("↑↓", "move"), ("Enter", "remove/choose"), ("←", "back"), ("Esc", "close")]
+                [("↑↓", "move"), ("Enter", "open/choose"), ("←", "back"), ("Esc", "close")]
             )
+        elif self._mode == "mcp_server":
+            hint = _hint_bar([("↑↓", "move"), ("Enter", "toggle/remove"), ("←/Esc", "back")])
         elif self._mode == "mcp_load_select":
             hint = _hint_bar(
                 [
@@ -595,8 +610,9 @@ class ConfigScreen(ModalScreen[None]):
         body = self.query_one("#config-body", Vertical)
         options = [
             Option(
-                f"✕ {escape(server.name)} — {escape(server.url)} [dim]({server.transport.value})[/dim]",
-                id=f"remove:{idx}",
+                f"{escape(server.name)} — {escape(server.url)} "
+                f"[dim]({server.transport.value}){_modes_off(server)}[/dim]",
+                id=f"server:{idx}",
             )
             for idx, server in enumerate(self._mcp_servers)
         ]
@@ -605,6 +621,23 @@ class ConfigScreen(ModalScreen[None]):
         option_list = _ConfigOptionList(*options)
         body.mount(option_list)
         option_list.highlighted = self._cursor_by_path.get((*self._path_key(), "mcp_list"), 0)
+        option_list.focus()
+
+    async def _render_mcp_server(self, highlighted: int = 0) -> None:
+        """A server's page: the modes it is enabled in, and removing it."""
+        self._mode = "mcp_server"
+        self._breadcrumb_text()
+        await self._clear_body()
+        body = self.query_one("#config-body", Vertical)
+        server = self._mcp_servers[self._mcp_server_index]
+        options = [
+            Option(f"{'[x]' if getattr(server, toggle) else '[ ]'} {label}", id=f"mode:{toggle}")
+            for toggle, label in AGENTIC_MODE_TOGGLES.items()
+        ]
+        options.append(Option("✕ Remove server", id="remove"))
+        option_list = _ConfigOptionList(*options)
+        body.mount(option_list)
+        option_list.highlighted = highlighted
         option_list.focus()
 
     async def _render_mcp_load_path(self) -> None:
@@ -862,13 +895,26 @@ class ConfigScreen(ModalScreen[None]):
             self._cursor_by_path[(*self._path_key(), "mcp_list")] = (
                 event.option_list.highlighted or 0
             )
-            if option_id.startswith("remove:"):
-                del self._mcp_servers[int(option_id.split(":", 1)[1])]
-                await self._render_mcp_list()
+            if option_id.startswith("server:"):
+                self._mcp_server_index = int(option_id.split(":", 1)[1])
+                await self._render_mcp_server()
             elif option_id == "mcp_load":
                 await self._render_mcp_load_path()
             elif option_id == "mcp_manual":
                 await self._render_mcp_manual_form()
+            return
+
+        if self._mode == "mcp_server":
+            if option_id == "remove":
+                del self._mcp_servers[self._mcp_server_index]
+                await self._render_mcp_list()
+                return
+            toggle = option_id.split(":", 1)[1]
+            server = self._mcp_servers[self._mcp_server_index]
+            self._mcp_servers[self._mcp_server_index] = server.model_copy(
+                update={toggle: not getattr(server, toggle)}
+            )
+            await self._render_mcp_server(event.option_list.highlighted or 0)
             return
 
         if self._mode == "mcp_load_select":

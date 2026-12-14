@@ -22,6 +22,7 @@ from opendatasci.tools.dataset_info import (
     create_update_dataset_info_tools,
 )
 from opendatasci.tools.files import GrepTool, create_file_tools
+from opendatasci.tools.mcp import MCPTool
 from opendatasci.tools.messaging import create_messaging_tools
 from opendatasci.tools.modes import (
     ExitComputerUseModeTool,
@@ -165,6 +166,17 @@ _NOTEBOOK_MODE_ONLY = NOTEBOOK_TOOL_NAMES | {ExitNotebookModeTool.TOOL_NAME}
 _COMPUTER_USE_MODE_ONLY = COMPUTER_USE_TOOL_NAMES | {ExitComputerUseModeTool.TOOL_NAME}
 
 
+def _mode_tools(tools: list[BaseTool], excluded: set[str], toggle: str) -> list[BaseTool]:
+    """*tools* minus the *excluded* ones and the tools of MCP servers whose
+    *toggle* (an :data:`~opendatasci.tools.mcp.AGENTIC_MODE_TOGGLES` field) is off."""
+    return [
+        tool
+        for tool in tools
+        if tool.name not in excluded
+        and not (isinstance(tool, MCPTool) and not getattr(tool.server, toggle))
+    ]
+
+
 def without_disabled_tools(tools: list[BaseTool], disabled: list[str]) -> list[BaseTool]:
     """*tools* minus the *disabled* ones.
 
@@ -202,7 +214,7 @@ def create_plan_mode_tools(execution_tools: list[BaseTool]) -> list[BaseTool]:
         *_NOTEBOOK_MODE_ONLY,
         *_COMPUTER_USE_MODE_ONLY,
     }
-    return [tool for tool in execution_tools if tool.name not in excluded]
+    return _mode_tools(execution_tools, excluded, "enable_in_plan_mode")
 
 
 def create_self_review_mode_tools(execution_tools: list[BaseTool]) -> list[BaseTool]:
@@ -219,7 +231,7 @@ def create_self_review_mode_tools(execution_tools: list[BaseTool]) -> list[BaseT
         *_NOTEBOOK_MODE_ONLY,
         *_COMPUTER_USE_MODE_ONLY,
     }
-    return [tool for tool in execution_tools if tool.name not in excluded]
+    return _mode_tools(execution_tools, excluded, "enable_in_self_review_mode")
 
 
 def create_default_mode_tools(execution_tools: list[BaseTool]) -> list[BaseTool]:
@@ -228,8 +240,8 @@ def create_default_mode_tools(execution_tools: list[BaseTool]) -> list[BaseTool]
     Derived from *execution_tools* (see ``create_execution_mode_tools``):
     drops the notebook and computer-use tools, which only their modes have.
     """
-    excluded = _NOTEBOOK_MODE_ONLY | _COMPUTER_USE_MODE_ONLY
-    return [tool for tool in execution_tools if tool.name not in excluded]
+    excluded = set(_NOTEBOOK_MODE_ONLY | _COMPUTER_USE_MODE_ONLY)
+    return _mode_tools(execution_tools, excluded, "enable_in_execution_mode")
 
 
 def create_notebook_mode_tools(execution_tools: list[BaseTool]) -> list[BaseTool]:
@@ -248,7 +260,7 @@ def create_notebook_mode_tools(execution_tools: list[BaseTool]) -> list[BaseTool
         ExitSelfReviewModeTool.TOOL_NAME,
         *_COMPUTER_USE_MODE_ONLY,
     }
-    return [tool for tool in execution_tools if tool.name not in excluded]
+    return _mode_tools(execution_tools, excluded, "enable_in_notebook_mode")
 
 
 def create_computer_use_mode_tools(execution_tools: list[BaseTool]) -> list[BaseTool]:
@@ -265,4 +277,4 @@ def create_computer_use_mode_tools(execution_tools: list[BaseTool]) -> list[Base
         ExitSelfReviewModeTool.TOOL_NAME,
         *_NOTEBOOK_MODE_ONLY,
     }
-    return [tool for tool in execution_tools if tool.name not in excluded]
+    return _mode_tools(execution_tools, excluded, "enable_in_computer_use_mode")

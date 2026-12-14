@@ -94,7 +94,7 @@ config = OpenDataSciConfig.from_yaml("opendatasci_config.yaml")
 | `database_connections` | `DATABASE_CONNECTIONS` | `{}` | Name → SQLAlchemy URL of each database a desktop agent may query with `query_database` (see the [README](https://github.com/f4roukb/open-data-sci/tree/main/libs/open-data-sci#databases)); queries run outside the sandbox and the agent sees only the names |
 | `disabled_tools` | `DISABLED_TOOLS` | `[]` | Names of [built-in tools](agent.md#built-in-tools) the agent is not given; set per tool in the TUI's `/config` > Tools. Disabling `switch_mode` also removes the plan, self-review, notebook and computer-use modes |
 | `enabled_tools` | `ENABLED_TOOLS` | `[]` | Names of [built-in tools](agent.md#built-in-tools) kept on even if a release ships them off; a tool whose requirement is missing (e.g. `query_database` without `database_connections`) is still left out. A tool in neither list is as shipped |
-| `mcp_servers` | `MCP_SERVERS` | `[]` | MCP servers for a desktop agent (`create_desktop_agent`); an `Agent` you wire yourself gets them from its `mcp_server_store` ([Deploying on AWS](cloud.md#mcp-servers-s3mcpserverstore)) |
+| `mcp_servers` | `MCP_SERVERS` | `[]` | MCP servers for a desktop agent (`create_desktop_agent`), each enabled in every agentic mode unless one of its `enable_in_<mode>_mode` fields (execution, plan, self-review, notebook, computer use) is off; an `Agent` you wire yourself gets them from its `mcp_server_store` ([Deploying on AWS](cloud.md#mcp-servers-s3mcpserverstore)) |
 
 ---
 

@@ -28,6 +28,7 @@ from opendatasci.tools.factory import (
     toggleable_tools,
     without_disabled_tools,
 )
+from opendatasci.tools.mcp import MCPServerSpec, MCPTool, _build_args_model
 from opendatasci.tools.notebooks import NOTEBOOK_TOOL_NAMES
 from opendatasci.workspace.base import BaseWorkspace
 from tests.unit.computer_use.test_base import FakeComputer
@@ -413,3 +414,43 @@ class TestDisabledTools:
         (tool,) = _fake_tools("execute")
         tool.description = "Run Python code\nin the sandbox.\n\nDetails for the model."
         assert toggleable_tools([tool]) == {"execute": "Run Python code in the sandbox."}
+
+
+# ---------------------------------------------------------------------------
+# MCP servers' modes
+# ---------------------------------------------------------------------------
+
+
+def _mcp_tool(name: str, **modes: bool) -> MCPTool:
+    return MCPTool(
+        name=name,
+        description="",
+        args_schema=_build_args_model(name, {}),
+        server=MCPServerSpec(name=name, url=f"http://{name}", **modes),
+        mcp_tool_name=name,
+    )
+
+
+_MODE_TOOLS = {
+    "enable_in_execution_mode": create_default_mode_tools,
+    "enable_in_plan_mode": create_plan_mode_tools,
+    "enable_in_self_review_mode": create_self_review_mode_tools,
+    "enable_in_notebook_mode": create_notebook_mode_tools,
+    "enable_in_computer_use_mode": create_computer_use_mode_tools,
+}
+
+
+class TestServerAgenticModes:
+    @pytest.mark.parametrize("toggle", list(_MODE_TOOLS))
+    def test_a_server_off_in_a_mode_has_no_tools_there(self, toggle: str) -> None:
+        tools = [_mcp_tool("on"), _mcp_tool("off", **{toggle: False})]
+        for mode_flag, mode_tools in _MODE_TOOLS.items():
+            names = {t.name for t in mode_tools(tools)}
+            expected = {"on"} if mode_flag == toggle else {"on", "off"}
+            assert names == expected, mode_flag
+
+    def test_a_server_attached_to_computer_use_mode_only(self) -> None:
+        modes = {toggle: toggle == "enable_in_computer_use_mode" for toggle in _MODE_TOOLS}
+        tools = [_mcp_tool("cu", **modes)]
+        offered = {toggle for toggle, mode_tools in _MODE_TOOLS.items() if mode_tools(tools)}
+        assert offered == {"enable_in_computer_use_mode"}

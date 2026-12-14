@@ -12,6 +12,7 @@ from textual.widgets import Input, ListItem, OptionList, Static
 from opendatasci._tui.config.config_tree import ConfigLeaf, ConfigNode, ConfigOption
 from opendatasci._tui.screens.config_screen import ConfigScreen
 from opendatasci._tui.style import theme
+from opendatasci.tools.mcp import MCPServerSpec
 
 
 class Host(App[None]):
@@ -329,3 +330,66 @@ class TestLeaving:
             assert not h.closed
             assert h.applied == []
             assert h.rows() == ["General", "Tools"]
+
+
+_MCP_TREE = ConfigNode(
+    key="root",
+    label="Configure",
+    children=[
+        ConfigNode(
+            key="mcp", label="MCP Servers", leaf=ConfigLeaf(field="mcp_servers", kind="mcp_servers")
+        )
+    ],
+)
+_ALL_MODES = [
+    "[x] Execution mode",
+    "[x] Plan mode",
+    "[x] Self-review mode",
+    "[x] Notebook mode",
+    "[x] Computer use mode",
+    "✕ Remove server",
+]
+
+
+class McpHarness(Harness):
+    def __init__(self) -> None:
+        self.applied = []
+        self.applied_servers: list[object] = []
+        server = MCPServerSpec(name="srv", url="http://srv")
+        self.screen = ConfigScreen(_MCP_TREE, {}, ["mcp"], self._apply, [server])
+        self.app = Host(self.screen)
+
+    async def _apply(self, changes: dict[str, str], mcp: object) -> str | None:
+        self.applied_servers.append(mcp)
+        return None
+
+
+class TestServerAgenticModes:
+    async def test_a_server_opens_its_modes(self) -> None:
+        h = McpHarness()
+        async with h.app.run_test() as pilot:
+            await pilot.pause()
+            assert h.options()[0] == "srv — http://srv [dim](http)[/dim]"
+            await _press(pilot, "enter")
+            assert h.options() == _ALL_MODES
+
+    async def test_a_mode_turned_off_is_saved(self) -> None:
+        h = McpHarness()
+        async with h.app.run_test() as pilot:
+            await pilot.pause()
+            await _press(pilot, "enter", *["down"] * 4, "enter")
+            assert h.options()[4] == "[ ] Computer use mode"
+            await _press(pilot, "escape")
+            assert h.options()[0].endswith("· not in: Computer use mode[/dim]")
+            await _press(pilot, "escape", "escape", "enter")  # leave, then Save changes
+            [[saved]] = h.applied_servers
+            assert saved == MCPServerSpec(
+                name="srv", url="http://srv", enable_in_computer_use_mode=False
+            )
+
+    async def test_a_server_can_still_be_removed(self) -> None:
+        h = McpHarness()
+        async with h.app.run_test() as pilot:
+            await pilot.pause()
+            await _press(pilot, "enter", *["down"] * 5, "enter")
+            assert h.options() == ["+ Load from config file", "+ Add manually"]
