@@ -84,9 +84,7 @@ class TestOpenFileOnScreen:
         assert computer.opened == [(workspace / _NOTEBOOK, VSCODE)]
         assert "Visual Studio Code" in result
 
-    async def test_the_app_is_required(
-        self, tools: dict[str, Any], computer: FakeComputer
-    ) -> None:
+    async def test_the_app_is_required(self, tools: dict[str, Any], computer: FakeComputer) -> None:
         """Not the file's default app: the user should see the app they expect."""
         with pytest.raises(ValidationError, match="app_id"):
             await _call(tools, "open_file_on_screen", path=_NOTEBOOK)
@@ -115,7 +113,9 @@ class TestOpenFileOnScreen:
     async def test_an_app_that_cannot_open_it_lists_those_that_can(
         self, tools: dict[str, Any], computer: FakeComputer
     ) -> None:
-        result = await _call(tools, "open_file_on_screen", path=_NOTEBOOK, app_id="windsurf.desktop")
+        result = await _call(
+            tools, "open_file_on_screen", path=_NOTEBOOK, app_id="windsurf.desktop"
+        )
         assert computer.opened == []
         assert "windsurf.desktop" in result
         assert "code.desktop" in result

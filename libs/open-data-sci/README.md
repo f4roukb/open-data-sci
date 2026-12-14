@@ -370,6 +370,8 @@ A server is enabled in every agentic mode unless one of its `enable_in_execution
 }
 ```
 
+A `--config` file's `mcp_servers` are used as well; a server in both, by URL, is taken from `mcp.json`, which `/config` edits.
+
 ### Via the SDK
 
 ```python

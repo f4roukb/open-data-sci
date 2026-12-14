@@ -2293,3 +2293,46 @@ class TestSetDeepLearning:
 
         assert controller.base_config.deep_learning is True
         assert "deep_learning" in controller.base_config.model_fields_set
+
+
+# ---------------------------------------------------------------------------
+# CLIController — MCP servers from a --config file and from mcp.json
+# ---------------------------------------------------------------------------
+
+
+class TestMcpServersFromConfigFile:
+    async def test_boot_uses_the_config_file_servers_and_mcp_json(self, mock_ui: MagicMock) -> None:
+        from opendatasci.tools.mcp import MCPServerSpec
+
+        from_file = MCPServerSpec(name="file-only", url="http://a")
+        overridden = MCPServerSpec(name="old", url="http://b")
+        from_json = [
+            MCPServerSpec(name="new", url="http://b"),
+            MCPServerSpec(name="c", url="http://c"),
+        ]
+        ctrl = CLIController(
+            ui=mock_ui,
+            workspace_path="/fake/data.csv",
+            datasci_config=OpenDataSciConfig(mcp_servers=[from_file, overridden]),
+            session_id="cafebabe",
+        )
+        agent = MagicMock()
+        agent.__aenter__ = AsyncMock(return_value=agent)
+        agent.__aexit__ = AsyncMock(return_value=None)
+        agent._workspace.get_reference.return_value = "/tmp/fake_workspace"
+        create_agent = MagicMock(return_value=agent)
+        info = MagicMock(is_directory=False, workspaces=[{"name": "data.csv"}], workspace_count=1)
+
+        with (
+            patch("pathlib.Path.is_file", return_value=True),
+            patch("pathlib.Path.is_dir", return_value=False),
+            patch("opendatasci._tui.controller.create_desktop_agent", create_agent),
+            patch("opendatasci._tui.controller.OpenDataSciTuiService"),
+            patch("opendatasci._tui.session.CLISessionInfo.from_path", return_value=info),
+            patch("opendatasci._tui.controller.load_global_mcp_servers", return_value=from_json),
+            patch("pathlib.Path.resolve", return_value=Path("/fake/data.csv")),
+        ):
+            await ctrl.boot()
+
+        # mcp.json's entry wins for a URL in both: it is the one /config edits.
+        assert create_agent.call_args.kwargs["config"].mcp_servers == [from_file, *from_json]

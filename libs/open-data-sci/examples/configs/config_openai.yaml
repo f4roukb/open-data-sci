@@ -75,9 +75,9 @@ database_connections: {}
 
 # ── MCP tool servers ──────────────────────────────────────────────────────────
 # Remote MCP servers (http or sse) whose tools the agent discovers every turn.
-# Read by the SDK (OpenDataSciConfig.from_yaml, then create_desktop_agent).
-# The TUI uses ~/.opendatasci/integrations/mcp.json instead (same fields),
-# edited live from /config > Integrations > MCP Servers.
+# The TUI adds the servers of ~/.opendatasci/integrations/mcp.json (same
+# fields), edited live from /config > Integrations > MCP Servers; a server in
+# both, by URL, is taken from mcp.json.
 mcp_servers: []
 # mcp_servers:
 #   - name: my-server

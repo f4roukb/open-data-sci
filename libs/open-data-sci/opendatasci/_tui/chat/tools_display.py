@@ -186,7 +186,9 @@ register(
     ExitComputerUseModeTool.TOOL_NAME,
     ToolDisplay(label="Leaving computer use mode", summary_arg="summary"),
 )
-register(OpenFileOnScreenTool.TOOL_NAME, ToolDisplay(label="Opening in an app", summary_arg="summary"))
+register(
+    OpenFileOnScreenTool.TOOL_NAME, ToolDisplay(label="Opening in an app", summary_arg="summary")
+)
 register(
     ListDesktopWindowsTool.TOOL_NAME, ToolDisplay(label="Listing windows", summary_arg="summary")
 )

@@ -112,7 +112,7 @@ The tools the agent is given, by name: the names `disabled_tools` and `enabled_t
 | `list_skills`, `load_skill` | List the skills and load one, or a file bundled with it ([Skills](skills.md)) | Always |
 | `switch_mode` | Enters plan, self-review, notebook or computer-use mode; `exit_plan_mode`, `exit_self_review_mode`, `exit_notebook_mode` and `exit_computer_use_mode` leave them and go with it | Always (notebook mode with a notebook manager, computer-use mode with a computer-use manager) |
 | `list_notebooks`, `grep_notebook`, `read_notebook`, `read_notebook_cell`, `edit_notebook_cell`, `modify_notebook_cell_type`, `delete_notebook_cell`, `move_notebook_cell`, `clear_notebook_outputs`, `execute_notebook_cell`, `restart_notebook_kernel`, `interrupt_notebook_kernel` | Work in notebooks ([Notebooks](session.md#notebooks)) | In notebook mode, with a notebook manager |
-| `open_file`, `list_desktop_windows`, `take_screenshot` | Open workspace files in the user's apps and see their screen ([Computer Use](computer_use.md)) | In computer-use mode, with a computer-use manager and a local workspace |
+| `open_file_on_screen`, `list_desktop_windows`, `take_screenshot` | Open workspace files in the user's apps and see their screen ([Computer Use](computer_use.md)) | In computer-use mode, with a computer-use manager and a local workspace |
 | `task` | Spawns workers for independent subtasks ([Background Tasks](tasks.md)) | Always |
 | `check_task`, `list_tasks`, `monitor_task`, `stop_task` | Follow and stop background tasks | Always |
 | `list_agents`, `message_agent` | List and message the other agents in the workspace ([Agent Messaging](communication.md)) | With a `cross_session_manager` |

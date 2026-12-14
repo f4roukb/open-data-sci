@@ -636,8 +636,10 @@ Examples:
         datasci_config = OpenDataSciConfig()
         yaml_data = {}
 
+    # Saved settings fill in only what the --config file leaves unset.
+    saved = {k: v for k, v in {**secrets, **settings}.items() if k not in yaml_data}
     overrides: dict[str, object] = {}
-    _apply_global_config_fallback(overrides, {**secrets, **settings})
+    _apply_global_config_fallback(overrides, saved)
     overrides, coerce_error = _coerce_config_values(overrides)
     if coerce_error is not None:
         logger.warning("Dropping invalid persisted config value: %s", coerce_error)

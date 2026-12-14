@@ -239,15 +239,24 @@ class CLIController:
         """Record the user's deep-learning choice (made in the environment setup step)."""
         self._base_config = self._base_config.model_copy(update={"deep_learning": enabled})
 
+    def _agent_mcp_servers(self, global_servers: list[MCPServerSpec]) -> list[MCPServerSpec]:
+        """The --config file's MCP servers, then *global_servers* (``mcp.json``'s).
+
+        A server in both, by URL, is ``mcp.json``'s: that is the one /config edits.
+        """
+        urls = {server.url for server in global_servers}
+        from_file = [s for s in self._base_config.mcp_servers if s.url not in urls]
+        return [*from_file, *global_servers]
+
     # ── Boot ──────────────────────────────────────────────────────────────────
 
     async def boot(self) -> None:
         ui = self._ui
 
         try:
-            mcp_servers = load_global_mcp_servers()
-
-            cfg = self._base_config.model_copy(update={"mcp_servers": mcp_servers})
+            cfg = self._base_config.model_copy(
+                update={"mcp_servers": self._agent_mcp_servers(load_global_mcp_servers())}
+            )
             self._cfg = cfg
 
             agent = await self._exit_stack.enter_async_context(
@@ -1027,7 +1036,9 @@ class CLIController:
         try:
             if mcp_servers is None:
                 mcp_servers = load_global_mcp_servers()
-            cfg = new_base_config.model_copy(update={"mcp_servers": mcp_servers})
+            cfg = new_base_config.model_copy(
+                update={"mcp_servers": self._agent_mcp_servers(mcp_servers)}
+            )
             agent = await exit_stack.enter_async_context(
                 create_desktop_agent(self._workspace_path, config=cfg)
             )

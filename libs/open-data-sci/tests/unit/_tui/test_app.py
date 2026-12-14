@@ -129,6 +129,22 @@ class TestMainArgparse:
         assert cfg.secondary_provider == "anthropic"
         assert cfg.secondary_model == "claude-haiku-5-5"
 
+    def test_config_file_wins_over_saved_settings(self, tmp_path: Path) -> None:
+        yaml_file = tmp_path / "cfg.yaml"
+        yaml_file.write_text("name: FromFile\ndisabled_tools: []\n")
+        app_cls = self._run_main(
+            ["data.csv", "--config", str(yaml_file)],
+            settings={
+                "name": "Saved",
+                "disabled_tools": ["web_search"],
+                "model": "claude-opus-5-5",
+            },
+        )
+        cfg = app_cls.call_args[1]["datasci_config"]
+        assert cfg.name == "FromFile"
+        assert cfg.disabled_tools == []
+        assert cfg.model == "claude-opus-5-5"  # not in the file: the saved setting applies
+
     def test_tool_calls_are_hidden_by_default(self) -> None:
         assert self._run_main(["data.csv"]).call_args[1]["show_tool_calls"] is False
 
