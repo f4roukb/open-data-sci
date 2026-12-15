@@ -274,62 +274,6 @@ class TestStreamEventProcessor:
         assert len(tool_results) == 1
         assert tool_results[0].tool_call_id == "msg-tc"
 
-    def test_process_tool_end_image_artifact_emits_image_render_event(self) -> None:
-        p = self._proc()
-        tool_msg = ToolMessage(
-            content="Displayed image: /ws/chart.png",
-            tool_call_id="tc-img",
-            artifact={"kind": "image", "path": "/ws/chart.png", "caption": "Revenue"},
-        )
-        event = {"event": "on_tool_end", "data": {"output": tool_msg}}
-        results = p.process_event(event)
-        image_events = [e for e in results if e.type == "image_render"]
-        assert len(image_events) == 1
-        assert image_events[0].path == "/ws/chart.png"
-        assert image_events[0].caption == "Revenue"
-        assert image_events[0].tool_call_id == "tc-img"
-
-    def test_process_tool_end_image_artifact_still_emits_tool_result(self) -> None:
-        """The image_render event is additional — the ordinary tool_result must still fire."""
-        p = self._proc()
-        tool_msg = ToolMessage(
-            content="Displayed image: /ws/chart.png",
-            tool_call_id="tc-img",
-            artifact={"kind": "image", "path": "/ws/chart.png", "caption": ""},
-        )
-        event = {"event": "on_tool_end", "data": {"output": tool_msg}}
-        results = p.process_event(event)
-        tool_results = [e for e in results if e.type == "tool_result"]
-        assert len(tool_results) == 1
-        assert tool_results[0].content == "Displayed image: /ws/chart.png"
-
-    def test_process_tool_end_non_image_artifact_kind_ignored(self) -> None:
-        p = self._proc()
-        tool_msg = ToolMessage(
-            content="result", tool_call_id="tc1", artifact={"kind": "something_else"}
-        )
-        event = {"event": "on_tool_end", "data": {"output": tool_msg}}
-        results = p.process_event(event)
-        assert not any(e.type == "image_render" for e in results)
-
-    def test_process_tool_end_no_artifact_emits_no_image_render_event(self) -> None:
-        p = self._proc()
-        tool_msg = ToolMessage(content="result", tool_call_id="tc1")
-        event = {"event": "on_tool_end", "data": {"output": tool_msg}}
-        results = p.process_event(event)
-        assert not any(e.type == "image_render" for e in results)
-
-    def test_process_tool_end_failed_render_image_artifact_none_emits_no_event(self) -> None:
-        """render_image returns (error_message, None) on validation failure —
-        no image_render event should fire when there is nothing to render."""
-        p = self._proc()
-        tool_msg = ToolMessage(
-            content="'bad.png' is not a valid image file.", tool_call_id="tc1", artifact=None
-        )
-        event = {"event": "on_tool_end", "data": {"output": tool_msg}}
-        results = p.process_event(event)
-        assert not any(e.type == "image_render" for e in results)
-
     def test_process_tool_error_emits_error_tool_result(self) -> None:
         """When a tool raises instead of returning, LangChain emits on_tool_error
         rather than on_tool_end. Without a handler, no tool_result is ever
@@ -810,6 +754,18 @@ class TestStreamEventProcessor:
         # pre-mount the ephemeral block before upgrading it.
         assert results.index(comm_events[0]) < results.index(call_events[0])
 
+    @pytest.mark.parametrize("args", [{"query": "X"}, {"communication": None, "query": "X"}])
+    def test_a_tool_call_without_communication_emits_no_update(self, args: dict) -> None:
+        p = self._proc()
+        ai_msg = AIMessage(
+            content="", tool_calls=[{"name": "web_search", "args": args, "id": "tc1"}]
+        )
+        results = p.process_event(
+            {"event": "on_chain_end", "name": "agent", "data": {"output": {"messages": [ai_msg]}}}
+        )
+
+        assert [e.type for e in results if e.type.startswith("tool_")] == ["tool_call"]
+
     def test_tool_communication_not_duplicated_when_streaming_already_emitted_it(self) -> None:
         """If _handle_stream already emitted tool_communication during streaming,
         _handle_chain_end must not emit a duplicate."""
@@ -1117,41 +1073,23 @@ class TestSpawnWorkersToolCall:
         return AgentTurnStreamProcessor()
 
     def test_task_emits_tool_call_with_task_metadata(self) -> None:
-        from opendatasci.tools.factory import ToolName
+        from opendatasci.tools.tasks import TaskTool
 
         tc = {
-            "name": ToolName.TASK,
+            "name": TaskTool.TOOL_NAME,
             "args": {"subtasks": [{"summary": "Analyse"}, {"summary": "Plot"}]},
             "id": "sw1",
         }
         results = self._proc().process_event(_chain_end_with_tool_calls([tc]))
         tool_calls = [e for e in results if e.type == "tool_call"]
         assert len(tool_calls) == 1
-        assert tool_calls[0].tool == ToolName.TASK
-
-    def test_task_tool_metadata_survives_str_roundtrip(self) -> None:
-        """Regression: ``ToolName`` is a (str, Enum), so ``str(member)`` yields
-        ``'ToolName.TASK'`` rather than ``'task'``. The
-        presenter does ``str(event.tool)`` before comparing against
-        ``ToolName.TASK`` — storing the enum here would cause that
-        comparison to silently fail and the worker rows would never render."""
-        from opendatasci.tools.factory import ToolName
-
-        tc = {
-            "name": ToolName.TASK,
-            "args": {"subtasks": [{"summary": "Analyse"}]},
-            "id": "sw1",
-        }
-        results = self._proc().process_event(_chain_end_with_tool_calls([tc]))
-        tool_call = next(e for e in results if e.type == "tool_call")
-        # This is the exact comparison the presenter performs.
-        assert str(tool_call.tool) == ToolName.TASK
+        assert tool_calls[0].tool == TaskTool.TOOL_NAME
 
     def test_task_extracts_summaries_from_subtasks(self) -> None:
-        from opendatasci.tools.factory import ToolName
+        from opendatasci.tools.tasks import TaskTool
 
         tc = {
-            "name": ToolName.TASK,
+            "name": TaskTool.TOOL_NAME,
             "args": {"subtasks": [{"summary": "Train"}, {"summary": "Evaluate"}]},
             "id": "sw1",
         }
@@ -1161,10 +1099,10 @@ class TestSpawnWorkersToolCall:
 
     def test_task_fills_default_summary_when_missing(self) -> None:
         """A subtask dict without ``summary`` must fall back to ``WorkerAgent {i+1}``."""
-        from opendatasci.tools.factory import ToolName
+        from opendatasci.tools.tasks import TaskTool
 
         tc = {
-            "name": ToolName.TASK,
+            "name": TaskTool.TOOL_NAME,
             "args": {"subtasks": [{"summary": "Train"}, {}]},  # second subtask has no summary
             "id": "sw1",
         }
@@ -1174,10 +1112,10 @@ class TestSpawnWorkersToolCall:
 
     def test_task_non_dict_subtask_falls_back_to_default(self) -> None:
         """If ``subtasks`` contains non-dict entries the placeholder name is used."""
-        from opendatasci.tools.factory import ToolName
+        from opendatasci.tools.tasks import TaskTool
 
         tc = {
-            "name": ToolName.TASK,
+            "name": TaskTool.TOOL_NAME,
             "args": {"subtasks": ["not a dict"]},
             "id": "sw1",
         }
@@ -1186,10 +1124,10 @@ class TestSpawnWorkersToolCall:
         assert tool_call.task_summaries == ["WorkerAgent 1"]
 
     def test_task_empty_subtasks_yields_empty_summaries(self) -> None:
-        from opendatasci.tools.factory import ToolName
+        from opendatasci.tools.tasks import TaskTool
 
         tc = {
-            "name": ToolName.TASK,
+            "name": TaskTool.TOOL_NAME,
             "args": {"subtasks": []},
             "id": "sw1",
         }
@@ -1198,10 +1136,10 @@ class TestSpawnWorkersToolCall:
         assert tool_call.task_summaries == []
 
     def test_task_metadata_carries_tool_call_id(self) -> None:
-        from opendatasci.tools.factory import ToolName
+        from opendatasci.tools.tasks import TaskTool
 
         tc = {
-            "name": ToolName.TASK,
+            "name": TaskTool.TOOL_NAME,
             "args": {"subtasks": []},
             "id": "sw-abc",
         }
@@ -1212,10 +1150,10 @@ class TestSpawnWorkersToolCall:
     def test_task_no_summary_key_in_metadata(self) -> None:
         """The task branch returns early before the generic ``summary``
         is computed — only ``task_summaries`` should be present."""
-        from opendatasci.tools.factory import ToolName
+        from opendatasci.tools.tasks import TaskTool
 
         tc = {
-            "name": ToolName.TASK,
+            "name": TaskTool.TOOL_NAME,
             "args": {"subtasks": [{"summary": "A"}]},
             "id": "sw1",
         }

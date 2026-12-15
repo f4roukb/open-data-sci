@@ -40,11 +40,10 @@ class TestCreateOpenAIPrimaryModel:
         create_openai_model(config)
         assert fake_chat_openai["model"] == config.model
 
-    def test_temperature_propagated_from_config(self, fake_chat_openai) -> None:
-        # OpenAI does not have extended thinking, so the user-set temperature is honoured.
-        config = OpenDataSciConfig(provider="openai", primary_temperature=0.42)  # type: ignore[arg-type]
+    def test_temperature_not_sent(self, fake_chat_openai) -> None:
+        config = OpenDataSciConfig(provider="openai")  # type: ignore[arg-type]
         create_openai_model(config)
-        assert fake_chat_openai["temperature"] == 0.42
+        assert "temperature" not in fake_chat_openai
 
     def test_reasoning_effort_set_to_medium(self, fake_chat_openai) -> None:
         create_openai_model(OpenDataSciConfig(provider="openai"))  # type: ignore[arg-type]
@@ -80,9 +79,9 @@ class TestCreateOpenAISecondaryModel:
         create_openai_secondary_model(config)
         assert fake_chat_openai["model"] == "gpt-mini-test"
 
-    def test_temperature_is_zero(self, fake_chat_openai) -> None:
+    def test_temperature_not_sent(self, fake_chat_openai) -> None:
         create_openai_secondary_model(OpenDataSciConfig(provider="openai"))  # type: ignore[arg-type]
-        assert fake_chat_openai["temperature"] == 0
+        assert "temperature" not in fake_chat_openai
 
     def test_max_tokens_is_capped_low(self, fake_chat_openai) -> None:
         create_openai_secondary_model(OpenDataSciConfig(provider="openai"))  # type: ignore[arg-type]

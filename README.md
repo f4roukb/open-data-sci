@@ -12,7 +12,7 @@
 
 </div>
 
-OpenDataSci is a secure AI agent specialized in data science and machine learning. It works autonomously: plans, codes, corrects itself, iterates, and accumulates knowledge about your data across sessions. A from-scratch run scored **top-30% among 3,000+ teams** in a live Kaggle competition, with **zero guidance**. OpenDataSci runs anywhere: It ships to run locally on your **Linux/macOS device** offering a Claude-Code-adjacent experience, it's **cloud-portable** (AWS, GCP, Azure), and is compatible with **self-hosted deployments** (any OpenAI-compatible server). 
+OpenDataSci is a secure AI agent specialized in data science and machine learning. It works autonomously: plans, codes, corrects itself, iterates, and accumulates knowledge about your data across sessions. A from-scratch run scored **top-30% among 3,000+ teams** in a live Kaggle competition, with **zero guidance**. OpenDataSci runs anywhere: It runs on your **Linux/macOS desktop**, offering a Claude-Code-adjacent experience, it runs in the **AWS cloud** as a stateless, multi-tenant service, its swappable backends leave room for other cloud providers, technologies and stacks, and it is compatible with **self-hosted deployments** (any OpenAI-compatible server). 
 
 <div align="center">
   <img src="resources/demo/run-open-data-sci-fast.gif" alt="OpenDataSci demo" width="95%" />
@@ -25,7 +25,8 @@ OpenDataSci is a secure AI agent specialized in data science and machine learnin
 - [Benchmark](#benchmark)
 - [What does OpenDataSci do?](#what-it-does)
 - [Supported LLM providers](#supported-llm-providers)
-- [Cloud portability](#cloud-portability)
+- [Desktop and AWS cloud](#desktop-and-aws-cloud)
+- [Architecture](#architecture)
 - [Built-in ML library surface](#built-in-ml-library-surface)
 - [Documentation](#documentation)
 - [Setup](#setup)
@@ -59,13 +60,16 @@ Most "AI for data" tools turn you into the bottleneck. Every experiment starts w
 | **Near-zero config** | Point it at your data and go — a setup wizard walks you through provider/model choice on first run |
 | **Full workflow** | EDA, cleaning, feature engineering, modelling, evaluation, visualisation, reporting |
 | **Self-correcting** | Reviews and revises its own steps, and recovers from wrong turns without starting over |
-| **Sandboxed execution** | Runs real Python safely inside your workspace |
+| **Sandboxed execution** | Runs shell commands, Python included, safely inside your workspace |
+| **Notebooks** | Works step by step in Jupyter notebooks you can open: code, outputs and charts, reproducible, and your own edits are kept |
+| **Computer use** | Opens its work in your apps (e.g., a notebook in VS Code) and looks at your screen, with your approval |
 | **Parallel agents** | Up to 3 concurrent subagents running parallel code executions — in the background, non-blocking |
 | **Per-project knowledge accumulation** | Data schema, profiles, and notes carry over across sessions |
-| **Skills** | Built-in skills (e.g., Data Science, Machine Learning) plus bring-your-own via Markdown files in `.opendatasci/skills/` |
+| **Skills** | Built-in skills (e.g., Data Science, Machine Learning) plus your own in the open [Agent Skills](https://agentskills.io/specification) format, in `.opendatasci/skills/`. The agent can write them too |
 | **Web search** | Look up papers, docs, and library changelogs mid-analysis |
 | **MCP** | Connect internal tools, databases, and proprietary APIs |
-| **Built-in TUI** | Use within your development environment (e.g., VSCode, Cursor) or from any terminal |
+| **A2A** | Serve the agent to other agents over the A2A protocol, from a web app you own |
+| **Built-in TUI** | Use within your development environment (e.g., VSCode, Cursor) or from any terminal. It shows what the agent is doing as one running commentary |
 | **Human-in-the-loop** | Pauses at genuine decision forks, then gets on with it |
 
 ---
@@ -87,33 +91,31 @@ You can take it a step further and mix providers within a single session: one mo
 
 ---
 
-## Cloud portability
+## Desktop and AWS cloud
 
-Every stateful dependency the agent relies on is built behind a swappable interface rather than tied to your local machine. The shipped implementations all run locally, but the architecture lets you replace any of them with a cloud-backed equivalent without touching the agent itself. See [Cloud Portability](libs/open-data-sci/README.md#cloud-portability) in the library README, including the full [table of dependencies and their recommended cloud implementations](libs/open-data-sci/README.md#dependencies-and-their-interfaces).
+OpenDataSci runs both on your desktop and in the AWS cloud. Every stateful dependency the agent relies on is built behind a swappable interface: the desktop implementations are the defaults, and AWS ones (S3, DynamoDB, Bedrock AgentCore) turn the agent into a stateless, multi-tenant service. Support for other cloud providers, technologies and stacks can be added by implementing the same interfaces, without touching the agent itself. See [Desktop and AWS Cloud](libs/open-data-sci/README.md#desktop-and-aws-cloud) in the library README, and the [table of dependencies and their implementations](https://opendatasci.readthedocs.io/en/latest/api/#desktop-and-aws-cloud).
+
+---
+
+## Architecture
+
+<div align="center">
+  <img src="design/architecture.png" alt="OpenDataSci architecture" width="100%" />
+</div>
+
+The agent is one LangGraph state machine (plan, execute, notebook, computer use, self-review) that is handed every dependency it relies on. The desktop and AWS columns show what each dependency is backed by in each mode. The TUI, the Python SDK and the A2A routes are the three ways in.
 
 ---
 
 ## Built-in ML library surface
 
-No setup friction. OpenDataSci ships with the complete stack a practitioner would need.
+No setup friction. On the desktop, the agent's code runs in a managed Python environment, created on first launch, that the agent can extend from an allowlist of trusted packages.
 
-| Domain | Libraries |
-|--------|-----------|
-| DataFrames | Polars, Pandas |
-| Database connectivity | DuckDB |
-| File formats | Excel/Parquet/Feather (via Pandas), XML (lxml) |
-| Numerics | NumPy, SciPy |
-| Classical ML | scikit-learn, LightGBM, CatBoost, XGBoost, statsmodels |
+| | Libraries |
+|--|--|
+| Preinstalled | Polars, Pandas, DuckDB, NumPy, SciPy, scikit-learn, statsmodels, matplotlib, seaborn, plotly, Excel/Parquet/Feather readers, lxml |
+| Installed by the agent when needed | LightGBM, XGBoost, CatBoost, Optuna, SHAP, MLflow, Prophet, PyOD, imbalanced-learn, UMAP, NetworkX, category-encoders, InterpretML, and database/cloud clients |
 | Deep learning *(optional)* | PyTorch, JAX, Flax, Optax, Transformers, Sentence-Transformers |
-| AutoML / tuning | Optuna |
-| Forecasting | Prophet |
-| Interpretability | SHAP |
-| Anomaly detection | PyOD |
-| Imbalanced data | imbalanced-learn |
-| Dimensionality reduction | UMAP |
-| Graph analysis | NetworkX |
-| Feature engineering | category-encoders |
-| Visualisation | matplotlib, seaborn, plotly |
 
 ---
 
@@ -131,11 +133,12 @@ Full installation and configuration instructions are in the [library README](lib
 
 ## Examples
 
-The [examples directory](libs/open-data-sci/examples/README.md) covers every supported provider across three usage patterns:
+The [examples directory](libs/open-data-sci/examples/README.md) covers every supported provider across five usage patterns:
 
 - **TUI walkthroughs**: interactive sessions with slash commands, file attachments, and keyboard shortcuts
 - **Batch scripts**: run the agent autonomously with no human in the loop
 - **Jupyter notebooks**: end-to-end ML workflows with the agent kept alive across cells
+- **A2A service**: a FastAPI app serving the agent over HTTP, locally or stateless on AWS
 - **YAML config files**: annotated provider configurations ready to drop in
 
 ---
@@ -151,5 +154,5 @@ The benchmark above was a from-scratch run with no expert guidance. With yours, 
 ---
 
 <div align="center">
-  <sub>Licensed under Apache 2.0 · Copyright 2026 Farouk Boukil</sub>
+  <sub>Licensed under Apache 2.0 · Copyright 2027 Farouk Boukil</sub>
 </div>

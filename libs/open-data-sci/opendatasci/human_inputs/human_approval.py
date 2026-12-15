@@ -10,11 +10,10 @@ import logging
 from abc import ABC, abstractmethod
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from langgraph.types import interrupt
 from pydantic import BaseModel, Field
 
 from opendatasci._utils.pydantic_utils import FrozenStrictBaseModel
-from opendatasci.agents.interrupts import InterruptKind
+from opendatasci.agents.interrupts import ApprovalRequest, ask_user
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.models.factory import bind_structured_output, create_secondary_model
 
@@ -78,7 +77,7 @@ class CommandImpactAssessment(FrozenStrictBaseModel):
 
 _ASSESSMENT_SYSTEM_PROMPT = """\
 You are a safety reviewer for an AI data-science agent that runs on the user's \
-own machine. The agent wants to execute a CLI command inside the user's active \
+own machine. The agent wants to run a shell command inside the user's active \
 workspace directory and needs the user's explicit approval first.
 
 Your job is to brief the user so they can make an informed yes/no decision: \
@@ -104,16 +103,23 @@ class HumanApprovalBaseManager(ABC):
         Returns ``True`` when the user approves execution, ``False`` otherwise.
         """
 
+    @abstractmethod
+    async def ask_for_approval(self, action: str, description: str, heads_up: str = "") -> bool:
+        """Pause the agent and ask the user to approve *action*, which the
+        caller describes itself: *description* says what it does, *heads_up*
+        warns of its consequences, if any.
+
+        Returns ``True`` when the user approves it, ``False`` otherwise.
+        """
+
 
 class HumanApprovalManager(HumanApprovalBaseManager):
     """LLM-backed approval manager using LangGraph's ``interrupt()`` mechanism.
 
     The secondary model generates a :class:`CommandImpactAssessment` for the
     command, then the graph is paused with an interrupt payload carrying the
-    assessment; the caller resumes it with the user's answer.  The secondary
-    model is used because it has extended thinking disabled: structured output
-    forces ``tool_choice``, which providers such as Anthropic reject when
-    thinking is enabled (as it is on the primary model).
+    assessment; the caller resumes it with the user's answer.  The cheaper
+    secondary model is used because the assessment is a short, auxiliary task.
 
     If the assessment call fails, approval is still requested — the prompt
     falls back to showing the raw command with a warning instead of silently
@@ -139,13 +145,13 @@ class HumanApprovalManager(HumanApprovalBaseManager):
                 description=f"The agent wants to run this command in your workspace: {command}",
                 heads_up=_FALLBACK_HEADS_UP,
             )
-        consent: bool = interrupt(
-            {
-                "kind": InterruptKind.APPROVAL_REQUIRED,
-                "command": command,
-                "description": assessment.description,
-                "heads_up": assessment.heads_up or "",
-            }
+        return await self.ask_for_approval(
+            command, assessment.description, heads_up=assessment.heads_up or ""
+        )
+
+    async def ask_for_approval(self, action: str, description: str, heads_up: str = "") -> bool:
+        consent: bool = ask_user(
+            ApprovalRequest(command=action, description=description, heads_up=heads_up)
         )
         return consent
 

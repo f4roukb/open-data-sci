@@ -13,8 +13,9 @@ from langchain_core.messages import SystemMessage
 
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.prompts.builders import SystemContextBuilder as SystemPromptBuilder
+from opendatasci.prompts.builders import modes_prompt
 from opendatasci.prompts.prompt_templates import MAIN_SYSTEM_PROMPT, PLAN_MODE_SYSTEM_PROMPT
-from opendatasci.skills.base import Skill, SkillDomain
+from opendatasci.skills.base import Skill, SkillFile
 
 
 def _make_active_skills(skill_prompt: str | None) -> list[Skill]:
@@ -67,7 +68,9 @@ class TestSystemPromptBuilderBuild:
 
     def test_normal_mode_uses_system_prompt(self) -> None:
         builder = self._make()
-        assert MAIN_SYSTEM_PROMPT.format(name="Sai") in _all_text(builder.build())
+        assert MAIN_SYSTEM_PROMPT.format(name="Sai", modes=modes_prompt()) in _all_text(
+            builder.build()
+        )
 
     def test_plan_mode_uses_plan_prompt(self) -> None:
         builder = self._make(is_plan_mode=True)
@@ -120,7 +123,7 @@ class TestSystemPromptBuilderBuild:
         ):
             builder = self._make(provider=provider)
             text = _all_text(builder.build())
-            assert MAIN_SYSTEM_PROMPT.format(name="Sai") in text, provider
+            assert MAIN_SYSTEM_PROMPT.format(name="Sai", modes=modes_prompt()) in text, provider
 
     def test_only_base_message_when_no_skill(self) -> None:
         builder = self._make()
@@ -145,48 +148,40 @@ class TestSystemPromptBuilderBuild:
         assert len(messages) == 2
 
 
-class TestSystemPromptBuilderDomain:
+class TestSystemPromptBuilderSkillFile:
     def _make(
         self,
         provider: str = "anthropic",
-        domain_content: str | None = None,
         skill_prompt: str | None = None,
+        file_content: str | None = None,
     ) -> SystemPromptBuilder:
         config = OpenDataSciConfig(provider=provider)  # type: ignore[arg-type]
         builder = SystemPromptBuilder(config=config)
         active_skills = _make_active_skills(skill_prompt)
-        domain = SkillDomain(name="m", content=domain_content) if domain_content else None
+        files = (
+            [SkillFile(skill="m", path="references/r.md", content=file_content)]
+            if file_content
+            else []
+        )
         builder.build = partial(
-            builder.build, active_skills=active_skills, active_skill_domain=domain
+            builder.build, active_skills=active_skills, active_skill_files=files
         )
         return builder
 
-    def test_no_domain_message_when_none(self) -> None:
+    def test_no_file_message_when_none(self) -> None:
         builder = self._make()
         assert len(builder.build()) == 1
 
-    def test_includes_domain_prompt(self) -> None:
-        builder = self._make(domain_content="## My Skill Domain\nPoints to skills.")
-        text = _all_text(builder.build())
-        assert "My Skill Domain" in text
-
-    def test_domain_is_immediately_after_base(self) -> None:
-        builder = self._make(domain_content="domain body")
-        messages = builder.build()
-        assert "domain body" in _extract_text(messages[1].content)
-
-    def test_domain_before_skill_when_both_loaded(self) -> None:
-        builder = self._make(domain_content="domain body", skill_prompt="skill body")
+    def test_file_follows_its_skill(self) -> None:
+        builder = self._make(skill_prompt="skill body", file_content="file body")
         messages = builder.build()
         assert len(messages) == 3
-        assert "domain body" in _extract_text(messages[1].content)
-        assert "skill body" in _extract_text(messages[2].content)
+        assert "skill body" in _extract_text(messages[1].content)
+        assert "file body" in _extract_text(messages[2].content)
 
     @pytest.mark.parametrize("provider", ["anthropic", "bedrock"])
-    def test_three_cache_markers_when_domain_and_skill_loaded(self, provider: str) -> None:
-        builder = self._make(
-            provider=provider, domain_content="domain body", skill_prompt="skill body"
-        )
+    def test_three_cache_markers_when_skill_and_file_loaded(self, provider: str) -> None:
+        builder = self._make(provider=provider, skill_prompt="skill body", file_content="file body")
         messages = builder.build()
         marked = [m for m in messages if _has_cache_marker(m.content)]
         assert len(marked) == 3
@@ -283,3 +278,104 @@ class TestSystemPromptCachingAndOrder:
         assert isinstance(messages[0].content, str)
         assert isinstance(messages[1].content, str)
         assert "skill body" in messages[1].content
+
+
+class TestSystemPromptBuilderFilesAndOtherAgents:
+    def test_file_tools_are_encouraged(self) -> None:
+        text = _all_text(SystemPromptBuilder(config=OpenDataSciConfig()).build())
+        assert "edit_file" in text
+        assert "read_file" in text
+
+    def test_no_agent_messaging_guidance_by_default(self) -> None:
+        text = _all_text(SystemPromptBuilder(config=OpenDataSciConfig()).build())
+        assert "message_agent" not in text
+
+    def test_agent_messaging_guidance_in_every_mode(self) -> None:
+        builder = SystemPromptBuilder(config=OpenDataSciConfig(), agent_messaging=True)
+        for mode in ({}, {"is_plan_mode": True}, {"is_self_review_mode": True}):
+            text = _all_text(builder.build(**mode))
+            assert "list_agents" in text
+            assert "message_agent" in text
+
+    def test_agent_messaging_guidance_stays_in_the_cached_base_prompt(self) -> None:
+        builder = SystemPromptBuilder(config=OpenDataSciConfig(), agent_messaging=True)
+        assert len(builder.build()) == 1
+
+
+class TestSystemPromptBuilderNotebooks:
+    def test_no_notebook_mode_without_notebooks(self) -> None:
+        text = _all_text(SystemPromptBuilder(config=OpenDataSciConfig()).build())
+        assert "notebook" not in text.lower()
+
+    def test_notebook_mode_is_offered_with_notebooks(self) -> None:
+        builder = SystemPromptBuilder(config=OpenDataSciConfig(), notebooks=True)
+        assert 'switch_mode(mode="notebook")' in _all_text(builder.build())
+
+    def test_says_where_existing_notebooks_are_to_continue_one(self) -> None:
+        builder = SystemPromptBuilder(config=OpenDataSciConfig(), notebooks=True)
+        text = _all_text(builder.build())
+        assert "opendatasci/notebooks/" in text
+        assert "list_notebooks" in text
+
+    def test_notebook_mode_guidance(self) -> None:
+        builder = SystemPromptBuilder(config=OpenDataSciConfig(), notebooks=True)
+        text = _all_text(builder.build(is_notebook_mode=True))
+        assert "Notebook Mode" in text
+        assert "execute_notebook_cell" in text
+        assert "exit_notebook_mode" in text
+
+
+class TestSystemPromptBuilderComputerUse:
+    def test_no_computer_use_without_a_computer(self) -> None:
+        """Cloud agents, which have no computer to use, never hear of it."""
+        text = _all_text(SystemPromptBuilder(config=OpenDataSciConfig()).build()).lower()
+        for word in ("computer use", "computer_use", "screenshot", "open_file_on_screen"):
+            assert word not in text
+
+
+class TestSystemPromptBuilderModes:
+    """The modes overview: a short paragraph on what each mode the agent has is for."""
+
+    @staticmethod
+    def _modes(**builder_args: bool) -> str:
+        text = _all_text(SystemPromptBuilder(config=OpenDataSciConfig(), **builder_args).build())
+        return text[text.index("<modes>") : text.index("</modes>")]
+
+    def test_every_mode_the_agent_has(self) -> None:
+        modes = self._modes(notebooks=True, computer_use=True)
+        for entry in (
+            "**Execute**",
+            'switch_mode(mode="plan")',
+            'switch_mode(mode="self_review")',
+            'switch_mode(mode="notebook")',
+            'switch_mode(mode="computer_use")',
+        ):
+            assert entry in modes
+
+    def test_only_the_modes_the_agent_has(self) -> None:
+        modes = self._modes()
+        assert 'mode="notebook"' not in modes
+        assert 'mode="computer_use"' not in modes
+
+    def test_says_what_notebook_mode_enables(self) -> None:
+        modes = self._modes(notebooks=True)
+        assert ".ipynb" in modes
+        assert "run" in modes
+
+    def test_says_what_computer_use_mode_enables(self) -> None:
+        modes = self._modes(computer_use=True)
+        assert "screenshot" in modes
+        assert "app" in modes
+
+    def test_computer_use_mode_guidance(self) -> None:
+        builder = SystemPromptBuilder(config=OpenDataSciConfig(), computer_use=True)
+        assert "Computer Use Mode" not in _all_text(builder.build())
+        text = _all_text(builder.build(is_computer_use_mode=True))
+        assert "Computer Use Mode" in text
+        for tool in (
+            "open_file_on_screen",
+            "take_screenshot",
+            "list_desktop_windows",
+            "exit_computer_use_mode",
+        ):
+            assert tool in text

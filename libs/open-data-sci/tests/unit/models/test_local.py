@@ -56,10 +56,10 @@ class TestCreateOllamaPrimaryModel:
         create_ollama_model(config)
         assert fake_chat_ollama["model"] == config.model
 
-    def test_temperature_propagated(self, fake_chat_ollama) -> None:
-        config = OpenDataSciConfig(provider="ollama", primary_temperature=0.6)  # type: ignore[arg-type]
+    def test_temperature_not_sent(self, fake_chat_ollama) -> None:
+        config = OpenDataSciConfig(provider="ollama")  # type: ignore[arg-type]
         create_ollama_model(config)
-        assert fake_chat_ollama["temperature"] == 0.6
+        assert "temperature" not in fake_chat_ollama
 
     def test_base_url_from_config(self, fake_chat_ollama, monkeypatch) -> None:
         monkeypatch.delenv("LLM_SERVER_BASE_URL", raising=False)
@@ -92,9 +92,9 @@ class TestCreateOllamaSecondaryModel:
         create_ollama_secondary_model(config)
         assert fake_chat_ollama["model"] == "phi3-test"
 
-    def test_temperature_is_zero(self, fake_chat_ollama) -> None:
+    def test_temperature_not_sent(self, fake_chat_ollama) -> None:
         create_ollama_secondary_model(OpenDataSciConfig(provider="ollama"))  # type: ignore[arg-type]
-        assert fake_chat_ollama["temperature"] == 0
+        assert "temperature" not in fake_chat_ollama
 
     def test_num_predict_capped(self, fake_chat_ollama) -> None:
         create_ollama_secondary_model(OpenDataSciConfig(provider="ollama"))  # type: ignore[arg-type]
@@ -123,10 +123,10 @@ class TestCreateOpenAICompatiblePrimaryModel:
         create_openai_compatible_model(config)
         assert fake_chat_openai_compatible["model"] == config.model
 
-    def test_temperature_propagated(self, fake_chat_openai_compatible) -> None:
-        config = OpenDataSciConfig(provider="openai_compatible_server", primary_temperature=0.4)  # type: ignore[arg-type]
+    def test_temperature_not_sent(self, fake_chat_openai_compatible) -> None:
+        config = OpenDataSciConfig(provider="openai_compatible_server")  # type: ignore[arg-type]
         create_openai_compatible_model(config)
-        assert fake_chat_openai_compatible["temperature"] == 0.4
+        assert "temperature" not in fake_chat_openai_compatible
 
     def test_base_url_from_config(self, fake_chat_openai_compatible, monkeypatch) -> None:
         monkeypatch.delenv("LLM_SERVER_BASE_URL", raising=False)
@@ -180,11 +180,11 @@ class TestCreateOpenAICompatibleSecondaryModel:
         create_openai_compatible_secondary_model(config)
         assert fake_chat_openai_compatible["model"] == "llama-mini-test"
 
-    def test_temperature_is_zero(self, fake_chat_openai_compatible) -> None:
+    def test_temperature_not_sent(self, fake_chat_openai_compatible) -> None:
         create_openai_compatible_secondary_model(
             OpenDataSciConfig(provider="openai_compatible_server")
         )  # type: ignore[arg-type]
-        assert fake_chat_openai_compatible["temperature"] == 0
+        assert "temperature" not in fake_chat_openai_compatible
 
     def test_max_tokens_capped(self, fake_chat_openai_compatible) -> None:
         create_openai_compatible_secondary_model(

@@ -1,12 +1,15 @@
-.PHONY: help install install-dev install-system-dependencies format format-check lint lint-fix type-check deadcode static-checks all clean test test-unit test-component docs docs-serve
+.PHONY: help install install-dev install-system-dependencies format format-check lint lint-fix type-check deadcode static-checks all clean test test-unit test-component test-integration docs docs-serve pyenv-lock test-pyenv
 
 PACKAGE = opendatasci
+RUFF_PATHS = $(PACKAGE) examples
 
 help:
 	@echo "Available targets:"
 	@echo "  install        Install package in production mode (EXTRAS=aws,gemini,...)"
 	@echo "  install-dev    Install package with dev dependencies (EXTRAS=aws,gemini,...)"
 	@echo "  install-system-dependencies Install system-level dependencies required by sandbox-runtime (SRT)"
+	@echo "  pyenv-lock     Re-resolve the managed Python environment's lock files"
+	@echo "  test-pyenv     Install the lock files for real (slow, needs network)"
 	@echo "  format         Run ruff formatter (writes)"
 	@echo "  format-check   Run ruff formatter in check mode (read-only)"
 	@echo "  lint           Run ruff linter"
@@ -18,6 +21,7 @@ help:
 	@echo "  test           Run all tests (unit + component)"
 	@echo "  test-unit      Run unit tests only"
 	@echo "  test-component       Run component tests only"
+	@echo "  test-integration     Run integration tests (real sandbox; skipped if unavailable)"
 	@echo "  docs           Build documentation to site/"
 	@echo "  docs-serve     Serve documentation locally with live-reload"
 	@echo "  clean          Remove build artifacts and caches"
@@ -55,16 +59,16 @@ install-system-dependencies:
 	fi
 
 format:
-	uv run ruff format $(PACKAGE)
+	uv run ruff format $(RUFF_PATHS)
 
 format-check:
-	uv run ruff format --check $(PACKAGE)
+	uv run ruff format --check $(RUFF_PATHS)
 
 lint:
-	uv run ruff check $(PACKAGE)
+	uv run ruff check $(RUFF_PATHS)
 
 lint-fix:
-	uv run ruff check --fix $(PACKAGE)
+	uv run ruff check --fix $(RUFF_PATHS)
 
 type-check:
 	uv run mypy $(PACKAGE)
@@ -74,15 +78,29 @@ deadcode:
 
 static-checks: format-check lint type-check
 
+# The managed Python environment's lock files, for OpenDataSci's Python on every platform.
+PYENV_LOCKS = $(PACKAGE)/python_env/locks
+PYENV_COMPILE = uv pip compile --universal --python-version 3.12 --only-binary :all: --upgrade --quiet
+
+pyenv-lock:
+	$(PYENV_COMPILE) $(PYENV_LOCKS)/base.in -o $(PYENV_LOCKS)/base.txt
+	$(PYENV_COMPILE) $(PYENV_LOCKS)/base.in $(PYENV_LOCKS)/deep-learning.in -o $(PYENV_LOCKS)/deep-learning.txt
+
+test-pyenv:
+	uv run pytest tests/pyenv
+
 all: format lint-fix type-check
 
-test: test-unit test-component
+test: test-unit test-component test-integration
 
 test-unit:
 	uv run pytest tests/unit -n auto --cov=$(PACKAGE) --cov-report=term-missing --cov-report=html:coverage/unit --cov-report=xml:coverage/unit.xml --junitxml=coverage/unit-junit.xml -o junit_family=legacy
 
 test-component:
 	uv run pytest tests/component -n auto --cov=$(PACKAGE) --cov-report=term-missing --cov-report=html:coverage/component --cov-report=xml:coverage/component.xml --junitxml=coverage/component-junit.xml -o junit_family=legacy
+
+test-integration:
+	uv run pytest tests/integration
 
 clean:
 	rm -rf build/

@@ -117,12 +117,12 @@ cloud providers; only the setup differs.
 |---------|--------------|
 | `/cancel-all-messages` | Cancel all messages queued while the agent was busy |
 | `/cancel-message` | Cancel the most recently queued message |
-| `/compact` | Summarise and compress the conversation to free context |
-| `/reset` | Clear sandbox state and reload data from disk |
+| `/compact` | Summarise and compress the conversation to free context; text after it says what to remember (`/compact keep the model scores`) |
 | `/clear` | Clear conversation history |
 | `/ls-workspace` | List every file in the workspace |
-| `/models` | Show primary and secondary model in use |
+| `/models` | Pick the primary and secondary provider and model |
 | `/config` (alias `/settings`) | Open the configuration panel (display, models, personalization, and more) |
+| `/when-done` | Send the text after it only once the agent has given its final answer (`/when-done now write the report`) |
 | `/exit` | Quit |
 
 ---
@@ -139,9 +139,8 @@ but may struggle with complex multi-step ML pipelines. Upgrade to a larger model
 (e.g. `Qwen/Qwen3.5-27B`) for harder problems — but check VRAM requirements.
 
 **Secondary model:** The secondary model (used for memory summarisation) defaults to
-the same model as the primary. This is fine for local setups but doubles VRAM usage
-if both are running concurrently. Set `secondary_provider: anthropic` (and
-`secondary_model`) in your config file to offload lightweight tasks to a cloud
-model if you prefer.
+Anthropic's, whatever the primary provider. To keep everything local, set
+`secondary_provider: openai_compatible_server` (and `secondary_model`) in your config
+file; serving it alongside the primary model adds to VRAM usage.
 
 **Keyboard shortcuts:** identical to [`010_tui_anthropic.md`](010_tui_anthropic.md).

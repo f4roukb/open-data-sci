@@ -4,7 +4,7 @@
 #   opendatasci data.csv --config examples/configs/config_ollama.yaml
 #
 # Prerequisites:
-#   pip install "open-data-sci[ollama]"
+#   pip install open-data-sci
 #   Install Ollama: https://ollama.com
 #
 # Pull a model and start the server before launching OpenDataSci:
@@ -14,6 +14,8 @@
 # No API key required.
 
 # ── Primary model ─────────────────────────────────────────────────────────────
+# Supported local models: Qwen 3.5 up to Qwen 4 (e.g. qwen3.5:9b, qwen3.5:27b,
+# qwen3.8:27b).  Larger variants follow tool calls more reliably.
 provider: ollama
 model: qwen3.5:9b
 
@@ -21,23 +23,83 @@ model: qwen3.5:9b
 secondary_provider: ollama
 secondary_model: qwen3.5:9b
 
-# ── Sampling ──────────────────────────────────────────────────────────────────
-primary_temperature: 0.1
-
 # ── Server URL ────────────────────────────────────────────────────────────────
 # Falls back to LLM_SERVER_BASE_URL env var, then http://localhost:11434.
 # Uncomment if your Ollama server is not on the default port or host.
 # llm_server_base_url: http://localhost:11434
 
+# ── Provider credentials & endpoints ──────────────────────────────────────────
+# Each falls back to the environment variable after it; prefer the variable to
+# a secret in this file.  Set here, a value overrides the variable.
+# anthropic_api_key: sk-ant-...      # ANTHROPIC_API_KEY
+# openai_api_key: sk-...             # OPENAI_API_KEY (also openai_compatible_server)
+# google_api_key: AIza...            # GOOGLE_API_KEY (gemini)
+# azure_api_key: ...                 # AZURE_OPENAI_API_KEY (azure; or a service principal)
+# aws_region: us-east-1               # REGION (bedrock); defaults to us-east-1
+# azure_endpoint: https://my-resource.openai.azure.com   # AZURE_OPENAI_ENDPOINT (azure)
+# google_cloud_project: my-gcp-project            # GOOGLE_CLOUD_PROJECT (vertexai)
+# google_cloud_location: us-central1              # GOOGLE_CLOUD_LOCATION (vertexai); defaults to us-central1
+
 # ── Agent identity ────────────────────────────────────────────────────────────
 name: Sai
 
-# ── Parallelism ───────────────────────────────────────────────────────────────
-worker_timeout_seconds: 600
+# ── Workers ───────────────────────────────────────────────────────────────────
+# Maximum seconds for all spawned worker agents to finish; null disables the
+# timeout (workers may then hang indefinitely).
+worker_timeout_seconds: 300
 
 # ── Context management ────────────────────────────────────────────────────────
-# Smaller local models often have 4 K–8 K token context windows; compact more
-# aggressively by lowering this threshold.
+# Lower than the 250000 default, which is beyond small local models' context window.
 autocompaction_threshold: 40000
 
-# ── Diagnostics ───────────────────────────────────────────────────────────────
+# ── Desktop sandbox ───────────────────────────────────────────────────────────
+# Maximum seconds for one command, and for one notebook cell.
+desktop_code_exec_timeout: 1800
+desktop_notebook_cell_timeout: 1800
+
+# ── Desktop Python environment ────────────────────────────────────────────────
+# Include the deep-learning frameworks (PyTorch, JAX, ...) and let sandboxed
+# code use the GPU; a large download.  Defaults to false.  Left unset, the TUI
+# asks on first launch.
+# deep_learning: false
+
+# ── Skills ────────────────────────────────────────────────────────────────────
+# A folder of custom skills, one <name>/SKILL.md each, added to the built-in
+# ones (a custom skill overrides a built-in one of the same name).
+# skills_directory: ./my-skills
+# Replaces the built-in skills bundled with the package; rarely needed.
+# builtin_skills_directory: /path/to/skills
+
+# ── Tools ─────────────────────────────────────────────────────────────────────
+# Built-in tools turned off, and turned on even if a release ships them off
+# (also set per tool in the TUI's /config > Tools).
+disabled_tools: []
+enabled_tools: []
+# disabled_tools: [web_search, fetch_url]
+
+# ── Databases (desktop) ───────────────────────────────────────────────────────
+# Name -> SQLAlchemy URL of each database the agent may query with
+# query_database.  Queries run outside the sandbox; the agent sees only names.
+# Prefer ~/.opendatasci/secrets/api.yaml for URLs holding passwords.
+database_connections: {}
+# database_connections:
+#   sales: postgresql+psycopg://analyst:password@db.internal:5432/sales
+
+# ── MCP tool servers ──────────────────────────────────────────────────────────
+# Remote MCP servers (http or sse) whose tools the agent discovers every turn.
+# The TUI adds the servers of ~/.opendatasci/integrations/mcp.json (same
+# fields), edited live from /config > Integrations > MCP Servers; a server in
+# both, by URL, is taken from mcp.json.
+mcp_servers: []
+# mcp_servers:
+#   - name: my-server
+#     url: http://localhost:3000/mcp
+#     transport: http                    # or sse
+#     headers:
+#       Authorization: Bearer ...
+#     # The agentic modes the server's tools are offered in (all true by default):
+#     enable_in_execution_mode: true
+#     enable_in_plan_mode: true
+#     enable_in_self_review_mode: true
+#     enable_in_notebook_mode: true
+#     enable_in_computer_use_mode: true

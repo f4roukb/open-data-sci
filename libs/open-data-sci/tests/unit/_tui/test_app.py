@@ -1,33 +1,13 @@
 """Unit tests for opendatasci._tui.app."""
 
-import importlib.metadata
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 import pytest
 
 from opendatasci._tui.adapter import SubmitAction
-from opendatasci._tui.app import OpenDataSciApp, _get_version, main
+from opendatasci._tui.app import OpenDataSciApp, _display_path, main
 from opendatasci.configs import OpenDataSciConfig
-
-# ---------------------------------------------------------------------------
-# _get_version
-# ---------------------------------------------------------------------------
-
-
-class TestGetVersion:
-    def test_returns_installed_version(self) -> None:
-        with patch.object(importlib.metadata, "version", return_value="1.2.3"):
-            assert _get_version() == "1.2.3"
-
-    def test_falls_back_to_hardcoded_when_package_missing(self) -> None:
-        with patch.object(
-            importlib.metadata,
-            "version",
-            side_effect=importlib.metadata.PackageNotFoundError,
-        ):
-            assert _get_version() == "0.2.0"
-
 
 # ---------------------------------------------------------------------------
 # main() — argument parsing
@@ -37,7 +17,7 @@ class TestGetVersion:
 class TestMainArgparse:
     """Verify that main() correctly parses TUI arguments and passes them to OpenDataSciApp."""
 
-    def _run_main(self, argv: list[str]) -> MagicMock:
+    def _run_main(self, argv: list[str], settings: dict[str, object] | None = None) -> MagicMock:
         """Run main() with the given argv and return the OpenDataSciApp class mock."""
         app_instance = MagicMock()
         app_instance.run = MagicMock()
@@ -48,7 +28,7 @@ class TestMainArgparse:
             patch("opendatasci._tui.app.OpenDataSciApp", app_cls),
             patch("dotenv.load_dotenv"),
             patch("opendatasci._tui.app.load_secrets", return_value={}),
-            patch("opendatasci._tui.app.load_settings", return_value={}),
+            patch("opendatasci._tui.app.load_settings", return_value=settings or {}),
         ):
             main()
 
@@ -66,7 +46,7 @@ class TestMainArgparse:
         assert self._agent_config(["data.csv"]).provider == "anthropic"
 
     def test_default_model_anthropic_is_claude_sonnet(self) -> None:
-        assert self._agent_config(["data.csv"]).model == "claude-sonnet-5"
+        assert self._agent_config(["data.csv"]).model == "claude-sonnet-5-5"
 
     def test_region_flag_is_removed(self) -> None:
         """--region is no longer a valid flag; aws_region defaults via OpenDataSciConfig."""
@@ -89,7 +69,7 @@ class TestMainArgparse:
 
     def test_missing_selection_excludes_fields_set_by_config_yaml(self, tmp_path: Path) -> None:
         yaml_file = tmp_path / "cfg.yaml"
-        yaml_file.write_text("provider: openai\nmodel: gpt-4o\n")
+        yaml_file.write_text("provider: openai\nmodel: gpt-6.2-sol\n")
         app_cls = self._run_main(["data.csv", "--config", str(yaml_file)])
         missing = app_cls.call_args[1]["missing_selection"]
         assert "provider" not in missing
@@ -111,7 +91,7 @@ class TestMainArgparse:
                 patch("opendatasci._tui.app.load_secrets", return_value={}),
                 patch(
                     "opendatasci._tui.app.load_settings",
-                    return_value={"theme": "light", "provider": "openai", "model": "gpt-4o"},
+                    return_value={"theme": "light", "provider": "openai", "model": "gpt-6.2-sol"},
                 ),
             ):
                 main()
@@ -141,13 +121,53 @@ class TestMainArgparse:
     def test_config_flag_loads_yaml(self, tmp_path: Path) -> None:
         yaml_file = tmp_path / "cfg.yaml"
         yaml_file.write_text(
-            "provider: openai\nmodel: gpt-4o\nsecondary_provider: anthropic\nsecondary_model: claude-haiku-4-5\n"
+            "provider: openai\nmodel: gpt-6.2-sol\nsecondary_provider: anthropic\nsecondary_model: claude-haiku-5-5\n"
         )
         cfg = self._agent_config(["data.csv", "--config", str(yaml_file)])
         assert cfg.provider == "openai"
-        assert cfg.model == "gpt-4o"
+        assert cfg.model == "gpt-6.2-sol"
         assert cfg.secondary_provider == "anthropic"
-        assert cfg.secondary_model == "claude-haiku-4-5"
+        assert cfg.secondary_model == "claude-haiku-5-5"
+
+    def test_config_file_wins_over_saved_settings(self, tmp_path: Path) -> None:
+        yaml_file = tmp_path / "cfg.yaml"
+        yaml_file.write_text("name: FromFile\ndisabled_tools: []\n")
+        app_cls = self._run_main(
+            ["data.csv", "--config", str(yaml_file)],
+            settings={
+                "name": "Saved",
+                "disabled_tools": ["web_search"],
+                "model": "claude-opus-5-5",
+            },
+        )
+        cfg = app_cls.call_args[1]["datasci_config"]
+        assert cfg.name == "FromFile"
+        assert cfg.disabled_tools == []
+        assert cfg.model == "claude-opus-5-5"  # not in the file: the saved setting applies
+
+    def test_tool_calls_are_hidden_by_default(self) -> None:
+        assert self._run_main(["data.csv"]).call_args[1]["show_tool_calls"] is False
+
+    def test_show_tool_calls_comes_from_saved_settings(self) -> None:
+        app_cls = self._run_main(["data.csv"], settings={"show_tool_calls": True})
+        assert app_cls.call_args[1]["show_tool_calls"] is True
+
+    def test_app_builds_the_desktop_python_env(self) -> None:
+        create_python_env = self._run_main(["data.csv"]).call_args[1]["create_python_env"]
+        with patch("opendatasci._tui.app.create_desktop_python_env") as create:
+            create_python_env(True)
+        create.assert_called_once_with(deep_learning=True)
+
+
+class TestDisplayPath:
+    def test_path_under_home_uses_tilde(self) -> None:
+        assert _display_path(Path.home() / ".opendatasci" / "settings.yaml") == str(
+            Path("~/.opendatasci/settings.yaml")
+        )
+
+    def test_path_outside_home_is_unchanged(self, tmp_path: Path) -> None:
+        with patch("opendatasci._tui.app.Path.home", return_value=tmp_path / "home"):
+            assert _display_path(tmp_path / "other") == str(tmp_path / "other")
 
 
 # ---------------------------------------------------------------------------

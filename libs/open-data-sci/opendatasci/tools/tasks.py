@@ -7,8 +7,7 @@ import json
 import logging
 import re
 from datetime import datetime
-from pathlib import Path
-from typing import Annotated, Any, Awaitable, Callable, override
+from typing import Annotated, Any, Awaitable, Callable, ClassVar, override
 from uuid import UUID
 
 from annotated_types import MaxLen, MinLen
@@ -18,9 +17,10 @@ from langchain_core.tools import BaseTool
 from pydantic import BaseModel, Field
 
 from opendatasci.agents.workers import WorkerAgent
+from opendatasci.communication.base import BaseCrossSessionCommunicationManager
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.prompts.prompt_templates import WORKER_SYSTEM_PROMPT
-from opendatasci.sandbox.base import BaseSandboxFactory
+from opendatasci.sandbox.base import BaseStatelessSandboxFactory
 from opendatasci.skills import BaseSkillStore
 from opendatasci.tasks.base import (
     BackgroundTaskManagerBase,
@@ -29,7 +29,8 @@ from opendatasci.tasks.base import (
     RunMode,
 )
 from opendatasci.tools.base import OpenDataSciBaseTool
-from opendatasci.tools.coding import create_cli_tools, create_coding_tools
+from opendatasci.tools.coding import create_coding_tools
+from opendatasci.tools.files import create_file_tools
 from opendatasci.tools.skills import create_skill_tools
 from opendatasci.workspace.base import BaseWorkspace
 
@@ -48,15 +49,16 @@ class TaskTool(OpenDataSciBaseTool):
         """3-4 word status label (e.g. ``'Shapiro-Wilk on age'``)."""
         skill: str | None = None
         """Optional skill profile to preload before the subtask runs
-        (e.g. ``'data_science'``, ``'ml_engineering'``). ``None`` = no skill."""
+        (e.g. ``'data-science'``, ``'machine-learning'``). ``None`` = no skill."""
 
     class CallArgs(BaseModel):
         subtasks: Annotated[list["TaskTool.TaskDetails"], MinLen(1), MaxLen(3)]
         summary: str
-        communication: str
+        communication: str | None = None
         run_mode: RunMode = RunMode.FOREGROUND
 
-    name: str = "task"
+    TOOL_NAME: ClassVar[str] = "task"
+    name: str = TOOL_NAME
     description: str = """
 Spawn 1-3 independent workers to execute narrow, concrete subtasks.
 
@@ -97,7 +99,10 @@ other subtasks. Each subtask runs to completion independently before results are
 
 Args:
     subtasks:      1-3 subtask descriptors (see TaskDetails fields).
-    communication: Brief message to the user about what you're doing
+    communication: Optional update to the user that follows on from your previous ones:
+                   what you've found and what you're doing next. The user sees only
+                   these updates and your final answer, so keep them informed as you go,
+                   but leave it out when there's nothing new to say
                    (e.g. "Running three checks in parallel.").
     run_mode:      "foreground" to wait for and return the result; "background" to schedule
                    each subtask in the background and return its task ID immediately. Prefer
@@ -108,9 +113,15 @@ Args:
 
     workspace: BaseWorkspace
     datasci_config: OpenDataSciConfig
-    sandbox_factory: BaseSandboxFactory
+    sandbox_factory: BaseStatelessSandboxFactory
     skill_store: BaseSkillStore
     background_task_manager: BackgroundTaskManagerBase
+    cross_session_manager: BaseCrossSessionCommunicationManager | None = None
+
+    @staticmethod
+    def _worker_id(task_id: UUID) -> str:
+        # Short like every agent ID, and traceable to the background task.
+        return task_id.hex[:8]
 
     async def _arun_one(
         self,
@@ -126,7 +137,7 @@ Args:
         """
         initial_skill = None
         if subtask.skill is not None:
-            initial_skill = self.skill_store.load(subtask.skill)
+            initial_skill = await self.skill_store.load(subtask.skill)
             if initial_skill is None:
                 logger.warning("Subtask %d: skill %r not found", idx, subtask.skill)
 
@@ -168,15 +179,23 @@ Args:
         exc_info: BaseException | None = None
 
         async with self.sandbox_factory.create(
-            workspace_path=Path(self.workspace.get_reference())
+            workspace=self.workspace.get_reference()
         ) as worker_sandbox:
             tools: list[BaseTool] = [
                 *create_coding_tools(worker_sandbox),
-                *create_cli_tools(worker_sandbox),
                 *create_skill_tools(self.skill_store),
+                *create_file_tools(
+                    self.workspace, agent_messaging=self.cross_session_manager is not None
+                ),
             ]
 
-            agent = WorkerAgent(tools=tools, config=self.datasci_config)
+            agent = WorkerAgent(
+                tools=tools,
+                config=self.datasci_config,
+                # With messaging, the worker is an agent others can list and message.
+                cross_session_manager=self.cross_session_manager,
+                agent_id=self._worker_id(task_id) if task_id is not None else None,
+            )
             emit("task_started", subtask.summary)
 
             try:
@@ -236,7 +255,7 @@ Args:
         self,
         subtasks: Annotated[list[TaskDetails], MinLen(1), MaxLen(3)],
         summary: str,
-        communication: str,
+        communication: str | None = None,
         run_mode: RunMode = RunMode.FOREGROUND,
         **kwargs: Any,
     ) -> str:
@@ -260,7 +279,13 @@ Args:
                 )
                 scheduled.append((task_id, subtask.summary))
             lines = [f"Scheduled {len(scheduled)} background task(s):"]
-            lines.extend(f"- task_id={tid} — {summary}" for tid, summary in scheduled)
+            for tid, summary in scheduled:
+                worker = (
+                    f" (worker agent ID: {self._worker_id(tid)})"
+                    if self.cross_session_manager is not None
+                    else ""
+                )
+                lines.append(f"- task_id={tid} — {summary}{worker}")
             lines.append(
                 "Use `check_task`/`list_tasks` to monitor, `stop_task` to stop any of them."
             )
@@ -272,9 +297,10 @@ Args:
 def create_task_tools(
     workspace: BaseWorkspace,
     datasci_config: OpenDataSciConfig,
-    sandbox_factory: BaseSandboxFactory,
+    sandbox_factory: BaseStatelessSandboxFactory,
     background_task_manager: BackgroundTaskManagerBase,
     skill_store: BaseSkillStore,
+    cross_session_manager: BaseCrossSessionCommunicationManager | None = None,
 ) -> list[BaseTool]:
     """Return the ``task`` tool — task creation only.
 
@@ -293,6 +319,10 @@ def create_task_tools(
                          the same instance with :func:`create_task_management_tools`
                          so ``check_task``/``list_tasks``/``stop_task`` can see these tasks.
         skill_store:     Skill store shared across all spawned workers.
+        cross_session_manager: The spawning agent's messaging, if any. Each worker
+                         then runs as an agent of its own (``agent_type`` "worker", ID the
+                         first 8 hex digits of its task ID) that other agents — including
+                         other workers — can list and message.
     """
     return [
         TaskTool(
@@ -301,6 +331,7 @@ def create_task_tools(
             sandbox_factory=sandbox_factory,
             skill_store=skill_store,
             background_task_manager=background_task_manager,
+            cross_session_manager=cross_session_manager,
         )
     ]
 
@@ -341,11 +372,12 @@ class CheckTaskTool(OpenDataSciBaseTool):
     class CallArgs(BaseModel):
         task_id: UUID
 
-    name: str = "check_task"
+    TOOL_NAME: ClassVar[str] = "check_task"
+    name: str = TOOL_NAME
     description: str = """
-Check the status of a background task previously scheduled via the `task` tool with
-`run_mode="background"`. Returns the task's summary, status, timestamps, its activity
-log, and its active monitors (see `monitor_task`), plus its result or error once it
+Check the status of a background task started with `run_mode="background"` (by `execute`,
+`execute_notebook_cell` or `task`). Returns the task's summary, status, timestamps, its
+activity log, and its active monitors (see `monitor_task`), plus its result or error once it
 reaches a terminal state.
 
 Args:
@@ -376,10 +408,12 @@ class ListTasksTool(OpenDataSciBaseTool):
         )
         show_monitors: bool = False
 
-    name: str = "list_tasks"
+    TOOL_NAME: ClassVar[str] = "list_tasks"
+    name: str = TOOL_NAME
     description: str = """
-List background tasks previously scheduled via the `task` tool with `run_mode="background"`,
-filtered by status. Returns task_id, summary, status, and start time for each.
+List background tasks started with `run_mode="background"` (by `execute`,
+`execute_notebook_cell` or `task`), filtered by status. Returns task_id, summary, status,
+and start time for each.
 
 Args:
     status_in:         Set of statuses to include (e.g. {"running"}, {"completed", "failed"}).
@@ -427,9 +461,11 @@ class StopTaskTool(OpenDataSciBaseTool):
     class CallArgs(BaseModel):
         task_id: UUID
 
-    name: str = "stop_task"
+    TOOL_NAME: ClassVar[str] = "stop_task"
+    name: str = TOOL_NAME
     description: str = """
-Stop a background task previously scheduled via the `task` tool with `run_mode="background"`.
+Stop a background task started with `run_mode="background"` (by `execute`,
+`execute_notebook_cell` or `task`).
 
 Stopping is best-effort: a worker deep inside a tool call may take a moment to unwind, and its
 result is discarded once stopped.
@@ -457,13 +493,15 @@ class MonitorTaskTool(OpenDataSciBaseTool):
         task_id: UUID
         regex_patterns: Annotated[list[str], MinLen(1)]
 
-    name: str = "monitor_task"
+    TOOL_NAME: ClassVar[str] = "monitor_task"
+    name: str = TOOL_NAME
     description: str = """
-Register one or more regex monitors against the activity log of a background task previously
-scheduled via the `task` tool with `run_mode="background"`. Each monitor fires exactly once:
-the first activity entry that matches its pattern triggers an update and the monitor is then
-gone — call `monitor_task` again if you need to keep watching for that pattern. Use
-`check_task`/`list_tasks` to see which monitors are currently active and their IDs.
+Register one or more regex monitors against the activity log of a background task started
+with `run_mode="background"` (by `execute`, `execute_notebook_cell` or `task`). Each monitor
+fires exactly once: the first activity entry that matches its pattern triggers an update and
+the monitor is then gone — call `monitor_task` again if you need to keep watching for that
+pattern. Use `check_task`/`list_tasks` to see which monitors are currently active and their
+IDs.
 
 Each registered pattern gets its own monitor ID, even if the same regex is reused across
 different tasks or across multiple calls on the same task.
@@ -499,7 +537,7 @@ def create_task_management_tools(
     """Return the ``check_task``, ``list_tasks``, ``stop_task``, and ``monitor_task`` tools.
 
     *background_task_manager* must be the same instance passed to :func:`create_task_tools`
-    so these tools can see the background tasks scheduled by the ``task`` tool.
+    so these tools can see the background tasks it schedules.
     """
     return [
         CheckTaskTool(background_task_manager=background_task_manager),

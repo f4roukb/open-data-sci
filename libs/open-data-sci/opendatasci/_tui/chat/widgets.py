@@ -17,12 +17,12 @@ from textual.binding import Binding
 from textual.containers import Horizontal, ScrollableContainer, Vertical
 from textual.css.query import NoMatches
 from textual.message import Message
+from textual.suggester import Suggester
 from textual.timer import Timer
 from textual.widget import Widget
 from textual.widgets import Input, Static
 from textual.widgets import Markdown as TUIMarkdown
 from textual.widgets.markdown import MarkdownStream
-from textual_image.widget import AutoImage
 
 try:
     from textual.widgets import Image as _TUIImage  # type: ignore[attr-defined]
@@ -30,8 +30,9 @@ except ImportError:
     _TUIImage = None
 
 from opendatasci._tui import tips
-from opendatasci._tui.chat.commands import SLASH_COMMANDS
+from opendatasci._tui.chat.commands import SLASH_COMMAND_ARGUMENT_HINTS, SLASH_COMMANDS
 from opendatasci._tui.chat.models import SPINNER, SPINNER_INTERVAL
+from opendatasci._tui.chat.path_links import path_link_parser
 from opendatasci._tui.style.theme import active as theme
 
 logger = logging.getLogger(__name__)
@@ -254,10 +255,8 @@ _TIPS: tuple[str, ...] = (
     "Tip: type /models to switch the active provider or model",
     "Tip: type /compact to summarise a long conversation",
     "Tip: type /clear to wipe the conversation and start fresh",
-    "Tip: type /reset to reload your data from disk",
     "Tip: type /ls-workspace to list your workspace files",
     "Tip: type /cancel-message to drop the last queued message",
-    "Tip: press Ctrl+R to reset the session",
     "Tip: press Ctrl+L to clear the conversation",
     "Tip: disable tips in /config (or /settings) menu",
 )
@@ -320,9 +319,10 @@ class MessageBubble(Widget):
       call arriving immediately after can never be double-written.
     """
 
-    def __init__(self, role: str, content: str = "") -> None:
+    def __init__(self, role: str, content: str = "", *, workspace_root: Path | None = None) -> None:
         super().__init__()
         self._role = role
+        self._workspace_root = workspace_root  # agent messages link the paths under it
         self._content = content
         self._inner: Static | TUIMarkdown | None = None
         self._stream: MarkdownStream | None = None
@@ -334,7 +334,8 @@ class MessageBubble(Widget):
     def compose(self) -> ComposeResult:
         inner: Static | TUIMarkdown
         if self._role == "agent":
-            md = TUIMarkdown("")
+            root = self._workspace_root
+            md = TUIMarkdown("", parser_factory=path_link_parser(root) if root else None)
             md.code_dark_theme = "github-dark"  # type: ignore[attr-defined]
             inner = md
         else:
@@ -522,6 +523,20 @@ class _InputHistory:
         return self._history[-(self._index + 1)]
 
 
+class _CommandArgumentHints(Suggester):
+    """Shows what a command takes after it (e.g. "/compact what should I
+    remember?") until the user starts typing it."""
+
+    def __init__(self) -> None:
+        super().__init__(use_cache=False, case_sensitive=True)
+
+    async def get_suggestion(self, value: str) -> str | None:
+        hint = SLASH_COMMAND_ARGUMENT_HINTS.get(value.rstrip(" "))
+        if hint is None or value.count(" ") > 1:
+            return None
+        return f"{value.rstrip(' ')} {hint}"
+
+
 class SmartInput(Input):
     """Input widget that converts multi-line paste events into a typed Pasted message.
 
@@ -533,6 +548,8 @@ class SmartInput(Input):
     Tab is intercepted here (at the focused-widget level) so it fires before
     the Screen's default ``focus_next`` binding, enabling completion cycling.
     Up/Down navigate the submission history when no completion popup is active.
+    After a command that takes text (``/compact``, ``/when-done``), a dimmed hint
+    says what to type.
     """
 
     BINDINGS = [
@@ -554,8 +571,13 @@ class SmartInput(Input):
             super().__init__()
 
     def __init__(self, *args: object, **kwargs: object) -> None:
-        super().__init__(*args, **kwargs)  # type: ignore[arg-type]
+        super().__init__(*args, suggester=_CommandArgumentHints(), **kwargs)  # type: ignore[arg-type]
         self._input_history = _InputHistory()
+
+    def action_cursor_right(self, select: bool = False) -> None:
+        # The only suggestions are hints of what to type, not text to accept.
+        if select or not self.cursor_at_end:
+            super().action_cursor_right(select)
 
     def push_history(self, text: str) -> None:
         """Store a submitted text in history."""
@@ -741,7 +763,7 @@ class CommandApprovalPrompt(Widget):
     CommandApprovalPrompt {
         height: auto;
         padding: 0 2;
-        margin-bottom: 1;
+        margin: 1 0;
         border-left: thick $ods-warning;
     }
     """
@@ -841,30 +863,30 @@ class ThinkingBlock(Static):
     ThinkingBlock {
         height: auto;
         padding: 0 0 0 3;
-        margin-bottom: 1;
+        margin: 1 0;
     }
     """
 
     def __init__(self) -> None:
-        super().__init__("")
         self._spin_idx = 0
         self._spin_timer: Timer | None = None
+        super().__init__(self._markup())
 
     def on_mount(self) -> None:
         self._spin_timer = self.set_interval(SPINNER_INTERVAL, self._tick)
-        self._update_display()
 
     def _tick(self) -> None:
         self._spin_idx = (self._spin_idx + 1) % len(SPINNER)
         self._update_display()
 
-    def _update_display(self) -> None:
+    def _markup(self) -> Text:
         spin = SPINNER[self._spin_idx]
-        self.update(
-            Text.from_markup(
-                f"[dim {theme['text_muted']}]{spin} Thinking[/dim {theme['text_muted']}]"
-            )
+        return Text.from_markup(
+            f"[dim {theme['text_muted']}]{spin} Thinking[/dim {theme['text_muted']}]"
         )
+
+    def _update_display(self) -> None:
+        self.update(self._markup())
 
     def dismiss(self) -> None:
         self.remove()
@@ -946,86 +968,10 @@ class MessagesContainer(ScrollableContainer):
         self.anchor()
 
 
-class ImageBlock(Widget):
-    """Displays a static image inline when the terminal supports it, or a
-    clickable link to a browser preview otherwise.
-
-    When the terminal has a native graphics protocol (Kitty TGP or Sixel),
-    draws the image directly via ``textual-image``'s ``AutoImage``, sized to
-    80% of the chat pane's width with its aspect ratio preserved
-    (``height: auto``). Otherwise — but only on a real interactive terminal —
-    shows a clickable OSC 8 hyperlink to a small standalone HTML page (image
-    + caption) built by ``build_browser_preview``; nothing opens until the
-    user clicks it. Either way the block is centered horizontally, with a
-    caption — also centered — directly beneath it. The path only ever
-    reaches this widget as a string (see ``ImageRenderEvent``) — validation
-    and rendering happen here, independently of whatever produced the path,
-    so a stale or invalid path degrades to a plain text notice instead of
-    failing the whole turn.
-    """
-
-    DEFAULT_CSS = """
-    ImageBlock {
-        height: auto;
-        align-horizontal: center;
-        margin-top: 1;
-        margin-bottom: 1;
-    }
-    ImageBlock AutoImage {
-        width: 80%;
-        height: auto;
-    }
-    ImageBlock .image-link {
-        width: 80%;
-        text-align: center;
-    }
-    ImageBlock .image-caption {
-        width: 80%;
-        text-align: center;
-    }
-    """
-
-    def __init__(self, path: str, caption: str = "") -> None:
-        super().__init__()
-        self._path = path
-        self._caption = caption
-
-    def compose(self) -> ComposeResult:
-        from opendatasci._tui.graphics_utils import terminal_supports_image_graphics
-        from opendatasci._tui.image_render import (
-            UnsupportedImageError,
-            build_browser_preview,
-            validate_static_image,
-        )
-
-        image_path = Path(self._path)
-        try:
-            validate_static_image(image_path)
-        except UnsupportedImageError as exc:
-            yield Static(f"[{theme['error']}]🖼️  Could not display image: {exc}[/{theme['error']}]")
-            return
-
-        if terminal_supports_image_graphics():
-            yield AutoImage(self._path)
-        else:
-            preview_uri = build_browser_preview(image_path, self._caption)
-            label = f"View image — {escape(self._caption)}" if self._caption else "View image"
-            link_markup = (
-                f"[{theme['accent']}]🖼  "
-                f'[link="{preview_uri}" underline]{label}[/link]'
-                f"  ↗[/{theme['accent']}]"
-            )
-            yield Static(link_markup, classes="image-link")
-
-        if self._caption:
-            yield Static(
-                f"[{theme['text_secondary']}]{escape(self._caption)}[/{theme['text_secondary']}]",
-                classes="image-caption",
-            )
-
-
 class ChatPane(Widget):
     """Left pane: scrollable message history + input bar."""
+
+    workspace_root: Path | None = None  # set once the agent's workspace is known
 
     def compose(self) -> ComposeResult:
         yield MessagesContainer(id="messages")
@@ -1053,7 +999,7 @@ class ChatPane(Widget):
         container.mount(widget)
 
     def add_message(self, role: str, content: str = "") -> MessageBubble:
-        bubble = MessageBubble(role, content)
+        bubble = MessageBubble(role, content, workspace_root=self.workspace_root)
         self._mount_in_messages(bubble)
         return bubble
 
@@ -1071,7 +1017,7 @@ class ChatPane(Widget):
     def clear_turn_status(self) -> None:
         """Remove any leftover turn-status bar (timer + context readout).
 
-        Called after ``/clear``, ``/reset``, and ``/compact`` so a frozen bar
+        Called after ``/clear`` and ``/compact`` so a frozen bar
         from a now-discarded conversation doesn't linger — the context size
         it showed no longer describes anything real.
         """
@@ -1095,9 +1041,6 @@ class ChatPane(Widget):
         widget = ToolCallBlock(communication, "", "", task_summaries=task_summaries)
         self._mount_in_messages(widget)
         return widget
-
-    def add_image_block(self, path: str, caption: str) -> None:
-        self._mount_in_messages(ImageBlock(path, caption))
 
     def show_workspace_panel(self, files: list[str]) -> None:
         self.query_one("#workspace-panel", WorkspacePanel).show_files(files)
@@ -1126,7 +1069,7 @@ class ToolCallBlock(Static):
     Worker rows can be individually marked done (green ✓) or error (red ✗).
 
     When both ``label`` and ``summary`` are empty the block is
-    *communication-only* (used for hidden ``display_status=False`` tools): the
+    *communication-only* (used for hidden ``show_tool_call=False`` tools): the
     narration is the whole block — spinner-prefixed while running, plain text
     once finished — and no tool-status line ever appears.
     """
@@ -1135,7 +1078,11 @@ class ToolCallBlock(Static):
     ToolCallBlock {
         height: auto;
         padding: 0 0 0 3;
-        margin-bottom: 1;
+        margin: 1 0;
+    }
+    /* Consecutive updates sit on consecutive lines; other items keep their gap. */
+    ToolCallBlock.-update {
+        margin: 0;
     }
     """
 
@@ -1146,7 +1093,6 @@ class ToolCallBlock(Static):
         summary: str,
         task_summaries: list[str] | None = None,
     ) -> None:
-        super().__init__("")
         self._communication: str | None = communication
         self._label = label
         self._summary = summary
@@ -1159,11 +1105,11 @@ class ToolCallBlock(Static):
         self._error = False
         self._spin_idx = 0
         self._spin_timer: Timer | None = None
+        super().__init__(self._markup(), classes="-update" if self._is_update() else None)
 
     def on_mount(self) -> None:
         if not self._done:
             self._spin_timer = self.set_interval(SPINNER_INTERVAL, self._tick)
-        self._refresh()
 
     def _tick(self) -> None:
         self._spin_idx = (self._spin_idx + 1) % len(SPINNER)
@@ -1192,7 +1138,14 @@ class ToolCallBlock(Static):
         spin = SPINNER[self._spin_idx]
         return f"[bold {theme['tool_running']}]{prefix}{spin} {safe_text}[/bold {theme['tool_running']}]"
 
+    def _is_update(self) -> bool:
+        """True for a communication-only block: an update, with no tool status."""
+        return not (self._task_summaries or self._label or self._summary)
+
     def _refresh(self) -> None:
+        self.update(self._markup())
+
+    def _markup(self) -> Text:
         lines: list[str] = []
         if self._task_summaries:
             all_terminal = all(s != "running" for s in self._task_statuses)
@@ -1230,7 +1183,7 @@ class ToolCallBlock(Static):
                     lines.append(self._status_markup(self._communication))
             else:
                 lines.append(self._status_markup(display))
-        self.update(Text.from_markup("\n".join(lines)))
+        return Text.from_markup("\n".join(lines))
 
     def _stop_spinner(self) -> None:
         """Stop the spinner timer (called when all workers reach a terminal state)."""
@@ -1275,6 +1228,7 @@ class ToolCallBlock(Static):
         """Replace the generic pending label with the real tool label/summary once tool_call fires."""
         self._label = label
         self._summary = summary
+        self.set_class(self._is_update(), "-update")
         self._refresh()
 
     def set_done(self) -> None:

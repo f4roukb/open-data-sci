@@ -59,26 +59,6 @@ class ToolResultEvent(BaseAgentStreamEvent):
     is_error: bool = False
 
 
-# Marker used in a ToolMessage.artifact dict (response_format="content_and_artifact")
-# to say "this artifact is an image to display inline" — keeps the artifact
-# payload self-describing without a new event/ToolMessage shape per artifact kind.
-IMAGE_ARTIFACT_KIND = "image"
-
-
-class ImageRenderEvent(BaseAgentStreamEvent):
-    """A tool pointed at a static image to render inline in the conversation.
-
-    Only ``path`` crosses this boundary — the TUI alone is responsible for
-    resolving, decoding, and rendering the file; no image bytes are carried
-    by this event or ever fed back into the LLM's context.
-    """
-
-    type: ClassVar[str] = "image_render"
-    tool_call_id: str | None = None
-    path: str = ""
-    caption: str = ""
-
-
 class MessageEvent(BaseAgentStreamEvent):
     """A completed ``BaseMessage`` for callers that own conversation-history accumulation."""
 
@@ -121,11 +101,13 @@ class InputRequiredEvent(BaseAgentStreamEvent):
 
 
 class ApprovalRequiredEvent(BaseAgentStreamEvent):
-    """The agent is paused waiting for the user to approve a command.
+    """The agent is paused waiting for the user to approve an action: a
+    command, a notebook cell to run, a cell to delete.
 
-    ``description`` is an LLM-generated plain-language summary of what the
-    command does; ``heads_up`` warns about potential negative impact and is
-    empty when none was identified.  Resume with ``resume_with_approval(approved)``.
+    ``command`` is the action, ``description`` a plain-language summary of
+    what it does (LLM-generated for commands), and ``heads_up`` warns about
+    potential negative impact, empty when none was identified.  Resume with
+    ``resume_with_approval(approved)``.
     """
 
     type: ClassVar[str] = "approval_required"
@@ -168,7 +150,6 @@ AgentStreamEvent = (
     | ToolCallEvent
     | ToolCommunicationEvent
     | ToolResultEvent
-    | ImageRenderEvent
     | MessageEvent
     | TaskDoneEvent
     | SubagentEvent

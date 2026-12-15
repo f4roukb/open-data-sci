@@ -1,9 +1,10 @@
 """Web tools: web_search and fetch_url."""
 
+import asyncio
 import re
 from collections.abc import Coroutine
 from functools import lru_cache
-from typing import Annotated, Any, Callable, override
+from typing import Annotated, Any, Callable, ClassVar, override
 
 from annotated_types import Ge
 from langchain_core.tools import BaseTool
@@ -46,7 +47,6 @@ def _clean_html(content: str) -> str:
     return text
 
 
-@lru_cache(maxsize=16)
 async def _web_search_impl(query: str, limit: int) -> str:
     try:
         from duckduckgo_search import DDGS
@@ -55,7 +55,8 @@ async def _web_search_impl(query: str, limit: int) -> str:
 
     n = max(1, min(int(limit), _SEARCH_limit))
     try:
-        results = [r async for r in DDGS().atext(query, limit=n)]  # type: ignore[attr-defined]
+        # DDGS is synchronous: search in a thread, off the event loop.
+        results = await asyncio.to_thread(DDGS().text, query, max_results=n)
     except Exception as exc:
         return f"Error performing web search: {type(exc).__name__}: {exc}"
 
@@ -120,10 +121,11 @@ class WebSearchTool(OpenDataSciBaseTool):
     class CallArgs(BaseModel):
         query: str
         summary: str
-        communication: str
+        communication: str | None = None
         limit: Annotated[int, Ge(1)] = 10
 
-    name: str = "web_search"
+    TOOL_NAME: ClassVar[str] = "web_search"
+    name: str = TOOL_NAME
     description: str = """\
 Search the web for resources, documentation, data sources, or reference pages.
 
@@ -140,15 +142,23 @@ Returns titles, URLs, and short snippets. Follow up with ``fetch_url`` to retrie
 Args:
     query:         Search query (natural language or keywords).
     summary:       3-4 word status label (e.g. "Searching BLS data").
-    communication: Brief message to the user about what you're doing
-                   (e.g. "Let me search for data sources that could be useful for this task.").
+    communication: Optional update to the user that follows on from your previous ones:
+                   what you've found and what you're doing next. The user sees only
+                   these updates and your final answer, so keep them informed as you go,
+                   but leave it out when there's nothing new to say
+                   (e.g. "The workspace has no prices yet, so let me search for a data source.").
     limit:         Number of results to return.\
 """
     args_schema: type[BaseModel] = CallArgs
 
     @override
     async def _arun(
-        self, query: str, summary: str, communication: str, limit: int = 10, **kwargs: Any
+        self,
+        query: str,
+        summary: str,
+        communication: str | None = None,
+        limit: int = 10,
+        **kwargs: Any,
     ) -> str:
         return await _web_search_impl(query, limit)
 
@@ -159,9 +169,10 @@ class FetchUrlTool(OpenDataSciBaseTool):
     class CallArgs(BaseModel):
         url: str
         summary: str
-        communication: str
+        communication: str | None = None
 
-    name: str = "fetch_url"
+    TOOL_NAME: ClassVar[str] = "fetch_url"
+    name: str = TOOL_NAME
     description: str = """\
 Fetch the full plain-text content of a URL.
 
@@ -172,7 +183,10 @@ Fetch the full plain-text content of a URL.
 Args:
     url:           Full URL to fetch.
     summary:       3-4 word status label (e.g. "Fetching BLS report").
-    communication: Brief message to the user about what you're doing
+    communication: Optional update to the user that follows on from your previous ones:
+                   what you've found and what you're doing next. The user sees only
+                   these updates and your final answer, so keep them informed as you go,
+                   but leave it out when there's nothing new to say
                    (e.g. "Let me fetch this research paper.").\
 """
     args_schema: type[BaseModel] = CallArgs
@@ -185,7 +199,9 @@ Args:
         return self
 
     @override
-    async def _arun(self, url: str, summary: str, communication: str, **kwargs: Any) -> str:
+    async def _arun(
+        self, url: str, summary: str, communication: str | None = None, **kwargs: Any
+    ) -> str:
         return await self._fetch_impl(url)
 
 

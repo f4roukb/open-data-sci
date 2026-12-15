@@ -5,8 +5,6 @@ by invoking it directly via the current interpreter and inspecting the JSON
 payload it emits to stdout.
 """
 
-import base64
-import json
 import os
 import subprocess
 import sys
@@ -14,38 +12,24 @@ from pathlib import Path
 
 import pytest
 
-from opendatasci.sandbox.base import PAYLOAD_SENTINEL
-
-_RUNNER = str(Path(__file__).parents[3] / "opendatasci" / "sandbox" / "_runner.py")
+from opendatasci.sandbox.base import RUNNER_SCRIPT, parse_runner_payload, runner_env
+from opendatasci.workspace.base import ARTIFACTS_PATH
 
 
 def _run(code: str, workspace: str) -> dict:
     """Execute the runner script and return the parsed JSON payload."""
-    env = {
-        **os.environ,
-        "OPENDATASCI_CODE_B64": base64.b64encode(code.encode()).decode("ascii"),
-        "OPENDATASCI_WORKSPACE": workspace,
-    }
     result = subprocess.run(
-        [sys.executable, _RUNNER],
+        [sys.executable, str(RUNNER_SCRIPT)],
         capture_output=True,
         text=True,
-        env=env,
+        env={**os.environ, **runner_env(code, workspace)},
     )
-    # The runner now tees progress prints straight to real stdout as they
-    # happen (see _runner.py's _TeeStdout), so the payload is no longer
-    # necessarily the only content on stdout -- find it by its sentinel
-    # prefix instead of assuming it's the last line.
-    idx = result.stdout.rfind(PAYLOAD_SENTINEL)
-    if idx == -1:
-        pytest.fail(
-            f"Runner produced no payload sentinel.\nstdout: {result.stdout}\nstderr: {result.stderr}"
-        )
-    return json.loads(result.stdout[idx + len(PAYLOAD_SENTINEL) :].strip())
+    return parse_runner_payload(result.stdout, result.stderr)
 
 
 @pytest.fixture()
 def workspace(tmp_path):
+    (tmp_path / "workspace").mkdir()
     return str(tmp_path / "workspace")
 
 
@@ -77,6 +61,11 @@ class TestRunnerSuccess:
         payload = _run("save_result('answer', 42)", workspace)
         assert payload["success"] is True
         assert "answer" in payload["saved_results"]
+
+    def test_artifacts_directory_is_the_workspace_artifacts_folder(self, workspace) -> None:
+        payload = _run("result = str(artifacts_directory)", workspace)
+        assert payload["result"] == repr(str(Path(workspace) / ARTIFACTS_PATH))
+        assert not (Path(workspace) / ".opendatasci").exists()
 
 
 class TestRunnerNoStatePersistence:

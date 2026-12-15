@@ -1,7 +1,7 @@
 import importlib.util
 from functools import lru_cache
 
-# Packages whose presence signals the ``[deep-learning]`` extra is installed.
+# Import names of the deep-learning frameworks.
 DEEP_LEARNING_IMPORT_NAMES: tuple[str, ...] = (
     "torch",
     "jax",
@@ -11,8 +11,8 @@ DEEP_LEARNING_IMPORT_NAMES: tuple[str, ...] = (
 
 
 @lru_cache(maxsize=1)
-def is_deep_learning_extra_active() -> bool:
-    """Whether a ``[deep-learning]`` package is importable in this environment.
+def host_has_deep_learning_framework() -> bool:
+    """Whether a deep-learning framework is importable by the host interpreter itself.
 
     Checked via ``find_spec`` (not a real import), and cached, so this can't
     itself trigger a slow or side-effectful import of a multi-hundred-MB

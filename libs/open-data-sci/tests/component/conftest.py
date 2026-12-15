@@ -58,15 +58,21 @@ from unittest.mock import patch
 import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
+from langgraph.checkpoint.memory import MemorySaver
 
 from opendatasci._tui.service import OpenDataSciTuiService
 from opendatasci.agents.agents import Agent
 from opendatasci.configs import OpenDataSciConfig
-from opendatasci.context.local import LocalContextStore
-from opendatasci.sandbox.base import BaseSandbox, BaseSandboxFactory, SandboxExecResult
-from opendatasci.skills.local import LocalSkillStore
+from opendatasci.context.desktop import DesktopContextStore
+from opendatasci.sandbox.base import (
+    BaseStatelessSandbox,
+    BaseStatelessSandboxFactory,
+    SandboxExecResult,
+)
+from opendatasci.skills.desktop import DesktopSkillStore
+from opendatasci.tasks.desktop import DesktopBackgroundTaskManager
 from opendatasci.tools.factory import create_execution_mode_tools
-from opendatasci.workspace.local import LocalWorkspace
+from opendatasci.workspace.desktop import DesktopWorkspace
 
 # ---------------------------------------------------------------------------
 # Workspace fixtures
@@ -97,8 +103,8 @@ def data_dir(tmp_path):
 @pytest.fixture
 def mock_sandbox():
     """Minimal Sandbox stub that satisfies the agent interface without OS sandbox binaries."""
-    sb = MagicMock(spec=BaseSandbox)
-    sb.execute = AsyncMock(
+    sb = MagicMock(spec=BaseStatelessSandbox)
+    sb.execute_python = AsyncMock(
         return_value=SandboxExecResult(
             success=True,
             output=None,
@@ -107,7 +113,7 @@ def mock_sandbox():
             code="",
         )
     )
-    sb.execute_cli = AsyncMock(
+    sb.execute_command = AsyncMock(
         return_value=SandboxExecResult(
             success=True,
             output=None,
@@ -118,21 +124,20 @@ def mock_sandbox():
     )
     sb.close = AsyncMock()
     sb.reset = MagicMock()
-    sb.get_history = MagicMock(return_value=[])
     return sb
 
 
-class _StubSandboxFactory(BaseSandboxFactory):
+class _StubSandboxFactory(BaseStatelessSandboxFactory):
     """Yields a pre-built sandbox stub from its async-context ``create``."""
 
-    def __init__(self, sandbox: BaseSandbox) -> None:
+    def __init__(self, sandbox: BaseStatelessSandbox) -> None:
         self._sandbox = sandbox
 
-    def create(self, workspace_path: Path | None = None):
+    def create(self, workspace: str | None = None):
         sandbox = self._sandbox
 
         @asynccontextmanager
-        async def _cm() -> AsyncIterator[BaseSandbox]:
+        async def _cm() -> AsyncIterator[BaseStatelessSandbox]:
             try:
                 yield sandbox
             finally:
@@ -211,7 +216,7 @@ class _ScriptedChatModel(GenericFakeChatModel):
 
 @pytest.fixture
 def datasci_config() -> OpenDataSciConfig:
-    return OpenDataSciConfig(provider="anthropic", model="claude-sonnet-4-6")
+    return OpenDataSciConfig(provider="anthropic", model="claude-sonnet-5-5")
 
 
 # ---------------------------------------------------------------------------
@@ -221,7 +226,7 @@ def datasci_config() -> OpenDataSciConfig:
 
 async def _build_entered_service(
     llm: Any,
-    sandbox: BaseSandbox,
+    sandbox: BaseStatelessSandbox,
     path: str,
     config: OpenDataSciConfig,
 ) -> tuple[OpenDataSciTuiService, Agent]:
@@ -229,23 +234,22 @@ async def _build_entered_service(
 
     The agent's external boundaries are mocked: ``create_model`` returns *llm*,
     ``create_secondary_model`` returns ``None`` (no summarizer), ``with_retry``
-    is identity, and ``tools.coding.create_model`` returns a structured-output
-    capable stub for the ``verify_python_code`` tool.  Tools are built explicitly
+    is identity, and the command-approval model is a stub.  Tools are built explicitly
     (with a sandbox factory, context store, and session id) so worker spawning
     and plan-mode persistence work end-to-end.
     """
-    workspace = LocalWorkspace(path)
+    workspace = DesktopWorkspace(path)
     workspace_path = Path(workspace.get_reference())
     factory = _StubSandboxFactory(sandbox)
-    context_store = LocalContextStore(workspace_path)
-    skill_store = LocalSkillStore()
+    context_store = DesktopContextStore(workspace_path)
+    skill_store = DesktopSkillStore()
+    task_manager = DesktopBackgroundTaskManager()
     session_id = "testsess"
 
     coding_llm = MagicMock()
     coding_llm.with_structured_output = MagicMock(return_value=AsyncMock())
 
     with (
-        patch("opendatasci.tools.coding.create_model", return_value=coding_llm),
         patch(
             "opendatasci.human_inputs.human_approval.create_secondary_model",
             return_value=coding_llm,
@@ -256,8 +260,8 @@ async def _build_entered_service(
             sandbox,
             context_store,
             sandbox_factory=factory,
-            session_id=session_id,
             skill_store=skill_store,
+            background_task_manager=task_manager,
             datasci_config=config,
         )
 
@@ -265,14 +269,16 @@ async def _build_entered_service(
         patch("opendatasci.agents.agents.create_model", return_value=llm),
         patch("opendatasci.agents.agents.create_secondary_model", return_value=None),
         patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x),
-        patch("opendatasci.tools.coding.create_model", return_value=coding_llm),
     ):
         agent = Agent(
             workspace=workspace,
             session_id=session_id,
+            tenant_id="test-tenant",
             context_store=context_store,
             skill_store=skill_store,
             sandbox_factory=factory,
+            background_task_manager=task_manager,
+            checkpointer=MemorySaver(),
             config=config,
             tools=tools,
         )

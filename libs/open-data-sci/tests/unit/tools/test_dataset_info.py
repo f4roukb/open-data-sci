@@ -6,12 +6,12 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from opendatasci.context.base import BaseContextStore
-from opendatasci.sandbox.base import BaseSandbox, SandboxExecResult
+from opendatasci.sandbox.base import BaseStatelessSandbox, SandboxExecResult
 from opendatasci.tools.dataset_info import (
     build_profile_code,
-    create_data_context_tools,
     create_profile_dataset_tools,
     create_read_dataset_info_tools,
+    create_update_dataset_info_tools,
 )
 
 # ---------------------------------------------------------------------------
@@ -24,8 +24,8 @@ def _make_context() -> MagicMock:
 
 
 def _make_sandbox() -> MagicMock:
-    sandbox = MagicMock(spec=BaseSandbox)
-    sandbox.execute = AsyncMock()
+    sandbox = MagicMock(spec=BaseStatelessSandbox)
+    sandbox.execute_python = AsyncMock()
     return sandbox
 
 
@@ -224,7 +224,7 @@ class TestProfileDatasetTool:
             }
         )
         assert "# Cached Profile" in result
-        sandbox.execute.assert_not_awaited()
+        sandbox.execute_python.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_generates_and_saves_new_profile(self) -> None:
@@ -232,12 +232,14 @@ class TestProfileDatasetTool:
         sandbox = _make_sandbox()
         context.get_profile_info = AsyncMock(
             return_value=(
-                MagicMock(),
+                "/ws/data.csv",
                 "hash123",
                 None,
             )
         )
-        sandbox.execute.return_value = SandboxExecResult(success=True, output="# New Profile")
+        sandbox.execute_python.return_value = SandboxExecResult(
+            success=True, output="# New Profile"
+        )
         with __import__("unittest.mock", fromlist=["patch"]).patch(
             "opendatasci.tools.dataset_info.build_profile_code", return_value="profile_code"
         ):
@@ -250,14 +252,18 @@ class TestProfileDatasetTool:
                 }
             )
         assert "# New Profile" in result
-        context.save_dataset_profile.assert_called_once_with("hash123", "# New Profile")
+        context.save_dataset_profile.assert_called_once_with(
+            "/ws/data.csv", "hash123", "# New Profile"
+        )
 
     @pytest.mark.asyncio
     async def test_execution_failure_returns_error(self) -> None:
         context = _make_context()
         sandbox = _make_sandbox()
         context.get_profile_info = AsyncMock(return_value=(MagicMock(), "h", None))
-        sandbox.execute.return_value = SandboxExecResult(success=False, error="sandbox error")
+        sandbox.execute_python.return_value = SandboxExecResult(
+            success=False, error="sandbox error"
+        )
         with __import__("unittest.mock", fromlist=["patch"]).patch(
             "opendatasci.tools.dataset_info.build_profile_code", return_value="code"
         ):
@@ -277,7 +283,7 @@ class TestProfileDatasetTool:
         context = _make_context()
         sandbox = _make_sandbox()
         context.get_profile_info = AsyncMock(return_value=(MagicMock(), "h", None))
-        sandbox.execute.return_value = SandboxExecResult(success=True, output=None)
+        sandbox.execute_python.return_value = SandboxExecResult(success=True, output=None)
         with __import__("unittest.mock", fromlist=["patch"]).patch(
             "opendatasci.tools.dataset_info.build_profile_code", return_value="code"
         ):
@@ -296,7 +302,7 @@ class TestProfileDatasetTool:
         context = _make_context()
         sandbox = _make_sandbox()
         context.get_profile_info = AsyncMock(return_value=(MagicMock(), "h", None))
-        sandbox.execute.return_value = SandboxExecResult(
+        sandbox.execute_python.return_value = SandboxExecResult(
             success=True, output="__PROFILE_SKIP__Cannot load file (UnsupportedFormat)"
         )
         with __import__("unittest.mock", fromlist=["patch"]).patch(
@@ -330,14 +336,13 @@ class TestProfileDatasetTool:
 
 
 # ---------------------------------------------------------------------------
-# update_dataset_info (via create_data_context_tools)
+# update_dataset_info
 # ---------------------------------------------------------------------------
 
 
 class TestUpdateDatasetInfoTool:
     def _get_update_tool(self, context, sandbox=None):
-        tools = create_data_context_tools(context, sandbox or _make_sandbox())
-        return next(t for t in tools if t.name == "update_dataset_info")
+        return create_update_dataset_info_tools(context)[0]
 
     @pytest.mark.asyncio
     async def test_no_context_returns_error(self) -> None:
@@ -405,18 +410,3 @@ class TestUpdateDatasetInfoTool:
         )
         assert "Error updating dataset info" in result
         assert "OSError" in result
-
-
-# ---------------------------------------------------------------------------
-# create_data_context_tools – structure
-# ---------------------------------------------------------------------------
-
-
-class TestGetContextTools:
-    def test_returns_three_tools(self) -> None:
-        tools = create_data_context_tools(_make_context(), _make_sandbox())
-        assert len(tools) == 3
-
-    def test_tool_names(self) -> None:
-        names = {t.name for t in create_data_context_tools(_make_context(), _make_sandbox())}
-        assert names == {"read_dataset_info", "profile_dataset", "update_dataset_info"}

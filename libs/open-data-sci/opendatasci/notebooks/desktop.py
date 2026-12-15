@@ -1,0 +1,91 @@
+"""Notebooks kept as ``.ipynb`` files in the workspace, run in the desktop sandbox."""
+
+import asyncio
+from pathlib import Path
+from typing import override
+
+import nbformat
+from nbformat import NotebookNode
+
+from opendatasci.notebooks.base import BaseNotebookManager, NotebookChangedError
+from opendatasci.python_env.base import BasePythonEnv
+from opendatasci.sandbox.base import BaseStatefulSandbox
+from opendatasci.sandbox.desktop import DesktopIPythonSandbox, sandbox_python
+from opendatasci.workspace.base import NOTEBOOKS_PATH, WorkspaceConflictError
+from opendatasci.workspace.desktop import DesktopWorkspace
+
+
+class DesktopIPythonNotebookManager(BaseNotebookManager):
+    """Notebooks in the workspace's ``opendatasci/notebooks/`` folder, which Jupyter,
+    VS Code and other editors open as they are.
+
+    Each notebook's cells run in its own :class:`DesktopIPythonSandbox`, in the
+    workspace and offline. Notebooks are saved with the workspace's conditional
+    writes (:meth:`DesktopWorkspace.write_file`), under the same lock as the
+    agents' file tools.
+
+    Args:
+        workspace_path: The workspace the notebooks belong to.
+        timeout: Seconds a cell may run before it is interrupted.
+        python_env: The Python environment cells run with, which needs
+            ``ipython``; they get the GPU/NPU (Linux) when it has a deep
+            learning framework. ``None`` uses the host's own interpreter.
+
+    Raises:
+        PythonEnvSetupError: When a cell first runs, if *python_env* is not
+            set up.
+    """
+
+    def __init__(
+        self,
+        workspace_path: Path,
+        *,
+        timeout: float | None = None,
+        python_env: BasePythonEnv | None = None,
+    ) -> None:
+        super().__init__()
+        self._workspace_path = workspace_path
+        self._folder = workspace_path / NOTEBOOKS_PATH
+        self._workspace = DesktopWorkspace(workspace_path)
+        self._timeout = timeout
+        self._python_env = python_env
+
+    @override
+    async def list_notebooks(self) -> list[str]:
+        return await asyncio.to_thread(self._list_notebooks)
+
+    def _list_notebooks(self) -> list[str]:
+        return sorted(path.name for path in self._folder.glob("*.ipynb") if path.is_file())
+
+    @override
+    async def _load(self, name: str) -> tuple[NotebookNode, str]:
+        try:
+            file = await self._workspace.read_file(str(NOTEBOOKS_PATH / name))
+        except FileNotFoundError:
+            raise FileNotFoundError(f"No notebook {name!r}.") from None
+        notebook: NotebookNode = nbformat.reads(file.content.decode("utf-8"), as_version=4)
+        return notebook, file.version
+
+    @override
+    async def _save(
+        self, name: str, notebook: NotebookNode, *, expected_version: str | None
+    ) -> None:
+        content = nbformat.writes(notebook) + "\n"  # as nbformat.write ends the file
+        try:
+            await self._workspace.write_file(
+                str(NOTEBOOKS_PATH / name),
+                content.encode("utf-8"),
+                expected_version=expected_version,
+            )
+        except WorkspaceConflictError as exc:
+            raise NotebookChangedError(f"{name} has changed.") from exc
+
+    @override
+    async def _new_kernel(self, name: str) -> BaseStatefulSandbox:
+        python_executable, expose_accelerators = await sandbox_python(self._python_env)
+        return DesktopIPythonSandbox(
+            self._workspace_path,
+            timeout=self._timeout,
+            python_executable=python_executable,
+            expose_accelerators=expose_accelerators,
+        )

@@ -1,14 +1,15 @@
 from opendatasci.sandbox.base import (
-    BaseSandbox,
-    BaseSandboxFactory,
+    BaseStatefulSandbox,
+    BaseStatelessSandbox,
+    BaseStatelessSandboxFactory,
     SandboxExecResult,
+    StatefulExecResult,
 )
-from opendatasci.sandbox.srt import SRTSandbox, SRTSandboxFactory
 
 __all__ = [
-    "BaseSandbox",
-    "BaseSandboxFactory",
+    "BaseStatefulSandbox",
+    "BaseStatelessSandbox",
+    "BaseStatelessSandboxFactory",
     "SandboxExecResult",
-    "SRTSandbox",
-    "SRTSandboxFactory",
+    "StatefulExecResult",
 ]

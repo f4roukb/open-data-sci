@@ -1,19 +1,19 @@
 """Dataset context tools and profiling code generation.
 
 Exposes:
-- ``build_profile_code(path)``    – sandbox-ready profiling snippet generator.
-- ``get_load_dataset_info_tool(session)``  – load persistent dataset info.
-- ``get_profile_dataset_tool(session)``    – profile a dataset and cache the card.
-- ``get_data_context_tools(session)``      – all three tools as a list.
+- ``build_profile_code(path)``                   – sandbox-ready profiling snippet generator.
+- ``create_read_dataset_info_tools(store)``       – load persistent dataset info.
+- ``create_profile_dataset_tools(store, sandbox)`` – profile a dataset and cache the card.
+- ``create_update_dataset_info_tools(store)``     – record findings about a dataset.
 """
 
-from typing import Any, override
+from typing import Any, ClassVar, override
 
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel
 
 from opendatasci.context.base import BaseContextStore
-from opendatasci.sandbox.base import BaseSandbox
+from opendatasci.sandbox.base import BaseStatelessSandbox
 from opendatasci.tools.base import OpenDataSciBaseTool
 
 # ---------------------------------------------------------------------------
@@ -250,9 +250,10 @@ class ReadDatasetInfoTool(OpenDataSciBaseTool):
     class CallArgs(BaseModel):
         path: str
         summary: str
-        communication: str
+        communication: str | None = None
 
-    name: str = "read_dataset_info"
+    TOOL_NAME: ClassVar[str] = "read_dataset_info"
+    name: str = TOOL_NAME
     description: str = """\
 Load all accumulated knowledge about a dataset — profile card and agent notes.
 
@@ -262,6 +263,10 @@ Returns a Markdown string with two sections:
 - ``# DATASET NOTES`` — cumulative agent notes from all prior sessions. Primary source
   of institutional knowledge; read carefully before exploring.
 
+A ``> **Status:**`` line under a heading flags content that is deprecated, stale,
+or reviewed by a person — trust human-reviewed content over your own guesses, and
+re-check stale or deprecated content before relying on it.
+
 # When to use this tool
 - Always, before writing any code that reads or processes a dataset.
 - Even if you profiled the dataset earlier in the session — notes may have been
@@ -270,7 +275,10 @@ Returns a Markdown string with two sections:
 Args:
     path:          Absolute or relative path to the dataset file or directory.
     summary:       3-4 word status label (e.g. "Reading train.csv info").
-    communication: Brief message to the user about what you're doing
+    communication: Optional update to the user that follows on from your previous ones:
+                   what you've found and what you're doing next. The user sees only
+                   these updates and your final answer, so keep them informed as you go,
+                   but leave it out when there's nothing new to say
                    (e.g. "Let me read existing notes about the dataset.").\
 """
     args_schema: type[BaseModel] = CallArgs
@@ -278,7 +286,9 @@ Args:
     context_store: BaseContextStore | None
 
     @override
-    async def _arun(self, path: str, summary: str, communication: str, **kwargs: Any) -> str:
+    async def _arun(
+        self, path: str, summary: str, communication: str | None = None, **kwargs: Any
+    ) -> str:
         if self.context_store is None:
             return "Error: No workspace path available."
         try:
@@ -295,9 +305,10 @@ class ProfileDatasetTool(OpenDataSciBaseTool):
     class CallArgs(BaseModel):
         path: str
         summary: str
-        communication: str
+        communication: str | None = None
 
-    name: str = "profile_dataset"
+    TOOL_NAME: ClassVar[str] = "profile_dataset"
+    name: str = TOOL_NAME
     description: str = """\
 Auto-profile a dataset and return its card (shape, dtypes, null rates, distributions).
 
@@ -315,17 +326,21 @@ data-quality flags, and inferred schema.
 Args:
     path:          Absolute or relative path to the dataset file or directory.
     summary:       3-4 word status label (e.g. "Profiling train.csv").
-    communication: Brief message to the user about what you're doing
-                   (e.g. "Let me profile the dataset to understand its structure.").\
+    communication: Optional update to the user that follows on from your previous ones:
+                   what you've found and what you're doing next. The user sees only
+                   these updates and your final answer, so keep them informed as you go,
+                   but leave it out when there's nothing new to say
+                   (e.g. "Before any modelling, let me profile the dataset to understand its structure.").\
 """
     args_schema: type[BaseModel] = CallArgs
 
     context_store: BaseContextStore | None
-    sandbox: BaseSandbox
-    persist: bool = True
+    sandbox: BaseStatelessSandbox
 
     @override
-    async def _arun(self, path: str, summary: str, communication: str, **kwargs: Any) -> str:
+    async def _arun(
+        self, path: str, summary: str, communication: str | None = None, **kwargs: Any
+    ) -> str:
         if self.context_store is None:
             return "Error: No workspace path available."
         try:
@@ -335,7 +350,7 @@ Args:
                 return existing
 
             code = build_profile_code(resolved)
-            exec_result = await self.sandbox.execute(code)
+            exec_result = await self.sandbox.execute_python(code)
 
             if not exec_result.success:
                 return f"Profiling failed: {exec_result.error}"
@@ -347,8 +362,7 @@ Args:
             if content.startswith("__PROFILE_SKIP__"):
                 return content[len("__PROFILE_SKIP__") :]
 
-            if self.persist:
-                self.context_store.save_dataset_profile(hash_hex, content)
+            await self.context_store.save_dataset_profile(resolved, hash_hex, content)
             return content
 
         except FileNotFoundError as exc:
@@ -364,10 +378,11 @@ class UpdateDatasetInfoTool(OpenDataSciBaseTool):
         path: str
         update: str
         summary: str
-        communication: str
+        communication: str | None = None
         merge: bool = False
 
-    name: str = "update_dataset_info"
+    TOOL_NAME: ClassVar[str] = "update_dataset_info"
+    name: str = TOOL_NAME
     description: str = """\
 Persist findings, observations, and decisions for a dataset across sessions.
 
@@ -385,8 +400,11 @@ Args:
     path:          Absolute or relative path to the dataset file or directory.
     update:        Markdown content to write or append. Make it structured.
     summary:       3-4 word status label (e.g. "Saving dataset notes").
-    communication: Brief message to the user about what you're doing
-                   (e.g. "Let me save these findings for future sessions.").
+    communication: Optional update to the user that follows on from your previous ones:
+                   what you've found and what you're doing next. The user sees only
+                   these updates and your final answer, so keep them informed as you go,
+                   but leave it out when there's nothing new to say
+                   (e.g. "That settles the date format; let me save it for future sessions.").
     merge:         ``True`` to append to existing notes (default);
                    ``False`` to overwrite all prior notes.\
 """
@@ -400,7 +418,7 @@ Args:
         path: str,
         update: str,
         summary: str,
-        communication: str,
+        communication: str | None = None,
         merge: bool = False,
         **kwargs: Any,
     ) -> str:
@@ -420,32 +438,12 @@ def create_read_dataset_info_tools(context_store: BaseContextStore | None) -> li
 
 
 def create_profile_dataset_tools(
-    context_store: BaseContextStore | None, sandbox: BaseSandbox, persist: bool = True
+    context_store: BaseContextStore | None, sandbox: BaseStatelessSandbox
 ) -> list[BaseTool]:
     """Return the ``profile_dataset`` tool bound to *context_store* and *sandbox*."""
-    return [ProfileDatasetTool(context_store=context_store, sandbox=sandbox, persist=persist)]
+    return [ProfileDatasetTool(context_store=context_store, sandbox=sandbox)]
 
 
 def create_update_dataset_info_tools(context_store: BaseContextStore | None) -> list[BaseTool]:
     """Return the ``update_dataset_info`` tool bound to *context_store*."""
     return [UpdateDatasetInfoTool(context_store=context_store)]
-
-
-def create_data_context_tools(
-    context_store: BaseContextStore | None, sandbox: BaseSandbox, persist: bool = True
-) -> list[BaseTool]:
-    """Return dataset-context tools bound to *context_store* and *sandbox*.
-
-    Args:
-        context_store: I/O boundary for dataset notes and profiles.
-        sandbox:      Execution sandbox used by ``profile_dataset``.
-        persist:      When ``False``, ``update_dataset_info`` is excluded and
-                      ``profile_dataset`` will not write profiles to disk.
-    """
-    tools = [
-        *create_read_dataset_info_tools(context_store),
-        *create_profile_dataset_tools(context_store, sandbox, persist=persist),
-    ]
-    if persist:
-        tools.extend(create_update_dataset_info_tools(context_store))
-    return tools

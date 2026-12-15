@@ -190,22 +190,27 @@ class TestWebSearchTool:
         tools = create_web_tools()
         return next(t for t in tools if t.name == "web_search")
 
+    @staticmethod
+    def _ddgs(results=None, error=None) -> MagicMock:
+        """A DDGS double that only has the real DDGS's attributes."""
+        from duckduckgo_search import DDGS
+
+        ddgs = MagicMock(spec=DDGS)
+        ddgs.text.return_value = results or []
+        ddgs.text.side_effect = error
+        return ddgs
+
     @pytest.mark.asyncio
     async def test_returns_numbered_results(self) -> None:
         tool = self._get_search_tool()
-        fake_results = [
-            {"title": "Result One", "href": "https://example.com/1", "body": "snippet one"},
-            {"title": "Result Two", "href": "https://example.com/2", "body": ""},
-        ]
+        ddgs = self._ddgs(
+            [
+                {"title": "Result One", "href": "https://example.com/1", "body": "snippet one"},
+                {"title": "Result Two", "href": "https://example.com/2", "body": ""},
+            ]
+        )
 
-        async def _mock_atext(*args, **kwargs):
-            for r in fake_results:
-                yield r
-
-        mock_ddgs = MagicMock()
-        mock_ddgs.atext = _mock_atext
-
-        with patch("duckduckgo_search.DDGS", return_value=mock_ddgs):
+        with patch("duckduckgo_search.DDGS", return_value=ddgs):
             result = await tool.ainvoke(
                 {
                     "query": "test query",
@@ -214,21 +219,16 @@ class TestWebSearchTool:
                     "communication": "searching",
                 }
             )
-        assert "1." in result
-        assert "Result One" in result
+        assert "1. Result One — https://example.com/1" in result
+        assert "snippet one" in result
+        assert "2. Result Two" in result
+        ddgs.text.assert_called_once_with("test query", max_results=2)
 
     @pytest.mark.asyncio
     async def test_returns_no_results_message_when_empty(self) -> None:
         tool = self._get_search_tool()
 
-        async def _empty(*args, **kwargs):
-            return
-            yield
-
-        mock_ddgs = MagicMock()
-        mock_ddgs.atext = _empty
-
-        with patch("duckduckgo_search.DDGS", return_value=mock_ddgs):
+        with patch("duckduckgo_search.DDGS", return_value=self._ddgs([])):
             result = await tool.ainvoke(
                 {
                     "query": "nothing",
@@ -242,33 +242,33 @@ class TestWebSearchTool:
     @pytest.mark.asyncio
     async def test_max_results_capped_at_10(self) -> None:
         tool = self._get_search_tool()
-        captured_kwargs = {}
+        ddgs = self._ddgs([])
 
-        async def _capture(*args, **kwargs):
-            captured_kwargs.update(kwargs)
-            return
-            yield
-
-        mock_ddgs = MagicMock()
-        mock_ddgs.atext = _capture
-
-        with patch("duckduckgo_search.DDGS", return_value=mock_ddgs):
+        with patch("duckduckgo_search.DDGS", return_value=ddgs):
             await tool.ainvoke({"query": "q", "limit": 100, "summary": "s", "communication": "s"})
-        assert captured_kwargs.get("limit", 100) <= 10
+        assert ddgs.text.call_args.kwargs["max_results"] == 10
+
+    @pytest.mark.asyncio
+    async def test_the_same_query_can_be_searched_again(self) -> None:
+        tool = self._get_search_tool()
+        args = {"query": "again", "limit": 1, "summary": "s", "communication": "s"}
+        ddgs = self._ddgs([{"title": "T", "href": "https://example.com", "body": ""}])
+
+        with patch("duckduckgo_search.DDGS", return_value=ddgs):
+            first = await tool.ainvoke(args)
+            second = await tool.ainvoke(args)
+        assert "1. T" in first
+        assert second == first
 
     @pytest.mark.asyncio
     async def test_search_exception_returns_error_message(self) -> None:
         tool = self._get_search_tool()
 
-        async def _fail(*args, **kwargs):
-            raise RuntimeError("network error")
-            yield
-
-        mock_ddgs = MagicMock()
-        mock_ddgs.atext = _fail
-
-        with patch("duckduckgo_search.DDGS", return_value=mock_ddgs):
+        with patch(
+            "duckduckgo_search.DDGS", return_value=self._ddgs(error=RuntimeError("network error"))
+        ):
             result = await tool.ainvoke(
                 {"query": "q", "limit": 5, "summary": "s", "communication": "s"}
             )
         assert "Error" in result
+        assert "network error" in result

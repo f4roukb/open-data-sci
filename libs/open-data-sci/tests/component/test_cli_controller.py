@@ -6,7 +6,7 @@ lowest possible boundary — the adapter and the service — and drive the
 controller through every public entry point:
 
 * on_submit dispatch (text, slash commands, paste attachments, awaiting-choice)
-* every slash command branch (/help, /reset, /clear, /compact, /export,
+* every slash command branch (/help, /clear, /compact, /export,
   /ls-workspace, /models, /stop, /vars, unknown)
 * the choice-prompt state machine (letter answer, free-form, cancel)
 * run_agent streaming dispatch into _TurnPresenter
@@ -196,6 +196,9 @@ class _RecordingUI(UIAdapter):
     def set_workspace(self, name: str) -> None:
         pass
 
+    def set_workspace_root(self, path: Path) -> None:
+        pass
+
     def set_file_count(self, description: str) -> None:
         self.file_counts.append(description)
 
@@ -257,11 +260,7 @@ def _make_service_stub(
     svc = MagicMock(spec=OpenDataSciTuiService)
     svc.close = AsyncMock()
     svc.get_workspace_files = MagicMock(return_value=workspace_files or [])
-    if reset_raises is not None:
-        svc.reset_session = AsyncMock(side_effect=reset_raises)
-    else:
-        svc.reset_session = AsyncMock()
-    svc.clear_context = AsyncMock()
+    svc.clear_context = AsyncMock(side_effect=reset_raises)
     if compact_raises is not None:
         svc.compact_chat_history = AsyncMock(side_effect=compact_raises)
     else:
@@ -285,9 +284,10 @@ def _make_service_stub(
     svc.astream = _astream
     svc.resume_with_input = _resume
     svc.resume_with_approval = _resume
-    svc.is_user_input_required = MagicMock(side_effect=lambda: state["input_required"])
+    svc.is_user_input_required = AsyncMock(side_effect=lambda: state["input_required"])
     svc.task_manager = MagicMock()
     svc.task_manager.has_task_updates = MagicMock(return_value=False)
+    svc.cross_session_manager = None
     return svc
 
 
@@ -301,7 +301,7 @@ def _make_controller(
     ctrl = CLIController(
         ui=ui,
         workspace_path=str(tmp_path or Path.cwd()),
-        datasci_config=OpenDataSciConfig(provider="anthropic", model="claude-sonnet-4-6"),
+        datasci_config=OpenDataSciConfig(provider="anthropic", model="claude-sonnet-5-5"),
         session_id="test-session",
     )
     if service is not None:
@@ -380,28 +380,27 @@ class TestSlashCommands:
         assert len(ui.config_panels) == 1
         assert ui.config_panels[0][2] == ["models"]
 
-    async def test_reset_calls_service_clears_and_shows_only_the_command(self):
+    async def test_reset_is_no_longer_a_command(self):
         svc = _make_service_stub()
         ctrl, ui = _make_controller(service=svc)
         await ctrl.on_submit("/reset")
-        svc.reset_session.assert_awaited_once()
-        assert ui.cleared == 1
-        assert [m.text for m in ui.messages] == ["/reset"]
+        svc.clear_context.assert_not_awaited()
+        assert "Unknown command" in ui.messages[-1].text
 
-    async def test_reset_handles_service_error_but_still_clears(self):
+    async def test_clear_handles_service_error_but_still_clears(self):
         svc = _make_service_stub(reset_raises=RuntimeError("kaboom"))
         ctrl, ui = _make_controller(service=svc)
-        await ctrl.on_submit("/reset")  # should not raise
+        await ctrl.on_submit("/clear")  # should not raise
         assert ui.cleared == 1
-        assert [m.text for m in ui.messages] == ["/reset"]
+        assert ui.messages == []
 
-    async def test_clear_context_calls_service_and_shows_only_the_command(self):
+    async def test_clear_context_calls_service_and_leaves_the_chat_empty(self):
         svc = _make_service_stub()
         ctrl, ui = _make_controller(service=svc)
         await ctrl.on_submit("/clear")
         svc.clear_context.assert_awaited_once()
         assert ui.cleared == 1
-        assert [m.text for m in ui.messages] == ["/clear"]
+        assert ui.messages == []
 
     async def test_compact_clears_and_shows_only_the_command(self):
         svc = _make_service_stub(compact_summary="condensed history")
@@ -532,6 +531,7 @@ class TestRunAgent:
         ]
         svc = _make_service_stub(astream_events=events)
         ctrl, ui = _make_controller(service=svc)
+        ctrl._show_tool_calls = True
         await ctrl.run_agent("ls")
         assert ctrl._agent_running is False
         assert len(ui.ephemerals) == 1
@@ -599,7 +599,7 @@ class TestStreamingAllEventTypes:
                 task_summaries=["w1", "w2"],
             ),
             SubagentEvent(
-                content="execute_python_code",
+                content="execute",
                 task_idx=0,
                 event_type="task_tool_call",
                 summary="compute mean",
@@ -624,7 +624,7 @@ class TestStreamingAllEventTypes:
         assert ctrl._agent_running is False
 
     async def test_hidden_tool_call_skips_block(self):
-        """Tools with display_status=False emit tool_result without a paired ephemeral; no crash."""
+        """Tools with show_tool_call=False emit tool_result without a paired ephemeral; no crash."""
         events = [
             ToolCallEvent(
                 content="{}",
@@ -749,6 +749,132 @@ class TestPendingMessageQueueDrain:
         # The queue still has the pending message because we're waiting for a choice.
         assert not ctrl._pending_queue.is_empty()
         assert ctrl.awaiting_choice is True
+
+
+def _record_turns(svc: MagicMock, events: list) -> list[list[str]]:
+    """Make *svc* answer every turn with *events*; return each turn's message texts."""
+    turns: list[list[str]] = []
+
+    async def _astream(query):
+        invocations = query if isinstance(query, list) else [query]
+        turns.append(
+            [
+                "".join(block["text"] for block in invocation.content if block["type"] == "text")
+                for invocation in invocations
+            ]
+        )
+        for ev in events:
+            yield ev
+
+    svc.astream = _astream
+    return turns
+
+
+class TestWhenDone:
+    """/when-done messages go to the agent only once it has given its final answer."""
+
+    async def test_queued_while_the_agent_works(self):
+        ctrl, ui = _make_controller(service=_make_service_stub())
+        ctrl._agent_running = True
+
+        action, _ = await ctrl.on_submit("/when-done run the tests")
+
+        assert action == ""
+        assert [m.text for m in ui.pending_messages] == ["/when-done run the tests"]
+
+    async def test_runs_now_when_the_agent_is_idle(self):
+        ctrl, ui = _make_controller(service=_make_service_stub())
+
+        action, query = await ctrl.on_submit("/when-done run the tests")
+
+        assert (action, query) == ("run", "run the tests")
+        assert ctrl._pending_queue.is_empty()
+
+    async def test_without_text_says_what_it_takes(self):
+        ctrl, ui = _make_controller(service=_make_service_stub())
+        ctrl._agent_running = True
+
+        action, _ = await ctrl.on_submit("/when-done   ")
+
+        assert action == ""
+        assert ctrl._pending_queue.is_empty()
+        assert "/when-done" in ui.messages[-1].text
+
+    async def test_sent_after_the_final_answer_and_after_other_queued_messages(self):
+        svc = _make_service_stub()
+        turns = _record_turns(svc, [ResponseEvent(content="done")])
+        ctrl, ui = _make_controller(service=svc)
+        ctrl._agent_running = True
+        await ctrl.on_submit("/when-done run the tests")
+        await ctrl.on_submit("also check the nulls")
+        ctrl._agent_running = False
+
+        await ctrl.run_agent("clean the data")
+
+        assert turns == [["clean the data"], ["also check the nulls"], ["run the tests"]]
+        assert ctrl._pending_queue.is_empty()
+        assert all(pill.removed for pill in ui.pending_messages)
+
+    async def test_each_is_sent_once_the_agent_is_done_with_the_previous(self):
+        svc = _make_service_stub()
+        turns = _record_turns(svc, [ResponseEvent(content="done")])
+        ctrl, ui = _make_controller(service=svc)
+        ctrl._agent_running = True
+        await ctrl.on_submit("/when-done first")
+        await ctrl.on_submit("/when-done second")
+        ctrl._agent_running = False
+
+        await ctrl.run_agent("start")
+
+        assert turns == [["start"], ["first"], ["second"]]
+
+    async def test_kept_when_the_turn_ends_without_a_final_answer(self):
+        svc = _make_service_stub()
+        turns = _record_turns(svc, [ErrorEvent(content="boom")])
+        ctrl, ui = _make_controller(service=svc)
+        ctrl._agent_running = True
+        await ctrl.on_submit("/when-done run the tests")
+        ctrl._agent_running = False
+
+        await ctrl.run_agent("clean the data")
+
+        assert turns == [["clean the data"]]
+        assert not ctrl._pending_queue.is_empty()
+
+    async def test_kept_while_the_agent_asks_the_user(self):
+        svc = _make_service_stub(
+            astream_events=[InputRequiredEvent(content="Which?", choices=["A", "B"])]
+        )
+        ctrl, ui = _make_controller(service=svc)
+        await ctrl.run_agent("clean the data")
+        assert ctrl.awaiting_choice
+
+        action, _ = await ctrl.on_submit("/when-done run the tests")
+
+        assert action == ""
+        assert ctrl.awaiting_choice  # not taken as the answer
+        assert [m.text for m in ui.pending_messages] == ["/when-done run the tests"]
+
+
+class TestCompactInstructions:
+    async def test_compact_passes_the_users_instructions(self):
+        svc = _make_service_stub()
+        ctrl, ui = _make_controller(service=svc)
+
+        await ctrl.on_submit("/compact keep the AUC and the feature list")
+
+        svc.compact_chat_history.assert_awaited_once_with(
+            instructions="keep the AUC and the feature list"
+        )
+        assert ui.messages[-1].text == "/compact keep the AUC and the feature list"
+
+    async def test_compact_without_instructions(self):
+        svc = _make_service_stub()
+        ctrl, ui = _make_controller(service=svc)
+
+        await ctrl.on_submit("/compact")
+
+        svc.compact_chat_history.assert_awaited_once_with(instructions=None)
 
 
 class TestCancelPendingMessages:

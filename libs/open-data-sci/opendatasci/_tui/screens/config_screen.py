@@ -1,18 +1,17 @@
 """ConfigScreen — the navigable panel behind /config (alias /settings) and /models.
 
-A ``ModalScreen`` pushed on top of the running app, following the same
-pattern as ``OnboardingScreen``: the chat screen underneath stays mounted and
+A ``ModalScreen`` pushed on top of the running app: the chat screen underneath stays mounted and
 keeps receiving controller-driven updates while this is up, so nothing needs
 pausing/buffering for background messages to survive the panel being open.
 
-Navigation: Up/Down move the highlight within a level (native to
-``OptionList``). Enter, Right and mouse click all select the highlighted row
-(Textual's own ``OptionList.action_select`` already posts ``OptionSelected``
-for all three). Left and Escape both move up one level; only at the root of
-the tree does Escape instead leave the whole panel, prompting Save/Discard
-first if anything was changed. A text field's staged value updates live as
-the user types (no Enter needed) so leaving the field via Left/Escape still
-picks up the latest typed value.
+Navigation: Up/Down move the highlight within a level, skipping section
+headers. Enter, Right and mouse click select the highlighted row: a section
+opens, an on/off setting flips, a setting with a list of choices opens the
+list, and any other setting is edited in its row (see ``ConfigLeaf.kind``).
+In a row's edit, Enter sets the value and Escape puts the original back.
+Left and Escape both move up one level; only at the root of the tree does
+Escape instead leave the whole panel, asking to save first if anything
+changed. Nothing is applied until then.
 """
 
 from pathlib import Path
@@ -20,32 +19,34 @@ from typing import Awaitable, Callable
 
 from rich.markup import escape
 from rich.text import Text
-from textual import on, work
+from textual import events, on, work
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.message import Message
 from textual.screen import ModalScreen
-from textual.widgets import Input, OptionList, Static
+from textual.widgets import Input, ListItem, ListView, OptionList, Static
 from textual.widgets.option_list import Option
 
-from opendatasci._tui.config.config_tree import ConfigLeaf, ConfigNode, diff_values
+from opendatasci._tui.config.config_tree import ConfigLeaf, ConfigNode, ConfigOption, diff_values
 from opendatasci._tui.style.theme import active as theme
+from opendatasci.integrations.desktop import load_named_mcp_servers
 from opendatasci.tools.mcp import (
+    AGENTIC_MODE_TOGGLES,
     MCPServerSpec,
     MCPTransport,
     check_mcp_server,
-    load_named_mcp_servers,
 )
 
 _SAVE = "Save changes"
 _DISCARD = "Discard changes"
+_KEEP_EDITING = "Keep editing"
 
 _MCP_TEXT_MODES = ("mcp_load_path",)
-# Every mode that belongs to an "add a server" sub-flow (load-from-file or
-# manual) — Back/Escape from any of these cancels the whole sub-flow rather
-# than stepping back one field at a time.
-_MCP_WIZARD_MODES = (*_MCP_TEXT_MODES, "mcp_load_select", "mcp_manual_form")
+# Every mode under the MCP server list: adding a server (from a file or
+# manually) or a server's own page — Back/Escape from any of these returns to
+# the list rather than stepping back one field at a time.
+_MCP_WIZARD_MODES = (*_MCP_TEXT_MODES, "mcp_load_select", "mcp_manual_form", "mcp_server")
 _MCP_TRANSPORT_LABELS = {
     MCPTransport.HTTP: "HTTP (Streamable, recommended)",
     MCPTransport.SSE: "SSE (Server-Sent Events, legacy)",
@@ -134,6 +135,102 @@ class _ConfigOptionList(OptionList):
 
     def action_request_close(self) -> None:
         self.post_message(_RequestClose())
+
+
+class _ConfigList(ListView):
+    """A level's rows. Up/Down skip the section headers (disabled rows)."""
+
+    BINDINGS = [
+        Binding("left", "go_back", show=False),
+        Binding("right", "select_cursor", show=False),
+        Binding("escape", "request_close", show=False),
+    ]
+
+    def action_go_back(self) -> None:
+        self.post_message(_NavigateBack())
+
+    def action_request_close(self) -> None:
+        self.post_message(_RequestClose())
+
+
+class _Row(ListItem):
+    def __init__(self, node: ConfigNode, markup: str) -> None:
+        super().__init__(Static(markup), disabled=node.header)
+        self.node = node
+
+    def show(self, markup: str) -> None:
+        self.query_one(Static).update(markup)
+
+
+class _EditCancelled(Message):
+    pass
+
+
+class _CycleSet(Message):
+    def __init__(self, value: str) -> None:
+        self.value = value
+        super().__init__()
+
+
+# A row's edit keeps Up/Down, so the highlight can't leave the row mid-edit.
+_EDIT_BINDINGS = [
+    Binding("escape", "cancel_edit", show=False),
+    Binding("up", "stay", show=False),
+    Binding("down", "stay", show=False),
+]
+
+
+class _RowInput(Input):
+    """A typed value edited in its row; Enter submits, Escape cancels."""
+
+    BINDINGS = [*_EDIT_BINDINGS]
+
+    def action_cancel_edit(self) -> None:
+        self.post_message(_EditCancelled())
+
+    def action_stay(self) -> None:
+        pass
+
+
+def _step(options: list[ConfigOption], value: str, delta: int) -> str:
+    """The option *delta* places from *value*, wrapping around."""
+    values = [option.value for option in options]
+    index = values.index(value) if value in values else -delta
+    return values[(index + delta) % len(values)]
+
+
+class _RowCycle(Static, can_focus=True):
+    """A value stepped through *options* in its row: Left/Right step, Enter
+    sets, Escape cancels."""
+
+    BINDINGS = [
+        *_EDIT_BINDINGS,
+        Binding("left", "step(-1)", show=False),
+        Binding("right", "step(1)", show=False),
+        Binding("enter", "set", show=False),
+    ]
+
+    def __init__(self, options: list[ConfigOption], value: str) -> None:
+        self._options = options
+        self.value = value
+        super().__init__(self._markup())
+
+    def _markup(self) -> str:
+        label = next((o.label for o in self._options if o.value == self.value), self.value)
+        return f"‹ {escape(label)} ›"
+
+    def action_step(self, delta: int) -> None:
+        self.value = _step(self._options, self.value, delta)
+        self.update(self._markup())
+
+    def action_set(self) -> None:
+        self.post_message(_CycleSet(self.value))
+
+    def action_cancel_edit(self) -> None:
+        self.post_message(_EditCancelled())
+
+    def action_stay(self) -> None:
+        pass
 
 
 class _ConfigTextInput(Input):
@@ -250,8 +347,14 @@ class _MCPFormAction(Static, can_focus=True):
         self.post_message(_FormNavUp())
 
 
+def _modes_off(server: MCPServerSpec) -> str:
+    """ " · not in: <modes>" for the modes *server* is off in; empty when it is in all."""
+    off = [label for toggle, label in AGENTIC_MODE_TOGGLES.items() if not getattr(server, toggle)]
+    return f" · not in: {', '.join(off)}" if off else ""
+
+
 class ConfigScreen(ModalScreen[None]):
-    """Tree-navigable settings panel: Display, Integrations, Models, Personalization, Subagents."""
+    """Tree-navigable settings panel; staged changes are applied on leaving, if saved."""
 
     DEFAULT_CSS = """
     ConfigScreen {
@@ -272,9 +375,31 @@ class ConfigScreen(ModalScreen[None]):
     ConfigScreen #config-body {
         padding: 1 3;
     }
-    ConfigScreen OptionList {
+    ConfigScreen OptionList, ConfigScreen ListView {
         height: auto;
         max-height: 16;
+        margin-bottom: 1;
+    }
+    ConfigScreen ListItem {
+        layout: horizontal;
+        height: auto;
+        padding: 0 1;
+    }
+    ConfigScreen ListItem > Static {
+        width: auto;
+    }
+    ConfigScreen ListItem > Input, ConfigScreen ListItem > Input:focus {
+        width: 1fr;
+        height: 1;
+        border: none;
+        padding: 0;
+        margin-left: 2;
+    }
+    ConfigScreen ListItem > _RowCycle {
+        margin-left: 2;
+    }
+    ConfigScreen .config-description {
+        color: $ods-text-muted;
         margin-bottom: 1;
     }
     ConfigScreen .mcp-form-label {
@@ -311,6 +436,9 @@ class ConfigScreen(ModalScreen[None]):
         self._path: list[ConfigNode] = self._resolve_path(root, start_path)
         self._cursor_by_path: dict[tuple[str, ...], int] = {}
         self._mode: str = "browse"
+        # The row being edited in place, and its editor, while one is open.
+        self._edited_row: _Row | None = None
+        self._editor: _RowInput | _RowCycle | None = None
         self._error: str = ""
         self._status: str = ""
         # MCP servers editor state — kept outside ``_staged`` since it's a
@@ -320,6 +448,8 @@ class ConfigScreen(ModalScreen[None]):
         self._mcp_candidates: list[MCPServerSpec] = []
         self._mcp_selected: set[int] = set()
         self._mcp_select_cursor: int = 0
+        # The server whose page (its modes, and removing it) is open.
+        self._mcp_server_index: int = 0
         self._mcp_checking: bool = False
         # Fields staged live from the manual-add form (name, url, transport,
         # headers all shown at once) before the final connectivity check.
@@ -358,12 +488,18 @@ class ConfigScreen(ModalScreen[None]):
 
     def _breadcrumb_text(self) -> None:
         crumbs = " › ".join(n.label for n in self._path)
-        if self._mode == "confirm":
+        if isinstance(self._editor, _RowCycle):
+            hint = _hint_bar([("←→", "change"), ("Enter", "set"), ("Esc", "cancel")])
+        elif self._editor is not None:
+            hint = _hint_bar([("Enter", "set"), ("Esc", "cancel")])
+        elif self._mode == "confirm":
             hint = _hint_bar([("↑↓", "move"), ("Enter", "select"), ("Esc", "keep editing")])
         elif self._mode == "mcp_list":
             hint = _hint_bar(
-                [("↑↓", "move"), ("Enter", "remove/choose"), ("←", "back"), ("Esc", "close")]
+                [("↑↓", "move"), ("Enter", "open/choose"), ("←", "back"), ("Esc", "close")]
             )
+        elif self._mode == "mcp_server":
+            hint = _hint_bar([("↑↓", "move"), ("Enter", "toggle/remove"), ("←/Esc", "back")])
         elif self._mode == "mcp_load_select":
             hint = _hint_bar(
                 [
@@ -408,19 +544,23 @@ class ConfigScreen(ModalScreen[None]):
         body = self.query_one("#config-body", Vertical)
 
         if node.children:
-            options = [
-                Option(self._section_header_label(child), id=child.key, disabled=True)
-                if child.header
-                else Option(self._child_label(child), id=child.key)
+            if node.description:
+                body.mount(Static(escape(node.description), classes="config-description"))
+            rows = [
+                _Row(
+                    child,
+                    self._section_header_label(child) if child.header else self._child_label(child),
+                )
                 for child in node.children
             ]
-            option_list = _ConfigOptionList(*options)
-            body.mount(option_list)
             default_highlight = next(
                 (i for i, child in enumerate(node.children) if not child.header), 0
             )
-            option_list.highlighted = self._cursor_by_path.get(self._path_key(), default_highlight)
-            option_list.focus()
+            row_list = _ConfigList(
+                *rows, initial_index=self._cursor_by_path.get(self._path_key(), default_highlight)
+            )
+            await body.mount(row_list)
+            row_list.focus()
             return
 
         assert node.leaf is not None
@@ -429,28 +569,18 @@ class ConfigScreen(ModalScreen[None]):
             await self._render_mcp_list()
             return
 
-        choices = leaf.options(self._staged)
-        if choices:
-            options = []
-            current = self._staged.get(leaf.field)
-            current_index = 0
-            for i, choice in enumerate(choices):
-                marker = "●" if choice.value == current else "○"
-                options.append(Option(f"{marker} {choice.label}", id=choice.value))
-                if choice.value == current:
-                    current_index = i
-            option_list = _ConfigOptionList(*options)
-            body.mount(option_list)
-            option_list.highlighted = self._cursor_by_path.get(self._path_key(), current_index)
-            option_list.focus()
-        else:
-            self._mode = "text"
-            text_input = _ConfigTextInput(
-                value=self._staged.get(leaf.field, ""),
-                placeholder=leaf.text_placeholder,
-            )
-            body.mount(text_input)
-            text_input.focus()
+        options = []
+        current = self._staged.get(leaf.field)
+        current_index = 0
+        for i, choice in enumerate(leaf.options(self._staged)):
+            marker = "●" if choice.value == current else "○"
+            options.append(Option(f"{marker} {choice.label}", id=choice.value))
+            if choice.value == current:
+                current_index = i
+        option_list = _ConfigOptionList(*options)
+        body.mount(option_list)
+        option_list.highlighted = self._cursor_by_path.get(self._path_key(), current_index)
+        option_list.focus()
 
     def _section_header_label(self, child: ConfigNode) -> str:
         return f"[bold {theme['text_muted']}]{escape(child.label)}[/bold {theme['text_muted']}]"
@@ -462,7 +592,12 @@ class ConfigScreen(ModalScreen[None]):
             return f"{child.label}  [dim]({suffix})[/dim]"
         if child.leaf is not None:
             value = self._staged.get(child.leaf.field, "")
-            return f"{child.label}  [dim]({value})[/dim]" if value else child.label
+            if value and child.leaf.secret:
+                value = "set"
+            value = next(
+                (o.label for o in child.leaf.static_options or [] if o.value == value), value
+            )
+            return f"{child.label}  [dim]({escape(value)})[/dim]" if value else child.label
         return child.label
 
     # ── MCP servers editor ──────────────────────────────────────────────────
@@ -475,8 +610,9 @@ class ConfigScreen(ModalScreen[None]):
         body = self.query_one("#config-body", Vertical)
         options = [
             Option(
-                f"✕ {escape(server.name)} — {escape(server.url)} [dim]({server.transport.value})[/dim]",
-                id=f"remove:{idx}",
+                f"{escape(server.name)} — {escape(server.url)} "
+                f"[dim]({server.transport.value}){_modes_off(server)}[/dim]",
+                id=f"server:{idx}",
             )
             for idx, server in enumerate(self._mcp_servers)
         ]
@@ -485,6 +621,23 @@ class ConfigScreen(ModalScreen[None]):
         option_list = _ConfigOptionList(*options)
         body.mount(option_list)
         option_list.highlighted = self._cursor_by_path.get((*self._path_key(), "mcp_list"), 0)
+        option_list.focus()
+
+    async def _render_mcp_server(self, highlighted: int = 0) -> None:
+        """A server's page: the modes it is enabled in, and removing it."""
+        self._mode = "mcp_server"
+        self._breadcrumb_text()
+        await self._clear_body()
+        body = self.query_one("#config-body", Vertical)
+        server = self._mcp_servers[self._mcp_server_index]
+        options = [
+            Option(f"{'[x]' if getattr(server, toggle) else '[ ]'} {label}", id=f"mode:{toggle}")
+            for toggle, label in AGENTIC_MODE_TOGGLES.items()
+        ]
+        options.append(Option("✕ Remove server", id="remove"))
+        option_list = _ConfigOptionList(*options)
+        body.mount(option_list)
+        option_list.highlighted = highlighted
         option_list.focus()
 
     async def _render_mcp_load_path(self) -> None:
@@ -702,6 +855,7 @@ class ConfigScreen(ModalScreen[None]):
                 ),
                 id=_DISCARD,
             ),
+            Option(_KEEP_EDITING, id=_KEEP_EDITING),
         ]
         option_list = _ConfigOptionList(*options)
         body.mount(option_list)
@@ -716,6 +870,9 @@ class ConfigScreen(ModalScreen[None]):
         assert option_id is not None
 
         if self._mode == "confirm":
+            if option_id == _KEEP_EDITING:
+                await self._render_level()
+                return
             if option_id == _SAVE:
                 diff = diff_values(self._initial_values, self._staged)
                 mcp_changes = (
@@ -738,13 +895,26 @@ class ConfigScreen(ModalScreen[None]):
             self._cursor_by_path[(*self._path_key(), "mcp_list")] = (
                 event.option_list.highlighted or 0
             )
-            if option_id.startswith("remove:"):
-                del self._mcp_servers[int(option_id.split(":", 1)[1])]
-                await self._render_mcp_list()
+            if option_id.startswith("server:"):
+                self._mcp_server_index = int(option_id.split(":", 1)[1])
+                await self._render_mcp_server()
             elif option_id == "mcp_load":
                 await self._render_mcp_load_path()
             elif option_id == "mcp_manual":
                 await self._render_mcp_manual_form()
+            return
+
+        if self._mode == "mcp_server":
+            if option_id == "remove":
+                del self._mcp_servers[self._mcp_server_index]
+                await self._render_mcp_list()
+                return
+            toggle = option_id.split(":", 1)[1]
+            server = self._mcp_servers[self._mcp_server_index]
+            self._mcp_servers[self._mcp_server_index] = server.model_copy(
+                update={toggle: not getattr(server, toggle)}
+            )
+            await self._render_mcp_server(event.option_list.highlighted or 0)
             return
 
         if self._mode == "mcp_load_select":
@@ -761,17 +931,76 @@ class ConfigScreen(ModalScreen[None]):
             return
 
         node = self._path[-1]
-        if node.children:
-            self._cursor_by_path[self._path_key()] = event.option_list.highlighted or 0
-            child = next(c for c in node.children if c.key == option_id)
-            self._path.append(child)
-            await self._render_level()
-            return
-
         assert node.leaf is not None
         self._stage_value(node.leaf, option_id)
         self._path.pop()
         await self._render_level()
+
+    @on(ListView.Selected)
+    async def _on_row_selected(self, event: ListView.Selected) -> None:
+        event.stop()
+        if self._editor is not None:
+            return
+        row = event.item
+        assert isinstance(row, _Row)
+        self._cursor_by_path[self._path_key()] = event.list_view.index or 0
+        leaf = row.node.leaf
+        if (
+            leaf is None
+            or leaf.kind == "mcp_servers"
+            or (leaf.kind == "choice" and leaf.options(self._staged))
+        ):
+            self._path.append(row.node)
+            await self._render_level()
+        elif leaf.kind == "toggle":
+            value = _step(leaf.options(self._staged), self._staged.get(leaf.field, ""), 1)
+            self._stage_value(leaf, value)
+            row.show(self._child_label(row.node))
+        else:
+            await self._start_edit(row, leaf)
+
+    async def _start_edit(self, row: _Row, leaf: ConfigLeaf) -> None:
+        """Edit *row*'s value in the row itself."""
+        value = self._staged.get(leaf.field, "")
+        self._editor = (
+            _RowCycle(leaf.options(self._staged), value)
+            if leaf.kind == "cycle"
+            else _RowInput(value=value, placeholder=leaf.text_placeholder, password=leaf.secret)
+        )
+        self._edited_row = row
+        row.show(escape(row.node.label))
+        await row.mount(self._editor)
+        self._editor.focus()
+        self._breadcrumb_text()
+
+    async def _end_edit(self, value: str | None) -> None:
+        """Close the row's edit, staging *value* unless it is None."""
+        row, editor = self._edited_row, self._editor
+        assert row is not None and row.node.leaf is not None and editor is not None
+        self._edited_row = self._editor = None
+        if value is not None:
+            self._stage_value(row.node.leaf, value)
+        self._error = ""
+        await editor.remove()
+        row.show(self._child_label(row.node))
+        self._breadcrumb_text()
+        self.query_one(_ConfigList).focus()
+
+    @on(_EditCancelled)
+    async def _on_edit_cancelled(self, event: _EditCancelled) -> None:
+        event.stop()
+        if self._editor is not None:
+            await self._end_edit(None)
+
+    @on(_CycleSet)
+    async def _on_cycle_set(self, event: _CycleSet) -> None:
+        event.stop()
+        await self._end_edit(event.value)
+
+    def on_descendant_focus(self, event: events.DescendantFocus) -> None:
+        """Focus moving off an open edit, as by a click on another row, cancels it."""
+        if self._editor is not None and event.widget is not self._editor:
+            self.post_message(_EditCancelled())
 
     @on(_ToggleSelectAll)
     async def _on_toggle_select_all(self, event: _ToggleSelectAll) -> None:
@@ -797,34 +1026,20 @@ class ConfigScreen(ModalScreen[None]):
             self._move_form_focus(1)
             return
 
-        node = self._path[-1]
-        assert node.leaf is not None
-        leaf = node.leaf
-        if value or leaf.allow_empty:
-            if value and leaf.validate is not None:
-                error = leaf.validate(value)
-                if error is not None:
-                    self._error = error
-                    await self._render_leaf_text_retry(leaf, value)
-                    return
-            self._stage_value(leaf, value)
-        self._path.pop()
-        await self._render_level()
-
-    async def _render_leaf_text_retry(self, leaf: ConfigLeaf, value: str) -> None:
-        """Re-show a leaf's text input after a validation error.
-
-        Unlike ``_render_level``, this keeps ``self._error`` (so the message
-        set by the caller stays visible) and preserves the invalid draft the
-        user just typed, so they can fix it in place instead of retyping.
-        """
-        self._mode = "text"
-        self._breadcrumb_text()
-        await self._clear_body()
-        body = self.query_one("#config-body", Vertical)
-        text_input = _ConfigTextInput(value=value, placeholder=leaf.text_placeholder)
-        body.mount(text_input)
-        text_input.focus()
+        if event.input is not self._editor or self._edited_row is None:
+            return
+        leaf = self._edited_row.node.leaf
+        assert leaf is not None
+        if not value and not leaf.allow_empty:
+            await self._end_edit(None)
+            return
+        if value and leaf.validate is not None:
+            error = leaf.validate(value)
+            if error is not None:
+                self._error = error  # the edit stays open to fix the value
+                self._breadcrumb_text()
+                return
+        await self._end_edit(value)
 
     def _stage_value(self, leaf: ConfigLeaf, value: str) -> None:
         self._staged[leaf.field] = value
@@ -833,18 +1048,7 @@ class ConfigScreen(ModalScreen[None]):
 
     @on(Input.Changed)
     async def _on_text_changed(self, event: Input.Changed) -> None:
-        """Stage a text field's value as it's typed, so leaving the field via
-        Left/Escape (rather than Enter) still keeps what was typed."""
-        if self._mode == "text":
-            node = self._path[-1]
-            assert node.leaf is not None
-            leaf = node.leaf
-            value = event.value.strip()
-            if value or leaf.allow_empty:
-                if value and leaf.validate is not None and leaf.validate(value) is not None:
-                    return  # invalid partial input — Enter will surface the error
-                self._stage_value(leaf, value)
-            return
+        """Stage the manual-add MCP form's fields as they're typed."""
         if self._mode != "mcp_manual_form":
             return
         field_id = event.input.id or ""
@@ -897,7 +1101,7 @@ class ConfigScreen(ModalScreen[None]):
     async def _on_request_close(self, event: _RequestClose) -> None:
         event.stop()
         if self._mode == "confirm":
-            self.dismiss()
+            await self._render_level()  # Escape in the prompt keeps editing
             return
         if self._mode in _MCP_WIZARD_MODES:
             self._reset_mcp_transient_state()

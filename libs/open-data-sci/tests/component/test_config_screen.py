@@ -1,0 +1,395 @@
+"""Component tests for ConfigScreen (/config), driven through Textual's pilot.
+
+On/off rows flip on Enter. Typed values and multi-value rows are edited in
+their row: Enter sets the value, Escape puts the original back. Nothing is
+applied until the panel is left and the user picks "Save changes".
+"""
+
+from textual.app import App
+from textual.screen import Screen
+from textual.widgets import Input, ListItem, OptionList, Static
+
+from opendatasci._tui.config.config_tree import ConfigLeaf, ConfigNode, ConfigOption
+from opendatasci._tui.screens.config_screen import ConfigScreen
+from opendatasci._tui.style import theme
+from opendatasci.tools.mcp import MCPServerSpec
+
+
+class Host(App[None]):
+    """Hosts the panel, with the $ods-* CSS variables the real app exposes."""
+
+    def __init__(self, screen: Screen) -> None:
+        super().__init__()
+        self._first_screen = screen
+
+    def get_css_variables(self) -> dict[str, str]:
+        variables = super().get_css_variables()
+        variables.update({f"ods-{key.replace('_', '-')}": v for key, v in theme.active.items()})
+        return variables
+
+    def on_mount(self) -> None:
+        self.push_screen(self._first_screen)
+
+
+def _positive(value: str) -> str | None:
+    return None if value.isdigit() and int(value) > 0 else "Enter a whole number"
+
+
+_ON_OFF = [ConfigOption("on", "On"), ConfigOption("off", "Off")]
+_TREE = ConfigNode(
+    key="root",
+    label="Configure",
+    children=[
+        ConfigNode(
+            key="general",
+            label="General",
+            children=[
+                ConfigNode(key="look", label="Look", header=True),
+                ConfigNode(
+                    key="tips",
+                    label="Tips",
+                    leaf=ConfigLeaf(field="tips", static_options=_ON_OFF, kind="toggle"),
+                ),
+                ConfigNode(
+                    key="theme",
+                    label="Theme",
+                    leaf=ConfigLeaf(
+                        field="theme",
+                        static_options=[
+                            ConfigOption("dark", "dark"),
+                            ConfigOption("light", "light"),
+                        ],
+                    ),
+                ),
+                ConfigNode(
+                    key="timeout",
+                    label="Timeout",
+                    leaf=ConfigLeaf(field="timeout", validate=_positive),
+                ),
+                ConfigNode(
+                    key="api_key", label="API key", leaf=ConfigLeaf(field="api_key", secret=True)
+                ),
+            ],
+        ),
+        ConfigNode(
+            key="tools",
+            label="Tools",
+            children=[
+                ConfigNode(
+                    key="execute",
+                    label="execute",
+                    description="Run Python code in the sandbox.",
+                    children=[
+                        ConfigNode(
+                            key="enabled",
+                            label="Enabled",
+                            leaf=ConfigLeaf(
+                                field="tool:execute",
+                                static_options=[
+                                    ConfigOption("default", "Default"),
+                                    ConfigOption("on", "On"),
+                                    ConfigOption("off", "Off"),
+                                ],
+                                kind="cycle",
+                            ),
+                        )
+                    ],
+                )
+            ],
+        ),
+    ],
+)
+_VALUES = {
+    "tips": "on",
+    "theme": "dark",
+    "timeout": "30",
+    "api_key": "",
+    "tool:execute": "default",
+}
+
+
+class Harness:
+    def __init__(self, start_path: list[str] | None = None) -> None:
+        self.applied: list[dict[str, str]] = []
+        self.screen = ConfigScreen(_TREE, _VALUES, start_path or [], self._apply)
+        self.app = Host(self.screen)
+
+    async def _apply(self, changes: dict[str, str], _mcp: object) -> str | None:
+        self.applied.append(changes)
+        return None
+
+    def rows(self) -> list[str]:
+        return [
+            "  ".join(str(part.render()) for part in item.query(Static))
+            for item in self.screen.query(ListItem)
+        ]
+
+    def options(self) -> list[str]:
+        options = self.screen.query_one(OptionList)
+        return [str(options.get_option_at_index(i).prompt) for i in range(options.option_count)]
+
+    def breadcrumb(self) -> str:
+        return str(self.screen.query_one("#config-breadcrumb", Static).render())
+
+    @property
+    def closed(self) -> bool:
+        return self.app.screen is not self.screen
+
+
+async def _press(pilot, *keys: str) -> None:
+    for key in keys:
+        await pilot.press(key)
+        await pilot.pause()
+
+
+class TestBrowsing:
+    async def test_enter_opens_a_section_and_left_goes_back(self) -> None:
+        h = Harness()
+        async with h.app.run_test() as pilot:
+            await pilot.pause()
+            assert h.rows() == ["General", "Tools"]
+            await _press(pilot, "enter")
+            assert h.rows() == ["Look", "Tips  (On)", "Theme  (dark)", "Timeout  (30)", "API key"]
+            await _press(pilot, "left")
+            assert h.rows() == ["General", "Tools"]
+
+    async def test_headers_are_skipped(self) -> None:
+        h = Harness(["general"])
+        async with h.app.run_test() as pilot:
+            await pilot.pause()
+            await _press(pilot, "down", "up")
+            await _press(pilot, "enter")
+            assert h.rows()[1] == "Tips  (Off)"  # the highlight never landed on "Look"
+
+    async def test_choices_open_a_list(self) -> None:
+        h = Harness(["general"])
+        async with h.app.run_test() as pilot:
+            await pilot.pause()
+            await _press(pilot, "down", "enter")
+            assert h.options() == ["● dark", "○ light"]
+            await _press(pilot, "down", "enter")
+            assert h.rows()[2] == "Theme  (light)"
+
+
+class TestToggles:
+    async def test_enter_flips_the_value_in_place(self) -> None:
+        h = Harness(["general"])
+        async with h.app.run_test() as pilot:
+            await pilot.pause()
+            await _press(pilot, "enter")
+            assert h.rows()[1] == "Tips  (Off)"
+            await _press(pilot, "enter")
+            assert h.rows()[1] == "Tips  (On)"
+            assert h.applied == []
+
+
+class TestTypedValues:
+    async def test_enter_edits_the_value_in_its_row(self) -> None:
+        h = Harness(["general"])
+        async with h.app.run_test() as pilot:
+            await pilot.pause()
+            await _press(pilot, "down", "down", "enter")
+            row = h.screen.query(ListItem)[3]
+            editor = row.query_one(Input)
+            assert editor.has_focus
+            assert editor.value == "30"
+            await _press(pilot, "backspace", "backspace", "4", "5", "enter")
+            assert not h.screen.query(Input)
+            assert h.rows()[3] == "Timeout  (45)"
+            await _press(pilot, "down")  # the list has the keys again
+            await _press(pilot, "enter")
+            assert h.screen.query(ListItem)[4].query(Input)
+
+    async def test_escape_keeps_the_original_value(self) -> None:
+        h = Harness(["general"])
+        async with h.app.run_test() as pilot:
+            await pilot.pause()
+            await _press(pilot, "down", "down", "enter", "backspace", "9", "escape")
+            assert not h.screen.query(Input)
+            assert h.rows()[3] == "Timeout  (30)"
+            assert h.rows()[0] == "Look"  # still on the same page
+
+    async def test_an_invalid_value_is_refused_and_the_edit_stays_open(self) -> None:
+        h = Harness(["general"])
+        async with h.app.run_test() as pilot:
+            await pilot.pause()
+            await _press(pilot, "down", "down", "enter", "backspace", "backspace", "x", "enter")
+            assert h.screen.query_one(Input).value == "x"
+            assert "Enter a whole number" in h.breadcrumb()
+            await _press(pilot, "escape")
+            assert h.rows()[3] == "Timeout  (30)"
+            assert "Enter a whole number" not in h.breadcrumb()
+
+    async def test_up_and_down_stay_in_the_edit(self) -> None:
+        h = Harness(["general"])
+        async with h.app.run_test() as pilot:
+            await pilot.pause()
+            await _press(pilot, "down", "down", "enter", "up", "down", "down")
+            assert h.screen.query(ListItem)[3].query_one(Input).has_focus
+
+    async def test_clicking_another_row_cancels_the_edit(self) -> None:
+        h = Harness(["general"])
+        async with h.app.run_test() as pilot:
+            await pilot.pause()
+            await _press(pilot, "down", "down", "enter", "9")
+            await pilot.click(h.screen.query(ListItem)[1])
+            await pilot.pause()
+            assert not h.screen.query(Input)
+            assert h.rows()[1] == "Tips  (Off)"
+            assert h.rows()[3] == "Timeout  (30)"
+
+    async def test_secrets_are_masked(self) -> None:
+        h = Harness(["general"])
+        async with h.app.run_test() as pilot:
+            await pilot.pause()
+            await _press(pilot, "down", "down", "down", "enter")
+            assert h.screen.query_one(Input).password
+            await _press(pilot, "s", "k", "enter")
+            assert h.rows()[4] == "API key  (set)"
+
+
+class TestToolPage:
+    async def test_shows_the_description_and_cycles_the_enabled_row(self) -> None:
+        h = Harness(["tools"])
+        async with h.app.run_test() as pilot:
+            await pilot.pause()
+            await _press(pilot, "enter")
+            assert "Run Python code in the sandbox." in str(
+                h.screen.query_one(".config-description", Static).render()
+            )
+            assert h.rows() == ["Enabled  (Default)"]
+            await _press(pilot, "enter", "right")
+            assert "On" in h.rows()[0]
+            await _press(pilot, "right")
+            assert "Off" in h.rows()[0]
+            await _press(pilot, "right")
+            assert "Default" in h.rows()[0]
+            await _press(pilot, "left", "enter")
+            assert h.rows() == ["Enabled  (Off)"]
+            await _press(pilot, "left")  # the list has the keys again
+            assert h.rows() == ["execute"]
+
+    async def test_escape_keeps_the_original_value(self) -> None:
+        h = Harness(["tools", "execute"])
+        async with h.app.run_test() as pilot:
+            await pilot.pause()
+            await _press(pilot, "enter", "right", "escape")
+            assert h.rows() == ["Enabled  (Default)"]
+
+
+class TestLeaving:
+    async def test_without_changes_closes_straight_away(self) -> None:
+        h = Harness()
+        async with h.app.run_test() as pilot:
+            await pilot.pause()
+            await _press(pilot, "escape")
+            assert h.closed
+            assert h.applied == []
+
+    async def test_a_change_undone_is_no_change(self) -> None:
+        h = Harness(["general"])
+        async with h.app.run_test() as pilot:
+            await pilot.pause()
+            await _press(pilot, "enter", "enter", "escape", "escape")
+            assert h.closed
+
+    async def test_changes_are_applied_only_when_saved(self) -> None:
+        h = Harness(["general"])
+        async with h.app.run_test() as pilot:
+            await pilot.pause()
+            await _press(pilot, "enter", "escape", "escape")
+            assert h.options() == ["Save changes", "Discard changes", "Keep editing"]
+            assert h.applied == []
+            await _press(pilot, "enter")
+            assert h.applied == [{"tips": "off"}]
+            assert h.closed
+
+    async def test_discard_closes_without_applying(self) -> None:
+        h = Harness(["general"])
+        async with h.app.run_test() as pilot:
+            await pilot.pause()
+            await _press(pilot, "enter", "escape", "escape", "down", "enter")
+            assert h.closed
+            assert h.applied == []
+
+    async def test_keep_editing_returns_with_the_changes(self) -> None:
+        h = Harness(["general"])
+        async with h.app.run_test() as pilot:
+            await pilot.pause()
+            await _press(pilot, "enter", "escape", "escape", "down", "down", "enter")
+            assert not h.closed
+            assert h.rows() == ["General", "Tools"]
+            await _press(pilot, "enter")
+            assert h.rows()[1] == "Tips  (Off)"
+
+    async def test_escape_in_the_prompt_keeps_editing(self) -> None:
+        h = Harness(["general"])
+        async with h.app.run_test() as pilot:
+            await pilot.pause()
+            await _press(pilot, "enter", "escape", "escape", "escape")
+            assert not h.closed
+            assert h.applied == []
+            assert h.rows() == ["General", "Tools"]
+
+
+_MCP_TREE = ConfigNode(
+    key="root",
+    label="Configure",
+    children=[
+        ConfigNode(
+            key="mcp", label="MCP Servers", leaf=ConfigLeaf(field="mcp_servers", kind="mcp_servers")
+        )
+    ],
+)
+_ALL_MODES = [
+    "[x] Execution mode",
+    "[x] Plan mode",
+    "[x] Self-review mode",
+    "[x] Notebook mode",
+    "[x] Computer use mode",
+    "✕ Remove server",
+]
+
+
+class McpHarness(Harness):
+    def __init__(self) -> None:
+        self.applied = []
+        self.applied_servers: list[object] = []
+        server = MCPServerSpec(name="srv", url="http://srv")
+        self.screen = ConfigScreen(_MCP_TREE, {}, ["mcp"], self._apply, [server])
+        self.app = Host(self.screen)
+
+    async def _apply(self, changes: dict[str, str], mcp: object) -> str | None:
+        self.applied_servers.append(mcp)
+        return None
+
+
+class TestServerAgenticModes:
+    async def test_a_server_opens_its_modes(self) -> None:
+        h = McpHarness()
+        async with h.app.run_test() as pilot:
+            await pilot.pause()
+            assert h.options()[0] == "srv — http://srv [dim](http)[/dim]"
+            await _press(pilot, "enter")
+            assert h.options() == _ALL_MODES
+
+    async def test_a_mode_turned_off_is_saved(self) -> None:
+        h = McpHarness()
+        async with h.app.run_test() as pilot:
+            await pilot.pause()
+            await _press(pilot, "enter", *["down"] * 4, "enter")
+            assert h.options()[4] == "[ ] Computer use mode"
+            await _press(pilot, "escape")
+            assert h.options()[0].endswith("· not in: Computer use mode[/dim]")
+            await _press(pilot, "escape", "escape", "enter")  # leave, then Save changes
+            [[saved]] = h.applied_servers
+            assert saved == MCPServerSpec(
+                name="srv", url="http://srv", enable_in_computer_use_mode=False
+            )
+
+    async def test_a_server_can_still_be_removed(self) -> None:
+        h = McpHarness()
+        async with h.app.run_test() as pilot:
+            await pilot.pause()
+            await _press(pilot, "enter", *["down"] * 5, "enter")
+            assert h.options() == ["+ Load from config file", "+ Add manually"]

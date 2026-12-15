@@ -10,15 +10,12 @@ def create_gemini_model(config: OpenDataSciConfig) -> BaseChatModel:
     try:
         from langchain_google_genai import ChatGoogleGenerativeAI
     except ImportError as exc:
-        raise ValueError(
-            "langchain-google-genai is not installed. Run: pip install 'open-data-sci[gemini]'"
-        ) from exc
+        raise ValueError("langchain-google-genai is not installed.") from exc
     return cast(
         BaseChatModel,
         ChatGoogleGenerativeAI(
             model=config.model,
             google_api_key=config.google_api_key,
-            temperature=config.primary_temperature,
         ),
     )
 
@@ -28,15 +25,12 @@ def create_gemini_secondary_model(config: OpenDataSciConfig) -> BaseChatModel:
     try:
         from langchain_google_genai import ChatGoogleGenerativeAI
     except ImportError as exc:
-        raise ValueError(
-            "langchain-google-genai is not installed. Run: pip install 'open-data-sci[gemini]'"
-        ) from exc
+        raise ValueError("langchain-google-genai is not installed.") from exc
     return cast(
         BaseChatModel,
         ChatGoogleGenerativeAI(
             model=config.secondary_model,
             google_api_key=config.google_api_key,
-            temperature=0,
             max_output_tokens=1000,
         ),
     )
@@ -56,7 +50,6 @@ def create_vertexai_model(config: OpenDataSciConfig) -> BaseChatModel:
             model=config.model,
             project=config.google_cloud_project,
             location=config.google_cloud_location,
-            temperature=config.primary_temperature,
         ),
     )
 
@@ -75,7 +68,6 @@ def create_vertexai_secondary_model(config: OpenDataSciConfig) -> BaseChatModel:
             model=config.secondary_model,
             project=config.google_cloud_project,
             location=config.google_cloud_location,
-            temperature=0,
             max_output_tokens=1000,
         ),
     )
@@ -84,7 +76,7 @@ def create_vertexai_secondary_model(config: OpenDataSciConfig) -> BaseChatModel:
 def cached_system_prompt(prompt: str) -> str:
     """Return the system prompt unchanged.
 
-    Gemini 2.5+ models perform implicit context caching automatically for
+    Gemini models perform implicit context caching automatically for
     prompts above the per-model minimum (>= 1024 tokens for Flash, >= 4096 for
     Pro), keying off the request's leading prefix. No client-side cache
     markers are required, and explicit `cached_content` setup is intentionally

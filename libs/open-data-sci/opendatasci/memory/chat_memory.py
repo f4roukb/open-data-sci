@@ -29,6 +29,7 @@ from opendatasci.memory.messages import (
 from opendatasci.models.factory import bind_structured_output
 from opendatasci.prompts.prompt_templates import (
     CHAT_COMPACTOR_SYSTEM_PROMPT,
+    COMPACTION_INSTRUCTIONS_PROMPT,
     TURN_SUMMARIZER_SYSTEM_PROMPT,
 )
 
@@ -148,7 +149,7 @@ class _TurnStepBatchSummaryOutput(FrozenBaseModel):
     artifacts: list[str] = Field(
         description=(
             "Paths of files this batch created or modified, especially anything written "
-            "under .opendatasci/artifacts/. Empty if nothing was created or modified."
+            "under opendatasci/artifacts/. Empty if nothing was created or modified."
         )
     )
 
@@ -320,7 +321,11 @@ class ChatHistoryCompactor:
         existing_compaction: ChatHistoryCompaction | None,
         turn_summaries: list[ChatTurnSummary],
         completed_messages: list[BaseMessage],
+        instructions: str | None,
     ) -> list[BaseMessage]:
+        prompt = CHAT_COMPACTOR_SYSTEM_PROMPT
+        if instructions and instructions.strip():
+            prompt += COMPACTION_INSTRUCTIONS_PROMPT.format(instructions=instructions.strip())
         parts: list[str] = []
         if existing_compaction is not None:
             parts.append(existing_compaction.to_content())
@@ -329,7 +334,7 @@ class ChatHistoryCompactor:
         if completed_messages:
             parts.append(render_turn(completed_messages))
         return [
-            SystemMessage(content=CHAT_COMPACTOR_SYSTEM_PROMPT),
+            SystemMessage(content=prompt),
             HumanMessage(content="\n\n".join(parts)),
         ]
 
@@ -338,11 +343,13 @@ class ChatHistoryCompactor:
         existing_compaction: ChatHistoryCompaction | None,
         turn_summaries: list[ChatTurnSummary],
         completed_messages: list[BaseMessage],
+        instructions: str | None = None,
     ) -> ChatHistoryCompaction:
         """Fold all inputs into one new :class:`ChatHistoryCompaction`.
 
         The inputs are fed to the LLM in order: the existing compaction (if any),
-        then the turn summaries, then the completed turn messages.
+        then the turn summaries, then the completed turn messages. The user's
+        *instructions*, if any (e.g. what to keep), are added to the prompt.
 
         Raises:
             ValueError: if all inputs are empty (nothing to compact).
@@ -371,7 +378,9 @@ class ChatHistoryCompactor:
         )
 
         response = await self._llm.ainvoke(
-            self._build_llm_context(existing_compaction, turn_summaries, completed_messages)
+            self._build_llm_context(
+                existing_compaction, turn_summaries, completed_messages, instructions
+            )
         )
         text = response.content if isinstance(response.content, str) else str(response.content)
         return ChatHistoryCompaction(

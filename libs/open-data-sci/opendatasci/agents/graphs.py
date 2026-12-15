@@ -23,6 +23,27 @@ def _route_after_llm_call(state: AgentState) -> str:
     return "end" if is_final_ai_message(state.messages[-1]) else "tools"
 
 
+def _compile_graph(
+    agent_node: AgentNode,
+    tools: list[BaseTool],
+    synchronization_node: BaseNode | None,
+    checkpointer: BaseCheckpointSaver[Any] | None = None,
+) -> AgentCompiledGraph:
+    """The agent ⇄ tools loop, with *synchronization_node* (if any) after each tool step."""
+    graph = StateGraph(AgentState)
+    graph.add_node("agent", agent_node.to_async_callable())
+    graph.add_node("tools", ToolNode(tools, handle_tool_errors=True))
+    graph.add_edge(START, "agent")
+    graph.add_conditional_edges("agent", _route_after_llm_call, {"tools": "tools", "end": END})
+    if synchronization_node is not None:
+        graph.add_node("sync_task_updates", synchronization_node.to_async_callable())
+        graph.add_edge("tools", "sync_task_updates")
+        graph.add_edge("sync_task_updates", "agent")
+    else:
+        graph.add_edge("tools", "agent")
+    return graph.compile(checkpointer=checkpointer)
+
+
 class AgentGraphFactory:
     """Builds the execution graph for the main agent."""
 
@@ -51,18 +72,9 @@ class AgentGraphFactory:
             chat_history_builder=self._chat_history_builder,
         )
 
-        graph = StateGraph(AgentState)
-        graph.add_node("agent", agent_node.to_async_callable())
-        graph.add_node("tools", ToolNode(self._tools, handle_tool_errors=True))
-        graph.add_edge(START, "agent")
-        graph.add_conditional_edges("agent", _route_after_llm_call, {"tools": "tools", "end": END})
-        if self._synchronization_node is not None:
-            graph.add_node("sync_task_updates", self._synchronization_node.to_async_callable())
-            graph.add_edge("tools", "sync_task_updates")
-            graph.add_edge("sync_task_updates", "agent")
-        else:
-            graph.add_edge("tools", "agent")
-        return graph.compile(checkpointer=self._checkpointer)
+        return _compile_graph(
+            agent_node, self._tools, self._synchronization_node, self._checkpointer
+        )
 
 
 class WorkerGraphFactory:
@@ -74,10 +86,12 @@ class WorkerGraphFactory:
         llm_with_tools: _RetryRunnable,
         tools: list[BaseTool],
         build_system_context: BuildSystemContext,
+        synchronization_node: BaseNode | None = None,
     ) -> None:
         self._llm_with_tools = llm_with_tools
         self._tools = tools
         self._build_system_context = build_system_context
+        self._synchronization_node = synchronization_node
 
     def build(self) -> AgentCompiledGraph:
         """Compile and return the worker graph, ready to run."""
@@ -87,10 +101,4 @@ class WorkerGraphFactory:
             chat_history_builder=None,
         )
 
-        graph = StateGraph(AgentState)
-        graph.add_node("agent", agent_node.to_async_callable())
-        graph.add_node("tools", ToolNode(self._tools, handle_tool_errors=True))
-        graph.add_edge(START, "agent")
-        graph.add_conditional_edges("agent", _route_after_llm_call, {"tools": "tools", "end": END})
-        graph.add_edge("tools", "agent")
-        return graph.compile()
+        return _compile_graph(agent_node, self._tools, self._synchronization_node)

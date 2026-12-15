@@ -7,27 +7,49 @@
 The agent must be used as an async context manager. The sandbox is created on entry and closed on exit:
 
 ```python
-from opendatasci import Invocation, create_agent
+from opendatasci import Invocation, create_desktop_agent
 
-async with create_agent("data.csv") as agent:
+async with create_desktop_agent("data.csv") as agent:
     async for event in agent.astream(Invocation.from_text("Describe this dataset")):
         print(event)
 ```
 
-For advanced use cases where you need to control each dependency explicitly, construct the agent directly:
+To choose each dependency yourself, for example to serve agents from the cloud ([Deploying on AWS](cloud.md)), construct `Agent` directly. Every dependency that holds state is required, and `Agent` has no desktop defaults. This is roughly what `create_desktop_agent()` does, without messaging and the managed Python environment:
 
 ```python
-from opendatasci.agents.agents import Agent
-from opendatasci.workspace.local import LocalWorkspace
-from opendatasci import Invocation, OpenDataSciConfig
+from pathlib import Path
 
-workspace = LocalWorkspace("./data/")
-config = OpenDataSciConfig(provider="anthropic")
+from langgraph.checkpoint.memory import MemorySaver
 
-async with Agent(workspace=workspace, config=config) as agent:
+from opendatasci import Agent, Invocation, OpenDataSciConfig
+from opendatasci.configs import OpenDataSciMode
+from opendatasci.context.desktop import DesktopContextStore
+from opendatasci.sandbox.desktop import DesktopSandboxFactory
+from opendatasci.skills.desktop import DesktopSkillStore
+from opendatasci.tasks.desktop import DesktopBackgroundTaskManager, worker_outputs_dir
+from opendatasci.workspace.desktop import DesktopWorkspace
+
+path = Path("./data").resolve()
+async with Agent(
+    workspace=DesktopWorkspace(path),
+    session_id="s1",
+    tenant_id="me",  # who the agent works for: create_desktop_agent uses the OS user
+    context_store=DesktopContextStore(path),
+    skill_store=DesktopSkillStore(mode=OpenDataSciMode.DESKTOP),  # the built-in skills
+    background_task_manager=DesktopBackgroundTaskManager(output_root=worker_outputs_dir()),
+    sandbox_factory=DesktopSandboxFactory(),
+    checkpointer=MemorySaver(),  # in memory: use a shared one with several replicas
+    config=OpenDataSciConfig(provider="anthropic"),
+) as agent:
     async for event in agent.astream(Invocation.from_text("Analyse sales trends")):
         ...
 ```
+
+The skill store's `mode` decides which skills are offered: `CLOUD` hides the desktop-only ones (see [Skills](skills.md)).
+
+## Agent ID and messaging
+
+Each agent has an `agent_id`, set on creation (`Agent(agent_id=...)`, a new short ID by default), separate from its session ID. Other agents working in the same workspace address it by that ID. Pass a `cross_session_manager` to let the agent list and message them; `create_desktop_agent()` does this on the desktop. See [Agent Messaging](communication.md).
 
 ## Streaming events
 
@@ -35,7 +57,7 @@ async with Agent(workspace=workspace, config=config) as agent:
 
 ### Handling an interrupt
 
-Some tools pause the agent and ask the user something before continuing — a free-text or multiple-choice question, or a yes/no command-approval request. While paused, `astream()` cannot be used to start a new turn; resume with the dedicated method matching the event you received instead:
+Some tools pause the agent and ask the user something before continuing — a free-text or multiple-choice question, or a yes/no approval request (to run a command or a notebook cell, or to delete a notebook cell). While paused, `astream()` cannot be used to start a new turn; resume with the dedicated method matching the event you received instead:
 
 ```python
 async for event in agent.astream(invocation):
@@ -45,7 +67,7 @@ async for event in agent.astream(invocation):
             # process follow_up events as usual
             ...
     elif event.type == "approval_required":
-        answer = input(f"{event.content} Allow? (y/n): ")
+        answer = input(f"{event.description} Allow? (y/n): ")
         async for follow_up in agent.resume_with_approval(answer.strip().lower().startswith("y")):
             ...
     elif event.type == "token":
@@ -54,19 +76,52 @@ async for event in agent.astream(invocation):
         print()
 ```
 
+Approvals are asked by a `HumanApprovalBaseManager`, which implements `ask_for_command_approval(command)`, for commands and notebook cells, and `ask_for_approval(action, description, heads_up="")`, for actions the caller describes itself. The built-in `HumanApprovalManager` pauses the graph with `ask_user()` and an `ApprovalRequest`, as the `ask_user_mcq` tool does with an `InputRequest` (`opendatasci.agents.interrupts`); the request is stored in the checkpoint as plain JSON, so any checkpointer can hold it, and `pending_request()` reads it back.
+
 ## Managing conversation history
 
 | Method | Description |
 |--------|-------------|
 | `clear_chat_history()` | Remove all messages and rolling memory summaries. |
 | `rewind_turn()` | Remove only the last turn (user message + agent response) from the conversation. |
-| `compact_chat_history()` | Fold all turn summaries and any existing compaction into a single `ChatHistoryCompaction` record. Returns the compaction text. Use this instead of `clear_chat_history` when you want to preserve context across a long session. |
+| `compact_chat_history(instructions=None)` | Fold all turn summaries and any existing compaction into a single `ChatHistoryCompaction` record, following the user's `instructions` if given (e.g. what to keep). Returns the compaction text. Use this instead of `clear_chat_history` when you want to preserve context across a long session. |
 
 ```python
 # After many turns, compact instead of clearing:
 summary = await agent.compact_chat_history()
 print("Compacted:", summary)
+
+# Say what the summary must keep:
+summary = await agent.compact_chat_history(instructions="Keep each model's AUC")
 ```
+
+## Built-in tools
+
+The tools the agent is given, by name: the names `disabled_tools` and `enabled_tools` take ([Configuration](config.md#mcp)), and `agent.builtin_tools` lists, each with a short description. Some are given only when the agent has what they need.
+
+| Tool | What it does | Given |
+|------|--------------|-------|
+| `execute` | Runs a shell command in the sandbox, in the foreground or the background; asks for approval when the command could affect the user's device or work | Always |
+| `install_from_pypi` | Installs Python packages into the environment `execute` runs in | With a managed Python environment (desktop) |
+| `list_python_packages` | Lists the sandbox's Python libraries and versions | Without a managed Python environment |
+| `read_file`, `edit_file`, `write_file` | Read, edit and write the workspace's text files; edits and overwrites need a read since the file last changed | Always |
+| `grep`, `list_workspace_files` | Search the workspace's text files; list its files and folders | Local workspaces |
+| `profile_dataset` | Profiles a dataset (shape, types, nulls, distributions) | Local workspaces |
+| `read_dataset_info`, `update_dataset_info` | Read and record what is known about a dataset, across sessions | Always |
+| `query_database` | Runs SQL on a database of `database_connections`, outside the sandbox | Desktop, with `database_connections` |
+| `list_skills`, `load_skill` | List the skills and load one, or a file bundled with it ([Skills](skills.md)) | Always |
+| `switch_mode` | Enters plan, self-review, notebook or computer-use mode; `exit_plan_mode`, `exit_self_review_mode`, `exit_notebook_mode` and `exit_computer_use_mode` leave them and go with it | Always (notebook mode with a notebook manager, computer-use mode with a computer-use manager) |
+| `list_notebooks`, `grep_notebook`, `read_notebook`, `read_notebook_cell`, `edit_notebook_cell`, `modify_notebook_cell_type`, `delete_notebook_cell`, `move_notebook_cell`, `clear_notebook_outputs`, `execute_notebook_cell`, `restart_notebook_kernel`, `interrupt_notebook_kernel` | Work in notebooks ([Notebooks](session.md#notebooks)) | In notebook mode, with a notebook manager |
+| `open_file_on_screen`, `list_desktop_windows`, `take_screenshot` | Open workspace files in the user's apps and see their screen ([Computer Use](computer_use.md)) | In computer-use mode, with a computer-use manager and a local workspace |
+| `task` | Spawns workers for independent subtasks ([Background Tasks](tasks.md)) | Always |
+| `check_task`, `list_tasks`, `monitor_task`, `stop_task` | Follow and stop background tasks | Always |
+| `list_agents`, `message_agent` | List and message the other agents in the workspace ([Agent Messaging](communication.md)) | With a `cross_session_manager` |
+| `web_search`, `fetch_url` | Search the web and read a page | Always |
+| `ask_user_mcq` | Asks the user a multiple-choice question, pausing the turn | Always |
+
+MCP servers' tools come on top of these, in the agentic modes each server is enabled in ([Configuration](config.md#mcp)).
+
+---
 
 ## Reference
 
@@ -79,49 +134,17 @@ print("Compacted:", summary)
         - resume_with_input
         - resume_with_approval
         - is_user_input_required
+        - is_approval_required
+        - builtin_tools
         - rewind_turn
         - clear_chat_history
         - compact_chat_history
 
 ---
 
-## Session manager
+## Conversation state
 
-A session manager tracks the mapping from a session to its conversation threads in the graph checkpointer. Clearing the conversation (`clear_chat_history`) creates a new thread, so no prior state is visible to the LLM on the next turn.
-
-The default `LocalSessionManager` persists this mapping to `.opendatasci/session.json` inside the workspace. For cloud or multi-process deployments — where two agent instances must share a conversation — replace it with a custom `BaseSessionManager` backed by shared storage:
-
-```python
-import uuid
-from opendatasci.session.session_manager import BaseSessionManager
-
-class RedisSessionManager(BaseSessionManager):
-    def get_or_create_thread(self) -> uuid.UUID: ...
-    def create_thread(self) -> uuid.UUID: ...
-    def get_current_thread(self) -> uuid.UUID: ...
-
-from opendatasci.agents.agents import Agent
-from opendatasci import LocalWorkspace, OpenDataSciConfig
-
-async with Agent(
-    workspace=LocalWorkspace("data/"),
-    session_manager=RedisSessionManager(),
-    config=OpenDataSciConfig(),
-) as agent:
-    ...
-```
-
-::: opendatasci.session.session_manager.BaseSessionManager
-    options:
-      show_root_heading: true
-      show_source: false
-
----
-
-::: opendatasci.session.session_manager.LocalSessionManager
-    options:
-      show_root_heading: true
-      show_source: false
+The conversation lives in the graph checkpointer, keyed by `tenant_id` and `session_id`: agents given the same pair and a shared checkpointer carry on the same conversation, so a turn paused for input on one replica can be resumed on another. `clear_chat_history()` deletes the session's checkpoints, so the checkpointer must support `adelete_thread`. `create_desktop_agent()` uses an in-memory `MemorySaver`; for cloud or multi-process deployments, pass a shared one (e.g. DynamoDB, see [Deploying on AWS](cloud.md#checkpoints-dynamodbsaver)).
 
 ---
 
@@ -129,11 +152,13 @@ async with Agent(
 
 `WorkerAgent` is the sub-agent spawned internally when OpenDataSci delegates subtasks to concurrent workers. You do not normally construct this directly.
 
-Workers run concurrently by design, each in its own sandbox, so their code and CLI-command executions each spawn a dedicated subprocess — the compute-bound work itself is genuinely parallelized across simultaneous executions, not just interleaved.
+Workers run concurrently by design, each in its own sandbox, so their commands each spawn a dedicated subprocess — the compute-bound work itself is genuinely parallelized across simultaneous executions, not just interleaved.
 
 A subtask can run in one of two modes. In the foreground, it runs to completion and returns its result immediately, blocking the conversation until it's done — the right choice when OpenDataSci needs the result before it can proceed. In the background, it's scheduled instead: the tool call returns right away with a task ID, and OpenDataSci keeps the conversation moving while the work continues — the right choice for long-running work like heavy training runs or large-scale processing. `agent.task_manager` exposes the full task-tracking API for background subtasks, including `listen_task_updates()` for learning about completions without polling — see [Background Tasks](tasks.md).
 
 A background task's result reaches the model automatically if it finishes while the agent is already working on something else. If it finishes while the agent is idle, delivering it is up to whoever is driving the agent — the bundled TUI does this for you — see [Background Tasks](tasks.md) for how.
+
+Each worker has its own `agent_id` too. When the spawning agent has messaging, the `task` tool passes the worker the same `cross_session_manager`; the worker binds it to its ID and, while it runs, other agents — including other workers — can list and message it ([Agent Messaging](communication.md)).
 
 ::: opendatasci.agents.workers.WorkerAgent
     options:

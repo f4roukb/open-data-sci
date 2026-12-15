@@ -10,9 +10,14 @@ from opendatasci._utils.background_tasks_utils import merge_task_updates
 from opendatasci._utils.mixins import RenderableMessageMixin
 from opendatasci.agents.chat_history import ChatHistoryBuilder
 from opendatasci.agents.states import AgentState
+from opendatasci.communication.base import (
+    BaseCrossSessionCommunicationManager,
+    to_agent_to_agent_message,
+)
 from opendatasci.memory.messages import AgentMessage
 from opendatasci.models.factory import _RetryRunnable
 from opendatasci.tasks.base import BackgroundTaskManagerBase, BackgroundTaskUpdate
+from opendatasci.tools.base import ToolOutputQueue
 
 BuildSystemContext = Callable[[AgentState], list[SystemMessage]]
 
@@ -64,7 +69,10 @@ class AgentNode(BaseNode):
 
         if self._chat_history_builder is not None:
             turn_context = await self._chat_history_builder.build(
-                state.messages, state.turn_summaries, state.chat_history_compaction
+                state.messages,
+                state.turn_summaries,
+                state.chat_history_compaction,
+                plan=state.plan,
             )
             updates["turn_summaries"] = turn_context.turn_summaries
             updates["chat_history_compaction"] = turn_context.chat_history_compaction
@@ -83,18 +91,37 @@ class AgentNode(BaseNode):
 
 
 class SynchronizationNode(BaseNode):
-    """Graph node that folds finished background tasks into context mid-turn."""
+    """Graph node that folds what arrived during a tool step into context
+    mid-turn: what the tools left for the model (e.g. screenshots), finished
+    background tasks, and messages from other agents in the workspace."""
 
-    def __init__(self, background_task_manager: BackgroundTaskManagerBase) -> None:
+    def __init__(
+        self,
+        background_task_manager: BackgroundTaskManagerBase | None = None,
+        cross_session_manager: BaseCrossSessionCommunicationManager | None = None,
+        tool_outputs: ToolOutputQueue | None = None,
+    ) -> None:
         self._background_task_manager = background_task_manager
+        self._cross_session_manager = cross_session_manager
+        self._tool_outputs = tool_outputs
 
     async def ainvoke(
         self, state: AgentState, config: Optional[RunnableConfig] = None
     ) -> dict[str, Any]:
-        updates = await self._background_task_manager.pull_task_updates()
-        if not updates:
-            return {}
+        # The step's own outputs come first, right after its tool results.
+        messages: list[Any] = (
+            await self._tool_outputs.pull() if self._tool_outputs is not None else []
+        )
+        updates = (
+            await self._background_task_manager.pull_task_updates()
+            if self._background_task_manager is not None
+            else []
+        )
         grouped: dict[UUID, list[BackgroundTaskUpdate]] = defaultdict(list)
         for update in updates:
             grouped[update.task_id].append(update)
-        return {"messages": [merge_task_updates(group) for group in grouped.values()]}
+        messages.extend(merge_task_updates(group) for group in grouped.values())
+        if self._cross_session_manager is not None:
+            received = await self._cross_session_manager.receive()
+            messages.extend(to_agent_to_agent_message(m) for m in received)
+        return {"messages": messages} if messages else {}

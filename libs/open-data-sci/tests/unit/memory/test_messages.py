@@ -13,6 +13,7 @@ from opendatasci.memory.messages import (
     MessageOrigin,
     PlanMessage,
     SummaryMessage,
+    ToolOutputMessage,
     UserMessage,
     is_user_message,
 )
@@ -105,12 +106,35 @@ class TestAgentToAgentMessage:
         )
         assert "<origin>harness</origin>" in get_message_text_content(msg.render())
 
+    def test_origin_defaults_to_agent(self) -> None:
+        msg = AgentToAgentMessage(content=to_text_content_blocks("task"))
+        assert msg.origin is MessageOrigin.AGENT
+
     def test_render_does_not_mutate_original(self) -> None:
         msg = AgentToAgentMessage(
             content=to_text_content_blocks("task"), origin=MessageOrigin.AGENT
         )
         msg.render()
         assert msg.content == to_text_content_blocks("task")
+
+
+class TestToolOutputMessage:
+    def test_is_a_human_message_from_a_tool(self) -> None:
+        msg = ToolOutputMessage(content=to_text_content_blocks("screenshot"))
+        assert isinstance(msg, HumanMessage)
+        assert msg.origin is MessageOrigin.TOOL
+        assert not is_user_message(msg)
+
+    def test_render_tags_its_origin_and_keeps_images(self) -> None:
+        image = {"type": "image", "base64": "iVBORw0KGgo=", "mime_type": "image/png"}
+        msg = ToolOutputMessage(
+            content=[{"type": "text", "text": "screenshot"}, image], created_at=_TS
+        )
+        rendered = msg.render()
+        assert isinstance(rendered, ToolOutputMessage)
+        assert "<origin>tool</origin>" in get_message_text_content(rendered)
+        assert rendered.content[-1] == image
+        assert msg.content[0] == {"type": "text", "text": "screenshot"}
 
 
 _TS_START = datetime(2024, 5, 31, tzinfo=timezone.utc)

@@ -10,16 +10,19 @@ Two seams are exercised:
   by a recording stub.
 """
 
+import contextlib
 import sys
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from textual.widgets import Input
+from textual.app import App
+from textual.screen import Screen
+from textual.widgets import Input, Static
 
 import opendatasci._tui.app as app_module
 from opendatasci._tui.adapter import SubmitAction
-from opendatasci._tui.app import OpenDataSciApp, _get_version, main
+from opendatasci._tui.app import OpenDataSciApp, main
 from opendatasci._tui.chat.widgets import (
     AppHeader,
     ChatPane,
@@ -32,9 +35,11 @@ from opendatasci._tui.chat.widgets import (
     TurnStatusBar,
     WorkspacePanel,
 )
+from opendatasci._tui.screens.setup_screen import SetupScreen
 from opendatasci._tui.screens.startup_wizard_screen import StartupWizardScreen
 from opendatasci.configs import DEFAULT_MODEL, OpenDataSciConfig
 from opendatasci.models.providers import Provider
+from opendatasci.sandbox.desktop import SystemDependencyStatus
 
 # ---------------------------------------------------------------------------
 # OpenDataSciApp with a stubbed controller
@@ -44,7 +49,7 @@ from opendatasci.models.providers import Provider
 def _make_controller_stub(workspace_path: str) -> MagicMock:
     stub = MagicMock()
     stub.provider = "anthropic"
-    stub.model = "claude-sonnet-4-6"
+    stub.model = "claude-sonnet-5-5"
     stub._workspace_path = workspace_path
     stub.agent_running = False
     stub.awaiting_choice = False
@@ -125,6 +130,88 @@ class TestAppShell:
         app.clear_messages()
         await pilot.pause()
         assert not list(app.query(MessageBubble))
+
+    async def test_selecting_text_with_the_mouse_copies_it(self, running_app) -> None:
+        app, pilot, _ = running_app
+        bubble = app.add_message("user", "The revenue grew by 12 percent.")
+        await pilot.pause()
+        text = bubble.query_one(Static)
+        copied: list[str] = []
+        with patch.object(app, "copy_to_clipboard", copied.append):
+            await pilot.mouse_down(text, offset=(0, 0))
+            await pilot.hover(text, offset=(16, 0))
+            assert copied == []  # not while dragging
+            await pilot.mouse_up(text, offset=(16, 0))
+            await pilot.pause()
+
+        assert len(copied) == 1
+        assert copied[0].strip()
+        assert copied[0] in "The revenue grew by 12 percent."
+
+    async def test_a_file_link_reveals_the_file(self, running_app, tmp_path) -> None:
+        app, _, _ = running_app
+        file = tmp_path / "report.md"
+        with patch.object(app_module, "reveal_in_file_manager") as reveal:
+            app.open_url(file.as_uri())
+            await app.workers.wait_for_complete()
+
+        reveal.assert_called_once_with(file)
+
+    async def test_a_web_link_opens_in_the_browser(self, running_app) -> None:
+        app, _, _ = running_app
+        with (
+            patch.object(app_module, "reveal_in_file_manager") as reveal,
+            patch.object(App, "open_url") as browser,
+        ):
+            app.open_url("https://example.com")
+
+        reveal.assert_not_called()
+        browser.assert_called_once_with("https://example.com", new_tab=True)
+
+    async def test_paths_in_agent_messages_are_links(self, running_app, tmp_path) -> None:
+        app, pilot, _ = running_app
+        (tmp_path / "report.md").write_text("# Report\n")
+        app.set_workspace_root(tmp_path)
+        bubble = app.add_message("agent", "")
+        await bubble.append("Saved to `report.md`.")
+        await bubble.finish()
+        await pilot.pause()
+
+        with patch.object(app_module, "reveal_in_file_manager") as reveal:
+            paragraph = bubble.query_one("MarkdownParagraph")
+            await pilot.click(paragraph, offset=(len("Saved to "), 0))
+            await app.workers.wait_for_complete()
+
+        reveal.assert_called_once_with(tmp_path / "report.md")
+
+    async def test_a_click_without_a_selection_copies_nothing(self, running_app) -> None:
+        app, pilot, _ = running_app
+        bubble = app.add_message("agent", "The revenue grew by 12 percent.")
+        await pilot.pause()
+        with patch.object(app, "copy_to_clipboard") as copy:
+            await pilot.click(bubble, offset=(2, 1))
+            await pilot.pause()
+
+        copy.assert_not_called()
+
+    async def test_updates_sit_on_consecutive_lines(self, running_app) -> None:
+        app, pilot, _ = running_app
+        first = app.add_ephemeral_block("Loading the data.", "", "")
+        second = app.add_ephemeral_block("Checking for missing values.", "", "")
+        answer = app.add_message("agent", "")
+        await answer.append("No values are missing.")
+        await pilot.pause()
+
+        assert second.region.y == first.region.y + 1
+        assert answer.region.y == second.region.y + 2  # one blank line
+
+    async def test_a_tool_status_keeps_its_blank_line(self, running_app) -> None:
+        app, pilot, _ = running_app
+        update = app.add_ephemeral_block("Loading the data.", "", "")
+        status = app.add_ephemeral_block("", "Execute", "Loading data")
+        await pilot.pause()
+
+        assert status.region.y == update.region.y + 2
 
     async def test_adapter_input_and_header_helpers(self, running_app) -> None:
         app, pilot, _ = running_app
@@ -248,10 +335,8 @@ class TestQuitSemantics:
 
 
 class TestKeyRouting:
-    async def test_ctrl_r_resets_and_ctrl_l_clears(self, running_app) -> None:
+    async def test_ctrl_l_clears(self, running_app) -> None:
         app, pilot, stub = running_app
-        await pilot.press("ctrl+r")
-        stub.reset.assert_awaited_once()
         await pilot.press("ctrl+l")
         stub.clear_conv.assert_awaited_once()
 
@@ -324,110 +409,232 @@ async def test_controller_closed_on_unmount(tmp_path, datasci_config) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Startup wizard — always runs before boot, on every launch
+# Setup — the wizard collects every choice, then SetupScreen applies them
 # ---------------------------------------------------------------------------
 
 
-class TestStartupWizard:
-    async def test_on_mount_pushes_the_wizard_instead_of_booting(
-        self, tmp_path, datasci_config
+def _status(*, satisfied: bool) -> SystemDependencyStatus:
+    return SystemDependencyStatus(
+        satisfied=satisfied,
+        platform="linux",
+        supported=True,
+        description="socat",
+        manual_install_hint="sudo apt-get install -y socat",
+    )
+
+
+class _Setup:
+    """An app whose host and saved files are stubbed, run headless."""
+
+    def __init__(
+        self,
+        tmp_path,
+        config: OpenDataSciConfig,
+        *,
+        missing_selection: list[str] = (),
+        packages_installed: bool = True,
+        env_ready: bool | None = True,
+        secrets: dict[str, str] | None = None,
     ) -> None:
-        stub = _make_controller_stub(str(tmp_path))
-        with patch.object(app_module, "CLIController", return_value=stub):
-            app = OpenDataSciApp(
+        self.controller = _make_controller_stub(str(tmp_path))
+        self.controller.base_config = config
+        self.python_env = MagicMock()
+        self.python_env.is_ready = AsyncMock(return_value=bool(env_ready))
+        self.python_env.ensure = AsyncMock()
+        self.factory = MagicMock(return_value=self.python_env)
+        self.packages_installed = packages_installed
+        self.secrets = secrets or {}
+        with patch.object(app_module, "CLIController", return_value=self.controller):
+            self.app = OpenDataSciApp(
                 workspace_path=str(tmp_path),
                 session_id="sess",
-                datasci_config=datasci_config,
-                missing_selection=["theme"],
+                datasci_config=config,
+                missing_selection=list(missing_selection),
+                create_python_env=None if env_ready is None else self.factory,
             )
-            async with app.run_test(size=(100, 40)) as pilot:
+
+    @contextlib.asynccontextmanager
+    async def running(self):
+        with (
+            patch.object(app_module, "CLIController", return_value=self.controller),
+            patch.object(
+                app_module,
+                "get_system_dependency_status",
+                return_value=_status(satisfied=self.packages_installed),
+            ),
+            patch.object(
+                app_module,
+                "build_auto_install_command",
+                return_value=["sudo", "apt-get", "install", "-y", "socat"],
+            ),
+            patch.object(app_module, "load_secrets", return_value=self.secrets),
+            patch.object(app_module, "save_settings_values") as self.save_settings,
+            patch.object(app_module, "save_secret_values") as self.save_secrets,
+        ):
+            async with self.app.run_test(size=(120, 40)) as pilot:
                 await pilot.pause()
-                assert isinstance(app.screen, StartupWizardScreen)
-        stub.boot.assert_not_awaited()
+                yield pilot
 
-    def test_no_steps_when_nothing_is_missing(self) -> None:
-        app = OpenDataSciApp.__new__(OpenDataSciApp)
-        app._missing_selection = []
-        steps = app._build_wizard_steps()
-        assert steps == []
+    def titles(self, staged: dict[str, str]) -> list[str]:
+        return [title for title, _leaf in self.app._wizard_steps(staged)]
 
-    def test_theme_step_included_when_missing(self) -> None:
-        app = OpenDataSciApp.__new__(OpenDataSciApp)
-        app._missing_selection = ["theme"]
-        steps = app._build_wizard_steps()
-        assert [title for title, _leaf in steps] == ["Theme"]
+    def staged(self, **values: str) -> dict[str, str]:
+        return {**self.app._initial_staged, **values}
 
-    def test_missing_selection_fields_become_steps_in_dependency_order(self) -> None:
-        app = OpenDataSciApp.__new__(OpenDataSciApp)
-        app._missing_selection = [
-            "secondary_model",
-            "model",
-            "secondary_provider",
-            "provider",
-            "theme",
-        ]
-        steps = app._build_wizard_steps()
-        assert [title for title, _leaf in steps] == [
-            "Theme",
-            "Provider",
-            "Model",
-            "Secondary provider",
-            "Secondary model",
-        ]
 
-    async def test_wizard_complete_applies_theme_and_boots_when_nothing_else_missing(
+_ANTHROPIC = {"anthropic_api_key": "sk-ant"}
+
+
+class TestSetupWizard:
+    async def test_boots_straight_away_when_nothing_is_needed(
         self, tmp_path, datasci_config
     ) -> None:
+        setup = _Setup(tmp_path, datasci_config, secrets=_ANTHROPIC)
+        async with setup.running():
+            assert not isinstance(setup.app.screen, (StartupWizardScreen, SetupScreen))
+        setup.controller.boot.assert_awaited_once()
+
+    @pytest.mark.parametrize(
+        "needs",
+        [
+            {"missing_selection": ["theme"]},
+            {"packages_installed": False},
+            {"env_ready": False},
+            {"secrets": {}},  # the provider's API key
+        ],
+    )
+    async def test_the_wizard_runs_first_and_changes_nothing_until_confirmed(
+        self, tmp_path, datasci_config, needs
+    ) -> None:
+        setup = _Setup(tmp_path, datasci_config, **{"secrets": _ANTHROPIC, **needs})
+        async with setup.running():
+            assert isinstance(setup.app.screen, StartupWizardScreen)
+            setup.save_settings.assert_not_called()
+            setup.save_secrets.assert_not_called()
+            setup.python_env.ensure.assert_not_called()
+        setup.controller.boot.assert_not_awaited()
+
+    async def test_steps_follow_what_is_missing_in_order(self, tmp_path, datasci_config) -> None:
+        setup = _Setup(
+            tmp_path,
+            datasci_config,
+            missing_selection=[
+                "secondary_model",
+                "model",
+                "secondary_provider",
+                "provider",
+                "theme",
+            ],
+            secrets=_ANTHROPIC,
+        )
+        async with setup.running():
+            assert setup.titles(setup.staged()) == [
+                "Theme",
+                "Provider",
+                "Model",
+                "Secondary provider",
+                "Secondary model",
+            ]
+
+    async def test_api_keys_are_asked_for_the_chosen_providers_only(
+        self, tmp_path, datasci_config
+    ) -> None:
+        setup = _Setup(tmp_path, datasci_config, missing_selection=["provider"], secrets=_ANTHROPIC)
+        async with setup.running():
+            assert setup.titles(setup.staged(provider="anthropic")) == ["Provider"]
+            assert setup.titles(setup.staged(provider="openai")) == ["Provider", "OpenAI API key"]
+
+    async def test_deep_learning_is_asked_only_when_the_environment_is_built(
+        self, tmp_path
+    ) -> None:
+        unset = OpenDataSciConfig(provider="anthropic", model="claude-sonnet-5-5")
+        chosen = OpenDataSciConfig(
+            provider="anthropic", model="claude-sonnet-5-5", deep_learning=False
+        )
+        for config, env_ready, asked in [
+            (unset, False, True),
+            (unset, True, False),
+            (chosen, False, False),
+        ]:
+            setup = _Setup(tmp_path, config, env_ready=env_ready, secrets=_ANTHROPIC)
+            async with setup.running():
+                assert ("Deep learning" in setup.titles(setup.staged())) is asked
+
+    async def test_the_last_page_says_everything_that_will_happen(
+        self, tmp_path, datasci_config
+    ) -> None:
+        setup = _Setup(
+            tmp_path, datasci_config, packages_installed=False, env_ready=False, secrets={}
+        )
+        async with setup.running():
+            summary = "\n".join(setup.app._setup_summary(setup.staged(deep_learning="true")))
+        assert "sudo apt-get install -y socat" in summary
+        assert "password" in summary
+        assert "deep learning" in summary
+        assert "API key" in summary
+
+    async def test_confirming_runs_the_setup(self, tmp_path, datasci_config) -> None:
+        setup = _Setup(tmp_path, datasci_config, packages_installed=False, env_ready=False)
+        created: list[dict] = []
+
+        def setup_screen(**kwargs):
+            created.append(kwargs)
+            return Screen()
+
+        async with setup.running() as pilot:
+            with patch.object(app_module, "SetupScreen", setup_screen):
+                setup.app._on_setup_confirmed(setup.staged(deep_learning="true"))
+                await pilot.pause()
+
+        [kwargs] = created
+        assert kwargs["install_system_packages"] is True
+        assert kwargs["python_env"] is setup.python_env
+        setup.factory.assert_called_with(True)
+
+    async def test_going_back_from_the_setup_reopens_the_wizard_on_its_last_page(
+        self, tmp_path, datasci_config
+    ) -> None:
+        setup = _Setup(tmp_path, datasci_config, packages_installed=False)
+        async with setup.running() as pilot:
+            staged = setup.staged()
+            setup.app.screen.dismiss()
+            setup.app._back_to_wizard(staged)
+            await pilot.pause()
+
+            assert isinstance(setup.app.screen, StartupWizardScreen)
+            assert setup.app.screen._at_summary
+
+    async def test_finishing_saves_and_applies_the_choices_then_boots(self, tmp_path) -> None:
         from opendatasci._tui.style import theme as _theme
 
-        stub = _make_controller_stub(str(tmp_path))
-        stub.base_config = datasci_config
-        with (
-            patch.object(app_module, "CLIController", return_value=stub),
-            patch.object(app_module, "compute_missing_fields", return_value=[]),
-            patch.object(app_module, "save_settings_values"),
-        ):
-            app = OpenDataSciApp(
-                workspace_path=str(tmp_path),
-                session_id="sess",
-                datasci_config=datasci_config,
-                missing_selection=["theme"],
-            )
-            async with app.run_test(size=(100, 40)) as pilot:
+        config = OpenDataSciConfig(provider="anthropic", model="claude-sonnet-5-5")
+        setup = _Setup(tmp_path, config, missing_selection=["theme", "provider"], env_ready=False)
+        async with setup.running() as pilot:
+            try:
+                staged = setup.staged(
+                    theme="light",
+                    provider="openai",
+                    secondary_provider="openai",
+                    openai_api_key="sk-oa",
+                    anthropic_api_key="sk-ant",  # typed, then the user went back to openai
+                    deep_learning="true",
+                )
+                setup.app._finish_setup(staged)
                 await pilot.pause()
-                try:
-                    app._on_wizard_complete(
-                        {
-                            "theme": "light",
-                            "provider": "anthropic",
-                            "model": "claude-sonnet-4-6",
-                            "secondary_provider": "anthropic",
-                            "secondary_model": "claude-haiku-4-5",
-                        }
-                    )
-                    await pilot.pause()
-                    assert _theme.active_name == "light"
-                    stub.apply_config_updates.assert_called_once()
-                    stub.boot.assert_awaited_once()
-                finally:
-                    _theme.set_active("dark (colorblind)")
 
-
-# ---------------------------------------------------------------------------
-# _get_version
-# ---------------------------------------------------------------------------
-
-
-class TestGetVersion:
-    def test_returns_installed_version(self) -> None:
-        assert _get_version() != ""
-
-    def test_falls_back_when_package_not_installed(self) -> None:
-        import importlib.metadata as md
-
-        with patch.object(app_module.importlib.metadata, "version") as version_mock:
-            version_mock.side_effect = md.PackageNotFoundError
-            assert _get_version() == "0.2.0"
+                setup.save_settings.assert_called_once_with(
+                    {"theme": "light", "provider": "openai", "deep_learning": True}
+                )
+                setup.save_secrets.assert_called_once_with({"openai_api_key": "sk-oa"})
+                setup.controller.set_deep_learning.assert_called_once_with(True)
+                applied = setup.controller.apply_config_updates.call_args.args[0]
+                assert applied["provider"] == "openai"
+                assert applied["openai_api_key"] == "sk-oa"
+                assert "anthropic_api_key" not in applied
+                assert _theme.active_name == "light"
+                setup.controller.boot.assert_awaited_once()
+            finally:
+                _theme.set_active("dark (colorblind)")
 
 
 # ---------------------------------------------------------------------------
@@ -496,15 +703,15 @@ class TestMainArgParsing:
         cfg = tmp_path / "config.yaml"
         cfg.write_text(
             "provider: openai\n"
-            "model: gpt-4o\n"
+            "model: gpt-6.2-sol\n"
             "secondary_provider: openai\n"
-            "secondary_model: gpt-4o-mini\n"
+            "secondary_model: gpt-6-luna\n"
         )
         _run_main(monkeypatch, str(data), "--config", str(cfg))
         config = app_cls_stub.call_args.kwargs["datasci_config"]
         assert config.provider == Provider.OPENAI
-        assert config.model == "gpt-4o"
-        assert config.secondary_model == "gpt-4o-mini"
+        assert config.model == "gpt-6.2-sol"
+        assert config.secondary_model == "gpt-6-luna"
         # Every provider/model field was explicit in the YAML — only theme
         # (which --config never sets) is left for the wizard to ask.
         assert app_cls_stub.call_args.kwargs["missing_selection"] == ["theme"]
@@ -515,7 +722,7 @@ class TestMainArgParsing:
         data = tmp_path / "d.csv"
         data.write_text("a\n1\n")
         cfg = tmp_path / "config.yaml"
-        cfg.write_text("provider: gemini\nmodel: gemini-2.5-pro\n")
+        cfg.write_text("provider: gemini\nmodel: gemini-4-neon\n")
         _run_main(monkeypatch, str(data), "--config", str(cfg))
         missing = app_cls_stub.call_args.kwargs["missing_selection"]
         assert "provider" not in missing

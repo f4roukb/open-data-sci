@@ -1,180 +1,143 @@
-"""Tool factories: assemble the right tool sets for main and worker agents."""
-
-from enum import StrEnum, auto
-from pathlib import Path
+"""Tool factory: assemble the main agent's tool set, and its subsets for each mode."""
 
 from langchain_core.tools import BaseTool
 
+from opendatasci.communication.base import BaseCrossSessionCommunicationManager
+from opendatasci.computer_use import BaseComputerUseManager
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.context.base import BaseContextStore
-from opendatasci.human_inputs.human_approval import (
-    HumanApprovalBaseManager,
-    HumanApprovalManager,
-)
-from opendatasci.sandbox.base import BaseSandbox, BaseSandboxFactory
+from opendatasci.human_inputs.human_approval import HumanApprovalManager
+from opendatasci.notebooks.base import BaseNotebookManager
+from opendatasci.python_env.base import BasePythonEnv
+from opendatasci.sandbox.base import BaseStatelessSandbox, BaseStatelessSandboxFactory
 from opendatasci.skills import BaseSkillStore
-from opendatasci.skills.local import LocalSkillStore
 from opendatasci.tasks.base import BackgroundTaskManagerBase
-from opendatasci.tasks.local import BackgroundTaskManager
-from opendatasci.tools.coding import (
-    create_cli_tools,
-    create_code_verification_tools,
-    create_coding_tools,
+from opendatasci.tools.base import ToolOutputQueue
+from opendatasci.tools.coding import ExecuteTool, create_coding_tools
+from opendatasci.tools.computer_use import COMPUTER_USE_TOOL_NAMES, create_computer_use_tools
+from opendatasci.tools.databases import create_database_tools
+from opendatasci.tools.dataset_info import (
+    create_profile_dataset_tools,
+    create_read_dataset_info_tools,
+    create_update_dataset_info_tools,
 )
-from opendatasci.tools.dataset_info import create_data_context_tools
-from opendatasci.tools.media import create_media_tools
-from opendatasci.tools.modes import create_mode_tools
+from opendatasci.tools.files import GrepTool, create_file_tools
+from opendatasci.tools.mcp import MCPTool
+from opendatasci.tools.messaging import create_messaging_tools
+from opendatasci.tools.modes import (
+    ExitComputerUseModeTool,
+    ExitNotebookModeTool,
+    ExitPlanModeTool,
+    ExitSelfReviewModeTool,
+    SwitchModeTool,
+    create_mode_tools,
+)
+from opendatasci.tools.notebooks import NOTEBOOK_TOOL_NAMES, create_notebook_tools
+from opendatasci.tools.python_env import create_python_env_tools
 from opendatasci.tools.skills import create_skill_tools
-from opendatasci.tools.tasks import create_task_management_tools, create_task_tools
+from opendatasci.tools.tasks import TaskTool, create_task_management_tools, create_task_tools
 from opendatasci.tools.user_interaction import create_user_interaction_tools
 from opendatasci.tools.web import create_web_tools
 from opendatasci.tools.workspace import create_workspace_tools
 from opendatasci.workspace.base import BaseWorkspace
-from opendatasci.workspace.local import LocalWorkspace
-
-
-class ToolName(StrEnum):
-    """Canonical names for all agent tools."""
-
-    EXECUTE_PYTHON_CODE = auto()
-    EXECUTE_CLI_COMMAND = auto()
-    LIST_PYTHON_LIBS = auto()
-    LOAD_SKILL = auto()
-    LIST_SKILLS = auto()
-    SWITCH_AGENTIC_MODE = auto()
-    EXIT_PLAN_MODE = auto()
-    EXIT_SELF_REVIEW_MODE = auto()
-    TASK = auto()
-    CHECK_TASK = auto()
-    LIST_TASKS = auto()
-    STOP_TASK = auto()
-    MONITOR_TASK = auto()
-    READ_DATASET_INFO = auto()
-    UPDATE_DATASET_INFO = auto()
-    PROFILE_DATASET = auto()
-    LIST_WORKSPACE_FILES = auto()
-    RENDER_IMAGE = auto()
-    WEB_SEARCH = auto()
-    FETCH_URL = auto()
-    ASK_USER_MCQ = auto()
-    VERIFY_PYTHON_CODE = auto()
-
-
-def _base_tools(
-    workspace: BaseWorkspace,
-    sandbox: BaseSandbox,
-    context_store: BaseContextStore | None,
-    skill_store: BaseSkillStore,
-    persist: bool = True,
-    approval_manager: HumanApprovalBaseManager | None = None,
-    background_task_manager: BackgroundTaskManagerBase | None = None,
-    enable_image_rendering: bool = False,
-) -> list[BaseTool]:
-    tools: list[BaseTool] = [
-        *create_coding_tools(sandbox, background_task_manager=background_task_manager),
-        *create_cli_tools(sandbox, approval_manager=approval_manager),
-        *create_data_context_tools(context_store, sandbox, persist=persist),
-        *create_skill_tools(skill_store),
-    ]
-    if isinstance(workspace, LocalWorkspace):
-        workspace_path = Path(workspace.get_reference())
-        tools.extend(create_workspace_tools(workspace_path))
-        if enable_image_rendering:
-            tools.extend(create_media_tools(workspace_path))
-    return tools
-
-
-def create_worker_agent_tools(
-    workspace: BaseWorkspace,
-    context_store: BaseContextStore | None,
-    sandbox: BaseSandbox | None = None,
-    skill_store: BaseSkillStore | None = None,
-    datasci_config: OpenDataSciConfig | None = None,
-) -> list[BaseTool]:
-    """Return the tool list for a worker agent.
-
-    Workers share the same core tools as the main agent but cannot spawn
-    further sub-workers, plan, or access the web.
-    """
-    datasci_config = datasci_config or OpenDataSciConfig()
-    if sandbox is None:
-        from opendatasci.sandbox.srt import SRTSandbox
-
-        sandbox = SRTSandbox(workspace_path=Path(workspace.get_reference()))
-    if skill_store is None:
-        user_skills_dir = Path(context_store.root) / "skills" if context_store is not None else None
-        user_domains_dir = (
-            Path(context_store.root) / "skill_domains" if context_store is not None else None
-        )
-        skill_store = LocalSkillStore(
-            [user_skills_dir] if user_skills_dir is not None else None,
-            [user_domains_dir] if user_domains_dir is not None else None,
-        )
-    return _base_tools(
-        workspace,
-        sandbox,
-        context_store,
-        skill_store,
-        persist=False,
-        enable_image_rendering=datasci_config.enable_image_rendering,
-    )
 
 
 def create_execution_mode_tools(
     workspace: BaseWorkspace,
-    sandbox: BaseSandbox,
+    sandbox: BaseStatelessSandbox,
     context_store: BaseContextStore | None,
-    sandbox_factory: BaseSandboxFactory,
-    session_id: str | None = None,
-    skill_store: BaseSkillStore | None = None,
+    sandbox_factory: BaseStatelessSandboxFactory,
+    skill_store: BaseSkillStore,
+    background_task_manager: BackgroundTaskManagerBase,
     datasci_config: OpenDataSciConfig | None = None,
-    background_task_manager: BackgroundTaskManagerBase | None = None,
+    cross_session_manager: BaseCrossSessionCommunicationManager | None = None,
+    python_env: BasePythonEnv | None = None,
+    notebook_manager: BaseNotebookManager | None = None,
+    computer_use_manager: BaseComputerUseManager | None = None,
+    tool_outputs: ToolOutputQueue | None = None,
 ) -> list[BaseTool]:
-    """Return the main agent's full tool set — the default, execution-mode list.
+    """Return the main agent's full tool set, every mode's tools included.
 
-    Extends the worker tool set with mode-switching, worker spawning, background
-    task management, web access, and user interaction. This is also the superset
-    every other main-agent tool list is derived from: pass the result to
-    ``create_plan_mode_tools`` / ``create_self_review_mode_tools`` to get the
-    subset the LLM should see once it has switched into that mode, and keep
-    this full list bound to the graph's tool-executing node so it can still
-    run whichever tool the model actually called (e.g. ``exit_plan_mode``,
-    which never appears in the execution-mode list itself).
+    This is the superset every other main-agent tool list is derived from:
+    pass the result to ``create_default_mode_tools`` /
+    ``create_plan_mode_tools`` / ``create_self_review_mode_tools`` /
+    ``create_notebook_mode_tools`` to get the subset the LLM should see in
+    that mode, and keep this full list bound to the
+    graph's tool-executing node so it can still run whichever tool the model
+    actually called (e.g. ``exit_plan_mode``, which never appears in the
+    execution-mode list itself).
 
-    *skill_store*, *datasci_config*, and *background_task_manager* are provided by
-    the caller when it already has an instance to share (e.g. across agent
-    turns); otherwise a default is created here. Every tool downstream of this
-    factory receives its instance as a required argument — this is the only
-    layer that tolerates ``None``.
+    With a *cross_session_manager*, the agent can also list and message the
+    other agents in its workspace. With a *python_env*, it can install packages
+    into it; without one, the sandbox's libraries are fixed and it can list them.
+    With a *notebook_manager*, it can switch to notebook mode and work in notebooks.
+    With a *computer_use_manager* and a local workspace, it can switch to
+    computer-use mode, open the workspace's files in the user's apps and take
+    screenshots, which reach the model through *tool_outputs*.
+
+    Tools that work on local files are offered only for a workspace with a
+    :attr:`~opendatasci.workspace.base.BaseWorkspace.local_directory`.
     """
+    if computer_use_manager is not None and tool_outputs is None:
+        raise ValueError("computer_use_manager needs tool_outputs, for its screenshots")
     datasci_config = datasci_config or OpenDataSciConfig()
-    if skill_store is None:
-        user_skills_dir = Path(context_store.root) / "skills" if context_store is not None else None
-        user_domains_dir = (
-            Path(context_store.root) / "skill_domains" if context_store is not None else None
+    agent_messaging = cross_session_manager is not None
+    approval_manager = HumanApprovalManager(datasci_config)
+    tools: list[BaseTool] = [
+        *create_coding_tools(
+            sandbox,
+            background_task_manager=background_task_manager,
+            approval_manager=approval_manager,
+            list_packages=python_env is None,
+        ),
+        *create_read_dataset_info_tools(context_store),
+        *create_update_dataset_info_tools(context_store),
+        *create_skill_tools(skill_store),
+        *create_file_tools(workspace, agent_messaging=agent_messaging),
+    ]
+    if (directory := workspace.local_directory) is not None:
+        tools.extend(create_workspace_tools(directory))
+        tools.append(GrepTool(workspace_path=directory))
+        tools.extend(create_profile_dataset_tools(context_store, sandbox))
+    if cross_session_manager is not None:
+        tools.extend(create_messaging_tools(cross_session_manager))
+    if python_env is not None:
+        tools.extend(create_python_env_tools(python_env))
+        if directory is not None:
+            tools.extend(
+                create_database_tools(
+                    datasci_config.database_connections,
+                    workspace_dir=directory,
+                    python_env=python_env,
+                    timeout=datasci_config.desktop_code_exec_timeout,
+                )
+            )
+    if notebook_manager is not None:
+        tools.extend(
+            create_notebook_tools(
+                notebook_manager,
+                background_task_manager=background_task_manager,
+                approval_manager=approval_manager,
+            )
         )
-        skill_store = LocalSkillStore(
-            [user_skills_dir] if user_skills_dir is not None else None,
-            [user_domains_dir] if user_domains_dir is not None else None,
+    computer_use_tools = (
+        create_computer_use_tools(
+            computer_use_manager,
+            workspace_dir=directory,
+            approval_manager=approval_manager,
+            tool_outputs=tool_outputs,
         )
-    if background_task_manager is None:
-        output_root = (
-            Path(context_store.root) / "workers" / "outputs" if context_store is not None else None
-        )
-        background_task_manager = BackgroundTaskManager(output_root=output_root)
-    # A single manager instance is shared by every tool that supports human approval.
-    approval_manager: HumanApprovalBaseManager = HumanApprovalManager(datasci_config)
-    tools = _base_tools(
-        workspace,
-        sandbox,
-        context_store,
-        skill_store,
-        approval_manager=approval_manager,
-        background_task_manager=background_task_manager,
-        enable_image_rendering=datasci_config.enable_image_rendering,
+        if computer_use_manager is not None and directory is not None and tool_outputs is not None
+        else []
     )
-    tools.extend(create_code_verification_tools(datasci_config))
-    tools.extend(create_mode_tools(skill_store, context_store, session_id))
+    tools.extend(computer_use_tools)
+    tools.extend(
+        create_mode_tools(
+            skill_store,
+            notebooks=notebook_manager is not None,
+            computer_use=bool(computer_use_tools),
+        )
+    )
     tools.extend(
         create_task_tools(
             workspace,
@@ -182,6 +145,7 @@ def create_execution_mode_tools(
             skill_store=skill_store,
             sandbox_factory=sandbox_factory,
             background_task_manager=background_task_manager,
+            cross_session_manager=cross_session_manager,
         )
     )
     tools.extend(create_task_management_tools(background_task_manager))
@@ -190,28 +154,127 @@ def create_execution_mode_tools(
     return tools
 
 
+_MODE_EXITS = {
+    ExitPlanModeTool.TOOL_NAME,
+    ExitSelfReviewModeTool.TOOL_NAME,
+    ExitNotebookModeTool.TOOL_NAME,
+    ExitComputerUseModeTool.TOOL_NAME,
+}
+# Only offered in notebook mode.
+_NOTEBOOK_MODE_ONLY = NOTEBOOK_TOOL_NAMES | {ExitNotebookModeTool.TOOL_NAME}
+# Only offered in computer-use mode.
+_COMPUTER_USE_MODE_ONLY = COMPUTER_USE_TOOL_NAMES | {ExitComputerUseModeTool.TOOL_NAME}
+
+
+def _mode_tools(tools: list[BaseTool], excluded: set[str], toggle: str) -> list[BaseTool]:
+    """*tools* minus the *excluded* ones and the tools of MCP servers whose
+    *toggle* (an :data:`~opendatasci.tools.mcp.AGENTIC_MODE_TOGGLES` field) is off."""
+    return [
+        tool
+        for tool in tools
+        if tool.name not in excluded
+        and not (isinstance(tool, MCPTool) and not getattr(tool.server, toggle))
+    ]
+
+
+def without_disabled_tools(tools: list[BaseTool], disabled: list[str]) -> list[BaseTool]:
+    """*tools* minus the *disabled* ones.
+
+    A mode's exit tool goes with ``switch_mode``: kept while a mode can be
+    entered, so the agent is never stuck in one, and dropped with it.
+    """
+    off = set(disabled) - _MODE_EXITS
+    if SwitchModeTool.TOOL_NAME in off:
+        off |= _MODE_EXITS
+    return [tool for tool in tools if tool.name not in off]
+
+
+def toggleable_tools(tools: list[BaseTool]) -> dict[str, str]:
+    """The *tools* a user may turn on or off (the mode exits follow ``switch_mode``),
+    by name, each with the first paragraph of its description."""
+    return {
+        tool.name: " ".join(tool.description.split("\n\n", 1)[0].split())
+        for tool in tools
+        if tool.name not in _MODE_EXITS
+    }
+
+
 def create_plan_mode_tools(execution_tools: list[BaseTool]) -> list[BaseTool]:
     """Return the tool subset the LLM should see while in Plan Mode.
 
     Derived from *execution_tools* (see ``create_execution_mode_tools``):
     drops ``task`` (no delegating out of plan mode) and
-    ``switch_agentic_mode``/``exit_self_review_mode`` (only ``exit_plan_mode``
+    ``switch_mode``/``exit_self_review_mode`` (only ``exit_plan_mode``
     is a legal way out of this mode).
     """
     excluded = {
-        ToolName.TASK,
-        ToolName.SWITCH_AGENTIC_MODE,
-        ToolName.EXIT_SELF_REVIEW_MODE,
+        TaskTool.TOOL_NAME,
+        SwitchModeTool.TOOL_NAME,
+        ExitSelfReviewModeTool.TOOL_NAME,
+        *_NOTEBOOK_MODE_ONLY,
+        *_COMPUTER_USE_MODE_ONLY,
     }
-    return [tool for tool in execution_tools if tool.name not in excluded]
+    return _mode_tools(execution_tools, excluded, "enable_in_plan_mode")
 
 
 def create_self_review_mode_tools(execution_tools: list[BaseTool]) -> list[BaseTool]:
     """Return the tool subset the LLM should see while in Self-Review Mode.
 
     Derived from *execution_tools* (see ``create_execution_mode_tools``):
-    drops ``task`` and ``switch_agentic_mode``/``exit_plan_mode``
+    drops ``task`` and ``switch_mode``/``exit_plan_mode``
     (only ``exit_self_review_mode`` is a legal way out of this mode).
     """
-    excluded = {ToolName.TASK, ToolName.SWITCH_AGENTIC_MODE, ToolName.EXIT_PLAN_MODE}
-    return [tool for tool in execution_tools if tool.name not in excluded]
+    excluded = {
+        TaskTool.TOOL_NAME,
+        SwitchModeTool.TOOL_NAME,
+        ExitPlanModeTool.TOOL_NAME,
+        *_NOTEBOOK_MODE_ONLY,
+        *_COMPUTER_USE_MODE_ONLY,
+    }
+    return _mode_tools(execution_tools, excluded, "enable_in_self_review_mode")
+
+
+def create_default_mode_tools(execution_tools: list[BaseTool]) -> list[BaseTool]:
+    """Return the tool subset the LLM sees in execution mode, the default.
+
+    Derived from *execution_tools* (see ``create_execution_mode_tools``):
+    drops the notebook and computer-use tools, which only their modes have.
+    """
+    excluded = set(_NOTEBOOK_MODE_ONLY | _COMPUTER_USE_MODE_ONLY)
+    return _mode_tools(execution_tools, excluded, "enable_in_execution_mode")
+
+
+def create_notebook_mode_tools(execution_tools: list[BaseTool]) -> list[BaseTool]:
+    """Return the tool subset the LLM should see while in Notebook Mode.
+
+    Derived from *execution_tools* (see ``create_execution_mode_tools``):
+    code runs in notebook cells, so drops ``execute`` and ``task`` (workers run
+    commands), and ``switch_mode`` and the other modes' exits (only
+    ``exit_notebook_mode`` is a legal way out of this mode).
+    """
+    excluded = {
+        ExecuteTool.TOOL_NAME,
+        TaskTool.TOOL_NAME,
+        SwitchModeTool.TOOL_NAME,
+        ExitPlanModeTool.TOOL_NAME,
+        ExitSelfReviewModeTool.TOOL_NAME,
+        *_COMPUTER_USE_MODE_ONLY,
+    }
+    return _mode_tools(execution_tools, excluded, "enable_in_notebook_mode")
+
+
+def create_computer_use_mode_tools(execution_tools: list[BaseTool]) -> list[BaseTool]:
+    """Return the tool subset the LLM should see while in Computer Use Mode.
+
+    Derived from *execution_tools* (see ``create_execution_mode_tools``):
+    execution mode's tools and the computer-use tools, without ``switch_mode``
+    and the other modes' exits (only ``exit_computer_use_mode`` is a legal way
+    out of this mode).
+    """
+    excluded = {
+        SwitchModeTool.TOOL_NAME,
+        ExitPlanModeTool.TOOL_NAME,
+        ExitSelfReviewModeTool.TOOL_NAME,
+        *_NOTEBOOK_MODE_ONLY,
+    }
+    return _mode_tools(execution_tools, excluded, "enable_in_computer_use_mode")

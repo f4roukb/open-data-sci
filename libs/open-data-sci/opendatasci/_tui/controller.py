@@ -5,7 +5,7 @@ Concerns deliberately kept here:
   - Input routing (on_input_changed, on_submit)
   - Slash-command dispatch
   - Choice-prompt state machine
-  - Action methods (reset, clear, compact, show_help, stop, ls_workspace)
+  - Action methods (clear, compact, show_help, stop, ls_workspace)
   - The /config (alias /settings), /models config panel (open_config_panel + _apply_config_changes)
 
 Everything else has been extracted into focused sibling modules:
@@ -15,8 +15,8 @@ Everything else has been extracted into focused sibling modules:
                  the SLASH_COMMANDS registry
   - config/    — pure-logic data model behind /config (alias /settings), /models
                  and the onboarding/secrets schema (no Textual)
-  - screens/   — the ModalScreens that render config/'s data (ConfigScreen,
-                 OnboardingScreen, StartupWizardScreen)
+  - screens/   — the ModalScreens: ConfigScreen, and the first-launch
+                 StartupWizardScreen and SetupScreen
   - style/     — theme palettes + styles.tcss
 """
 
@@ -27,7 +27,7 @@ import string
 from collections import defaultdict
 from contextlib import AsyncExitStack
 from pathlib import Path
-from typing import AsyncIterator
+from typing import AsyncIterator, Mapping
 from uuid import UUID
 
 from rich.markup import escape as escape_markup
@@ -52,10 +52,16 @@ from opendatasci._tui.chat.file_refs import (
     _parse_file_refs,
     _split_existing_file_refs,
 )
-from opendatasci._tui.chat.message_queue import PendingMessageQueue
+from opendatasci._tui.chat.message_queue import PendingMessage, PendingMessageQueue
 from opendatasci._tui.chat.presenter import _TurnPresenter, apply_usage_event
-from opendatasci._tui.config.config_tree import build_config_tree
+from opendatasci._tui.config.config_tree import (
+    CREDENTIAL_FIELDS,
+    TOOL_FIELD_PREFIX,
+    build_config_tree,
+    coerce_value,
+)
 from opendatasci._tui.config.config_tree import initial_values as build_initial_values
+from opendatasci._tui.config.secrets import save_secret_values
 from opendatasci._tui.config.settings import save_settings_values
 from opendatasci._tui.service import OpenDataSciTuiService
 from opendatasci._tui.session import CLISessionInfo
@@ -63,15 +69,15 @@ from opendatasci._tui.style import theme as _theme
 from opendatasci._tui.style.theme import active as theme
 from opendatasci._utils.background_tasks_utils import merge_task_updates
 from opendatasci.agents.agents import Invocation
-from opendatasci.agents.agents_factory import create_agent
+from opendatasci.agents.agents_factory import create_desktop_agent
 from opendatasci.configs import PROVIDER_KEY_FIELD, OpenDataSciConfig
+from opendatasci.integrations.desktop import load_global_mcp_servers, save_global_mcp_servers
 from opendatasci.memory.messages import MessageOrigin
 from opendatasci.models.providers import Provider
 from opendatasci.streaming import AgentStreamEvent, BaseAgentStreamEvent
 from opendatasci.streaming.events import (
     ApprovalRequiredEvent,
     ErrorEvent,
-    ImageRenderEvent,
     InputRequiredEvent,
     ReasoningEvent,
     ResponseEvent,
@@ -84,11 +90,7 @@ from opendatasci.streaming.events import (
     UsageEvent,
 )
 from opendatasci.tasks.base import BackgroundTaskStatus, BackgroundTaskUpdate
-from opendatasci.tools.mcp import (
-    MCPServerSpec,
-    load_global_mcp_servers,
-    save_global_mcp_servers,
-)
+from opendatasci.tools.mcp import MCPServerSpec
 
 logger = logging.getLogger(__name__)
 
@@ -96,35 +98,40 @@ logger = logging.getLogger(__name__)
 # a real (if synthetic) turn of conversation, not a control-flow sentinel.
 _CHOICE_CANCELLED_QUERY = "cancel"
 
+# Skill folders are workspace-specific, so /config applies them to the
+# current session only and never persists them globally.
+_SESSION_ONLY_FIELDS = frozenset({"skills_directory"})
+
 # How often the header's "running background tasks" line refreshes.
 _BACKGROUND_STATUS_POLL_SECONDS = 2
+_AGENT_MESSAGES_POLL_SECONDS = 1
+# Sends what follows it once the agent has given its final answer.
+_WHEN_DONE = "/when-done"
 
 
-def _coerce_config_values(raw_changes: dict[str, str]) -> tuple[dict[str, object], str | None]:
+def _coerce_config_values(
+    raw_changes: Mapping[str, object],
+) -> tuple[dict[str, object], str | None]:
     """Coerce staged string values into the types ``OpenDataSciConfig`` expects.
 
     ``model_copy(update=...)`` skips validation, so any caller that stamps raw
-    strings from a staged-values dict onto the config (skills_directory,
-    primary_temperature, worker_timeout_seconds) must convert them itself first.
-    Returns the coerced dict, or an error string if a value is invalid.
+    strings from a staged-values dict onto the config must convert them
+    first (see ``config_tree.FIELD_KINDS``).  Values that aren't strings (YAML
+    already typed them) are kept as-is.  Invalid values are left out of the
+    returned dict; the error string describes the first of them.
     """
-    config_changes: dict[str, object] = dict(raw_changes)
-    if "skills_directory" in raw_changes:
-        value = raw_changes["skills_directory"].strip()
-        config_changes["skills_directory"] = Path(value) if value else None
-    if "primary_temperature" in raw_changes:
-        value = raw_changes["primary_temperature"].strip()
-        config_changes["primary_temperature"] = float(value) if value else 0.0
-    if "worker_timeout_seconds" in raw_changes:
-        value = raw_changes["worker_timeout_seconds"].strip()
-        if value:
-            try:
-                config_changes["worker_timeout_seconds"] = float(value)
-            except ValueError:
-                return config_changes, f"Worker timeout must be a number: {value!r}"
-        else:
-            config_changes["worker_timeout_seconds"] = None
-    return config_changes, None
+    config_changes: dict[str, object] = {}
+    error: str | None = None
+    for field_name, raw in raw_changes.items():
+        if not isinstance(raw, str):
+            config_changes[field_name] = raw
+            continue
+        try:
+            config_changes[field_name] = coerce_value(field_name, raw)
+        except ValueError as exc:
+            if error is None:
+                error = f"Invalid value for {field_name}: {raw!r} ({exc})"
+    return config_changes, error
 
 
 class CLIController:
@@ -137,8 +144,11 @@ class CLIController:
         datasci_config: OpenDataSciConfig,
         session_id: str,
         completion: CompletionState | None = None,
+        show_tool_calls: bool = False,
     ) -> None:
         self._ui = ui
+        # Show each tool call's status line, not just its communication (/config > Display).
+        self._show_tool_calls = show_tool_calls
         self._workspace_path = workspace_path
         self._base_config = datasci_config
         self._session_id = session_id
@@ -153,9 +163,13 @@ class CLIController:
         self._active_turn_status: TurnStatusHandle | None = None
         self._agent_running: bool = False
         self._pending_queue = PendingMessageQueue()
+        # Whether the last turn ended with the agent's final answer: /when-done
+        # messages wait for it.
+        self._answered = False
         self._pending_handles: dict[int, PendingMessageHandle] = {}
         self._background_watcher_task: asyncio.Task[None] | None = None
         self._background_status_task: asyncio.Task[None] | None = None
+        self._agent_messages_task: asyncio.Task[None] | None = None
         self._last_background_status: str = ""
         self._cfg: OpenDataSciConfig | None = None
         self._completion = completion if completion is not None else CompletionState()
@@ -207,6 +221,9 @@ class CLIController:
         if self._background_status_task is not None:
             self._background_status_task.cancel()
             self._background_status_task = None
+        if self._agent_messages_task is not None:
+            self._agent_messages_task.cancel()
+            self._agent_messages_task = None
         if self._service is not None:
             await self._service.close()
         await self._exit_stack.aclose()
@@ -216,8 +233,20 @@ class CLIController:
         config_changes, error = _coerce_config_values(values)
         if error is not None:
             logger.warning("Dropping invalid onboarding config value: %s", error)
-            config_changes.pop("worker_timeout_seconds", None)
         self._base_config = self._base_config.model_copy(update=config_changes)
+
+    def set_deep_learning(self, enabled: bool) -> None:
+        """Record the user's deep-learning choice (made in the environment setup step)."""
+        self._base_config = self._base_config.model_copy(update={"deep_learning": enabled})
+
+    def _agent_mcp_servers(self, global_servers: list[MCPServerSpec]) -> list[MCPServerSpec]:
+        """The --config file's MCP servers, then *global_servers* (``mcp.json``'s).
+
+        A server in both, by URL, is ``mcp.json``'s: that is the one /config edits.
+        """
+        urls = {server.url for server in global_servers}
+        from_file = [s for s in self._base_config.mcp_servers if s.url not in urls]
+        return [*from_file, *global_servers]
 
     # ── Boot ──────────────────────────────────────────────────────────────────
 
@@ -225,13 +254,13 @@ class CLIController:
         ui = self._ui
 
         try:
-            mcp_servers = load_global_mcp_servers()
-
-            cfg = self._base_config.model_copy(update={"mcp_servers": mcp_servers})
+            cfg = self._base_config.model_copy(
+                update={"mcp_servers": self._agent_mcp_servers(load_global_mcp_servers())}
+            )
             self._cfg = cfg
 
             agent = await self._exit_stack.enter_async_context(
-                create_agent(self._workspace_path, config=cfg)
+                create_desktop_agent(self._workspace_path, config=cfg)
             )
             workspace_path = Path(agent._workspace.get_reference())
             self._service = OpenDataSciTuiService(
@@ -240,11 +269,13 @@ class CLIController:
                 workspace_path=workspace_path,
             )
 
+            ui.set_workspace_root(workspace_path)
             info = CLISessionInfo.from_path(self._workspace_path, workspace_path, cfg)
             ui.set_file_count(self._describe_data(info))
             ui.set_model_info(self._describe_model(cfg))
             self._background_watcher_task = asyncio.create_task(self._watch_background_tasks())
             self._background_status_task = asyncio.create_task(self._poll_background_task_status())
+            self._agent_messages_task = asyncio.create_task(self._watch_agent_messages())
         except FileNotFoundError:
             hint = self._did_you_mean(self._workspace_path)
             await self._fail_boot(
@@ -354,10 +385,23 @@ class CLIController:
         self._paste_attachment = None
         self._ui.hide_attachment()
 
-        if self._awaiting_choice:
+        # /when-done text waits for the agent's final answer, so it can be queued
+        # even while the agent asks the user something.
+        when_done = raw.split(maxsplit=1)[:1] == [_WHEN_DONE]
+        if when_done:
+            raw = raw[len(_WHEN_DONE) :].strip()
+            if not raw and attachment is None:
+                await self._ui.add_message(
+                    "agent",
+                    "Say what the agent should do once it has answered, e.g. "
+                    "`/when-done now write the report`.",
+                ).finish()
+                return SubmitAction.NONE, ""
+
+        if self._awaiting_choice and not when_done:
             if not raw:
                 return SubmitAction.NONE, ""
-            if raw.split()[0] in {"/exit", "/reset", "/clear"}:
+            if raw.split()[0] in {"/exit", "/clear"}:
                 self._exit_choice_mode()
                 should_quit = await self._handle_slash(raw)
                 return (SubmitAction.QUIT if should_quit else SubmitAction.NONE), ""
@@ -366,7 +410,7 @@ class CLIController:
                 return SubmitAction.RESUME_INPUT, answer
             return SubmitAction.NONE, ""
 
-        if self._awaiting_approval:
+        if self._awaiting_approval and not when_done:
             # The decision is made in the approval prompt widget (↑/↓ + Enter);
             # typed input is ignored except for quitting the app.
             if raw.split() and raw.split()[0] == "/exit":
@@ -376,7 +420,7 @@ class CLIController:
         if not raw and attachment is None:
             return SubmitAction.NONE, ""
 
-        if raw.startswith("/"):
+        if raw.startswith("/") and not when_done:
             should_quit = await self._handle_slash(raw)
             return (SubmitAction.QUIT if should_quit else SubmitAction.NONE), ""
 
@@ -397,17 +441,21 @@ class CLIController:
             display = attachment.pill_markup + ("\n" + display if display else "")
             agent_query = (agent_query + "\n\n" if agent_query else "") + attachment.xml_tag
 
-        if self._agent_running:
-            self._enqueue_pending(agent_query, display)
+        if when_done:
+            display = f"{_WHEN_DONE} {display}"
+        busy = self._agent_running or self._awaiting_choice or self._awaiting_approval
+        if self._agent_running or (when_done and busy):
+            self._enqueue_pending(agent_query, display, when_done=when_done)
             return SubmitAction.NONE, ""
 
         self._ui.add_message("user", display)
         self._active_turn_status = self._ui.add_turn_status_bar()
         return SubmitAction.RUN, agent_query
 
-    def _enqueue_pending(self, agent_query: str, display: str) -> None:
-        """Queue *agent_query* for when the agent is free, pinned in the UI as pending."""
-        message = self._pending_queue.enqueue(agent_query, display)
+    def _enqueue_pending(self, agent_query: str, display: str, *, when_done: bool = False) -> None:
+        """Queue *agent_query* for when the agent is free (or, *when_done*, has
+        answered), pinned in the UI as pending."""
+        message = self._pending_queue.enqueue(agent_query, display, when_done=when_done)
         self._pending_handles[message.id] = self._ui.add_pending_message(display)
 
     # ── Agent run ─────────────────────────────────────────────────────────────
@@ -489,28 +537,71 @@ class CLIController:
     async def _drain_loop(self) -> None:
         """Keep starting new turns until nothing is left to send or a prompt opens.
 
-        Drains both the user-message queue and any task-manager content the
-        agent hasn't picked up yet, so neither has to wait for an unrelated
-        future event to surface.
+        Sends, in this order: the user's queued messages, then any
+        task-manager content and messages from other agents the agent hasn't
+        picked up yet (so none of them waits for an unrelated future event),
+        then, once the agent has given its final answer, the next
+        ``/when-done`` message.
         """
         assert self._service is not None
         while not (
             self._awaiting_choice
             or self._awaiting_approval
-            or self._service.is_user_input_required()
+            or await self._service.is_user_input_required()
         ):
-            if not self._pending_queue.is_empty():
-                batch = self._drain_pending_batch()
-                await self._run_turn(self._service.astream(batch))
-                continue
-            if self._service.task_manager.has_task_updates():
-                batch = await self._drain_task_updates_batch()
-                if not batch:
-                    return
-                self._active_turn_status = self._ui.add_turn_status_bar()
-                await self._run_turn(self._service.astream(batch))
-                continue
+            batch = await self._next_batch()
+            if not batch:
+                return
+            self._active_turn_status = self._ui.add_turn_status_bar()
+            await self._run_turn(self._service.astream(batch))
+
+    async def _next_batch(self) -> list[Invocation]:
+        """The messages for the next turn (see ``_drain_loop``), or ``[]``."""
+        assert self._service is not None
+        if self._pending_queue.has_ready():
+            return self._take_pending(self._pending_queue.drain_ready())
+        if self._service.task_manager.has_task_updates():
+            batch = await self._drain_task_updates_batch()
+            if batch:
+                return batch
+        batch = await self._drain_agent_messages_batch()
+        if batch:
+            return batch
+        message = self._pending_queue.pop_when_done() if self._answered else None
+        return self._take_pending([message]) if message is not None else []
+
+    async def _drain_agent_messages_batch(self) -> list[Invocation]:
+        """Drain messages from other agents in the workspace, tagged for the model."""
+        assert self._service is not None
+        manager = self._service.cross_session_manager
+        if manager is None or not await manager.has_messages():
+            return []
+        return [
+            Invocation.from_text(
+                message.for_recipient(), origin=MessageOrigin.AGENT, created_at=message.sent_at
+            )
+            for message in await manager.receive()
+        ]
+
+    async def _deliver_agent_messages_if_idle(self) -> None:
+        """Start a turn for messages from other agents, if the agent is idle.
+
+        A running agent picks messages up itself between tool calls, and one
+        waiting on the user's answer must not be interrupted.
+        """
+        assert self._service is not None
+        if self._agent_running or await self._service.is_user_input_required():
             return
+        batch = await self._drain_agent_messages_batch()
+        if batch:
+            self._active_turn_status = self._ui.add_turn_status_bar()
+            await self.run_agent(batch)
+
+    async def _watch_agent_messages(self) -> None:
+        """Check for messages from other agents every second, for the session's lifetime."""
+        while True:
+            await asyncio.sleep(_AGENT_MESSAGES_POLL_SECONDS)
+            await self._deliver_agent_messages_if_idle()
 
     async def _watch_background_tasks(self) -> None:
         """Proactively start a turn when a background task finishes while the agent is idle.
@@ -527,7 +618,7 @@ class CLIController:
         """
         assert self._service is not None
         async for _event in self._service.task_manager.listen_task_updates():
-            if self._agent_running or self._service.is_user_input_required():
+            if self._agent_running or await self._service.is_user_input_required():
                 continue
             batch = await self._drain_task_updates_batch()
             if not batch:
@@ -555,13 +646,9 @@ class CLIController:
             self._last_background_status = description
             self._ui.set_background_tasks(description)
 
-    def _drain_pending_batch(self) -> list[Invocation]:
-        """Drain every queued user message, surface each in the UI, and return the batch.
-
-        Messages are shown in the order they arrived.
-        """
-        messages = self._pending_queue.drain_all()
-        assert messages  # caller already checked the queue is non-empty
+    def _take_pending(self, messages: list[PendingMessage]) -> list[Invocation]:
+        """Show queued *messages* as sent, in the order they arrived, and return
+        them for the agent."""
         batch: list[Invocation] = []
         for message in messages:
             handle = self._pending_handles.pop(message.id, None)
@@ -575,12 +662,12 @@ class CLIController:
                     created_at=message.created_at,
                 )
             )
-        self._active_turn_status = self._ui.add_turn_status_bar()
         return batch
 
     async def _run_turn(self, stream: AsyncIterator[AgentStreamEvent]) -> None:
         self._agent_running = True
-        presenter = _TurnPresenter(self._ui)
+        self._answered = False
+        presenter = _TurnPresenter(self._ui, show_tool_calls=self._show_tool_calls)
         try:
             async for event in stream:
                 if not isinstance(event, BaseAgentStreamEvent):
@@ -588,6 +675,7 @@ class CLIController:
                     continue
                 await self._dispatch_stream_event(event, presenter)
                 if isinstance(event, (ResponseEvent, ErrorEvent)):
+                    self._answered = isinstance(event, ResponseEvent)
                     break
         except Exception as exc:
             await presenter.handle_exception(exc)
@@ -618,8 +706,6 @@ class CLIController:
             presenter.handle_subagent_event(event)
         elif isinstance(event, ToolResultEvent):
             presenter.handle_tool_result(event)
-        elif isinstance(event, ImageRenderEvent):
-            presenter.handle_image_render(event)
         elif isinstance(event, UsageEvent):
             apply_usage_event(event, self._active_turn_status)
         elif isinstance(event, InputRequiredEvent):
@@ -753,10 +839,8 @@ class CLIController:
             return True
         elif cmd == "/clear":
             await self.clear_conv()
-        elif cmd == "/reset":
-            await self.reset()
         elif cmd == "/compact":
-            await self.compact()
+            await self.compact(raw[len(cmd) :].strip() or None)
         elif cmd == "/ls-workspace":
             await self.ls_workspace()
         elif cmd == "/cancel-all-messages":
@@ -783,29 +867,8 @@ class CLIController:
 
     # ── Actions ───────────────────────────────────────────────────────────────
 
-    async def reset(self) -> None:
-        """Reset agent session and reload data from disk.
-
-        No confirmation output: the conversation is cleared and the sole
-        remaining message is the "/reset" the user just entered, so they can
-        see what they ran without it competing with the (now-empty) chat.
-        """
-        self._awaiting_approval = False  # the prompt widget is removed with the messages
-        self._clear_pending_queue()
-        if self._service is not None:
-            try:
-                await self._service.reset_session()
-            except Exception:
-                logger.exception("Failed to reset session")
-        self._ui.clear_messages()
-        self._ui.clear_turn_status()
-        await self._ui.add_message("user", "/reset").finish()
-
     async def clear_conv(self) -> None:
-        """Clear all conversation context.
-
-        No confirmation output — same rationale as ``reset()``.
-        """
+        """Clear all conversation context, leaving an empty chat."""
         if self._agent_running:
             # A still-running turn would write the cleared conversation back
             # into state (and schedule its summarization) when it finishes.
@@ -819,10 +882,10 @@ class CLIController:
                 logger.exception("Failed to clear service context")
         self._ui.clear_messages()
         self._ui.clear_turn_status()
-        await self._ui.add_message("user", "/clear").finish()
 
-    async def compact(self) -> None:
-        """Summarize the conversation, then clear the UI down to just "/compact".
+    async def compact(self, instructions: str | None = None) -> None:
+        """Summarize the conversation, following the user's *instructions* if
+        any, then clear the UI down to just the "/compact" command.
 
         The compaction itself still runs against the agent's real memory; a
         turn-status bar shows live progress the same way an agent turn does.
@@ -833,7 +896,7 @@ class CLIController:
             return
         compact_timer: TurnStatusHandle | None = self._ui.add_turn_status_bar()
         try:
-            await self._service.compact_chat_history()
+            await self._service.compact_chat_history(instructions=instructions)
         except Exception:
             logger.exception("Failed to compact chat history")
             return
@@ -842,7 +905,8 @@ class CLIController:
                 compact_timer.stop()
         self._ui.clear_messages()
         self._ui.clear_turn_status()
-        await self._ui.add_message("user", "/compact").finish()
+        command = f"/compact {instructions}" if instructions else "/compact"
+        await self._ui.add_message("user", escape_markup(command)).finish()
 
     async def show_help(self) -> None:
         """Display all available slash commands with descriptions."""
@@ -853,8 +917,18 @@ class CLIController:
     def open_config_panel(self, start_path: list[str] | None = None) -> None:
         """Open the selection-driven config panel, optionally jumping to a sub-node."""
         cfg = self._cfg or self._base_config
-        root = build_config_tree()
+        tools = self._service.builtin_tools if self._service is not None else {}
+        root = build_config_tree(tools)
         values = build_initial_values(cfg, _theme.active_name)
+        values["show_tool_calls"] = "on" if self._show_tool_calls else "off"
+        for name in tools:
+            values[TOOL_FIELD_PREFIX + name] = (
+                "off"
+                if name in cfg.disabled_tools
+                else "on"
+                if name in cfg.enabled_tools
+                else "default"
+            )
         initial_mcp_servers = load_global_mcp_servers()
         self._ui.open_config_panel(
             root, values, start_path or [], self._apply_config_changes, initial_mcp_servers
@@ -874,10 +948,28 @@ class CLIController:
             self._ui.refresh_tips()
             save_settings_values({"tips": changes["tips"]})
 
-        raw_changes = {k: v for k, v in changes.items() if k not in ("theme", "tips")}
+        if "show_tool_calls" in changes:
+            self._show_tool_calls = changes["show_tool_calls"] == "on"
+            save_settings_values({"show_tool_calls": self._show_tool_calls})
+
+        tool_changes = {
+            k.removeprefix(TOOL_FIELD_PREFIX): v
+            for k, v in changes.items()
+            if k.startswith(TOOL_FIELD_PREFIX)
+        }
+        raw_changes = {
+            k: v
+            for k, v in changes.items()
+            if k not in ("theme", "tips", "show_tool_calls") and not k.startswith(TOOL_FIELD_PREFIX)
+        }
         config_changes, coerce_error = _coerce_config_values(raw_changes)
         if coerce_error is not None:
             return coerce_error
+        if tool_changes:
+            for field, state in (("disabled_tools", "off"), ("enabled_tools", "on")):
+                kept = set(getattr(self._base_config, field)) - tool_changes.keys()
+                chosen = {name for name, value in tool_changes.items() if value == state}
+                config_changes[field] = sorted(kept | chosen)
 
         if not config_changes and mcp_servers is None:
             return None
@@ -885,6 +977,10 @@ class CLIController:
         if self._agent_running:
             return "Agent is running — stop it first."
 
+        new_cfg = self._base_config.model_copy(update=config_changes)
+
+        # Check API keys against the new config, so a key staged in the same
+        # apply as the provider switch counts.
         changed_providers = {
             field: value
             for field, value in raw_changes.items()
@@ -896,17 +992,30 @@ class CLIController:
             except ValueError:
                 return f"Unknown provider: {provider_name}"
             key_field = PROVIDER_KEY_FIELD.get(provider)
-            if key_field and not getattr(self._base_config, key_field, None):
+            if key_field and not getattr(new_cfg, key_field, None):
                 return format_missing_api_key_message(provider, key_field)
 
-        new_cfg = self._base_config.model_copy(update=config_changes)
         error = await self._rebuild_agent(new_cfg, mcp_servers)
         if error is None:
             if mcp_servers is not None:
                 save_global_mcp_servers(mcp_servers)
-            persistable = {k: v for k, v in raw_changes.items() if k != "skills_directory"}
+            persistable = {
+                k: v
+                for k, v in raw_changes.items()
+                if k not in _SESSION_ONLY_FIELDS and k not in CREDENTIAL_FIELDS
+            }
             if persistable:
                 save_settings_values(persistable)
+            if tool_changes:
+                save_settings_values(
+                    {
+                        "disabled_tools": new_cfg.disabled_tools,
+                        "enabled_tools": new_cfg.enabled_tools,
+                    }
+                )
+            credentials = {k: v for k, v in raw_changes.items() if k in CREDENTIAL_FIELDS}
+            if credentials:
+                save_secret_values(credentials)
         return error
 
     async def _rebuild_agent(
@@ -927,9 +1036,11 @@ class CLIController:
         try:
             if mcp_servers is None:
                 mcp_servers = load_global_mcp_servers()
-            cfg = new_base_config.model_copy(update={"mcp_servers": mcp_servers})
+            cfg = new_base_config.model_copy(
+                update={"mcp_servers": self._agent_mcp_servers(mcp_servers)}
+            )
             agent = await exit_stack.enter_async_context(
-                create_agent(self._workspace_path, config=cfg)
+                create_desktop_agent(self._workspace_path, config=cfg)
             )
             workspace_path = Path(agent._workspace.get_reference())
             service = OpenDataSciTuiService(
@@ -984,7 +1095,7 @@ class CLIController:
             handle.remove()
 
     def _clear_pending_queue(self) -> None:
-        """Silently drop all queued messages (used by /reset and /clear)."""
+        """Silently drop all queued messages (used by /clear)."""
         for message in self._pending_queue.cancel_all():
             self._discard_pending_handle(message.id)
 

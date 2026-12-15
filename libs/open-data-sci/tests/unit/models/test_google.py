@@ -56,10 +56,10 @@ class TestCreateGeminiPrimaryModel:
         create_gemini_model(config)
         assert fake_genai["model"] == config.model
 
-    def test_temperature_propagated(self, fake_genai) -> None:
-        config = OpenDataSciConfig(provider="gemini", primary_temperature=0.7)  # type: ignore[arg-type]
+    def test_temperature_not_sent(self, fake_genai) -> None:
+        config = OpenDataSciConfig(provider="gemini")  # type: ignore[arg-type]
         create_gemini_model(config)
-        assert fake_genai["temperature"] == 0.7
+        assert "temperature" not in fake_genai
 
     def test_api_key_from_config_preferred_over_env(self, fake_genai, monkeypatch) -> None:
         monkeypatch.setenv("GOOGLE_API_KEY", "env-key")
@@ -86,9 +86,9 @@ class TestCreateGeminiSecondaryModel:
         create_gemini_secondary_model(config)
         assert fake_genai["model"] == "gemini-mini-test"
 
-    def test_temperature_is_zero(self, fake_genai) -> None:
+    def test_temperature_not_sent(self, fake_genai) -> None:
         create_gemini_secondary_model(OpenDataSciConfig(provider="gemini"))  # type: ignore[arg-type]
-        assert fake_genai["temperature"] == 0
+        assert "temperature" not in fake_genai
 
     def test_max_output_tokens_capped(self, fake_genai) -> None:
         create_gemini_secondary_model(OpenDataSciConfig(provider="gemini"))  # type: ignore[arg-type]
@@ -112,10 +112,10 @@ class TestCreateVertexAIPrimaryModel:
         create_vertexai_model(config)
         assert fake_vertexai["model"] == config.model
 
-    def test_temperature_propagated(self, fake_vertexai) -> None:
-        config = OpenDataSciConfig(provider="vertexai", primary_temperature=0.3)  # type: ignore[arg-type]
+    def test_temperature_not_sent(self, fake_vertexai) -> None:
+        config = OpenDataSciConfig(provider="vertexai")  # type: ignore[arg-type]
         create_vertexai_model(config)
-        assert fake_vertexai["temperature"] == 0.3
+        assert "temperature" not in fake_vertexai
 
     def test_location_from_config_field(self, fake_vertexai, monkeypatch) -> None:
         monkeypatch.delenv("GOOGLE_CLOUD_LOCATION", raising=False)
@@ -148,9 +148,9 @@ class TestCreateVertexAISecondaryModel:
         create_vertexai_secondary_model(config)
         assert fake_vertexai["model"] == "gemini-flash-test"
 
-    def test_temperature_is_zero(self, fake_vertexai) -> None:
+    def test_temperature_not_sent(self, fake_vertexai) -> None:
         create_vertexai_secondary_model(OpenDataSciConfig(provider="vertexai"))  # type: ignore[arg-type]
-        assert fake_vertexai["temperature"] == 0
+        assert "temperature" not in fake_vertexai
 
     def test_max_output_tokens_capped(self, fake_vertexai) -> None:
         create_vertexai_secondary_model(OpenDataSciConfig(provider="vertexai"))  # type: ignore[arg-type]

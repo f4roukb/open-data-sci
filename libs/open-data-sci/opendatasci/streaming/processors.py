@@ -7,9 +7,7 @@ from langgraph.errors import GraphBubbleUp
 
 from opendatasci._utils.message_utils import get_message_text_content
 from opendatasci.streaming.events import (
-    IMAGE_ARTIFACT_KIND,
     AgentStreamEvent,
-    ImageRenderEvent,
     MessageEvent,
     ReasoningEvent,
     SubagentEvent,
@@ -258,7 +256,7 @@ class AgentTurnStreamProcessor:
         return out
 
     def _handle_tool_call(self, tc: Any) -> list[AgentStreamEvent]:
-        from opendatasci.tools.factory import ToolName  # local import breaks circular dependency
+        from opendatasci.tools.tasks import TaskTool  # local import breaks circular dependency
 
         name = tc["name"]
         args = tc["args"] if isinstance(tc["args"], dict) else {}
@@ -284,7 +282,7 @@ class AgentTurnStreamProcessor:
             )
 
         # task carries task_summaries instead of a plain summary.
-        if name == ToolName.TASK:
+        if name == TaskTool.TOOL_NAME:
             tasks_arg = args.get("subtasks", [])
             task_summaries = [
                 t.get("summary", f"WorkerAgent {i + 1}")
@@ -295,11 +293,6 @@ class AgentTurnStreamProcessor:
             events.append(
                 ToolCallEvent(
                     content=str(tc["args"]),
-                    # ``ToolName`` is a (str, Enum), and ``str(member)`` returns
-                    # ``"ToolName.TASK"`` rather than ``"task"``. Storing ``name``
-                    # here keeps this branch consistent with the generic branch
-                    # below — the presenter does ``str(event.tool)`` before
-                    # comparing, so storing the enum here breaks its task detection.
                     tool=name,
                     tool_call_id=tc.get("id"),
                     task_summaries=task_summaries,
@@ -342,7 +335,7 @@ class AgentTurnStreamProcessor:
     def _unwrap_command_output(output: Any) -> Any:
         """Return the ToolMessage carried by a langgraph ``Command``.
 
-        State-mutating tools (``load_skill``, ``switch_agentic_mode``,
+        State-mutating tools (``load_skill``, ``switch_mode``,
         ``exit_plan_mode``) return a ``Command`` whose ToolMessage lives in
         ``update["messages"]`` instead of being returned directly. A
         ``Command`` exposes neither ``content`` nor ``tool_call_id``, so
@@ -386,15 +379,6 @@ class AgentTurnStreamProcessor:
                 is_error=is_error,
             )
         )
-        artifact = getattr(output, "artifact", None)
-        if isinstance(artifact, dict) and artifact.get("kind") == IMAGE_ARTIFACT_KIND:
-            out.append(
-                ImageRenderEvent(
-                    path=artifact.get("path", ""),
-                    caption=artifact.get("caption", ""),
-                    tool_call_id=tool_call_id,
-                )
-            )
         return out
 
     def _handle_tool_error(self, event: dict[str, Any]) -> list[AgentStreamEvent]:
