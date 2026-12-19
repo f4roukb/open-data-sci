@@ -43,14 +43,8 @@ def _resolve_credential(config: OpenDataSciConfig) -> SecretStr | Callable[[], s
     """
     if config.azure_api_key:
         return config.azure_api_key
-    try:
-        from azure.identity import DefaultAzureCredential, get_bearer_token_provider
-    except ImportError as exc:
-        raise ValueError(
-            "No Azure OpenAI API key is configured. Set AZURE_OPENAI_API_KEY, or "
-            "install azure-identity to authenticate with a service principal "
-            "(AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET)."
-        ) from exc
+    from azure.identity import DefaultAzureCredential, get_bearer_token_provider
+
     token_provider: Callable[[], str] = get_bearer_token_provider(
         DefaultAzureCredential(), _ENTRA_TOKEN_SCOPE
     )
@@ -59,10 +53,8 @@ def _resolve_credential(config: OpenDataSciConfig) -> SecretStr | Callable[[], s
 
 def create_azure_model(config: OpenDataSciConfig, *, secondary: bool = False) -> BaseChatModel:
     """Instantiate an Azure OpenAI model (v1 API) with a stable prompt cache key."""
-    try:
-        from langchain_openai import ChatOpenAI
-    except ImportError as exc:
-        raise ValueError("langchain-openai is not installed.") from exc
+    from langchain_openai import ChatOpenAI
+
     return ChatOpenAI(
         model=config.secondary_model if secondary else config.model,
         base_url=_resolve_v1_base_url(config),

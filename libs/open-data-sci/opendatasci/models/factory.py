@@ -10,8 +10,9 @@ from typing import Any
 from langchain_core.language_models import BaseChatModel
 
 from opendatasci._utils.import_utils import import_function
+from opendatasci._utils.package_extras_utils import install_command
 from opendatasci.configs import OpenDataSciConfig
-from opendatasci.entities.providers import PROVIDER_SPECS
+from opendatasci.entities.providers import PROVIDER_SPECS, Provider
 from opendatasci.models._rejections import API_REJECTION_LOGGER, is_transient_error
 
 _LOG = logging.getLogger(__name__)
@@ -81,13 +82,26 @@ def _with_rejection_logging(llm: BaseChatModel) -> BaseChatModel:
     return llm
 
 
+def _create(provider: Provider, config: OpenDataSciConfig, *, secondary: bool) -> BaseChatModel:
+    spec = PROVIDER_SPECS[provider]
+    try:
+        llm = import_function(spec.constructor)(config, secondary=secondary)
+    except ModuleNotFoundError as exc:
+        raise ImportError(
+            f"{spec.label} needs {exc.name!r}. Run: {install_command(spec.extra)}"
+        ) from exc
+    return _with_rejection_logging(llm)
+
+
 def create_model(config: OpenDataSciConfig) -> BaseChatModel:
     """Instantiate the primary LLM for the agent and workers.
 
     Refusals and rejected API requests are logged as errors.
+
+    Raises:
+        ImportError: If the provider's client isn't installed; it says how to.
     """
-    constructor = import_function(PROVIDER_SPECS[config.provider].constructor)
-    return _with_rejection_logging(constructor(config))
+    return _create(config.provider, config, secondary=False)
 
 
 def create_secondary_model(config: OpenDataSciConfig) -> BaseChatModel:
@@ -95,6 +109,8 @@ def create_secondary_model(config: OpenDataSciConfig) -> BaseChatModel:
 
     It may be another provider's than the primary model: each reads its own
     credentials. Refusals and rejected API requests are logged as errors.
+
+    Raises:
+        ImportError: If the provider's client isn't installed; it says how to.
     """
-    constructor = import_function(PROVIDER_SPECS[config.secondary_provider].constructor)
-    return _with_rejection_logging(constructor(config, secondary=True))
+    return _create(config.secondary_provider, config, secondary=True)

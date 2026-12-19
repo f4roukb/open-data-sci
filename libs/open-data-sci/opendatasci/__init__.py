@@ -20,6 +20,7 @@ Package layout::
         communication/  messaging between agents in the same workspace
         computer_use/   opening files in the user's apps, and screenshots of their screen
         context/        dataset context stores
+        entities/       plain data types shared across the package
         human_inputs/   asking the user to approve actions
         integrations/   where the agent finds its MCP servers
         memory/         chat history, its summaries and the plan
@@ -37,6 +38,7 @@ Package layout::
 
 from typing import TYPE_CHECKING, Any
 
+from opendatasci._utils.package_extras_utils import install_command
 from opendatasci._utils.version import package_version
 from opendatasci.agents.agents import Agent, Invocation
 from opendatasci.configs import OpenDataSciConfig
@@ -62,7 +64,12 @@ def __getattr__(name: str) -> Any:
     if name in _DESKTOP_NAMES:
         import importlib
 
-        return getattr(importlib.import_module(_DESKTOP_NAMES[name]), name)
+        try:
+            return getattr(importlib.import_module(_DESKTOP_NAMES[name]), name)
+        except ModuleNotFoundError as exc:
+            raise ImportError(
+                f"{name} needs {exc.name!r}. Run: {install_command('desktop')}"
+            ) from exc
     raise AttributeError(f"module 'opendatasci' has no attribute {name!r}")
 
 

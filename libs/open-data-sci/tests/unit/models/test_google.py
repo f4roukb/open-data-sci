@@ -1,7 +1,7 @@
 """Unit tests for opendatasci.models.google factory functions."""
 
 import sys
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -71,12 +71,6 @@ class TestCreateGeminiPrimaryModel:
         create_gemini_model(config)
         assert fake_genai["google_api_key"].get_secret_value() == "env-fallback"
 
-    def test_missing_package_raises_llm_provider_error(self, monkeypatch) -> None:
-        monkeypatch.delitem(sys.modules, "langchain_google_genai", raising=False)
-        with patch.dict(sys.modules, {"langchain_google_genai": None}):
-            with pytest.raises(ValueError, match="langchain-google-genai"):
-                create_gemini_model(OpenDataSciConfig(provider="gemini"))  # type: ignore[arg-type]
-
 
 class TestCreateGeminiSecondaryModel:
     def test_uses_resolved_secondary_model(self, fake_genai) -> None:
@@ -91,12 +85,6 @@ class TestCreateGeminiSecondaryModel:
     def test_max_output_tokens_capped(self, fake_genai) -> None:
         create_gemini_model(OpenDataSciConfig(provider="gemini"), secondary=True)  # type: ignore[arg-type]
         assert fake_genai["max_output_tokens"] == SECONDARY_MAX_TOKENS
-
-    def test_missing_package_raises_llm_provider_error(self, monkeypatch) -> None:
-        monkeypatch.delitem(sys.modules, "langchain_google_genai", raising=False)
-        with patch.dict(sys.modules, {"langchain_google_genai": None}):
-            with pytest.raises(ValueError, match="langchain-google-genai"):
-                create_gemini_model(OpenDataSciConfig(provider="gemini"), secondary=True)  # type: ignore[arg-type]
 
 
 class TestCreateVertexAIPrimaryModel:
@@ -133,12 +121,6 @@ class TestCreateVertexAIPrimaryModel:
         create_vertexai_model(config)
         assert fake_vertexai["location"] is None
 
-    def test_missing_package_raises_llm_provider_error(self, monkeypatch) -> None:
-        monkeypatch.delitem(sys.modules, "langchain_google_vertexai", raising=False)
-        with patch.dict(sys.modules, {"langchain_google_vertexai": None}):
-            with pytest.raises(ValueError, match="langchain-google-vertexai"):
-                create_vertexai_model(OpenDataSciConfig(provider="vertexai"))  # type: ignore[arg-type]
-
 
 class TestCreateVertexAISecondaryModel:
     def test_uses_resolved_secondary_model(self, fake_vertexai) -> None:
@@ -153,9 +135,3 @@ class TestCreateVertexAISecondaryModel:
     def test_max_output_tokens_capped(self, fake_vertexai) -> None:
         create_vertexai_model(OpenDataSciConfig(provider="vertexai"), secondary=True)  # type: ignore[arg-type]
         assert fake_vertexai["max_output_tokens"] == SECONDARY_MAX_TOKENS
-
-    def test_missing_package_raises_llm_provider_error(self, monkeypatch) -> None:
-        monkeypatch.delitem(sys.modules, "langchain_google_vertexai", raising=False)
-        with patch.dict(sys.modules, {"langchain_google_vertexai": None}):
-            with pytest.raises(ValueError, match="langchain-google-vertexai"):
-                create_vertexai_model(OpenDataSciConfig(provider="vertexai"), secondary=True)  # type: ignore[arg-type]

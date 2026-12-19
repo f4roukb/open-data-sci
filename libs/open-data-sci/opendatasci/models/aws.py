@@ -53,7 +53,7 @@ else:
 def create_bedrock_model(config: OpenDataSciConfig, *, secondary: bool = False) -> BaseChatModel:
     """Instantiate a Bedrock Converse model with adaptive thinking and streaming enabled."""
     if _CustomBedrockConverse is None:
-        raise ValueError("langchain-aws is not installed.")
+        raise ModuleNotFoundError("langchain-aws is not installed", name="langchain_aws")
     return _CustomBedrockConverse(
         model=config.secondary_model if secondary else config.model,
         region_name=config.aws_region,

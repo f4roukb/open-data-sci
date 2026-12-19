@@ -51,10 +51,7 @@ def _clean_html(content: str) -> str:
 
 
 async def _web_search_impl(query: str, limit: int) -> str:
-    try:
-        from duckduckgo_search import DDGS
-    except ImportError:
-        return "Error: duckduckgo-search is not installed. Run: pip install duckduckgo-search"
+    from duckduckgo_search import DDGS
 
     n = max(1, min(int(limit), _SEARCH_limit))
     try:
@@ -100,10 +97,7 @@ async def _fetch_to_file(url: str, folder: Path, credentials: dict[str, str]) ->
     sit in memory. A matching credential goes in the ``Authorization`` header;
     httpx drops it if a redirect leads to another host.
     """
-    try:
-        import httpx
-    except ImportError:
-        return "Error: httpx is not installed. Run: pip install httpx"
+    import httpx
 
     if not (url.startswith("http://") or url.startswith("https://")):
         return f"Error: '{url}' is not a valid http(s) URL."

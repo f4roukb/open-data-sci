@@ -24,10 +24,8 @@ def create_anthropic_model(config: OpenDataSciConfig, *, secondary: bool = False
 
     The *secondary* model too: thinking can't be turned off on current Claude models.
     """
-    try:
-        from langchain_anthropic import ChatAnthropic
-    except ImportError as exc:
-        raise ValueError("langchain-anthropic is not installed.") from exc
+    from langchain_anthropic import ChatAnthropic
+
     return ChatAnthropic(
         model=config.secondary_model if secondary else config.model,
         api_key=config.anthropic_api_key,

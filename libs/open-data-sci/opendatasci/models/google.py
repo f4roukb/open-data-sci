@@ -8,10 +8,8 @@ from opendatasci.entities.providers import SECONDARY_MAX_TOKENS
 
 def create_gemini_model(config: OpenDataSciConfig, *, secondary: bool = False) -> BaseChatModel:
     """Instantiate a ``ChatGoogleGenerativeAI`` model via the Gemini API."""
-    try:
-        from langchain_google_genai import ChatGoogleGenerativeAI
-    except ImportError as exc:
-        raise ValueError("langchain-google-genai is not installed.") from exc
+    from langchain_google_genai import ChatGoogleGenerativeAI
+
     return cast(
         BaseChatModel,
         ChatGoogleGenerativeAI(
@@ -24,12 +22,8 @@ def create_gemini_model(config: OpenDataSciConfig, *, secondary: bool = False) -
 
 def create_vertexai_model(config: OpenDataSciConfig, *, secondary: bool = False) -> BaseChatModel:
     """Instantiate a ``ChatVertexAI`` model via Google Cloud Vertex AI."""
-    try:
-        from langchain_google_vertexai import ChatVertexAI
-    except ImportError as exc:
-        raise ValueError(
-            "langchain-google-vertexai is not installed. Run: pip install 'open-data-sci[gcp]'"
-        ) from exc
+    from langchain_google_vertexai import ChatVertexAI
+
     return cast(
         BaseChatModel,
         ChatVertexAI(

@@ -1,7 +1,7 @@
 """Unit tests for opendatasci.models.openai factory functions."""
 
 import sys
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -65,12 +65,6 @@ class TestCreateOpenAIPrimaryModel:
         create_openai_model(config)
         assert fake_chat_openai["api_key"].get_secret_value() == "env-fallback"
 
-    def test_missing_package_raises_llm_provider_error(self, monkeypatch) -> None:
-        monkeypatch.delitem(sys.modules, "langchain_openai", raising=False)
-        with patch.dict(sys.modules, {"langchain_openai": None}):
-            with pytest.raises(ValueError, match="langchain-openai"):
-                create_openai_model(OpenDataSciConfig(provider="openai"))  # type: ignore[arg-type]
-
 
 class TestCreateOpenAISecondaryModel:
     def test_uses_resolved_secondary_model(self, fake_chat_openai) -> None:
@@ -93,9 +87,3 @@ class TestCreateOpenAISecondaryModel:
     def test_prompt_cache_key_also_set_on_secondary_model(self, fake_chat_openai) -> None:
         create_openai_model(OpenDataSciConfig(provider="openai"), secondary=True)  # type: ignore[arg-type]
         assert fake_chat_openai["model_kwargs"] == {"prompt_cache_key": _PROMPT_CACHE_KEY}
-
-    def test_missing_package_raises_llm_provider_error(self, monkeypatch) -> None:
-        monkeypatch.delitem(sys.modules, "langchain_openai", raising=False)
-        with patch.dict(sys.modules, {"langchain_openai": None}):
-            with pytest.raises(ValueError, match="langchain-openai"):
-                create_openai_model(OpenDataSciConfig(provider="openai"), secondary=True)  # type: ignore[arg-type]

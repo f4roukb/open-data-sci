@@ -29,12 +29,6 @@ dependencies = [
     "lxml>=6.2.1,<7.0.0",
     # LLM / agent stack (only the sub-packages we actually import)
     "langchain-core>=1.9.4,<2.0.0",
-    "langchain-openai>=1.8.9,<2.0.0",
-    "langchain-anthropic>=1.9.1,<2.0.0",
-    "langchain-google-genai>=4.4.3,<5.0.0",
-    "langchain-ollama>=1.2.0,<2.0.0",
-    # Azure OpenAI service-principal authentication
-    "azure-identity>=1.27.1,<2.0.0",
     "langgraph>=1.3.3,<2.0.0",
     # Images
     "pillow>=13.0.0,<14.0.0",
@@ -43,32 +37,59 @@ dependencies = [
     "pydantic>=2.14.4,<3.0.0",
     "pydantic-settings>=2.16.4,<3.0.0",
     "pyyaml>=6.0.4,<7.0.0",
-    # TUI
-    "rich>=15.0.0,<16.0.0",
-    "textual>=8.2.8,<9.0.0",
     # Fast hashing
     "xxhash>=4.1.0,<5.0.0",
     # Web search & fetching
     "duckduckgo-search>=8.1.1,<9.0.0",
     "httpx>=0.29.0,<1.0.0",
-    # Serving over A2A
-    "a2a-sdk[http-server]>=1.4.1,<2.0.0",
     # MCP client
     "mcp>=2.3.0,<3.0.0",
     "httpx2>=2.18.1,<3.0.0",
     # Notebooks the agent writes and runs (.ipynb)
     "nbformat>=5.11.1,<6.0.0",
-    # Sandbox runtime
+    # Checks the packages the agent asks to install
+    "packaging>=26.4,<27.0",
+]
+
+[project.optional-dependencies]
+# The terminal app, with the providers whose clients are small
+tui = [
+    "open-data-sci[desktop,anthropic,openai,gemini,azure,ollama]",
+    "rich>=15.0.0,<16.0.0",
+    "textual>=8.2.8,<9.0.0",
+]
+# Running an agent on the user's own machine: create_desktop_agent
+desktop = [
     "sandbox-runtime>=0.2.0,<1.0.0",
     # Creates and extends the Python environment the agent's code runs in
     "uv>=0.13.15,<1.0.0",
-    "packaging>=26.4,<27.0",
     # D-Bus, for screenshots on Linux (xdg-desktop-portal); pure Python
     "jeepney>=0.9.0,<1.0.0",
     "langgraph-checkpoint-sqlite>=3.0.0,<4.0.0",
 ]
-
-[project.optional-dependencies]
+# Serving an agent over A2A
+a2a = [
+    "a2a-sdk[http-server]>=1.4.1,<2.0.0",
+]
+# LLM providers
+anthropic = [
+    "langchain-anthropic>=1.9.1,<2.0.0",
+]
+openai = [  # and OpenAI-compatible servers
+    "langchain-openai>=1.8.9,<2.0.0",
+]
+gemini = [
+    "langchain-google-genai>=4.4.3,<5.0.0",
+]
+azure = [
+    "langchain-openai>=1.8.9,<2.0.0",
+    # Service-principal authentication
+    "azure-identity>=1.27.1,<2.0.0",
+]
+ollama = [
+    "langchain-ollama>=1.2.0,<2.0.0",
+]
+# Bedrock, and the AWS backends
 aws = [
     "boto3>=1.44.23,<2.0.0",
     "langchain-aws>=1.10.3,<2.0.0",
@@ -77,24 +98,6 @@ aws = [
 gcp = [
     "langchain-google-vertexai>=3.3.0,<4.0.0",
 ]
-dev = [
-    "pytest>=9.2.0,<10.0.0",
-    "pytest-cov>=7.1.0,<8.0.0",
-    "pytest-asyncio>=1.5.0,<2.0.0",
-    "pytest-xdist>=3.9.0,<4.0.0",
-    "ruff>=0.17.7,<1.0.0",
-    "mypy>=2.4.1,<3.0.0",
-    "pyright>=1.1.414,<2.0.0",
-    "pandas>=3.1.2,<4.0.0",
-    "pandas-stubs>=3.1.2.261202,<4.0.0",
-    "types-openpyxl>=3.1.5.20261204,<4.0.0",
-    "types-PyYAML>=6.0.12.20261206,<7.0.0",
-    "vulture>=2.16,<3.0.0",
-    "kaggle>=2.2.5,<3.0.0",
-    "moto[dynamodb,s3]>=5.2.7,<6.0.0",
-    "ipython>=9.19.1,<10.0.0",  # tests the notebook kernel, which the agent's environment runs
-    "matplotlib>=3.11.2,<4.0.0",  # tests the kernel's inline figures
-]
 docs = [
     "mkdocs>=1.6.1,<2.0.0",
     "mkdocs-material>=9.8.2,<10.0.0",
@@ -102,7 +105,7 @@ docs = [
 ]
 
 [project.scripts]
-opendatasci = "opendatasci._tui.app:main"
+opendatasci = "opendatasci._tui.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/f4roukb/open-data-sci"
@@ -167,6 +170,31 @@ module = [
 ]
 ignore_missing_imports = true
 
+[tool.importlinter]
+root_package = "opendatasci"
+exclude_type_checking_imports = true
+
+# Each layer imports only from those below it. Those on one line don't import one
+# another ("|"), or may (":").
+[[tool.importlinter.contracts]]
+name = "Layers"
+type = "layers"
+containers = ["opendatasci"]
+exhaustive = true
+layers = [
+    "_tui",
+    "api",
+    "agents : human_inputs : tools",
+    "notebooks",
+    "sandbox",
+    "communication | computer_use | context | integrations | skills | streaming | tasks",
+    "aws_credentials | memory | python_env | workspace",
+    "models | prompts",
+    "configs",
+    "entities",
+    "_utils",
+]
+
 [tool.pyright]
 pythonVersion = "3.12"
 include = ["opendatasci"]
@@ -181,7 +209,21 @@ reportImplicitOverride = "error"
 
 [dependency-groups]
 dev = [
-    "pytest>=7.4.4",
-    "pytest-asyncio>=0.23.8",
-    "pyyaml>=6.0.3",
+    "pytest>=9.2.0,<10.0.0",
+    "pytest-cov>=7.1.0,<8.0.0",
+    "pytest-asyncio>=1.5.0,<2.0.0",
+    "pytest-xdist>=3.9.0,<4.0.0",
+    "import-linter>=2.0,<3.0",
+    "ruff>=0.17.7,<1.0.0",
+    "mypy>=2.4.1,<3.0.0",
+    "pyright>=1.1.414,<2.0.0",
+    "pandas>=3.1.2,<4.0.0",
+    "pandas-stubs>=3.1.2.261202,<4.0.0",
+    "types-openpyxl>=3.1.5.20261204,<4.0.0",
+    "types-PyYAML>=6.0.12.20261206,<7.0.0",
+    "vulture>=2.16,<3.0.0",
+    "kaggle>=2.2.5,<3.0.0",
+    "moto[dynamodb,s3]>=5.2.7,<6.0.0",
+    "ipython>=9.19.1,<10.0.0",  # tests the notebook kernel, which the agent's environment runs
+    "matplotlib>=3.11.2,<4.0.0",  # tests the kernel's inline figures
 ]

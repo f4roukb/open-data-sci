@@ -75,14 +75,6 @@ class TestOpenAIFactory:
         assert model.max_tokens == SECONDARY_MAX_TOKENS
         assert model.model_kwargs["prompt_cache_key"] == "open-data-sci-system-v1"
 
-    @pytest.mark.parametrize(
-        "factory", [openai.create_openai_model, partial(openai.create_openai_model, secondary=True)]
-    )
-    def test_missing_dependency_raises_value_error(self, factory, openai_config) -> None:
-        with patch.dict(sys.modules, {"langchain_openai": None}):
-            with pytest.raises(ValueError, match="langchain-openai is not installed"):
-                factory(openai_config)
-
 
 # ---------------------------------------------------------------------------
 # Azure OpenAI
@@ -125,15 +117,6 @@ class TestAzureFactory:
         config = azure_config.model_copy(update={"azure_endpoint": None})
         with pytest.raises(ValueError, match="Azure OpenAI endpoint is not configured"):
             factory(config)
-
-    @pytest.mark.parametrize(
-        "factory",
-        [microsoft.create_azure_model, partial(microsoft.create_azure_model, secondary=True)],
-    )
-    def test_missing_dependency_raises_value_error(self, factory, azure_config) -> None:
-        with patch.dict(sys.modules, {"langchain_openai": None}):
-            with pytest.raises(ValueError, match="langchain-openai is not installed"):
-                factory(azure_config)
 
 
 # ---------------------------------------------------------------------------
@@ -179,18 +162,6 @@ class TestOpenAICompatibleFactory:
         assert model.max_tokens == SECONDARY_MAX_TOKENS
         assert model.openai_api_base == "http://localhost:8000/v1"
 
-    @pytest.mark.parametrize(
-        "factory",
-        [
-            local_models.create_openai_compatible_model,
-            partial(local_models.create_openai_compatible_model, secondary=True),
-        ],
-    )
-    def test_missing_dependency_raises_value_error(self, factory, compat_config) -> None:
-        with patch.dict(sys.modules, {"langchain_openai": None}):
-            with pytest.raises(ValueError, match="langchain-openai is not installed"):
-                factory(compat_config)
-
 
 @pytest.fixture
 def ollama_config() -> OpenDataSciConfig:
@@ -204,18 +175,6 @@ def ollama_config() -> OpenDataSciConfig:
 
 
 class TestOllamaFactory:
-    @pytest.mark.parametrize(
-        "factory",
-        [
-            local_models.create_ollama_model,
-            partial(local_models.create_ollama_model, secondary=True),
-        ],
-    )
-    def test_missing_dependency_raises_value_error(self, factory, ollama_config) -> None:
-        with patch.dict(sys.modules, {"langchain_ollama": None}):
-            with pytest.raises(ValueError, match="langchain-ollama is not installed"):
-                factory(ollama_config)
-
     def test_primary_model_kwargs_default_base_url(self, ollama_config) -> None:
         fake = _fake_module("langchain_ollama", ChatOllama=_RecordingModel)
         with patch.dict(sys.modules, {"langchain_ollama": fake}):
@@ -260,14 +219,6 @@ def gemini_config() -> OpenDataSciConfig:
 
 
 class TestGeminiFactory:
-    @pytest.mark.parametrize(
-        "factory", [google.create_gemini_model, partial(google.create_gemini_model, secondary=True)]
-    )
-    def test_missing_dependency_raises_value_error(self, factory, gemini_config) -> None:
-        with patch.dict(sys.modules, {"langchain_google_genai": None}):
-            with pytest.raises(ValueError, match="langchain-google-genai is not installed"):
-                factory(gemini_config)
-
     def test_primary_model_kwargs(self, gemini_config) -> None:
         fake = _fake_module("langchain_google_genai", ChatGoogleGenerativeAI=_RecordingModel)
         with patch.dict(sys.modules, {"langchain_google_genai": fake}):
@@ -290,15 +241,6 @@ class TestGeminiFactory:
 
 
 class TestVertexAIFactory:
-    @pytest.mark.parametrize(
-        "factory",
-        [google.create_vertexai_model, partial(google.create_vertexai_model, secondary=True)],
-    )
-    def test_missing_dependency_raises_value_error(self, factory, gemini_config) -> None:
-        with patch.dict(sys.modules, {"langchain_google_vertexai": None}):
-            with pytest.raises(ValueError, match="langchain-google-vertexai is not installed"):
-                factory(gemini_config)
-
     def test_primary_model_kwargs(self, gemini_config) -> None:
         fake = _fake_module("langchain_google_vertexai", ChatVertexAI=_RecordingModel)
         with patch.dict(sys.modules, {"langchain_google_vertexai": fake}):

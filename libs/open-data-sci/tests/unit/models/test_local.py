@@ -1,7 +1,7 @@
 """Unit tests for opendatasci.models.local factory functions (Ollama and OpenAI-compatible servers)."""
 
 import sys
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -77,12 +77,6 @@ class TestCreateOllamaPrimaryModel:
         create_ollama_model(config)
         assert fake_chat_ollama["base_url"] == "http://localhost:11434"
 
-    def test_missing_package_raises_llm_provider_error(self, monkeypatch) -> None:
-        monkeypatch.delitem(sys.modules, "langchain_ollama", raising=False)
-        with patch.dict(sys.modules, {"langchain_ollama": None}):
-            with pytest.raises(ValueError, match="langchain-ollama"):
-                create_ollama_model(OpenDataSciConfig(provider="ollama"))  # type: ignore[arg-type]
-
 
 class TestCreateOllamaSecondaryModel:
     def test_uses_resolved_secondary_model(self, fake_chat_ollama) -> None:
@@ -102,12 +96,6 @@ class TestCreateOllamaSecondaryModel:
         monkeypatch.delenv("OPENDATASCI_LLM_SERVER_BASE_URL", raising=False)
         create_ollama_model(OpenDataSciConfig(provider="ollama"), secondary=True)  # type: ignore[arg-type]
         assert fake_chat_ollama["base_url"] == "http://localhost:11434"
-
-    def test_missing_package_raises_llm_provider_error(self, monkeypatch) -> None:
-        monkeypatch.delitem(sys.modules, "langchain_ollama", raising=False)
-        with patch.dict(sys.modules, {"langchain_ollama": None}):
-            with pytest.raises(ValueError, match="langchain-ollama"):
-                create_ollama_model(OpenDataSciConfig(provider="ollama"), secondary=True)  # type: ignore[arg-type]
 
 
 class TestCreateOpenAICompatiblePrimaryModel:
@@ -161,14 +149,6 @@ class TestCreateOpenAICompatiblePrimaryModel:
         create_openai_compatible_model(config)
         assert fake_chat_openai_compatible["api_key"].get_secret_value() == "my-server-token"
 
-    def test_missing_package_raises_llm_provider_error(self, monkeypatch) -> None:
-        monkeypatch.delitem(sys.modules, "langchain_openai", raising=False)
-        with patch.dict(sys.modules, {"langchain_openai": None}):
-            with pytest.raises(ValueError, match="langchain-openai"):
-                create_openai_compatible_model(
-                    OpenDataSciConfig(provider="openai_compatible_server")
-                )  # type: ignore[arg-type]
-
 
 class TestCreateOpenAICompatibleSecondaryModel:
     def test_uses_resolved_secondary_model(self, fake_chat_openai_compatible) -> None:
@@ -196,11 +176,3 @@ class TestCreateOpenAICompatibleSecondaryModel:
             OpenDataSciConfig(provider="openai_compatible_server"), secondary=True
         )  # type: ignore[arg-type]
         assert fake_chat_openai_compatible["base_url"] == "http://localhost:8000/v1"
-
-    def test_missing_package_raises_llm_provider_error(self, monkeypatch) -> None:
-        monkeypatch.delitem(sys.modules, "langchain_openai", raising=False)
-        with patch.dict(sys.modules, {"langchain_openai": None}):
-            with pytest.raises(ValueError, match="langchain-openai"):
-                create_openai_compatible_model(
-                    OpenDataSciConfig(provider="openai_compatible_server"), secondary=True
-                )  # type: ignore[arg-type]

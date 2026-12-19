@@ -51,8 +51,10 @@ class ProviderSpec:
     label: str
     default_model: str
     default_secondary_model: str
+    # The package extra that installs its client.
+    extra: str
     # "module:function" called with the config and ``secondary``. Imported when the
-    # provider is used, as its package may not be installed.
+    # provider is used, as its client may not be installed.
     constructor: str
     # "module:function" marking the system prompt for caching, for providers that
     # don't cache prompt prefixes by themselves.
@@ -99,6 +101,7 @@ PROVIDER_SPECS: MappingProxyType[Provider, ProviderSpec] = MappingProxyType(
             label="Anthropic",
             default_model="claude-sonnet-5-5",
             default_secondary_model="claude-haiku-5-5",
+            extra="anthropic",
             constructor="opendatasci.models.anthropic:create_anthropic_model",
             prompt_cacher="opendatasci.models.anthropic:cached_system_prompt",
             required_fields=(_ANTHROPIC_KEY,),
@@ -107,6 +110,7 @@ PROVIDER_SPECS: MappingProxyType[Provider, ProviderSpec] = MappingProxyType(
             label="OpenAI",
             default_model="gpt-6.2-sol",
             default_secondary_model="gpt-6-luna",
+            extra="openai",
             constructor="opendatasci.models.openai:create_openai_model",
             required_fields=(_OPENAI_KEY,),
         ),
@@ -114,6 +118,7 @@ PROVIDER_SPECS: MappingProxyType[Provider, ProviderSpec] = MappingProxyType(
             label="AWS Bedrock",
             default_model="us.anthropic.claude-sonnet-5-5",
             default_secondary_model="us.anthropic.claude-haiku-5-5",
+            extra="aws",
             constructor="opendatasci.models.aws:create_bedrock_model",
             prompt_cacher="opendatasci.models.aws:cached_system_prompt",
             required_fields=(_AWS_REGION,),
@@ -122,6 +127,7 @@ PROVIDER_SPECS: MappingProxyType[Provider, ProviderSpec] = MappingProxyType(
             label="Google",
             default_model="gemini-4-hydrogen",
             default_secondary_model="gemini-3.5-flash-lite",
+            extra="gemini",
             constructor="opendatasci.models.google:create_gemini_model",
             required_fields=(_GOOGLE_KEY,),
         ),
@@ -129,6 +135,7 @@ PROVIDER_SPECS: MappingProxyType[Provider, ProviderSpec] = MappingProxyType(
             label="Google Vertex AI",
             default_model="gemini-4-hydrogen",
             default_secondary_model="gemini-3.5-flash-lite",
+            extra="gcp",
             constructor="opendatasci.models.google:create_vertexai_model",
             required_fields=(_GCP_PROJECT, _GCP_LOCATION),
         ),
@@ -136,6 +143,7 @@ PROVIDER_SPECS: MappingProxyType[Provider, ProviderSpec] = MappingProxyType(
             label="Azure OpenAI",
             default_model="gpt-6.2-sol",
             default_secondary_model="gpt-6-luna",
+            extra="azure",
             constructor="opendatasci.models.microsoft:create_azure_model",
             required_fields=(_AZURE_KEY, _AZURE_ENDPOINT),
         ),
@@ -143,6 +151,7 @@ PROVIDER_SPECS: MappingProxyType[Provider, ProviderSpec] = MappingProxyType(
             label="Ollama",
             default_model="qwen3.5:9b",
             default_secondary_model="qwen3.5:9b",
+            extra="ollama",
             constructor="opendatasci.models.local:create_ollama_model",
             has_catalog=False,
         ),
@@ -150,6 +159,7 @@ PROVIDER_SPECS: MappingProxyType[Provider, ProviderSpec] = MappingProxyType(
             label="OpenAI-compatible server",
             default_model="Qwen/Qwen3.5-4B",
             default_secondary_model="Qwen/Qwen3.5-4B",
+            extra="openai",
             constructor="opendatasci.models.local:create_openai_compatible_model",
             has_catalog=False,
         ),

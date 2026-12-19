@@ -4,6 +4,7 @@ import logging
 from pathlib import Path
 from typing import List, Mapping
 
+import yaml
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -294,16 +295,8 @@ class OpenDataSciConfig(BaseSettings):
         still applied for any field not present in the file.
 
         Raises:
-            ImportError: If PyYAML is not installed.
             ValueError: If the file does not contain a mapping.
         """
-        try:
-            import yaml
-        except ImportError as exc:
-            raise ImportError(
-                "PyYAML is required to load YAML config files. Install it with: pip install pyyaml"
-            ) from exc
-
         with open(path) as fh:
             data = yaml.safe_load(fh) or {}
 

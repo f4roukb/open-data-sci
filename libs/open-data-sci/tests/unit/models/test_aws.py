@@ -93,25 +93,6 @@ class TestCreateBedrockSecondaryModel:
         assert model.max_tokens == 4000
 
 
-class TestMissingLangchainAws:
-    """When langchain-aws is not installed, both factories must raise ValueError."""
-
-    def test_create_bedrock_model_raises_when_custom_base_is_none(self) -> None:
-        with patch.object(aws_module, "_CustomBedrockConverse", None):
-            with pytest.raises(ValueError, match="langchain-aws"):
-                aws_module.create_bedrock_model(
-                    OpenDataSciConfig(provider="bedrock")  # type: ignore[arg-type]
-                )
-
-    def test_create_bedrock_secondary_model_raises_when_custom_base_is_none(self) -> None:
-        with patch.object(aws_module, "_CustomBedrockConverse", None):
-            with pytest.raises(ValueError, match="langchain-aws"):
-                aws_module.create_bedrock_model(
-                    OpenDataSciConfig(provider="bedrock"),  # type: ignore[arg-type]
-                    secondary=True,
-                )
-
-
 class TestCustomBedrockConverseStream:
     """_CustomBedrockConverse._stream must wrap the parent's _stream output and pass
     each yielded chunk through _strip_list_usage_fields before yielding it on."""

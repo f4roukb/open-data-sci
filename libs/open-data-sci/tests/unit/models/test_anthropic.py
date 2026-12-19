@@ -73,11 +73,6 @@ class TestCreateAnthropicPrimaryModel:
         # Large max_tokens budget gives adaptive thinking room to work.
         assert fake_chat_anthropic["max_tokens"] == 16000
 
-    def test_missing_package_raises_llm_provider_error(self, monkeypatch) -> None:
-        with patch.dict(sys.modules, {"langchain_anthropic": None}):
-            with pytest.raises(ValueError, match="langchain-anthropic"):
-                create_anthropic_model(OpenDataSciConfig(provider="anthropic"))  # type: ignore[arg-type]
-
 
 class TestCreateAnthropicSecondaryModel:
     def test_uses_resolved_secondary_model(self, fake_chat_anthropic) -> None:
@@ -97,11 +92,6 @@ class TestCreateAnthropicSecondaryModel:
     def test_max_tokens_leaves_room_for_thinking(self, fake_chat_anthropic) -> None:
         create_anthropic_model(OpenDataSciConfig(provider="anthropic"), secondary=True)  # type: ignore[arg-type]
         assert fake_chat_anthropic["max_tokens"] == 4000
-
-    def test_missing_package_raises_llm_provider_error(self, monkeypatch) -> None:
-        with patch.dict(sys.modules, {"langchain_anthropic": None}):
-            with pytest.raises(ValueError, match="langchain-anthropic"):
-                create_anthropic_model(OpenDataSciConfig(provider="anthropic"), secondary=True)  # type: ignore[arg-type]
 
 
 class TestCachedSystemPrompt:

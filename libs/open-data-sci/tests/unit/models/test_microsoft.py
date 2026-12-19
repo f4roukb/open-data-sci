@@ -126,7 +126,7 @@ class TestAzureEntraIdAuth:
         monkeypatch.setenv("OPENAI_API_KEY", "openai-key")
         with patch.dict(sys.modules, {"azure.identity": None}):
             config = OpenDataSciConfig(provider="azure", azure_endpoint=_ENDPOINT)  # type: ignore[arg-type]
-            with pytest.raises(ValueError, match="AZURE_OPENAI_API_KEY"):
+            with pytest.raises(ModuleNotFoundError, match="azure.identity"):
                 create_azure_model(config)
         assert fake_chat_openai == {}
 

@@ -11,10 +11,8 @@ _PROMPT_CACHE_KEY = "open-data-sci-system-v1"
 
 def create_openai_model(config: OpenDataSciConfig, *, secondary: bool = False) -> BaseChatModel:
     """Instantiate a ``ChatOpenAI`` model with a stable prompt cache key."""
-    try:
-        from langchain_openai import ChatOpenAI
-    except ImportError as exc:
-        raise ValueError("langchain-openai is not installed.") from exc
+    from langchain_openai import ChatOpenAI
+
     return ChatOpenAI(
         model=config.secondary_model if secondary else config.model,
         api_key=config.openai_api_key,
