@@ -5,6 +5,8 @@ from typing import override
 from opendatasci.configs import BUILTIN_SKILLS_DIRECTORY, OpenDataSciMode
 from opendatasci.skills.base import SKILL_FILE, BaseSkillStore, Skill, SkillFile
 
+__all__ = ["DesktopSkillStore"]
+
 
 class DesktopSkillStore(BaseSkillStore):
     """Loads Agent Skills from directories on the desktop's filesystem.

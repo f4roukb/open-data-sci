@@ -1,14 +1,14 @@
-"""Agentic-mode tools: switching into a mode, and exiting it.
+"""The agent's modes: what each one has, and the tools to enter and leave them.
 
-Centralises every tool that mutates the ``AgentState.is_*_mode`` flags so the
-mode lifecycle lives in one place. Entry is a
-single tool (``switch_mode``) that picks the target mode via
-:class:`AgentMode`; exit stays mode-specific (``exit_plan_mode`` records the
-plan, ``exit_self_review_mode`` records the review) since each returns
-different data.
+Adding a mode takes an :class:`~opendatasci.modes.AgentMode` member, its exit tool
+(each returns different data: the plan, the review) and its entry in
+:data:`MODE_SPECS`. The tools it offers, its prompt and the MCP servers' settings
+follow from the entry.
 """
 
-from enum import Enum
+from collections.abc import Collection, Iterable
+from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Annotated, Any, ClassVar, override
 
 from langchain_core.messages import ToolMessage
@@ -16,33 +16,34 @@ from langchain_core.tools import BaseTool
 from langchain_core.tools.base import InjectedToolCallId
 from langgraph.prebuilt import InjectedState
 from langgraph.types import Command
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, WithJsonSchema, model_validator
 
 from opendatasci.agents.states import AgentState
+from opendatasci.memory.messages import SkillMessage
 from opendatasci.memory.plans import Plan
+from opendatasci.modes import AgentMode
+from opendatasci.prompts.prompt_templates import (
+    COMPUTER_USE_MODE_PROMPT,
+    COMPUTER_USE_MODE_SUMMARY,
+    EXECUTE_MODE_SUMMARY,
+    MAIN_SYSTEM_PROMPT,
+    NOTEBOOK_MODE_PROMPT,
+    NOTEBOOK_MODE_SUMMARY,
+    NOTEBOOKS_PROMPT,
+    PLAN_MODE_SUMMARY,
+    PLAN_MODE_SYSTEM_PROMPT,
+    SELF_REVIEW_MODE_SUMMARY,
+    SELF_REVIEW_MODE_SYSTEM_PROMPT,
+)
 from opendatasci.skills.base import BaseSkillStore
-from opendatasci.tools.base import OpenDataSciBaseTool
+from opendatasci.tools.base import OpenDataSciBaseTool, ToolOutputQueue
+from opendatasci.tools.coding import ExecuteTool
+from opendatasci.tools.computer_use import COMPUTER_USE_TOOL_NAMES
+from opendatasci.tools.notebooks import NOTEBOOK_TOOL_NAMES
+from opendatasci.tools.tasks import TaskTool
 
-
-class AgentMode(str, Enum):
-    """Modes ``switch_mode`` can enter."""
-
-    PLAN = "plan"
-    SELF_REVIEW = "self_review"
-    NOTEBOOK = "notebook"
-    COMPUTER_USE = "computer_use"
-
-
-def _active_mode(state: AgentState) -> AgentMode | None:
-    if state.is_plan_mode:
-        return AgentMode.PLAN
-    if state.is_self_review_mode:
-        return AgentMode.SELF_REVIEW
-    if state.is_notebook_mode:
-        return AgentMode.NOTEBOOK
-    if state.is_computer_use_mode:
-        return AgentMode.COMPUTER_USE
-    return None
+DEFAULT_MODES = frozenset({AgentMode.EXECUTION, AgentMode.PLAN, AgentMode.SELF_REVIEW})
+"""The modes every agent has. The others need notebooks, or the user's computer."""
 
 
 _SWITCH_MODE_DESCRIPTION = """\
@@ -63,12 +64,11 @@ Args:
                    keep the current skill.\
 """
 
-_MODE_NAMES = {
-    AgentMode.PLAN: "Plan Mode",
-    AgentMode.SELF_REVIEW: "Self-Review Mode",
-    AgentMode.NOTEBOOK: "Notebook Mode",
-    AgentMode.COMPUTER_USE: "Computer Use Mode",
-}
+
+def _reply(content: str, tool_call_id: str, **update: Any) -> Command[AgentState]:
+    """The tool's answer, with what it changes in the agent's state."""
+    message = ToolMessage(content=content, tool_call_id=tool_call_id)
+    return Command(update={**update, "messages": [message]})
 
 
 def _join(items: list[str]) -> str:
@@ -81,7 +81,16 @@ class SwitchModeTool(OpenDataSciBaseTool):
     class CallArgs(BaseModel):
         model_config = ConfigDict(arbitrary_types_allowed=True)
 
-        mode: AgentMode
+        # Execution mode is entered by leaving another: the model isn't offered it here.
+        mode: Annotated[
+            AgentMode,
+            WithJsonSchema(
+                {
+                    "type": "string",
+                    "enum": [m.value for m in AgentMode if m is not AgentMode.EXECUTION],
+                }
+            ),
+        ]
         summary: str
         communication: str | None = None
         state: Annotated[AgentState, InjectedState]
@@ -95,23 +104,21 @@ class SwitchModeTool(OpenDataSciBaseTool):
     args_schema: type[BaseModel] = CallArgs
 
     skill_store: BaseSkillStore
-    # Whether the agent has notebooks (BaseNotebookManager) to work in.
-    notebooks: bool = False
-    # Whether the agent can use the user's computer (BaseComputerUseManager).
-    computer_use: bool = False
+    tool_outputs: ToolOutputQueue
+    # The modes the agent has.
+    modes: frozenset[AgentMode] = DEFAULT_MODES
 
     @model_validator(mode="after")
     def _describe_modes(self) -> "SwitchModeTool":
-        modes = [
-            mode
+        specs = {
+            mode: MODE_SPECS[mode]
             for mode in AgentMode
-            if (mode is not AgentMode.NOTEBOOK or self.notebooks)
-            and (mode is not AgentMode.COMPUTER_USE or self.computer_use)
-        ]
+            if mode in self.modes and mode is not AgentMode.EXECUTION
+        }
         self.description = _SWITCH_MODE_DESCRIPTION.format(
-            modes=_join([_MODE_NAMES[mode] for mode in modes]),
-            exits=", ".join(f"``{_exit_tool_name(mode)}``" for mode in modes),
-            values=_join([f'"{mode.value}"' for mode in modes]),
+            modes=_join([spec.label for spec in specs.values()]),
+            exits=", ".join(f"``{spec.exit_tool}``" for spec in specs.values()),
+            values=_join([f'"{mode.value}"' for mode in specs]),
         )
         return self
 
@@ -126,119 +133,28 @@ class SwitchModeTool(OpenDataSciBaseTool):
         skill: str | None = None,
         **kwargs: Any,
     ) -> Command[AgentState]:
-        current_mode = _active_mode(state)
-        if current_mode is not None:
-            label = current_mode.value.replace("_", "-")
-            return Command(
-                update={
-                    "messages": [
-                        ToolMessage(
-                            content=(
-                                f"Cannot switch mode: already in {label} mode. "
-                                f"Call {_exit_tool_name(current_mode)} first, then "
-                                f"{self.TOOL_NAME} again."
-                            ),
-                            tool_call_id=tool_call_id,
-                        )
-                    ]
-                }
+        if state.mode != AgentMode.EXECUTION:
+            current = MODE_SPECS[state.mode]
+            return _reply(
+                f"Cannot switch mode: already in {current.label.lower()}. "
+                f"Call {current.exit_tool} first, then {self.TOOL_NAME} again.",
+                tool_call_id,
             )
+        spec = MODE_SPECS[mode]
+        if mode not in self.modes or mode is AgentMode.EXECUTION:
+            return _reply(f"{spec.label} is unavailable in this session.", tool_call_id)
 
-        if mode is AgentMode.PLAN:
-            return self._enter_plan_mode(tool_call_id)
-        if mode is AgentMode.NOTEBOOK:
-            return self._enter_notebook_mode(tool_call_id)
-        if mode is AgentMode.COMPUTER_USE:
-            return self._enter_computer_use_mode(tool_call_id)
-        return await self._enter_self_review_mode(skill, tool_call_id)
-
-    def _enter_plan_mode(self, tool_call_id: str) -> Command[AgentState]:
-        return Command(
-            update={
-                "is_plan_mode": True,
-                "messages": [
-                    ToolMessage(
-                        content=(
-                            "Plan Mode active. Think through the full task carefully and produce a "
-                            "detailed, ordered plan. Call exit_plan_mode once your plan is complete."
-                        ),
-                        tool_call_id=tool_call_id,
-                    )
-                ],
-            }
-        )
-
-    def _enter_notebook_mode(self, tool_call_id: str) -> Command[AgentState]:
-        if not self.notebooks:
-            content = "Notebook mode is unavailable in this session (no notebooks)."
-            return Command(
-                update={"messages": [ToolMessage(content=content, tool_call_id=tool_call_id)]}
-            )
-        content = (
-            "Notebook mode active. Work in notebooks: edit_notebook_cell writes cells and "
-            "execute_notebook_cell runs them in the notebook's kernel, which keeps variables "
-            "between cells. "
-            "Call exit_notebook_mode to go back to running commands with execute."
-        )
-        return Command(
-            update={
-                "is_notebook_mode": True,
-                "messages": [ToolMessage(content=content, tool_call_id=tool_call_id)],
-            }
-        )
-
-    def _enter_computer_use_mode(self, tool_call_id: str) -> Command[AgentState]:
-        if not self.computer_use:
-            content = "Computer use mode is unavailable in this session (no desktop)."
-            return Command(
-                update={"messages": [ToolMessage(content=content, tool_call_id=tool_call_id)]}
-            )
-        content = (
-            "Computer use mode active. open_file_on_screen opens a workspace file or folder in "
-            "an app on the user's screen, and take_screenshot shows you their screen; your other "
-            "tools work as usual. Call exit_computer_use_mode when you no longer need the "
-            "desktop."
-        )
-        return Command(
-            update={
-                "is_computer_use_mode": True,
-                "messages": [ToolMessage(content=content, tool_call_id=tool_call_id)],
-            }
-        )
-
-    async def _enter_self_review_mode(
-        self, skill: str | None, tool_call_id: str
-    ) -> Command[AgentState]:
-        state_update: dict[str, Any] = {"is_self_review_mode": True}
-        if skill is not None:
+        content = spec.on_enter
+        update: dict[str, Any] = {"mode": mode}
+        if mode is AgentMode.SELF_REVIEW and skill is not None:
             loaded = await self.skill_store.load(skill)
             if loaded is None:
                 available = ", ".join(sorted(await self.skill_store.list_skills()))
-                return Command(
-                    update={
-                        "messages": [
-                            ToolMessage(
-                                content=f"Unknown skill '{skill}'. Available: {available}",
-                                tool_call_id=tool_call_id,
-                            )
-                        ]
-                    }
-                )
-            state_update["active_skills"] = [loaded]
-            state_update["active_skill_files"] = []
-
-        state_update["messages"] = [
-            ToolMessage(
-                content=(
-                    "Self-review mode active. Review the entire conversation, all results, "
-                    "plans, dataset notes, and artefacts produced so far, then assess whether "
-                    "the analysis is on the right track. "
-                    "Call exit_self_review_mode once your review is complete."
-                ),
-                tool_call_id=tool_call_id,
-            )
-        ]
-        return Command(update=state_update)
+                return _reply(f"Unknown skill '{skill}'. Available: {available}", tool_call_id)
+            update |= {"active_skills": [loaded], "active_skill_files": []}
+            await self.tool_outputs.put(SkillMessage.of(loaded))
+            content += f" Skill '{skill}' loaded: you see it in the next message."
+        return _reply(content, tool_call_id, **update)
 
 
 class ExitPlanModeTool(OpenDataSciBaseTool):
@@ -279,20 +195,12 @@ Args:
         communication: str | None = None,
         **kwargs: Any,
     ) -> Command[AgentState]:
-        return Command(
-            update={
-                "is_plan_mode": False,
-                "plan": Plan(content=final_plan),
-                "messages": [
-                    ToolMessage(
-                        content=(
-                            "Plan recorded and saved. You are back in execution mode. "
-                            "The plan is now part of your context — work through it step by step."
-                        ),
-                        tool_call_id=tool_call_id,
-                    )
-                ],
-            }
+        return _reply(
+            "Plan recorded and saved. You are back in execution mode. "
+            "The plan is now part of your context — work through it step by step.",
+            tool_call_id,
+            mode=AgentMode.EXECUTION,
+            plan=Plan(content=final_plan),
         )
 
 
@@ -343,12 +251,7 @@ Args:
             "You are back in execution mode. "
             "If missteps were identified, correct course before proceeding."
         )
-        return Command(
-            update={
-                "is_self_review_mode": False,
-                "messages": [ToolMessage(content=content, tool_call_id=tool_call_id)],
-            }
-        )
+        return _reply(content, tool_call_id, mode=AgentMode.EXECUTION)
 
 
 class ExitNotebookModeTool(OpenDataSciBaseTool):
@@ -379,12 +282,7 @@ Args:
         self, summary: str, tool_call_id: str, communication: str | None = None, **kwargs: Any
     ) -> Command[AgentState]:
         content = "You are back in execution mode: run commands with execute."
-        return Command(
-            update={
-                "is_notebook_mode": False,
-                "messages": [ToolMessage(content=content, tool_call_id=tool_call_id)],
-            }
-        )
+        return _reply(content, tool_call_id, mode=AgentMode.EXECUTION)
 
 
 class ExitComputerUseModeTool(OpenDataSciBaseTool):
@@ -414,42 +312,125 @@ Args:
         self, summary: str, tool_call_id: str, communication: str | None = None, **kwargs: Any
     ) -> Command[AgentState]:
         content = "You are back in execution mode."
-        return Command(
-            update={
-                "is_computer_use_mode": False,
-                "messages": [ToolMessage(content=content, tool_call_id=tool_call_id)],
-            }
-        )
+        return _reply(content, tool_call_id, mode=AgentMode.EXECUTION)
 
 
-def _exit_tool_name(mode: AgentMode) -> str:
-    return {
-        AgentMode.PLAN: ExitPlanModeTool.TOOL_NAME,
-        AgentMode.SELF_REVIEW: ExitSelfReviewModeTool.TOOL_NAME,
-        AgentMode.NOTEBOOK: ExitNotebookModeTool.TOOL_NAME,
-        AgentMode.COMPUTER_USE: ExitComputerUseModeTool.TOOL_NAME,
-    }[mode]
+@dataclass(frozen=True)
+class ModeSpec:
+    """One mode."""
+
+    label: str
+    # Its paragraph in the "Modes" section of the main prompt.
+    summary: str
+    # The only way out of it. None for execution, which the others lead back to.
+    exit_tool: str | None = None
+    # What switch_mode answers on entering it.
+    on_enter: str = ""
+    # Tools no other mode has.
+    own_tools: frozenset[str] = frozenset()
+    # Tools it goes without.
+    excluded_tools: frozenset[str] = frozenset()
+    system_prompt: str = MAIN_SYSTEM_PROMPT
+    # Added to the main system prompt, in any mode using it, when the agent has this one.
+    main_guidance: str = ""
+    # Added to the system prompt while in the mode.
+    guidance: str = ""
+    # Whether the next turn carries on in it, rather than in execution mode.
+    lasts_across_turns: bool = False
+
+
+MODE_SPECS: MappingProxyType[AgentMode, ModeSpec] = MappingProxyType(
+    {
+        AgentMode.EXECUTION: ModeSpec(label="Execution mode", summary=EXECUTE_MODE_SUMMARY),
+        AgentMode.PLAN: ModeSpec(
+            label="Plan mode",
+            summary=PLAN_MODE_SUMMARY,
+            exit_tool=ExitPlanModeTool.TOOL_NAME,
+            on_enter=(
+                "Plan mode active. Think through the full task carefully and produce a "
+                "detailed, ordered plan. Call exit_plan_mode once your plan is complete."
+            ),
+            excluded_tools=frozenset({TaskTool.TOOL_NAME}),
+            system_prompt=PLAN_MODE_SYSTEM_PROMPT,
+        ),
+        AgentMode.SELF_REVIEW: ModeSpec(
+            label="Self-review mode",
+            summary=SELF_REVIEW_MODE_SUMMARY,
+            exit_tool=ExitSelfReviewModeTool.TOOL_NAME,
+            on_enter=(
+                "Self-review mode active. Review the entire conversation, all results, "
+                "plans, dataset notes, and artefacts produced so far, then assess whether "
+                "the analysis is on the right track. "
+                "Call exit_self_review_mode once your review is complete."
+            ),
+            excluded_tools=frozenset({TaskTool.TOOL_NAME}),
+            system_prompt=SELF_REVIEW_MODE_SYSTEM_PROMPT,
+        ),
+        AgentMode.NOTEBOOK: ModeSpec(
+            label="Notebook mode",
+            summary=NOTEBOOK_MODE_SUMMARY,
+            exit_tool=ExitNotebookModeTool.TOOL_NAME,
+            on_enter=(
+                "Notebook mode active. Work in notebooks: edit_notebook_cell writes cells and "
+                "execute_notebook_cell runs them in the notebook's kernel, which keeps variables "
+                "between cells. "
+                "Call exit_notebook_mode to go back to running commands with execute."
+            ),
+            own_tools=frozenset(NOTEBOOK_TOOL_NAMES),
+            # Code runs in cells, and workers run commands.
+            excluded_tools=frozenset({ExecuteTool.TOOL_NAME, TaskTool.TOOL_NAME}),
+            main_guidance=NOTEBOOKS_PROMPT,
+            guidance=NOTEBOOK_MODE_PROMPT,
+            lasts_across_turns=True,
+        ),
+        AgentMode.COMPUTER_USE: ModeSpec(
+            label="Computer use mode",
+            summary=COMPUTER_USE_MODE_SUMMARY,
+            exit_tool=ExitComputerUseModeTool.TOOL_NAME,
+            on_enter=(
+                "Computer use mode active. open_file_on_screen opens a workspace file or folder "
+                "in an app on the user's screen, and take_screenshot shows you their screen; your "
+                "other tools work as usual. Call exit_computer_use_mode when you no longer need "
+                "the desktop."
+            ),
+            own_tools=frozenset(COMPUTER_USE_TOOL_NAMES),
+            guidance=COMPUTER_USE_MODE_PROMPT,
+            lasts_across_turns=True,
+        ),
+    }
+)
+
+MODE_EXIT_TOOLS = frozenset(spec.exit_tool for spec in MODE_SPECS.values() if spec.exit_tool)
+
+
+def available_modes(tools: Iterable[BaseTool]) -> frozenset[AgentMode]:
+    """The modes an agent with *tools* has: execution, and those it can leave."""
+    names = {tool.name for tool in tools}
+    return frozenset(
+        mode
+        for mode, spec in MODE_SPECS.items()
+        if spec.exit_tool is None or spec.exit_tool in names
+    )
 
 
 def create_mode_tools(
-    skill_store: BaseSkillStore, *, notebooks: bool = False, computer_use: bool = False
+    skill_store: BaseSkillStore,
+    tool_outputs: ToolOutputQueue,
+    modes: Collection[AgentMode] = DEFAULT_MODES,
 ) -> list[BaseTool]:
-    """Return the mode-switching tools for a session.
+    """Return the tools to enter and leave *modes*, those the agent has.
 
-    Args:
-        skill_store:  Skill store used to resolve the optional ``skill`` argument.
-        notebooks:    Whether the agent has notebooks, for notebook mode
-                      (``exit_notebook_mode``).
-        computer_use: Whether the agent can use the user's computer, for
-                      computer-use mode (``exit_computer_use_mode``).
+    The skill loaded on entering self-review mode comes from *skill_store* and is
+    left in *tool_outputs*, for the model's next message.
     """
-    tools: list[BaseTool] = [
-        SwitchModeTool(skill_store=skill_store, notebooks=notebooks, computer_use=computer_use),
+    exits: list[BaseTool] = [
         ExitSelfReviewModeTool(),
         ExitPlanModeTool(),
+        ExitNotebookModeTool(),
+        ExitComputerUseModeTool(),
     ]
-    if notebooks:
-        tools.append(ExitNotebookModeTool())
-    if computer_use:
-        tools.append(ExitComputerUseModeTool())
-    return tools
+    offered = {MODE_SPECS[mode].exit_tool for mode in modes}
+    return [
+        SwitchModeTool(skill_store=skill_store, tool_outputs=tool_outputs, modes=frozenset(modes)),
+        *(tool for tool in exits if tool.name in offered),
+    ]

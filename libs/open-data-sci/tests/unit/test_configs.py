@@ -5,15 +5,15 @@ from pathlib import Path
 
 import pytest
 import yaml
+from pydantic import SecretStr
 from pydantic_core import ValidationError
 
 from opendatasci.configs import (
     BUILTIN_SKILLS_DIRECTORY,
-    DEFAULT_MODEL,
-    DEFAULT_SECONDARY_MODEL,
     OpenDataSciConfig,
     OpenDataSciMode,
 )
+from opendatasci.models.providers import PROVIDER_SPECS, Provider
 from opendatasci.tools.mcp import MCPServerSpec
 
 # ---------------------------------------------------------------------------
@@ -25,24 +25,27 @@ class TestAgentConfigDefaults:
     def test_default_autocompaction_threshold_is_250k(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.delenv("AUTOCOMPACTION_THRESHOLD", raising=False)
+        monkeypatch.delenv("OPENDATASCI_AUTOCOMPACTION_THRESHOLD", raising=False)
         assert OpenDataSciConfig().autocompaction_threshold == 250_000
 
     def test_default_provider_is_anthropic(self) -> None:
         assert OpenDataSciConfig().provider == "anthropic"
 
     def test_default_model_is_anthropic_provider_default(self) -> None:
-        assert OpenDataSciConfig().model == DEFAULT_MODEL["anthropic"]
+        assert OpenDataSciConfig().model == PROVIDER_SPECS["anthropic"].default_model
 
     def test_default_secondary_provider_is_anthropic(self) -> None:
         assert OpenDataSciConfig().secondary_provider == "anthropic"
 
     def test_default_secondary_model_is_anthropic_provider_default(self) -> None:
-        assert OpenDataSciConfig().secondary_model == DEFAULT_SECONDARY_MODEL["anthropic"]
+        assert (
+            OpenDataSciConfig().secondary_model
+            == PROVIDER_SPECS["anthropic"].default_secondary_model
+        )
 
     def test_resolved_model_falls_back_to_provider_default(self) -> None:
         cfg = OpenDataSciConfig(provider="anthropic")
-        assert cfg.model == DEFAULT_MODEL["anthropic"]
+        assert cfg.model == PROVIDER_SPECS["anthropic"].default_model
 
     def test_resolved_model_uses_explicit_value(self) -> None:
         cfg = OpenDataSciConfig(provider="anthropic", model="claude-opus-5-5")
@@ -55,10 +58,11 @@ class TestAgentConfigDefaults:
 
 
 class TestResolvedSecondaryModelProvider:
-    def test_defaults_to_anthropic_whatever_the_main_provider(self) -> None:
-        cfg = OpenDataSciConfig(provider="openai")
-        assert cfg.secondary_provider == "anthropic"
-        assert cfg.secondary_model == DEFAULT_SECONDARY_MODEL["anthropic"]
+    @pytest.mark.parametrize("provider", Provider)
+    def test_defaults_to_the_main_provider(self, provider: Provider) -> None:
+        cfg = OpenDataSciConfig(provider=provider)
+        assert cfg.secondary_provider == provider
+        assert cfg.secondary_model == PROVIDER_SPECS[provider].default_secondary_model
 
     def test_uses_explicit_secondary_provider(self) -> None:
         cfg = OpenDataSciConfig(provider="anthropic", secondary_provider="openai")
@@ -66,7 +70,7 @@ class TestResolvedSecondaryModelProvider:
 
     def test_resolved_secondary_model_uses_config_default(self) -> None:
         cfg = OpenDataSciConfig(provider="anthropic", secondary_provider="openai")
-        assert cfg.secondary_model == DEFAULT_SECONDARY_MODEL["openai"]
+        assert cfg.secondary_model == PROVIDER_SPECS["openai"].default_secondary_model
 
     def test_resolved_secondary_model_uses_explicit_secondary_model(self) -> None:
         cfg = OpenDataSciConfig(
@@ -76,11 +80,11 @@ class TestResolvedSecondaryModelProvider:
         )
         assert cfg.secondary_model == "gpt-6-luna"
 
-    def test_explicit_secondary_model_keeps_the_default_secondary_provider(self) -> None:
+    def test_explicit_secondary_model_is_the_main_providers(self) -> None:
         cfg = OpenDataSciConfig(
             provider="openai", model="gpt-6.2-astra", secondary_model="gpt-6-luna"
         )
-        assert cfg.secondary_provider == "anthropic"
+        assert cfg.secondary_provider == "openai"
         assert cfg.secondary_model == "gpt-6-luna"
 
     @pytest.mark.parametrize(
@@ -95,16 +99,16 @@ class TestResolvedSecondaryModelProvider:
     def test_cross_provider_pairs(self, main_provider: str, secondary_provider: str) -> None:
         cfg = OpenDataSciConfig(provider=main_provider, secondary_provider=secondary_provider)  # type: ignore[arg-type]
         assert cfg.secondary_provider == secondary_provider
-        assert cfg.model == DEFAULT_MODEL[main_provider]
-        assert cfg.secondary_model == DEFAULT_SECONDARY_MODEL[secondary_provider]
+        assert cfg.model == PROVIDER_SPECS[main_provider].default_model
+        assert cfg.secondary_model == PROVIDER_SPECS[secondary_provider].default_secondary_model
 
     def test_explicit_model_is_kept_for_any_provider(self) -> None:
         cfg = OpenDataSciConfig(provider="bedrock", model="custom-model-id")
         assert cfg.model == "custom-model-id"
 
     def test_env_model_is_kept(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv("PROVIDER", "gemini")
-        monkeypatch.setenv("MODEL", "gemini-custom")
+        monkeypatch.setenv("OPENDATASCI_PROVIDER", "gemini")
+        monkeypatch.setenv("OPENDATASCI_MODEL", "gemini-custom")
         cfg = OpenDataSciConfig()
         assert (cfg.provider, cfg.model) == ("gemini", "gemini-custom")
 
@@ -124,12 +128,112 @@ class TestAgentConfigValidation:
             OpenDataSciConfig(secondary_provider="nonexistent")  # type: ignore[arg-type]
 
     def test_valid_providers_do_not_raise(self) -> None:
-        for provider in DEFAULT_MODEL:
+        for provider in Provider:
             OpenDataSciConfig(provider=provider)  # type: ignore[arg-type]
 
     def test_valid_secondary_providers_do_not_raise(self) -> None:
-        for provider in DEFAULT_MODEL:
+        for provider in Provider:
             OpenDataSciConfig(secondary_provider=provider)  # type: ignore[arg-type]
+
+
+class TestMisspelledSettings:
+    def test_an_unknown_argument_raises(self) -> None:
+        with pytest.raises(ValidationError, match="modle"):
+            OpenDataSciConfig(modle="gpt-6.2-sol")  # type: ignore[call-arg]
+
+    def test_the_error_does_not_show_the_value(self) -> None:
+        with pytest.raises(ValidationError) as exc_info:
+            OpenDataSciConfig(openai_api_kye="sk-secret")  # type: ignore[call-arg]
+        assert "sk-secret" not in str(exc_info.value)
+
+    def test_a_misspelled_dotenv_variable_raises(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / ".env").write_text("OPENDATASCI_MODLE=x\n")
+        with pytest.raises(ValidationError, match="modle"):
+            OpenDataSciConfig()
+
+    def test_the_rest_of_the_dotenv_file_is_the_apps_own(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / ".env").write_text(
+            "MODEL=theirs\nNAME=theirs\nAWS_ACCESS_KEY_ID=x\nOPENDATASCI_NAME=Ada\n"
+            "OPENAI_API_KEY=sk-x\n"
+        )
+        cfg = OpenDataSciConfig()
+        assert (cfg.name, cfg.model) == ("Ada", PROVIDER_SPECS["anthropic"].default_model)
+        assert cfg.openai_api_key == SecretStr("sk-x")
+
+
+class TestSecretsAreHidden:
+    def test_credentials_are_not_shown(self) -> None:
+        cfg = OpenDataSciConfig(
+            anthropic_api_key="s3cret-1",
+            openai_api_key="s3cret-2",
+            google_api_key="s3cret-3",
+            azure_api_key="s3cret-4",
+            database_connections={"sales": "postgresql://u:s3cret-5@h/db"},
+            fetch_url_credentials={"api.github.com": "Bearer s3cret-6"},
+            mcp_servers=[
+                MCPServerSpec(name="a", url="http://a", headers={"Authorization": "s3cret-7"})
+            ],
+        )
+        assert "s3cret" not in repr(cfg)
+        assert "s3cret" not in str(cfg)
+        dumped = cfg.model_dump(exclude={"mcp_servers"})
+        assert "s3cret" not in str(dumped)
+        assert "s3cret" not in cfg.model_dump_json(exclude={"mcp_servers"})
+        assert cfg.openai_api_key is not None
+        assert cfg.openai_api_key.get_secret_value() == "s3cret-2"
+
+
+class TestUpdated:
+    def test_what_follows_the_provider_is_worked_out_again(self) -> None:
+        cfg = OpenDataSciConfig(name="Ada").updated({"provider": "openai"})
+        assert (cfg.name, cfg.provider) == ("Ada", "openai")
+        assert cfg.model == PROVIDER_SPECS["openai"].default_model
+        assert cfg.secondary_provider == "openai"
+
+    def test_what_was_given_is_kept(self) -> None:
+        cfg = OpenDataSciConfig(model="mine", openai_api_key="k")
+        assert cfg.updated({"provider": "openai"}).model == "mine"
+        assert cfg.updated({"provider": "openai"}).openai_api_key == SecretStr("k")
+        assert cfg.provider == "anthropic"
+
+    @pytest.mark.parametrize(
+        "changes", [{"provider": "nope"}, {"autocompaction_threshold": 0}, {"naem": "Ada"}]
+    )
+    def test_changes_are_validated(self, changes: dict[str, object]) -> None:
+        with pytest.raises(ValidationError):
+            OpenDataSciConfig().updated(changes)
+
+
+class TestEnvironmentNames:
+    def test_the_host_apps_generic_variables_are_not_read(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        for name in ("PROVIDER", "MODEL", "NAME", "REGION"):
+            monkeypatch.setenv(name, "theirs")
+        cfg = OpenDataSciConfig()
+        assert cfg.provider == "anthropic"
+        assert cfg.name == "Sai"
+        assert cfg.aws_region == "us-east-1"
+
+    @pytest.mark.parametrize("field", OpenDataSciConfig.model_fields)
+    def test_env_name_is_the_vendors_or_prefixed(self, field: str) -> None:
+        vendors = {
+            "anthropic_api_key": "ANTHROPIC_API_KEY",
+            "openai_api_key": "OPENAI_API_KEY",
+            "google_api_key": "GOOGLE_API_KEY",
+            "azure_api_key": "AZURE_OPENAI_API_KEY",
+            "azure_endpoint": "AZURE_OPENAI_ENDPOINT",
+            "google_cloud_project": "GOOGLE_CLOUD_PROJECT",
+            "google_cloud_location": "GOOGLE_CLOUD_LOCATION",
+        }
+        expected = vendors.get(field, f"OPENDATASCI_{field.upper()}")
+        assert OpenDataSciConfig.env_name(field) == expected
 
 
 # ---------------------------------------------------------------------------
@@ -191,20 +295,50 @@ class TestAgentConfigFromYaml:
         f = tmp_path / "cfg.yaml"
         f.write_text("database_connections:\n  sales: postgresql+psycopg://u:p@h/db\n")
         cfg = OpenDataSciConfig.from_yaml(f)
-        assert cfg.database_connections == {"sales": "postgresql+psycopg://u:p@h/db"}
+        assert cfg.database_connections == {"sales": SecretStr("postgresql+psycopg://u:p@h/db")}
 
     def test_database_connections_from_the_environment(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setenv("DATABASE_CONNECTIONS", '{"sales": "postgresql://h/db"}')
-        assert OpenDataSciConfig().database_connections == {"sales": "postgresql://h/db"}
+        monkeypatch.setenv("OPENDATASCI_DATABASE_CONNECTIONS", '{"sales": "postgresql://h/db"}')
+        assert OpenDataSciConfig().database_connections == {"sales": SecretStr("postgresql://h/db")}
+
+    def test_sandboxed_code_reaches_the_common_data_hosts_by_default(self) -> None:
+        domains = OpenDataSciConfig().sandbox_allowed_domains
+        for host in ("github.com", "*.githubusercontent.com", "huggingface.co", "*.hf.co"):
+            assert host in domains
+        assert "*.finance.yahoo.com" in domains
+        assert "pypi.org" not in domains  # packages install through install_from_pypi
+
+    def test_sandbox_allowed_domains_from_the_environment(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("OPENDATASCI_SANDBOX_ALLOWED_DOMAINS", '["data.gov"]')
+        assert OpenDataSciConfig().sandbox_allowed_domains == ["data.gov"]
+
+    def test_fetch_url_has_no_credentials_by_default(self) -> None:
+        assert OpenDataSciConfig().fetch_url_credentials == {}
+
+    def test_loads_fetch_url_credentials(self, tmp_path: Path) -> None:
+        f = tmp_path / "cfg.yaml"
+        f.write_text("fetch_url_credentials:\n  api.github.com: Bearer ghp_x\n")
+        cfg = OpenDataSciConfig.from_yaml(f)
+        assert cfg.fetch_url_credentials == {"api.github.com": SecretStr("Bearer ghp_x")}
+
+    def test_fetch_url_credentials_from_the_environment(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("OPENDATASCI_FETCH_URL_CREDENTIALS", '{"*.kaggle.com": "Basic eA=="}')
+        assert OpenDataSciConfig().fetch_url_credentials == {
+            "*.kaggle.com": SecretStr("Basic eA==")
+        }
 
     def test_empty_yaml_yields_defaults(self, tmp_path: Path) -> None:
         f = tmp_path / "cfg.yaml"
         f.write_text("")
         cfg = OpenDataSciConfig.from_yaml(f)
         assert cfg.provider == "anthropic"
-        assert cfg.model == DEFAULT_MODEL["anthropic"]
+        assert cfg.model == PROVIDER_SPECS["anthropic"].default_model
 
     def test_accepts_path_object(self, tmp_path: Path) -> None:
         f = tmp_path / "cfg.yaml"
@@ -218,12 +352,24 @@ class TestAgentConfigFromYaml:
         cfg = OpenDataSciConfig.from_yaml(str(f))
         assert cfg.provider == "openai"
 
-    def test_unknown_keys_are_ignored(self, tmp_path: Path) -> None:
+    def test_unknown_keys_are_ignored_with_a_warning(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
         f = tmp_path / "cfg.yaml"
         f.write_text("provider: anthropic\nunknown_field: oops\n")
         cfg = OpenDataSciConfig.from_yaml(f)
         assert cfg.provider == "anthropic"
         assert not hasattr(cfg, "unknown_field")
+        assert "unknown_field" in caplog.text
+        assert "oops" not in caplog.text  # a misspelled API key setting holds a key
+
+    def test_known_keys_give_no_warning(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        f = tmp_path / "cfg.yaml"
+        f.write_text("provider: anthropic\n")
+        OpenDataSciConfig.from_yaml(f)
+        assert not caplog.records
 
     def test_non_mapping_yaml_raises_value_error(self, tmp_path: Path) -> None:
         f = tmp_path / "cfg.yaml"
@@ -303,7 +449,7 @@ class TestDeepLearning:
         assert OpenDataSciConfig().deep_learning is False
 
     def test_reads_the_environment_variable(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv("DEEP_LEARNING", "true")
+        monkeypatch.setenv("OPENDATASCI_DEEP_LEARNING", "true")
         assert OpenDataSciConfig().deep_learning is True
 
 

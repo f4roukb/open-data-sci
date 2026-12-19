@@ -13,6 +13,7 @@ from opendatasci.memory.chat_memory import (
     ChatTurnSummary,
 )
 from opendatasci.memory.plans import Plan
+from opendatasci.modes import AgentMode
 from opendatasci.skills.base import Skill, SkillFile
 
 
@@ -48,6 +49,11 @@ def _reduce_to_ongoing_turn(
     return add_messages(current_turn_messages, incoming_messages)  # type: ignore[arg-type, return-value]
 
 
+def _keep_latest(current: AgentMode, incoming: AgentMode) -> AgentMode:
+    """Allow several writes in one step (parallel ``switch_mode`` calls): the last one wins."""
+    return incoming
+
+
 @dataclass
 class BaseAgentState(ABC):
     """Base class for all agent states."""
@@ -73,13 +79,9 @@ class AgentState(BaseAgentState):
     # bundled file of it (e.g. ``references/x.md``) loaded alongside it.
     active_skills: list[Skill] = field(default_factory=list)
     active_skill_files: list[SkillFile] = field(default_factory=list)
-    is_plan_mode: bool = False
+    mode: Annotated[AgentMode, _keep_latest] = AgentMode.EXECUTION
     # Recorded by exit_plan_mode and recalled on every turn until /clear.
     plan: Plan | None = None
-    is_self_review_mode: bool = False
-    # Kept from one turn to the next, unlike plan and self-review modes.
-    is_notebook_mode: bool = False
-    is_computer_use_mode: bool = False
 
 
 @dataclass

@@ -89,24 +89,28 @@ class TestSaveGlobalMcpServers:
         save_global_mcp_servers(servers)
         assert load_global_mcp_servers() == servers
 
-    def test_writes_only_the_modes_a_server_is_off_in(self, _global_mcp_path: Path) -> None:
-        server = MCPServerSpec(name="a", url="http://x", enable_in_plan_mode=False)
-        save_global_mcp_servers([server])
-        entry = json.loads(_global_mcp_path.read_text())["mcpServers"]["a"]
-        assert entry == {"url": "http://x", "type": "http", "enable_in_plan_mode": False}
-
-    def test_mode_flags_round_trip_through_load(self, _global_mcp_path: Path) -> None:
+    def test_writes_the_modes_of_a_server_unless_every_one(self, _global_mcp_path: Path) -> None:
         servers = [
-            MCPServerSpec(
-                name="a",
-                url="http://x",
-                enable_in_execution_mode=False,
-                enable_in_plan_mode=False,
-                enable_in_self_review_mode=False,
-                enable_in_notebook_mode=False,
-            )
+            MCPServerSpec(name="a", url="http://a"),
+            MCPServerSpec(name="b", url="http://b", modes={"notebook", "plan"}),  # type: ignore[arg-type]
+            MCPServerSpec(name="c", url="http://c", modes=frozenset()),
         ]
         save_global_mcp_servers(servers)
+        saved = json.loads(_global_mcp_path.read_text())["mcpServers"]
+        assert "modes" not in saved["a"]
+        assert saved["b"]["modes"] == ["plan", "notebook"]
+        assert saved["c"]["modes"] == []
+        assert load_global_mcp_servers() == servers
+
+    def test_saves_who_a_server_is_for_unless_the_agent_only(self, _global_mcp_path: Path) -> None:
+        servers = [
+            MCPServerSpec(name="a", url="http://a"),
+            MCPServerSpec(name="b", url="http://b", available_to="all"),
+        ]
+        save_global_mcp_servers(servers)
+        saved = json.loads(_global_mcp_path.read_text())["mcpServers"]
+        assert "available_to" not in saved["a"]
+        assert saved["b"]["available_to"] == "all"
         assert load_global_mcp_servers() == servers
 
 

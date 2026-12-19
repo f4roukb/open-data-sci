@@ -5,16 +5,24 @@ import asyncio
 import json
 import os
 import shutil
+import socket
+import subprocess
 import sys
-import tempfile
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from opendatasci._utils.fs_utils import find_maybe_sensitive_paths
+from opendatasci._utils.fs_utils import (
+    find_maybe_sensitive_paths,
+    opendatasci_temp_dir,
+    session_temp_dir,
+    sessions_temp_dir,
+)
 from opendatasci.python_env.base import BasePythonEnv, PythonEnvSetupError
+from opendatasci.sandbox import desktop as desktop_module
 from opendatasci.sandbox.base import (
     PAYLOAD_SENTINEL,
     StatefulExecResult,
@@ -25,9 +33,29 @@ from opendatasci.sandbox.desktop import (
     DesktopIPythonSandbox,
     DesktopSandbox,
     DesktopSandboxFactory,
+    DesktopSandboxPolicy,
     _KernelDiedError,
     check_sandbox_dependencies,
 )
+
+# Captured before the fixture below replaces it in every test.
+_REAL_HOST_GIT_IDENTITY = desktop_module._host_git_identity
+
+
+@pytest.fixture(autouse=True)
+def _isolated_sandbox_state(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    """Keep the real ~/.opendatasci untouched and the process-wide network
+    state (allowlist, runtime manager) fresh for every test."""
+    cache = tmp_path_factory.mktemp("cache")
+    monkeypatch.setattr(desktop_module, "sandbox_cache_dir", lambda: cache)
+    monkeypatch.setattr(desktop_module, "_manager_initialized", False)
+    monkeypatch.setattr(desktop_module, "_allowed_domains", [])
+    monkeypatch.setattr(desktop_module, "_host_git_identity", AsyncMock(return_value={}))
+    monkeypatch.setattr(desktop_module.SandboxManager, "initialize", AsyncMock())
+    monkeypatch.setattr(desktop_module.SandboxManager, "update_config", MagicMock())
+    return cache
 
 
 def _mock_proc(stdout_lines: list[bytes], stderr: bytes = b"", returncode: int = 0) -> MagicMock:
@@ -397,6 +425,20 @@ class TestRunSubprocessCancellation:
             shutil.rmtree(sandbox._policy.session_dir, ignore_errors=True)
 
 
+class TestRunSubprocessStdin:
+    async def test_commands_get_no_stdin(self) -> None:
+        # Not the TUI's terminal: a prompting command would hang on it or
+        # steal the user's keystrokes.
+        sandbox = DesktopSandbox(workspace_path=None)
+        try:
+            spawn = AsyncMock(return_value=_mock_proc(stdout_lines=[]))
+            with patch("opendatasci.sandbox.desktop.asyncio.create_subprocess_shell", spawn):
+                await sandbox._run_subprocess("cat", env={}, cwd=".")
+            assert spawn.await_args.kwargs["stdin"] == asyncio.subprocess.DEVNULL
+        finally:
+            shutil.rmtree(sandbox._policy.session_dir, ignore_errors=True)
+
+
 # ---------------------------------------------------------------------------
 # DesktopSandbox._drain_stdout / _run_subprocess: streaming stdout into a
 # per-line callback (the mechanism a background task's push_activity hooks
@@ -595,33 +637,19 @@ class TestInternalStateIsReadOnly:
     """``sandbox_runtime`` is stubbed in unit tests, so read the config's arguments."""
 
     @staticmethod
-    def _config(sandbox: DesktopSandbox, cli: bool = False) -> dict:
+    def _config(sandbox: DesktopSandbox) -> dict:
         with patch("opendatasci.sandbox.desktop.SandboxRuntimeConfig", side_effect=dict):
-            return sandbox._policy.config(cli=cli)  # type: ignore[return-value]
+            return sandbox._policy.config()  # type: ignore[return-value]
 
     @classmethod
-    def _filesystem(cls, sandbox: DesktopSandbox, cli: bool = False) -> dict:
-        return cls._config(sandbox, cli)["filesystem"]
+    def _filesystem(cls, sandbox: DesktopSandbox) -> dict:
+        return cls._config(sandbox)["filesystem"]
 
-    def test_only_cli_commands_reach_the_network(self, tmp_path: Path) -> None:
+    def test_config_denies_writes_to_opendatasci(self, tmp_path: Path) -> None:
         sandbox = DesktopSandbox(workspace_path=tmp_path)
         try:
-            assert self._config(sandbox)["network"]["allowed_domains"] == []
-            assert {"github.com"} <= set(
-                self._config(sandbox, cli=True)["network"]["allowed_domains"]
-            )
-        finally:
-            shutil.rmtree(sandbox._policy.session_dir, ignore_errors=True)
-
-    @pytest.mark.parametrize("cli", [False, True])
-    def test_config_denies_writes_to_opendatasci(self, tmp_path: Path, cli: bool) -> None:
-        sandbox = DesktopSandbox(workspace_path=tmp_path)
-        try:
-            filesystem = self._filesystem(sandbox, cli)
-            assert filesystem["deny_write"] == [
-                str(tmp_path / ".opendatasci"),
-                str(_agent_messaging_dir()),
-            ]
+            filesystem = self._filesystem(sandbox)
+            assert str(tmp_path / ".opendatasci") in filesystem["deny_write"]
             assert str(tmp_path) in filesystem["allow_write"]
         finally:
             shutil.rmtree(sandbox._policy.session_dir, ignore_errors=True)
@@ -632,21 +660,6 @@ class TestInternalStateIsReadOnly:
         try:
             self._filesystem(sandbox)
             assert (tmp_path / ".opendatasci").is_dir()
-        finally:
-            shutil.rmtree(sandbox._policy.session_dir, ignore_errors=True)
-
-    def test_no_workspace_still_protects_agent_messaging(self) -> None:
-        sandbox = DesktopSandbox(workspace_path=None)
-        try:
-            assert self._filesystem(sandbox)["deny_write"] == [str(_agent_messaging_dir())]
-        finally:
-            shutil.rmtree(sandbox._policy.session_dir, ignore_errors=True)
-
-    def test_agent_messaging_is_unreadable_and_exists(self, tmp_path: Path) -> None:
-        sandbox = DesktopSandbox(workspace_path=tmp_path)
-        try:
-            assert str(_agent_messaging_dir()) in self._filesystem(sandbox)["deny_read"]
-            assert _agent_messaging_dir().is_dir()  # deny rules need the path to exist
         finally:
             shutil.rmtree(sandbox._policy.session_dir, ignore_errors=True)
 
@@ -663,18 +676,62 @@ class TestInternalStateIsReadOnly:
         finally:
             shutil.rmtree(sandbox._policy.session_dir, ignore_errors=True)
 
-    def test_session_folder_is_in_the_desktop_session_temp_dir(self) -> None:
-        from opendatasci._utils.fs_utils import desktop_session_temp_dir
 
-        sandbox = DesktopSandbox(workspace_path=None)
-        try:
-            assert sandbox._policy.session_dir.parent == desktop_session_temp_dir() / "sandboxes"
-        finally:
-            shutil.rmtree(sandbox._policy.session_dir, ignore_errors=True)
+class TestSessionsAreIsolated:
+    """A sandbox's code sees its own session's temp folder, of all OpenDataSci's."""
+
+    @pytest.fixture(autouse=True)
+    def _system_tmp(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+
+    @staticmethod
+    def _filesystem(sandbox: DesktopSandbox) -> dict:
+        return TestInternalStateIsReadOnly._filesystem(sandbox)
+
+    def test_its_folder_is_in_the_sessions(self) -> None:
+        session = session_temp_dir("t", "s")
+        sandbox = DesktopSandbox(session_temp_dir=session)
+        assert sandbox._policy.session_dir.parent == session / "sandboxes"
+        sandbox._policy.remove()
+        assert session.is_dir()
+        assert not sandbox._policy.session_dir.exists()
+
+    def test_without_a_session_it_gets_a_folder_removed_with_it(self) -> None:
+        sandbox = DesktopSandbox()
+        own = sandbox._policy.session_temp_dir
+        assert own.parent == sessions_temp_dir()
+        sandbox._policy.remove()
+        assert not own.exists()
+
+    async def test_linux_hides_everything_and_mounts_its_own_back(self) -> None:
+        sandbox = DesktopSandbox(session_temp_dir=session_temp_dir("t", "s"))
+        policy = sandbox._policy
+        wrap = AsyncMock(return_value="bwrap --tmpfs /x --dev /dev -- bash -c true")
+        with (
+            patch("opendatasci.sandbox.desktop.get_platform", return_value="linux"),
+            patch.object(desktop_module.SandboxManager, "wrap_with_sandbox", wrap),
+        ):
+            assert str(opendatasci_temp_dir()) in self._filesystem(sandbox)["deny_read"]
+            wrapped = await policy.wrap("true")
+        session, own = policy.session_temp_dir.resolve(), policy.session_dir.resolve()
+        assert wrapped == (
+            f"bwrap --tmpfs /x --dev /dev --ro-bind {session} {session} --bind {own} {own} "
+            "-- bash -c true"
+        )
+
+    def test_macos_hides_each_other_session_and_agent_messaging(self) -> None:
+        sandbox = DesktopSandbox(session_temp_dir=session_temp_dir("t", "s"))
+        with patch("opendatasci.sandbox.desktop.get_platform", return_value="macos"):
+            self._filesystem(sandbox)
+            later = session_temp_dir("t", "later")  # seen although the rules were built before
+            filesystem = self._filesystem(sandbox)
+        for rule in ("deny_read", "deny_write"):
+            assert {str(later), str(_agent_messaging_dir())} <= set(filesystem[rule])
+            assert str(sandbox._policy.session_temp_dir) not in filesystem[rule]
 
 
 def _agent_messaging_dir() -> Path:
-    return Path(tempfile.gettempdir()) / "opendatasci" / "agent_messaging"
+    return opendatasci_temp_dir() / "agent_messaging"
 
 
 # ---------------------------------------------------------------------------
@@ -694,9 +751,9 @@ class TestPinnedBehaviour:
         shutil.rmtree(sandbox._policy.session_dir, ignore_errors=True)
 
     @staticmethod
-    def _config(sandbox: DesktopSandbox, cli: bool) -> dict:
+    def _config(sandbox: DesktopSandbox) -> dict:
         with patch("opendatasci.sandbox.desktop.SandboxRuntimeConfig", side_effect=dict):
-            return sandbox._policy.config(cli=cli)  # type: ignore[return-value]
+            return sandbox._policy.config()  # type: ignore[return-value]
 
     @staticmethod
     async def _run(
@@ -712,37 +769,34 @@ class TestPinnedBehaviour:
             result = await getattr(sandbox, method)(arg)
         return wrap, result
 
-    def test_python_and_commands_share_one_filesystem_policy(
-        self, sandbox: DesktopSandbox, tmp_path: Path
+    def test_filesystem_policy(
+        self, sandbox: DesktopSandbox, tmp_path: Path, _isolated_sandbox_state: Path
     ) -> None:
-        messaging = str(_agent_messaging_dir())
-        expected = {
-            "deny_read": [*find_maybe_sensitive_paths(Path("/envs/x/bin/python")), messaging],
-            "allow_write": [str(tmp_path), str(sandbox._policy.session_dir)],
-            "deny_write": [str(tmp_path / ".opendatasci"), messaging],
-        }
-        assert self._config(sandbox, cli=False)["filesystem"] == expected
-        assert self._config(sandbox, cli=True)["filesystem"] == expected
-
-    def test_python_is_offline_and_commands_reach_only_githubs_hosts(
-        self, sandbox: DesktopSandbox
-    ) -> None:
-        assert self._config(sandbox, cli=False)["network"] == {
-            "allowed_domains": [],
-            "denied_domains": [],
-        }
-        assert self._config(sandbox, cli=True)["network"] == {
-            "allowed_domains": [
-                "github.com",
-                "api.github.com",
-                "codeload.github.com",
-                "objects.githubusercontent.com",
-                "raw.githubusercontent.com",
+        cache = _isolated_sandbox_state
+        with patch("opendatasci.sandbox.desktop.get_platform", return_value="linux"):
+            filesystem = self._config(sandbox)["filesystem"]
+        hidden = str(opendatasci_temp_dir())
+        assert filesystem == {
+            "deny_read": [
+                *find_maybe_sensitive_paths(Path("/envs/x/bin/python"), readable=[cache]),
+                hidden,
             ],
-            "denied_domains": [],
+            "allow_write": [str(tmp_path), str(sandbox._policy.session_dir), str(cache)],
+            "deny_write": [str(tmp_path / ".opendatasci"), hidden],
         }
 
-    async def test_python_runs_the_runner_offline_in_the_workspace(
+    def test_temporary_files_go_to_the_session_folder(
+        self, sandbox: DesktopSandbox, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The host's temp folders aren't writable in the sandbox; without this,
+        # tempfile falls back to the working directory: the user's workspace.
+        for name in ("TMPDIR", "TEMP", "TMP"):
+            monkeypatch.setenv(name, "/not/writable")
+        env = sandbox._policy.env()
+        session = str(sandbox._policy.session_dir)
+        assert (env["TMPDIR"], env["TEMP"], env["TMP"]) == (session, session, session)
+
+    async def test_python_runs_the_runner_in_the_workspace(
         self, sandbox: DesktopSandbox, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setenv("OPENAI_API_KEY", "secret")
@@ -750,7 +804,7 @@ class TestPinnedBehaviour:
         wrap, result = await self._run(sandbox, "execute_python", "print(1)", run)
         assert result.success  # type: ignore[attr-defined]
         assert wrap.await_args.args[0] == f"/envs/x/bin/python {sandbox._runner_path}"
-        assert wrap.await_args.kwargs["custom_config"]["network"]["allowed_domains"] == []
+        assert wrap.await_args.kwargs["custom_config"] == self._config(sandbox)
         assert run.await_args.args[0] == f"WRAPPED[/envs/x/bin/python {sandbox._runner_path}]"
         assert run.await_args.kwargs["cwd"] == str(tmp_path)
         env = run.await_args.kwargs["env"]
@@ -765,9 +819,7 @@ class TestPinnedBehaviour:
         wrap, result = await self._run(sandbox, "execute_command", "ls -la", run)
         assert result.success  # type: ignore[attr-defined]
         assert wrap.await_args.args[0] == "ls -la"
-        assert {"github.com"} <= set(
-            wrap.await_args.kwargs["custom_config"]["network"]["allowed_domains"]
-        )
+        assert wrap.await_args.kwargs["custom_config"] == self._config(sandbox)
         assert run.await_args.args[0] == "WRAPPED[ls -la]"
         assert run.await_args.kwargs["cwd"] == str(tmp_path)
         assert "OPENAI_API_KEY" not in run.await_args.kwargs["env"]
@@ -812,6 +864,322 @@ class TestPinnedBehaviour:
         finally:
             shutil.rmtree(sandbox._policy.session_dir, ignore_errors=True)
         assert run.await_args.args[0].startswith("GPU[") is expose
+
+
+# ---------------------------------------------------------------------------
+# Network: one allowlist for the process, grown by approval; blocked hosts reported
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def sandbox(tmp_path: Path) -> Iterator[DesktopSandbox]:
+    sandbox = DesktopSandbox(
+        workspace_path=tmp_path,
+        python_executable=Path("/envs/x/bin/python"),
+        allowed_domains=["github.com", "*.hf.co"],
+    )
+    yield sandbox
+    shutil.rmtree(sandbox._policy.session_dir, ignore_errors=True)
+
+
+def _network(policy: DesktopSandboxPolicy) -> dict:
+    with patch("opendatasci.sandbox.desktop.SandboxRuntimeConfig", side_effect=dict):
+        return policy.config()["network"]  # type: ignore[index]
+
+
+class TestNetwork:
+    def test_code_reaches_only_the_allowed_domains_and_may_serve_locally(
+        self, sandbox: DesktopSandbox
+    ) -> None:
+        assert _network(sandbox._policy) == {
+            "allowed_domains": ["github.com", "*.hf.co"],
+            "denied_domains": [],
+            # macOS: lets a server bind localhost, where the user can open it.
+            "allow_local_binding": True,
+        }
+
+    def test_with_no_domain_allowed_requests_still_go_through_the_filter(
+        self, tmp_path: Path
+    ) -> None:
+        # The runtime sends code's requests through its filtering proxy only when
+        # some domain is allowed; without it they fail before the filter, and the
+        # run can't say what was blocked. A reserved name keeps it wired.
+        bare = DesktopSandbox(workspace_path=tmp_path)
+        try:
+            assert _network(bare._policy)["allowed_domains"] == ["nothing.invalid"]
+            assert bare.disallowed_domains(["nothing.invalid"]) == ["nothing.invalid"]
+        finally:
+            shutil.rmtree(bare._policy.session_dir, ignore_errors=True)
+
+    def test_the_sandbox_controls_network_per_domain(self, sandbox: DesktopSandbox) -> None:
+        assert sandbox.controls_network
+
+    @pytest.mark.parametrize(
+        ("domain", "allowed"),
+        [
+            ("github.com", True),
+            ("api.github.com", False),  # no wildcard for github.com
+            ("cdn.hf.co", True),
+            ("cas-bridge.xethub.hf.co", True),
+            ("hf.co", False),  # *.hf.co is subdomains only, as in the runtime
+            ("GitHub.com", True),
+            ("data.gov", False),
+        ],
+    )
+    def test_disallowed_domains_follow_the_runtimes_patterns(
+        self, sandbox: DesktopSandbox, domain: str, allowed: bool
+    ) -> None:
+        assert sandbox.disallowed_domains([domain]) == ([] if allowed else [domain])
+
+    async def test_allowed_domains_apply_to_every_sandbox_in_the_process(
+        self, sandbox: DesktopSandbox, tmp_path: Path
+    ) -> None:
+        other = DesktopSandbox(workspace_path=tmp_path)
+        try:
+            await sandbox.allow_domains(["data.gov"])
+            assert other.disallowed_domains(["data.gov", "github.com"]) == []
+            assert "data.gov" in _network(other._policy)["allowed_domains"]
+        finally:
+            shutil.rmtree(other._policy.session_dir, ignore_errors=True)
+
+    async def test_allowing_a_domain_updates_the_running_runtime(
+        self, sandbox: DesktopSandbox
+    ) -> None:
+        with patch("opendatasci.sandbox.desktop.SandboxRuntimeConfig", side_effect=dict):
+            await sandbox._policy.prepare()
+            await sandbox.allow_domains(["data.gov"])
+        config = desktop_module.SandboxManager.update_config.call_args.args[0]
+        assert "data.gov" in config["network"]["allowed_domains"]
+
+    async def test_preparing_registers_its_domains_and_a_blocked_host_recorder(
+        self, sandbox: DesktopSandbox
+    ) -> None:
+        with patch("opendatasci.sandbox.desktop.SandboxRuntimeConfig", side_effect=dict):
+            await sandbox._policy.prepare()
+        initialize = desktop_module.SandboxManager.initialize
+        assert initialize.await_args.args[0]["network"]["allowed_domains"] == [
+            "github.com",
+            "*.hf.co",
+        ]
+        assert initialize.await_args.kwargs["sandbox_ask_callback"] is not None
+
+    @pytest.mark.parametrize(
+        ("method", "arg", "stdout"),
+        [
+            ("execute_python", "print(1)", f'{PAYLOAD_SENTINEL}{{"success": true}}'),
+            ("execute_command", "curl https://data.gov", "out"),
+        ],
+    )
+    async def test_hosts_blocked_while_running_are_reported(
+        self, sandbox: DesktopSandbox, method: str, arg: str, stdout: str
+    ) -> None:
+        with patch("opendatasci.sandbox.desktop.SandboxRuntimeConfig", side_effect=dict):
+            await sandbox._policy.prepare()
+        ask = desktop_module.SandboxManager.initialize.await_args.kwargs["sandbox_ask_callback"]
+
+        runs = 0
+
+        async def run(*args: object, **kwargs: object) -> tuple[str, str, int]:
+            nonlocal runs
+            runs += 1
+            if runs == 1:  # only the first run tries unapproved hosts
+                assert await ask(SimpleNamespace(host="data.gov", port=443)) is False
+                await ask(SimpleNamespace(host="kaggle.com", port=443))
+                await ask(SimpleNamespace(host="data.gov", port=80))
+            return stdout, "", 0
+
+        with (
+            patch.object(sandbox, "_run_subprocess", side_effect=run),
+            patch.object(sandbox._policy, "wrap", AsyncMock(return_value="wrapped")),
+        ):
+            first = await getattr(sandbox, method)(arg)
+            second = await getattr(sandbox, method)(arg)
+        assert first.blocked_domains == ["data.gov", "kaggle.com"]
+        assert second.blocked_domains == []  # each run reports only its own
+
+    async def test_a_run_reports_nothing_when_nothing_was_blocked(
+        self, sandbox: DesktopSandbox
+    ) -> None:
+        with (
+            patch.object(sandbox, "_run_subprocess", AsyncMock(return_value=("out", "", 0))),
+            patch.object(sandbox._policy, "wrap", AsyncMock(return_value="wrapped")),
+            patch.object(sandbox, "_ensure_initialized", AsyncMock()),
+        ):
+            result = await sandbox.execute_command("ls")
+        assert result.blocked_domains == []
+
+
+# ---------------------------------------------------------------------------
+# Tools find their configuration in folders the sandbox owns
+# ---------------------------------------------------------------------------
+
+
+class TestToolConfiguration:
+    def test_caches_persist_in_the_sandbox_cache_folder(
+        self, sandbox: DesktopSandbox, _isolated_sandbox_state: Path
+    ) -> None:
+        cache = _isolated_sandbox_state
+        env = sandbox._policy.env()
+        assert env["XDG_CACHE_HOME"] == str(cache)  # Hugging Face, PyTorch, pip, ...
+        assert env["MPLCONFIGDIR"] == str(cache / "matplotlib")
+
+    async def test_git_gets_a_global_config_with_only_the_users_identity(
+        self, sandbox: DesktopSandbox
+    ) -> None:
+        desktop_module._host_git_identity.return_value = {  # type: ignore[attr-defined]
+            "name": "Ada Lovelace",
+            "email": "ada@example.com",
+        }
+        await sandbox._policy.prepare()
+        env = sandbox._policy.env()
+        gitconfig = Path(env["GIT_CONFIG_GLOBAL"])
+        assert gitconfig.parent == sandbox._policy.session_dir
+        assert gitconfig.read_text() == (
+            "[user]\n\tname = Ada Lovelace\n\temail = ada@example.com\n"
+        )
+        assert env["GIT_TERMINAL_PROMPT"] == "0"  # fail, don't wait for a password
+
+    @pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+    @pytest.mark.parametrize("name", ['Ada "The Countess" #1', "Ada; Lovelace", "  Ada \\ L  "])
+    async def test_names_git_would_misread_are_quoted(
+        self, sandbox: DesktopSandbox, name: str
+    ) -> None:
+        desktop_module._host_git_identity.return_value = {"name": name}  # type: ignore[attr-defined]
+        await sandbox._policy.prepare()
+        read = subprocess.run(
+            ["git", "config", "--file", str(sandbox._policy.gitconfig_path), "user.name"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert read.stdout == name + "\n"
+
+    async def test_without_an_identity_git_still_gets_an_empty_config(
+        self, sandbox: DesktopSandbox
+    ) -> None:
+        await sandbox._policy.prepare()
+        assert Path(sandbox._policy.env()["GIT_CONFIG_GLOBAL"]).read_text() == ""
+
+    async def test_the_host_identity_is_read_with_git_itself(self) -> None:
+        async def fake_exec(*argv: str, **kwargs: object) -> MagicMock:
+            proc = MagicMock()
+            value = {"user.name": b"Ada\n", "user.email": b""}[argv[-1]]
+            proc.communicate = AsyncMock(return_value=(value, b""))
+            proc.returncode = 0 if value else 1
+            return proc
+
+        with patch("opendatasci.sandbox.desktop.asyncio.create_subprocess_exec", fake_exec):
+            assert await _REAL_HOST_GIT_IDENTITY() == {"name": "Ada"}
+
+    async def test_a_host_without_git_has_no_identity(self) -> None:
+        with patch(
+            "opendatasci.sandbox.desktop.asyncio.create_subprocess_exec",
+            AsyncMock(side_effect=FileNotFoundError),
+        ):
+            assert await _REAL_HOST_GIT_IDENTITY() == {}
+
+
+# ---------------------------------------------------------------------------
+# Exposing a port: a server the command starts, reachable on the host's localhost
+# ---------------------------------------------------------------------------
+
+
+def _free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+class TestExposePort:
+    async def _serve(
+        self, sandbox: DesktopSandbox, port: int, platform: str = "linux"
+    ) -> tuple[AsyncMock, AsyncMock, object]:
+        wrap = AsyncMock(side_effect=lambda command: f"WRAPPED[{command}]")
+        run = AsyncMock(return_value=("", "", 0))
+        with (
+            patch.object(sandbox, "_ensure_initialized", AsyncMock()),
+            patch.object(sandbox, "_run_subprocess", run),
+            patch.object(sandbox._policy, "wrap", wrap),
+            patch("opendatasci.sandbox.desktop.get_platform", return_value=platform),
+        ):
+            result = await sandbox.execute_command("streamlit run app.py", expose_port=port)
+        return wrap, run, result
+
+    def test_the_desktop_sandbox_can_expose_ports(self, sandbox: DesktopSandbox) -> None:
+        assert sandbox.can_expose_ports
+
+    async def test_linux_relays_a_host_socket_to_the_server_inside(
+        self, sandbox: DesktopSandbox
+    ) -> None:
+        port = _free_port()
+        wrap, run, result = await self._serve(sandbox, port)
+        assert result.success  # type: ignore[attr-defined]
+        [fd] = run.await_args.kwargs["pass_fds"]
+        forwarder = sandbox._policy.session_dir / "port_forwarder.py"
+        assert wrap.await_args.args[0] == (
+            f"/envs/x/bin/python -I {forwarder} {fd} {port} & streamlit run app.py"
+        )
+
+    async def test_the_host_socket_listens_on_localhost_only_while_it_runs(
+        self, sandbox: DesktopSandbox
+    ) -> None:
+        port = _free_port()
+        seen: list[tuple[str, int]] = []
+
+        async def run(*args: object, pass_fds: tuple[int, ...], **kwargs: object) -> tuple:
+            listener = socket.socket(fileno=os.dup(pass_fds[0]))
+            seen.append(listener.getsockname())
+            listener.close()
+            return "", "", 0
+
+        with (
+            patch.object(sandbox, "_ensure_initialized", AsyncMock()),
+            patch.object(sandbox, "_run_subprocess", side_effect=run),
+            patch.object(sandbox._policy, "wrap", AsyncMock(side_effect=lambda c: c)),
+            patch("opendatasci.sandbox.desktop.get_platform", return_value="linux"),
+        ):
+            await sandbox.execute_command("serve", expose_port=port)
+        assert seen == [("127.0.0.1", port)]
+        with socket.socket() as again:  # released afterwards
+            again.bind(("127.0.0.1", port))
+
+    async def test_a_port_already_in_use_is_reported_without_running(
+        self, sandbox: DesktopSandbox
+    ) -> None:
+        with socket.socket() as busy:
+            busy.bind(("127.0.0.1", 0))
+            busy.listen()
+            _, run, result = await self._serve(sandbox, busy.getsockname()[1])
+        assert not result.success  # type: ignore[attr-defined]
+        assert "already in use" in result.error  # type: ignore[attr-defined]
+        run.assert_not_awaited()
+
+    async def test_macos_needs_no_relay(self, sandbox: DesktopSandbox) -> None:
+        # sandbox-exec shares the host's network: the server binds localhost itself.
+        wrap, run, result = await self._serve(sandbox, _free_port(), platform="macos")
+        assert wrap.await_args.args[0] == "streamlit run app.py"
+        assert run.await_args.kwargs["pass_fds"] == ()
+
+    async def test_without_a_port_nothing_is_relayed(self, sandbox: DesktopSandbox) -> None:
+        run = AsyncMock(return_value=("", "", 0))
+        with (
+            patch.object(sandbox, "_ensure_initialized", AsyncMock()),
+            patch.object(sandbox, "_run_subprocess", run),
+            patch.object(sandbox._policy, "wrap", AsyncMock(side_effect=lambda c: c)),
+        ):
+            await sandbox.execute_command("ls")
+        assert run.await_args.args[0] == "ls"
+        assert run.await_args.kwargs["pass_fds"] == ()
+
+    async def test_subprocesses_inherit_the_passed_descriptors(self) -> None:
+        sandbox = DesktopSandbox(workspace_path=None)
+        try:
+            spawn = AsyncMock(return_value=_mock_proc(stdout_lines=[]))
+            with patch("opendatasci.sandbox.desktop.asyncio.create_subprocess_shell", spawn):
+                await sandbox._run_subprocess("cat", env={}, cwd=".", pass_fds=(7,))
+            assert spawn.await_args.kwargs["pass_fds"] == (7,)
+        finally:
+            shutil.rmtree(sandbox._policy.session_dir, ignore_errors=True)
 
 
 # ---------------------------------------------------------------------------

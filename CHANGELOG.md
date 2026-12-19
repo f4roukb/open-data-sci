@@ -11,14 +11,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `query_database` tool: on the desktop, the agent queries your databases (`database_connections`, name → SQLAlchemy URL) outside the sandbox and gets results as Parquet in the workspace; it never sees the credentials.
 - Managed `uv` Python environment for desktop runs, built on first launch with the core data science stack and optional deep-learning frameworks (`deep_learning` config, off by default).
 - `install_from_pypi` tool to add packages from a trusted allowlist, and a `python-environment` skill (desktop only) describing the environment.
+- `view_image` tool: on the desktop, the agent looks at image files, such as the charts it makes.
 - `read_file`, `edit_file` and `write_file` tools, which refuse to overwrite changes the agent hasn't read.
 - Agents in the same workspace can find and message each other with `list_agents` and `message_agent`, and workers can too.
 - AWS backends for stateless, multi-tenant deployments (`aws` extra): S3 workspace, skill store and MCP server store, DynamoDB context and background tasks, and an AgentCore sandbox.
 - `assume_role_session` runs the AWS sandbox and stores with a tenant's own IAM role.
-- Serve an agent over the A2A protocol with the new `a2a` extra.
+- Serve an agent over the A2A protocol (`opendatasci.api.a2a`).
 - The agent can write and improve skills under `.opendatasci/skills/`.
 - Skills can be limited to some modes with `opendatasci-modes: desktop` in their metadata.
-- MCP servers can be limited to some agentic modes with `enable_in_execution_mode`, `enable_in_plan_mode`, `enable_in_self_review_mode`, `enable_in_notebook_mode` and `enable_in_computer_use_mode` (all on by default), in `mcp.json`, `MCPServerSpec` or the TUI's `/config` → Integrations → MCP Servers, where selecting a server now opens its modes and Remove.
+- Workers can search the web, fetch URLs, search and list the workspace's files, and list the Python packages they have.
+- `available_to` says who gets an MCP server's tools: `agent` (the default), `workers` or `all`, in `mcp.json`, `MCPServerSpec` or `/config`.
+- MCP servers can be limited to some agentic modes with `modes`, a list of `execution`, `plan`, `self_review`, `notebook` and `computer_use` (all of them by default), in `mcp.json`, `MCPServerSpec` or the TUI's `/config` → Integrations → MCP Servers, where selecting a server now opens its modes and Remove.
 - Model API rejections and refusals are logged at ERROR level.
 - Local models: Qwen 3.5 up to Qwen 4 on `ollama` and `openai_compatible_server`.
 - Most settings are now editable in `/config`, including API keys and provider settings.
@@ -30,14 +33,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `/config` edits settings in place: Enter flips an on/off setting, and a typed value is edited in its row (Enter sets it, Escape keeps the original). Leaving with changes asks to save, discard or keep editing.
 - Notebook mode (desktop): `switch_mode(mode="notebook")` has the agent write and run `.ipynb` notebooks in `opendatasci/notebooks/`, cell by cell, each in its own sandboxed IPython kernel, with the `list_notebooks`, `grep_notebook`, `read_notebook`, `read_notebook_cell`, `edit_notebook_cell`, `modify_notebook_cell_type`, `delete_notebook_cell`, `move_notebook_cell`, `clear_notebook_outputs`, `execute_notebook_cell`, `interrupt_notebook_kernel` and `restart_notebook_kernel` tools; running a cell asks for approval as `execute` does, and deleting a cell asks for approval unless the user asked for it. `HumanApprovalBaseManager.ask_for_approval` asks to approve an action the caller describes itself. The pause payloads are the `ApprovalRequest` and `InputRequest` models (`opendatasci.agents.interrupts`), stored as plain JSON. `Agent(notebook_manager=...)` with `BaseNotebookManager` / `DesktopIPythonNotebookManager`; `nbformat` is a new dependency.
 - Notebooks changed by the user or another agent while the agent works on them keep their changes: saves are conditional and made again on the newer version, and the agent can replace, delete or run a cell only as it last read or wrote it.
-- `desktop_notebook_cell_timeout` (`NOTEBOOK_CELL_TIMEOUT`, "Notebook cell timeout" in `/config` under Sandbox) sets how long a notebook cell may run before it is interrupted, separately from `execute`'s commands.
+- `desktop_notebook_cell_timeout` (`OPENDATASCI_DESKTOP_NOTEBOOK_CELL_TIMEOUT`, "Notebook cell timeout" in `/config` under Sandbox) sets how long a notebook cell may run before it is interrupted, separately from `execute`'s commands.
 - Computer use mode (desktop, macOS and Linux): `switch_mode(mode="computer_use")` lets the agent open a workspace file or folder on your screen in the app it names (`open_file_on_screen`, e.g. a notebook in VS Code), list your windows (`list_desktop_windows`, macOS) and take screenshots it then sees (`take_screenshot`). Opening an app and taking a screenshot ask for approval unless you asked for them. `Agent(computer_use_manager=...)` with `BaseComputerUseManager`, `LinuxComputerUseManager`, `MacOSComputerUseManager` and `create_computer_use_manager` (`opendatasci.computer_use`). Tools can leave messages for the model after their step in a `ToolOutputQueue` (`ToolOutputMessage`, origin `tool`). `jeepney` is a new dependency.
 - `/when-done <message>` in the TUI sends a message only once the agent has given its final answer, after anything else queued. `/compact <instructions>` says what the summary must keep (`Agent.compact_chat_history(instructions=...)`). Both show a hint of what to type after them.
 - The system prompt describes what each mode is for and what it lets the agent do, so the agent picks the right one.
-- `BaseStatefulSandbox` keeps variables between calls and returns nbformat outputs; `DesktopIPythonSandbox` runs IPython in the desktop sandbox, offline. The agent's environment now includes `ipython`.
+- `BaseStatefulSandbox` keeps variables between calls and returns nbformat outputs; `DesktopIPythonSandbox` runs IPython in the desktop sandbox. The agent's environment now includes `ipython`.
+- Desktop sandboxed code reaches the domains in `sandbox_allowed_domains` (GitHub, Hugging Face, arXiv and Yahoo Finance by default), and the agent can ask you for more with `execute`'s `network_domains`, for the rest of the session. Results list the hosts a run was blocked from (`SandboxExecResult.blocked_domains`). Sandboxes opt in with `controls_network`, `disallowed_domains()` and `allow_domains()`; `allowed_domains` on `DesktopSandbox`, `DesktopSandboxFactory`, `DesktopIPythonSandbox` and `DesktopIPythonNotebookManager`.
+- `execute(..., serve_port=N)` starts a server (Streamlit, Dash, ...) you open at `http://127.0.0.1:N`; `execute_command(..., expose_port=N)` where `can_expose_ports`.
+- `/resume` in the TUI carries on an earlier conversation in the workspace, even one waiting on your answer: desktop conversations are saved to SQLite in the session's temp folder (`opendatasci.agents.desktop_sessions`), and `Agent.get_transcript()` shows them again. New dependency: `langgraph-checkpoint-sqlite`.
+- `Agent(durability=...)` sets when a turn saves its state (LangGraph's `"async"` by default, `"exit"` on the desktop), and `Agent` takes a checkpointer that must be opened as an async context manager.
+- `OpenDataSciConfig.updated(changes)` returns a validated copy with some fields changed.
+- `fetch_url_credentials` (host → `Authorization` header) lets `fetch_url` call APIs as you, without the agent or the sandbox seeing the credentials.
+- The public API is declared: the modules and names listed in the [API reference](libs/open-data-sci/docs/api/index.md#what-is-public), each in its module's `__all__`. `opendatasci.agents`, `notebooks`, `python_env`, `tasks` and `tools` export more names, so nothing has to be imported from internal modules such as `opendatasci.sandbox.base`. `_tui` is private: the `OpenDataSciTuiService` page is gone from the docs.
+- Sandboxed code keeps caches (models, pip, Matplotlib) in `~/.opendatasci/cache` across sessions, and git commits as you with only your name and email.
 
 ### Changed
 
+- `disabled_tools` now applies to workers too.
+- A skill the agent loads is a `SkillMessage` in the conversation, after the step that loaded it, rather than part of the system prompt, so loading one mid-turn keeps the prompt cache. Turn summaries past 10 are dropped 5 at a time rather than one a turn, for the same reason. **BREAKING:** `create_agent_tools`, `create_skill_tools` and `create_mode_tools` take a `ToolOutputQueue`; with `Agent(tools=...)`, pass the agent the same one (`Agent(tool_outputs=...)`). `SystemContextBuilder.build` no longer takes skills, and `skill_system_messages` is gone.
 - Every API that can wait on storage, a process or the network is now async, and the implementations no longer block the event loop: the agent reads and writes its checkpoints only asynchronously, which an async checkpointer such as DynamoDB needs, and desktop file access runs off the loop. **BREAKING:** await `Agent.is_user_input_required()` and `Agent.is_approval_required()` (and `OpenDataSciTuiService.is_user_input_required()`); implementations of `BaseCrossSessionCommunicationManager.has_messages`, `BasePythonEnv.is_ready` and `BasePythonEnv.installed_packages`, and `BaseNotebookManager._new_kernel`, are now `async def`. `ToolOutputQueue.put` and `pull` are async.
 - Default models moved to the latest generation (Claude Sonnet/Haiku 5.5, `gpt-6.2-sol`, `gemini-4-hydrogen`), and `autocompaction_threshold` is now `250000`.
 - Claude models always use adaptive thinking at `medium` effort, and Claude reasoning text is no longer returned.
@@ -45,9 +58,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Skills follow the open [Agent Skills](https://agentskills.io/specification) format. **BREAKING:** convert custom skills to `<name>/SKILL.md` folders; `BaseSkillStore` is now async.
 - Dataset profiles and notes are stored as [Open Knowledge Format](https://github.com/open-knowledge-format/open-knowledge-format) files in `.opendatasci/knowledge/`. **BREAKING:** move old files by hand; `save_dataset_profile` takes the dataset path first.
 - Code the agent runs can no longer write to `.opendatasci/`; keep outputs in `opendatasci/artifacts/` (`artifacts_directory` replaces `opendatasci_directory`).
-- Temporary data now lives in the system temp directory.
+- Temporary data now lives in the system temp directory, in a folder per tenant and session that only the user can read. No session's tools or sandboxed code can read another's folder. On macOS, code already running when another session starts is not blocked from that new session's folder. **BREAKING:** `BaseStatelessSandboxFactory.create` takes `session_temp_dir`, `create_execution_mode_tools` and `create_task_tools` require it, and `worker_outputs_dir` takes the tenant and session IDs.
+- **BREAKING:** environment variables are `OPENDATASCI_` and the setting's name, so they can't clash with the host app's: `PROVIDER` → `OPENDATASCI_PROVIDER`, `MODEL` → `OPENDATASCI_MODEL`, `NAME` → `OPENDATASCI_NAME`, and so on. Three also change name: `REGION` → `OPENDATASCI_AWS_REGION`, `CODE_EXEC_TIMEOUT` → `OPENDATASCI_DESKTOP_CODE_EXEC_TIMEOUT`, `NOTEBOOK_CELL_TIMEOUT` → `OPENDATASCI_DESKTOP_NOTEBOOK_CELL_TIMEOUT`. The old names are no longer read. Providers' own names (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `GOOGLE_CLOUD_*`, `AZURE_OPENAI_*`) stay.
+- **BREAKING:** `OpenDataSciConfig` keeps API keys and the values of `database_connections` and `fetch_url_credentials` as `SecretStr`: read them with `get_secret_value()`. You still give them as plain strings.
+- **BREAKING:** `OpenDataSciConfig` refuses unknown arguments and unknown `OPENDATASCI_` names in `.env`; `from_yaml` warns about unknown keys.
+- **BREAKING:** `secondary_provider` defaults to `provider` instead of Anthropic.
+- **BREAKING:** a stream event's `type` is a field, no longer a class attribute (`TokenEvent.type`); `event.type` works as before.
+- **BREAKING:** `ToolCallEvent.args` holds the tool's arguments as a dict, replacing the text in `content`. `SubagentEvent.event_type` is `task_started`, `task_tool_call` or `task_tool_result`: `task_finished` is gone, as `TaskDoneEvent` already tells when a worker ends.
 - The host no longer installs the data science libraries; the agent's environment provides them.
 - `list_python_packages` is cloud-only and reports what the sandbox has, and `profile_dataset` is desktop-only.
+- `fetch_url` saves what it fetches to a session temp file, streamed, and returns its path instead of the content; `read_file` reads it by that path. **BREAKING:** `create_web_tools(results_dir, credentials=...)`.
+- `create_desktop_agent()` saves the conversation to disk when a turn ends or pauses, instead of keeping it in memory.
+- `/compact` shows an animated "Compacting..." while it runs, and queued messages are grey instead of the yellow used for questions and approvals.
+- Python code and shell commands in the desktop sandbox follow the same rules, and temporary files go to the sandbox's session folder. The `github-com` skill uses `git` and GitHub's API instead of the `gh` CLI, which is no longer needed. **BREAKING:** custom sandboxes' `execute_command` takes `expose_port`.
 - All dependencies raised to their latest releases.
 - The TUI's first-launch wizard asks for everything first (theme, models, credentials, deep learning), lists what setup will do, and installs and saves nothing until you begin setup. Shift+Tab goes back a step, and Escape quits without changes. The system packages and the Python environment can no longer be skipped. Before installing, setup says when another package manager (such as automatic updates) is running, and `apt-get` now waits up to 10 minutes for it instead of failing.
 - **BREAKING:** `Local*` classes renamed to `Desktop*` (`LocalWorkspace` → `DesktopWorkspace`, and the others); `local_code_exec_timeout` → `desktop_code_exec_timeout`.
@@ -56,7 +79,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **BREAKING:** MCP servers come from `Agent(mcp_server_store=...)` instead of `config.mcp_servers`.
 - **BREAKING:** `runs_locally` / `RUNS_LOCALLY` is gone; the `[deep-learning]` extra is gone (use `deep_learning` config).
 - **BREAKING:** the `[finance]` extra is gone; the agent installs `yfinance` into its Python environment when it needs it.
-- **BREAKING:** the `[gemini]`, `[azure]`, `[ollama]` and `[a2a]` extras are gone: their few megabytes of dependencies are now installed by default. Only `[aws]` and `[gcp]` remain, as their clients are large; drop the others from your install commands.
+- **BREAKING:** the `[gemini]`, `[azure]` and `[ollama]` extras are gone: their few megabytes of dependencies are now installed by default. Only `[aws]` and `[gcp]` remain, as their clients are large; drop the others from your install commands.
 - **BREAKING:** `/reset` and Ctrl+R merged into `/clear` (Ctrl+L).
 - **BREAKING:** sandbox methods renamed: `execute()` → `execute_python()`, `execute_cli()` → `execute_command()`.
 - **BREAKING:** sandbox classes renamed: `BaseSandbox` → `BaseStatelessSandbox`, `BaseSandboxFactory` → `BaseStatelessSandboxFactory`, `SRTSandbox` → `DesktopSandbox` and `SRTSandboxFactory` → `DesktopSandboxFactory`, now in `opendatasci.sandbox.desktop`.
@@ -65,14 +88,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **BREAKING:** `execute_python_code` and `execute_cli_command` merged into one `execute` tool that runs any shell command, Python included (`python3 -c ...`); the command allowlist (`validate_cli_command`) is gone, as the sandbox already limits what commands can reach. `create_cli_tools()` is gone, `create_coding_tools()` takes the `approval_manager`, and custom sandboxes need `platform` and `execute_command(command, on_stdout_line)`.
 - **BREAKING:** custom `BaseWorkspace`, `BaseStatelessSandboxFactory`, `BaseContextStore`, `BaseCrossSessionCommunicationManager`, `BackgroundTaskManagerBase` and `HumanApprovalBaseManager` subclasses need updating (new methods, async APIs, `create(workspace=...)`, `ask_for_approval()`).
 - **BREAKING:** `list_agents` returns JSON, and `agent_id` is now an `Agent` and `WorkerAgent` argument.
-- **BREAKING:** desktop-only tools follow `BaseWorkspace.local_directory`; `create_execution_mode_tools()` requires `background_task_manager`.
+- **BREAKING:** desktop-only tools follow `BaseWorkspace.local_directory`; `create_execution_mode_tools()` is now `create_agent_tools()` and requires `background_task_manager`.
+- **BREAKING:** `AgentState.mode` (an `AgentMode`) replaces the `is_plan_mode` and `is_self_review_mode` flags.
+- The secondary model may answer with up to 4000 tokens on every provider (1000 before, except on Claude), and OpenAI's reasons at medium effort, as the primary one does.
 - `load_skill` confirmations name the skill, and `opendatasci.__version__` and `--version` come from the installed package.
 
 ### Fixed
 
+- Switching provider in `/config` asks for an API key only where one is needed: not for an OpenAI-compatible server, nor for Azure with a service principal.
+- The agent only sees, and only hears of, the modes it can use: a mode's exit tool shows only in that mode, and a resumed conversation leaves a mode the agent no longer has.
+- Turns started by another agent's message are summarised in the chat history instead of being lost from it.
+- Stream events keep their `type` when serialised, so a frontend can tell them apart.
+- API keys, `database_connections` and `fetch_url_credentials` no longer show in `repr(OpenDataSciConfig(...))` or its `model_dump()`, and MCP servers' headers no longer show in the `repr`.
+- The TUI checks settings as the configuration does: an invalid saved or chosen value is refused, and a new provider without a chosen model gets that provider's default.
+- Esc and Ctrl+C in the TUI also stop turns started by a finished background task or another agent's message, and the stopped turn ends before it is removed from the conversation.
 - A TUI `--config` file now takes precedence over the settings saved from `/config` and the setup wizard, as documented; saved settings fill in only what the file leaves unset.
 - The TUI now uses a `--config` file's `mcp_servers` too, alongside `~/.opendatasci/integrations/mcp.json`, which wins for a server in both.
 - `web_search` failed with "DDGS object has no attribute atext": it now uses the `duckduckgo-search` API it depends on, and the same search can run twice.
+- Changing settings in `/config` started a new conversation while the old one stayed on screen; the agent now carries it on.
+- Sandboxed commands could not reach GitHub, despite its hosts being allowed, and git failed outright; commands no longer wait on the TUI's input.
 - Commands the agent runs (`python3 train.py`) get the GPU too, when deep learning is on; only the host's own Python code did.
 - `create_desktop_agent()` honours `desktop_code_exec_timeout`, and `deep_learning: false` saved by the TUI is read back correctly.
 - Workers get the file tools, and tool sets without a skill store keep the built-in skills.
@@ -84,6 +118,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Removed
 
+- **BREAKING:** `MessageEvent`, which `Agent` never sent.
 - `BaseSandbox.reset()`, `get_history()`, `reset_session()`, `create_worker_agent_tools()` and the `persist` flag of `ProfileDatasetTool`.
 - **BREAKING:** `ToolName` enum (use each tool's `TOOL_NAME`), and `SKILL_LABELS`.
 - **BREAKING:** `primary_temperature`, `azure_api_version`, and the skill domain settings (`skill_domains_directory`, `builtin_skill_domains_directory`); skill domains are now ordinary skills.

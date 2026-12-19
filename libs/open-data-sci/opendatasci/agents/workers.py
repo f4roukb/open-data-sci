@@ -23,12 +23,12 @@ from opendatasci.communication.base import (
     new_agent_id,
 )
 from opendatasci.configs import OpenDataSciConfig
-from opendatasci.memory.messages import AgentToAgentMessage
+from opendatasci.memory.messages import AgentToAgentMessage, SkillMessage
 from opendatasci.models.factory import create_model, with_retry
-from opendatasci.prompts.builders import skill_system_messages
 from opendatasci.prompts.caching import cached_system_prompt
 from opendatasci.prompts.prompt_templates import WORKER_MESSAGING_PROMPT
 from opendatasci.skills.base import Skill
+from opendatasci.tools.base import ToolOutputQueue
 from opendatasci.tools.messaging import create_messaging_tools
 
 logger = logging.getLogger(__name__)
@@ -49,6 +49,11 @@ class WorkerAgent:
     agent of its own while it runs: bound to its *agent_id* (a new short ID
     when omitted), listed to the other agents in the workspace as a worker,
     able to list and message them, and receiving their messages between steps.
+
+    The config's ``disabled_tools`` are left out, as for the main agent.
+
+    Its tools leave what the model gets after their step (a loaded skill) in
+    *tool_outputs*: pass the queue they were made with.
     """
 
     def __init__(
@@ -58,6 +63,7 @@ class WorkerAgent:
         llm: BaseChatModel | None = None,
         cross_session_manager: BaseCrossSessionCommunicationManager | None = None,
         agent_id: str | None = None,
+        tool_outputs: ToolOutputQueue | None = None,
     ) -> None:
         self.agent_id = agent_id or new_agent_id()
         self._messaging: BaseCrossSessionCommunicationManager | None = None
@@ -69,6 +75,7 @@ class WorkerAgent:
                 worker_id=self.agent_id, parent_id=cross_session_manager.agent_id
             )
         self._config = config or OpenDataSciConfig()
+        tools = [tool for tool in tools if tool.name not in self._config.disabled_tools]
         _llm = llm if llm is not None else create_model(self._config)
         _llm_with_tools = with_retry(_llm.bind_tools(tools))
         self._current_system_prompt: str = ""
@@ -77,10 +84,13 @@ class WorkerAgent:
             llm_with_tools=_llm_with_tools,
             tools=tools,
             build_system_context=self._build_system_context,
-            # Messages from other agents reach the worker between tool calls.
+            # What its tools left for it, and messages from other agents, reach
+            # the worker between tool calls.
             synchronization_node=(
-                SynchronizationNode(cross_session_manager=self._messaging)
-                if self._messaging is not None
+                SynchronizationNode(
+                    cross_session_manager=self._messaging, tool_outputs=tool_outputs
+                )
+                if self._messaging is not None or tool_outputs is not None
                 else None
             ),
         ).build()
@@ -89,10 +99,7 @@ class WorkerAgent:
         return [
             SystemMessage(
                 content=cached_system_prompt(self._current_system_prompt, self._config.provider)  # type: ignore[arg-type]
-            ),
-            *skill_system_messages(
-                state.active_skills, state.active_skill_files, self._config.provider
-            ),
+            )
         ]
 
     async def ainvoke(
@@ -118,9 +125,13 @@ class WorkerAgent:
         initial_active_skills: "list[Skill] | None",
     ) -> str:
         self._current_system_prompt = system_prompt + self._messaging_prompt
+        skills = list(initial_active_skills or [])
         initial_state = AgentState(
-            messages=[AgentToAgentMessage(content=to_text_content_blocks(task))],
-            active_skills=list(initial_active_skills or []),
+            messages=[
+                AgentToAgentMessage(content=to_text_content_blocks(task)),
+                *(SkillMessage.of(skill) for skill in skills),
+            ],
+            active_skills=skills,
         )
         invoke_config: RunnableConfig = {
             "tags": [SUBAGENT_TAG],

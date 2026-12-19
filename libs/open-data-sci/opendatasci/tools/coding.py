@@ -1,5 +1,7 @@
 """Execution tools: running commands and listing Python libraries."""
 
+import json
+import re
 from typing import Any, ClassVar, override
 from uuid import UUID
 
@@ -11,17 +13,28 @@ from opendatasci.sandbox.base import BaseStatelessSandbox, SandboxExecResult
 from opendatasci.tasks.base import BackgroundTaskManagerBase, RunMode
 from opendatasci.tools.base import OpenDataSciBaseTool
 
+# A host name with at least one dot, or *. and one: what the sandbox's
+# allowlist matches. No scheme, path, port or bare TLD.
+_DOMAIN = re.compile(r"^(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)+$")
 
-def _format_cli_result(result: SandboxExecResult) -> str:
-    """Format a command's SandboxExecResult as a string for the agent."""
+
+def _format_cli_result(result: SandboxExecResult, blocked_hint: str = "") -> str:
+    """Format a command's SandboxExecResult as a string for the agent, with
+    *blocked_hint* (``{domains}`` in it filled in) when hosts were blocked."""
     if result.success:
-        return result.stdout or "Command succeeded (no output)."
-    parts = []
-    if result.stdout:
-        parts.append(f"stdout:\n{result.stdout}")
-    if result.error:
-        parts.append(result.error)
-    return "\n".join(parts) if parts else "Command failed."
+        text = result.stdout or "Command succeeded (no output)."
+    else:
+        parts = []
+        if result.stdout:
+            parts.append(f"stdout:\n{result.stdout}")
+        if result.error:
+            parts.append(result.error)
+        text = "\n".join(parts) if parts else "Command failed."
+    if result.blocked_domains and blocked_hint:
+        listed = ", ".join(result.blocked_domains)
+        quoted = ", ".join(json.dumps(d) for d in result.blocked_domains)
+        text += f"\n\nBlocked: {listed} (not allowed). " + blocked_hint.format(domains=quoted)
+    return text
 
 
 class ListPythonPackagesTool(OpenDataSciBaseTool):
@@ -58,7 +71,9 @@ class ListPythonPackagesTool(OpenDataSciBaseTool):
         return ", ".join(packages) or "No third-party libraries are installed."
 
 
-def _execute_description(platform: str, extra: str = "", extra_args: str = "") -> str:
+def _execute_description(
+    platform: str, extra: str = "", extra_args: str = "", network: str = ""
+) -> str:
     """The ``execute`` tool's description, for a sandbox running on *platform*."""
     return f"""\
 Run a shell command in the workspace directory, on {platform}.
@@ -68,10 +83,7 @@ Use ``python3 -c '...'`` for a short snippet, or write a script into the workspa
 and run ``python3 script.py`` for anything longer. Each command is a fresh
 process: only files persist between runs, so save outputs worth keeping under
 ``opendatasci/artifacts/``. ``.opendatasci/`` is read-only.
-
-The network is closed except for GitHub's hosts, for read-only ``gh`` lookups
-(see the ``github-com`` skill).
-
+{network}
 # How NOT to use this tool
 - Don't retry a failing command verbatim; address the error first.
 - Don't use it when ``list_workspace_files`` or ``grep`` already covers the need.
@@ -105,16 +117,28 @@ class ExecuteForegroundOnlyTool(OpenDataSciBaseTool):
 
     sandbox: BaseStatelessSandbox
 
+    _BLOCKED_HINT: ClassVar[str] = (
+        "You can't get access yourself: if you need it, say so in your answer, with the domains."
+    )
+    _NETWORK: ClassVar[str] = """
+Code reaches only the domains the user allows (common data hosts such as GitHub
+and Hugging Face by default); a request to any other fails, and the result
+names its host. Packages install with ``install_from_pypi``, not ``pip``.
+"""
+
     @model_validator(mode="after")
     def _describe(self) -> "ExecuteForegroundOnlyTool":
-        self.description = _execute_description(self.sandbox.platform)
+        self.description = _execute_description(
+            self.sandbox.platform,
+            network=self._NETWORK if self.sandbox.controls_network else "",
+        )
         return self
 
     @override
     async def _arun(
         self, command: str, summary: str, communication: str | None = None, **kwargs: Any
     ) -> str:
-        return _format_cli_result(await self.sandbox.execute_command(command))
+        return _format_cli_result(await self.sandbox.execute_command(command), self._BLOCKED_HINT)
 
 
 class ExecuteTool(ExecuteForegroundOnlyTool):
@@ -124,12 +148,35 @@ class ExecuteTool(ExecuteForegroundOnlyTool):
     class CallArgs(ExecuteForegroundOnlyTool.CallArgs):
         run_mode: RunMode = RunMode.FOREGROUND
         request_approval: bool = False
+        network_domains: list[str] = []
+        serve_port: int | None = None
 
     _COMMAND_DECLINED_MESSAGE: ClassVar[str] = (
         "The user declined to run this command. If the command had a potential security "
         "risk, maybe you need to try a safer approach that the user may be more inclined "
         "to accept. Never attempt to execute harmful commands."
     )
+
+    _BLOCKED_HINT: ClassVar[str] = (
+        "If the command needs them, rerun it with network_domains=[{domains}] to ask the user."
+    )
+    _NETWORK: ClassVar[str] = """
+Code reaches only the domains the user allows (common data hosts such as GitHub
+and Hugging Face by default); a request to any other fails, and the result
+names its host. To reach another site, list its domains in ``network_domains``:
+the user is asked once, and if they agree every later command may reach them
+for the rest of the session. Ask only for what the task needs: code that can
+reach a site can also send it data. Packages install with
+``install_from_pypi``, not ``pip``.
+"""
+    _SERVE: ClassVar[str] = """
+# Showing the user a server
+To let the user open an app or server you start (Streamlit, Dash, Jupyter, a
+web page, an API), pass the port it listens on as ``serve_port``. It runs in
+the background and the user opens ``http://127.0.0.1:<serve_port>``; stop it
+with ``stop_task``. Have it listen on that port (e.g.
+``streamlit run app.py --server.port 8501 --server.headless true``).
+"""
 
     args_schema: type[BaseModel] = CallArgs
 
@@ -138,8 +185,24 @@ class ExecuteTool(ExecuteForegroundOnlyTool):
 
     @model_validator(mode="after")
     def _describe(self) -> "ExecuteTool":
+        network_args = (
+            """
+    network_domains:  Domains the command needs beyond those allowed (e.g.
+                      ``["data.gov", "*.kaggle.com"]``; ``*.`` for subdomains).
+                      The user is asked before it runs."""
+            if self.sandbox.controls_network
+            else ""
+        )
+        serve_args = (
+            """
+    serve_port:       Port (1024-65535) of a server the command starts, for the
+                      user to open; runs in the background."""
+            if self.sandbox.can_expose_ports
+            else ""
+        )
         self.description = _execute_description(
             self.sandbox.platform,
+            network=self._NETWORK if self.sandbox.controls_network else "",
             extra="""
 # Background runs
 Set ``run_mode="background"`` for long work you don't need right away (training,
@@ -148,15 +211,51 @@ prints goes to the task's activity log, so print progress and register a
 `monitor_task` for a marker you expect ("epoch 5 done", "ERROR") rather than
 polling; `check_task`/`list_tasks` inspect the run and `stop_task` stops it.
 Keep quick commands, and anything you need before going on, in the foreground.
-""",
+"""
+            + (self._SERVE if self.sandbox.can_expose_ports else ""),
             extra_args="""
     run_mode:         "foreground" (default) waits for the result; "background"
                       returns a task ID immediately.
     request_approval: True when the command could disrupt the user's device or
                       active work in any way: it then runs only once the user
-                      approves. Leave False for trivially safe read-only work.""",
+                      approves. Leave False for trivially safe read-only work."""
+            + network_args
+            + serve_args,
         )
         return self
+
+    async def _allow_network(self, domains: list[str], summary: str) -> str | None:
+        """Get *domains* allowed, asking the user for those that aren't yet.
+        ``None`` once they are; otherwise why not, for the agent."""
+        if not self.sandbox.controls_network:
+            return "This sandbox can't open network access per domain; leave network_domains out."
+        domains = [d.strip().lower() for d in domains]
+        if invalid := [d for d in domains if not _DOMAIN.match(d)]:
+            return (
+                f"{', '.join(map(repr, invalid))}: not a domain. Give host names only, "
+                'like "data.gov" or "*.kaggle.com", without scheme, path or port.'
+            )
+        new = list(dict.fromkeys(self.sandbox.disallowed_domains(domains)))
+        if not new:
+            return None
+        listed = ", ".join(new)
+        if not await self.approval_manager.ask_for_approval(
+            action=f"Allow network access to: {listed}",
+            description=(
+                f"The agent's code could reach {listed} for the rest of this session "
+                f"(task: {summary})."
+            ),
+            heads_up=(
+                "Code that can reach a site can also send data to it, including "
+                "from your workspace."
+            ),
+        ):
+            return (
+                f"The user declined network access to {listed}; the command didn't run. "
+                "Find another way, or ask the user how they'd like to get the data."
+            )
+        await self.sandbox.allow_domains(new)
+        return None
 
     @override
     async def _arun(
@@ -166,24 +265,43 @@ Keep quick commands, and anything you need before going on, in the foreground.
         communication: str | None = None,
         run_mode: RunMode = RunMode.FOREGROUND,
         request_approval: bool = False,
+        network_domains: list[str] | None = None,
+        serve_port: int | None = None,
         **kwargs: Any,
     ) -> str:
+        if serve_port is not None:
+            if not self.sandbox.can_expose_ports:
+                return "This sandbox can't show servers to the user; leave serve_port out."
+            if not 1024 <= serve_port <= 65535:
+                return "serve_port must be between 1024 and 65535."
+            run_mode = RunMode.BACKGROUND  # a server runs until stopped
+        if network_domains and (refusal := await self._allow_network(network_domains, summary)):
+            return refusal
         if request_approval and not await self.approval_manager.ask_for_command_approval(command):
             return self._COMMAND_DECLINED_MESSAGE
 
         if run_mode == RunMode.FOREGROUND:
-            return _format_cli_result(await self.sandbox.execute_command(command))
+            result = await self.sandbox.execute_command(command)
+            return _format_cli_result(result, self._BLOCKED_HINT)
 
         async def _work(task_id: UUID) -> str:
             async def _on_stdout_line(line: str) -> None:
                 await self.background_task_manager.push_activity(task_id, line)
 
-            result = await self.sandbox.execute_command(command, on_stdout_line=_on_stdout_line)
-            return _format_cli_result(result)
+            result = await self.sandbox.execute_command(
+                command, on_stdout_line=_on_stdout_line, expose_port=serve_port
+            )
+            return _format_cli_result(result, self._BLOCKED_HINT)
 
         task_id = await self.background_task_manager.submit_task(_work, summary=summary)
+        served = (
+            f"The user can open it at http://127.0.0.1:{serve_port} once it is up; "
+            "tell them, and check the task's activity log if it doesn't start.\n"
+            if serve_port is not None
+            else ""
+        )
         return (
-            f"Scheduled background task_id={task_id} — {summary}\n"
+            f"Scheduled background task_id={task_id} — {summary}\n{served}"
             "Use `check_task`/`list_tasks` to monitor, `stop_task` to stop it, "
             "or `monitor_task` to watch its activity log for a pattern."
         )

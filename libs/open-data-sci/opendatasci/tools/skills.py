@@ -5,7 +5,9 @@ name, a description of when to use it, and Markdown instructions, plus files
 bundled with it (e.g. ``references/*.md``) that the instructions point to.
 
 ``list_skills`` surfaces each skill's name and description; ``load_skill``
-loads a skill and/or one of its files into the agent's system prompt.
+loads a skill and/or one of its files: the model gets it as the message after
+the step, not in the system prompt, which stays the same so providers keep it
+cached.
 """
 
 import json
@@ -19,8 +21,9 @@ from langgraph.types import Command
 from pydantic import BaseModel, ConfigDict
 
 from opendatasci.agents.states import AgentState
+from opendatasci.memory.messages import SkillMessage
 from opendatasci.skills.base import BaseSkillStore
-from opendatasci.tools.base import OpenDataSciBaseTool
+from opendatasci.tools.base import OpenDataSciBaseTool, ToolOutputQueue
 
 
 def _reply(tool_call_id: str, content: str, **update: object) -> Command[AgentState]:
@@ -50,10 +53,11 @@ A skill's instructions often point to files bundled with it (e.g.
 ``references/validation.md``) that hold the detailed know-how for one
 part of the work — load the one you need via ``file``.
 
-Call ``list_skills`` first if you are not sure what is available. One
-skill and one of its files are active at a time: loading a skill
-replaces the current one (and clears its loaded file); loading a file
-replaces the current file.
+Call ``list_skills`` first if you are not sure what is available. The
+skill or file appears in the message after this call. One skill and one
+of its files are active at a time: loading a skill replaces the current
+one (and clears its loaded file); loading a file replaces the current
+file. One replaced stays in the conversation, but no longer applies.
 
 # When to use this tool
 - At the start of a domain-specific task: load the skill for that
@@ -76,6 +80,7 @@ Args:
     args_schema: type[BaseModel] = CallArgs
 
     skill_store: BaseSkillStore
+    tool_outputs: ToolOutputQueue
 
     @override
     async def _arun(
@@ -99,6 +104,7 @@ Args:
 
         update: dict[str, object] = {}
         confirmations: list[str] = []
+        loaded_messages: list[SkillMessage] = []
         if active is not None and active.name == target:
             if file is None:
                 confirmations.append(f"Skill '{target}' is already loaded.")
@@ -111,6 +117,7 @@ Args:
                 )
             update["active_skills"] = [skill]
             update["active_skill_files"] = []
+            loaded_messages.append(SkillMessage.of(skill))
             confirmations.append(f"Skill '{target}' loaded.")
 
         if file is not None:
@@ -126,8 +133,13 @@ Args:
                         "skill's instructions point to, relative to the skill.",
                     )
                 update["active_skill_files"] = [loaded]
+                loaded_messages.append(SkillMessage.of(loaded))
                 confirmations.append(f"Loaded '{file}' from skill '{target}'.")
 
+        for message in loaded_messages:
+            await self.tool_outputs.put(message)
+        if loaded_messages:
+            confirmations.append("You see it in the next message.")
         return _reply(tool_call_id, " ".join(confirmations), **update)
 
 
@@ -171,6 +183,14 @@ Args:
         )
 
 
-def create_skill_tools(skill_store: BaseSkillStore) -> list[BaseTool]:
-    """Return the ``load_skill`` and ``list_skills`` tools bound to *skill_store*."""
-    return [LoadSkillTool(skill_store=skill_store), ListSkillsTool(skill_store=skill_store)]
+def create_skill_tools(
+    skill_store: BaseSkillStore, tool_outputs: ToolOutputQueue
+) -> list[BaseTool]:
+    """Return the ``load_skill`` and ``list_skills`` tools bound to *skill_store*.
+
+    ``load_skill`` leaves what it loads in *tool_outputs*, for the model's next message.
+    """
+    return [
+        LoadSkillTool(skill_store=skill_store, tool_outputs=tool_outputs),
+        ListSkillsTool(skill_store=skill_store),
+    ]

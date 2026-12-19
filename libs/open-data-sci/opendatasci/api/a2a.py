@@ -60,6 +60,8 @@ from opendatasci.streaming import (
     ToolCallEvent,
 )
 
+__all__ = ["agent_card", "create_a2a_routes"]
+
 AgentFactory = Callable[[str, str], AbstractAsyncContextManager[BaseOpenDataSciAgent]]
 """Builds the agent for a request from its A2A ``(tenant, context_id)``."""
 

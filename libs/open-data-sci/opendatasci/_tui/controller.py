@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import AsyncIterator, Mapping
 from uuid import UUID
 
+from pydantic import ValidationError
 from rich.markup import escape as escape_markup
 
 from opendatasci._tui import tips as _tips
@@ -40,7 +41,6 @@ from opendatasci._tui.adapter import (
     UIAdapter,
 )
 from opendatasci._tui.chat.commands import (
-    _PROVIDER_DISPLAY,
     format_help_message,
     format_missing_api_key_message,
 )
@@ -61,6 +61,7 @@ from opendatasci._tui.config.config_tree import (
     coerce_value,
 )
 from opendatasci._tui.config.config_tree import initial_values as build_initial_values
+from opendatasci._tui.config.onboarding import has_other_auth
 from opendatasci._tui.config.secrets import save_secret_values
 from opendatasci._tui.config.settings import save_settings_values
 from opendatasci._tui.service import OpenDataSciTuiService
@@ -70,10 +71,15 @@ from opendatasci._tui.style.theme import active as theme
 from opendatasci._utils.background_tasks_utils import merge_task_updates
 from opendatasci.agents.agents import Invocation
 from opendatasci.agents.agents_factory import create_desktop_agent
-from opendatasci.configs import PROVIDER_KEY_FIELD, OpenDataSciConfig
+from opendatasci.agents.desktop_sessions import (
+    DesktopConversation,
+    import_desktop_conversation,
+    list_desktop_conversations,
+)
+from opendatasci.configs import OpenDataSciConfig
 from opendatasci.integrations.desktop import load_global_mcp_servers, save_global_mcp_servers
 from opendatasci.memory.messages import MessageOrigin
-from opendatasci.models.providers import Provider
+from opendatasci.models.providers import PROVIDER_SPECS
 from opendatasci.streaming import AgentStreamEvent, BaseAgentStreamEvent
 from opendatasci.streaming.events import (
     ApprovalRequiredEvent,
@@ -107,6 +113,25 @@ _BACKGROUND_STATUS_POLL_SECONDS = 2
 _AGENT_MESSAGES_POLL_SECONDS = 1
 # Sends what follows it once the agent has given its final answer.
 _WHEN_DONE = "/when-done"
+# How long stopping the agent waits for its turn to end, so the UI never hangs.
+_STOP_TIMEOUT_SECONDS = 1.5
+
+_RESUME_PREVIEW_LENGTH = 80
+
+
+def _format_conversations(conversations: list[DesktopConversation]) -> str:
+    """The /resume list: each conversation's start and when it last changed."""
+    if not conversations:
+        return "No earlier conversations in this workspace."
+    lines = ["Conversations you can carry on:\n"]
+    for number, conversation in enumerate(conversations, start=1):
+        preview = " ".join(conversation.first_message.split()) or "(compacted)"
+        if len(preview) > _RESUME_PREVIEW_LENGTH:
+            preview = preview[: _RESUME_PREVIEW_LENGTH - 1] + "…"
+        when = conversation.updated_at.astimezone().strftime("%Y-%m-%d %H:%M")
+        lines.append(f"{number}. {preview} — {when}")
+    lines.append("\nType `/resume 1` to carry on the first one.")
+    return "\n".join(lines)
 
 
 def _coerce_config_values(
@@ -114,9 +139,8 @@ def _coerce_config_values(
 ) -> tuple[dict[str, object], str | None]:
     """Coerce staged string values into the types ``OpenDataSciConfig`` expects.
 
-    ``model_copy(update=...)`` skips validation, so any caller that stamps raw
-    strings from a staged-values dict onto the config must convert them
-    first (see ``config_tree.FIELD_KINDS``).  Values that aren't strings (YAML
+    An empty string clears an optional field, which the config itself wouldn't
+    understand (see ``config_tree.FIELD_KINDS``).  Values that aren't strings (YAML
     already typed them) are kept as-is.  Invalid values are left out of the
     returned dict; the error string describes the first of them.
     """
@@ -132,6 +156,25 @@ def _coerce_config_values(
             if error is None:
                 error = f"Invalid value for {field_name}: {raw!r} ({exc})"
     return config_changes, error
+
+
+def updated_config(
+    config: OpenDataSciConfig, raw_changes: Mapping[str, object]
+) -> tuple[OpenDataSciConfig, str | None]:
+    """*config* with the staged or saved *raw_changes*.  Invalid values are left
+    out; the error string describes the first of them."""
+    changes, error = _coerce_config_values(raw_changes)
+    while True:
+        try:
+            return config.updated(changes), error
+        except ValidationError as exc:
+            invalid = {str(e["loc"][0]): e["msg"] for e in exc.errors() if e["loc"]}
+            rejected = [name for name in changes if name in invalid]
+            if not rejected:
+                raise
+            if error is None:
+                error = f"Invalid value for {rejected[0]}: {invalid[rejected[0]]}"
+            changes = {k: v for k, v in changes.items() if k not in rejected}
 
 
 class CLIController:
@@ -152,6 +195,7 @@ class CLIController:
         self._workspace_path = workspace_path
         self._base_config = datasci_config
         self._session_id = session_id
+        self._workspace_root: Path | None = None  # the agent's workspace, once booted
         self._service: OpenDataSciTuiService | None = None
         self._boot_failed: bool = False
         self._exit_stack: AsyncExitStack = AsyncExitStack()
@@ -162,6 +206,7 @@ class CLIController:
         self._awaiting_custom_choice_input: bool = False
         self._active_turn_status: TurnStatusHandle | None = None
         self._agent_running: bool = False
+        self._turn_task: asyncio.Task[None] | None = None
         self._pending_queue = PendingMessageQueue()
         # Whether the last turn ended with the agent's final answer: /when-done
         # messages wait for it.
@@ -230,14 +275,13 @@ class CLIController:
 
     def apply_config_updates(self, values: dict[str, str]) -> None:
         """Merge onboarding-collected *values* into the base config before boot."""
-        config_changes, error = _coerce_config_values(values)
+        self._base_config, error = updated_config(self._base_config, values)
         if error is not None:
             logger.warning("Dropping invalid onboarding config value: %s", error)
-        self._base_config = self._base_config.model_copy(update=config_changes)
 
     def set_deep_learning(self, enabled: bool) -> None:
         """Record the user's deep-learning choice (made in the environment setup step)."""
-        self._base_config = self._base_config.model_copy(update={"deep_learning": enabled})
+        self._base_config = self._base_config.updated({"deep_learning": enabled})
 
     def _agent_mcp_servers(self, global_servers: list[MCPServerSpec]) -> list[MCPServerSpec]:
         """The --config file's MCP servers, then *global_servers* (``mcp.json``'s).
@@ -254,15 +298,16 @@ class CLIController:
         ui = self._ui
 
         try:
-            cfg = self._base_config.model_copy(
-                update={"mcp_servers": self._agent_mcp_servers(load_global_mcp_servers())}
+            cfg = self._base_config.updated(
+                {"mcp_servers": self._agent_mcp_servers(load_global_mcp_servers())}
             )
             self._cfg = cfg
 
             agent = await self._exit_stack.enter_async_context(
-                create_desktop_agent(self._workspace_path, config=cfg)
+                create_desktop_agent(self._workspace_path, session_id=self._session_id, config=cfg)
             )
             workspace_path = Path(agent._workspace.get_reference())
+            self._workspace_root = workspace_path
             self._service = OpenDataSciTuiService(
                 agent=agent,
                 sandbox=agent._sandbox,
@@ -320,11 +365,7 @@ class CLIController:
     @staticmethod
     def _describe_model(cfg: OpenDataSciConfig) -> str:
         """Short "Provider  model-id" label shown in the header."""
-        try:
-            provider_label = _PROVIDER_DISPLAY[Provider(cfg.provider)]
-        except (KeyError, ValueError):
-            provider_label = str(cfg.provider).title()
-        return f"{provider_label}  {cfg.model}"
+        return f"{PROVIDER_SPECS[cfg.provider].label}  {cfg.model}"
 
     # ── Input change ──────────────────────────────────────────────────────────
 
@@ -594,8 +635,15 @@ class CLIController:
             return
         batch = await self._drain_agent_messages_batch()
         if batch:
-            self._active_turn_status = self._ui.add_turn_status_bar()
-            await self.run_agent(batch)
+            await self._run_unprompted_turn(batch)
+
+    async def _run_unprompted_turn(self, batch: list[Invocation]) -> None:
+        """Run a turn the user didn't start, in its own task: stopping the turn
+        must not cancel the watcher that calls this."""
+        self._active_turn_status = self._ui.add_turn_status_bar()
+        [result] = await asyncio.gather(self.run_agent(batch), return_exceptions=True)
+        if isinstance(result, Exception):
+            raise result
 
     async def _watch_agent_messages(self) -> None:
         """Check for messages from other agents every second, for the session's lifetime."""
@@ -623,8 +671,7 @@ class CLIController:
             batch = await self._drain_task_updates_batch()
             if not batch:
                 continue
-            self._active_turn_status = self._ui.add_turn_status_bar()
-            await self.run_agent(batch)
+            await self._run_unprompted_turn(batch)
 
     async def _poll_background_task_status(self) -> None:
         """Refresh the header's "running background tasks" line every few seconds.
@@ -666,6 +713,7 @@ class CLIController:
 
     async def _run_turn(self, stream: AsyncIterator[AgentStreamEvent]) -> None:
         self._agent_running = True
+        self._turn_task = asyncio.current_task()
         self._answered = False
         presenter = _TurnPresenter(self._ui, show_tool_calls=self._show_tool_calls)
         try:
@@ -681,6 +729,7 @@ class CLIController:
             await presenter.handle_exception(exc)
         finally:
             self._agent_running = False
+            self._turn_task = None
             await presenter.cleanup()
             if self._active_turn_status is not None:
                 self._active_turn_status.stop()
@@ -841,6 +890,8 @@ class CLIController:
             await self.clear_conv()
         elif cmd == "/compact":
             await self.compact(raw[len(cmd) :].strip() or None)
+        elif cmd == "/resume":
+            await self.resume(raw[len(cmd) :].strip())
         elif cmd == "/ls-workspace":
             await self.ls_workspace()
         elif cmd == "/cancel-all-messages":
@@ -872,7 +923,7 @@ class CLIController:
         if self._agent_running:
             # A still-running turn would write the cleared conversation back
             # into state (and schedule its summarization) when it finishes.
-            self._ui.stop_agent()
+            await self._cancel_turn()
         self._awaiting_approval = False  # the prompt widget is removed with the messages
         self._clear_pending_queue()
         if self._service is not None:
@@ -887,26 +938,80 @@ class CLIController:
         """Summarize the conversation, following the user's *instructions* if
         any, then clear the UI down to just the "/compact" command.
 
-        The compaction itself still runs against the agent's real memory; a
-        turn-status bar shows live progress the same way an agent turn does.
+        The compaction itself still runs against the agent's real memory; an
+        animated "Compacting..." line and the turn-status bar show it's running.
         On failure, nothing is cleared and nothing further is shown, so a
         stale success message can never be left behind.
         """
         if self._service is None:
             return
         compact_timer: TurnStatusHandle | None = self._ui.add_turn_status_bar()
+        compacting = self._ui.add_progress_indicator("Compacting")
         try:
             await self._service.compact_chat_history(instructions=instructions)
         except Exception:
             logger.exception("Failed to compact chat history")
             return
         finally:
+            compacting.dismiss()
             if compact_timer is not None:
                 compact_timer.stop()
         self._ui.clear_messages()
         self._ui.clear_turn_status()
         command = f"/compact {instructions}" if instructions else "/compact"
         await self._ui.add_message("user", escape_markup(command)).finish()
+
+    async def resume(self, choice: str = "") -> None:
+        """List the workspace's earlier conversations, or carry on the one
+        numbered *choice* in that list, showing it as the agent remembers it."""
+        if self._agent_running:
+            await self._ui.add_message("agent", "Agent is running — stop it first.").finish()
+            return
+        if self._service is None or self._workspace_root is None:
+            return
+        conversations = await list_desktop_conversations(
+            self._workspace_root, current_session_id=self._session_id
+        )
+        if not choice:
+            await self._ui.add_message("agent", _format_conversations(conversations)).finish()
+            return
+        index = int(choice) - 1 if choice.isdigit() else -1
+        if not 0 <= index < len(conversations):
+            await self._ui.add_message(
+                "agent", "Type `/resume` to see the conversations you can carry on."
+            ).finish()
+            return
+        conversation = conversations[index]
+        await import_desktop_conversation(conversation)
+        error = await self._rebuild_agent(self._base_config, session_id=conversation.session_id)
+        if error is not None:
+            await self._ui.add_message(
+                "agent", f"Could not resume the conversation: {escape_markup(error)}"
+            ).finish()
+            return
+        await self._show_resumed_conversation()
+
+    async def _show_resumed_conversation(self) -> None:
+        """Replace the chat with the conversation the agent now carries on."""
+        assert self._service is not None
+        self._clear_pending_queue()
+        self._ui.clear_messages()
+        self._ui.clear_turn_status()
+        transcript = await self._service.get_transcript()
+        if transcript.compacted:
+            await self._ui.add_message(
+                "agent", "_Earlier turns of this conversation were compacted._"
+            ).finish()
+        for turn in transcript.turns:
+            await self._ui.add_message("user", escape_markup(turn.user_message)).finish()
+            if turn.agent_response:
+                await self._ui.add_message("agent", turn.agent_response).finish()
+        if isinstance(transcript.pending, ApprovalRequiredEvent):
+            self._show_approval_prompt(transcript.pending)
+        elif transcript.pending is not None:
+            await self._show_choice_prompt(
+                transcript.pending.content, list(transcript.pending.choices)
+            )
 
     async def show_help(self) -> None:
         """Display all available slash commands with descriptions."""
@@ -962,38 +1067,32 @@ class CLIController:
             for k, v in changes.items()
             if k not in ("theme", "tips", "show_tool_calls") and not k.startswith(TOOL_FIELD_PREFIX)
         }
-        config_changes, coerce_error = _coerce_config_values(raw_changes)
-        if coerce_error is not None:
-            return coerce_error
+        new_cfg, error = updated_config(self._base_config, raw_changes)
+        if error is not None:
+            return error
         if tool_changes:
+            tool_lists: dict[str, list[str]] = {}
             for field, state in (("disabled_tools", "off"), ("enabled_tools", "on")):
                 kept = set(getattr(self._base_config, field)) - tool_changes.keys()
                 chosen = {name for name, value in tool_changes.items() if value == state}
-                config_changes[field] = sorted(kept | chosen)
+                tool_lists[field] = sorted(kept | chosen)
+            new_cfg = new_cfg.updated(tool_lists)
 
-        if not config_changes and mcp_servers is None:
+        if not raw_changes and not tool_changes and mcp_servers is None:
             return None
 
         if self._agent_running:
             return "Agent is running — stop it first."
 
-        new_cfg = self._base_config.model_copy(update=config_changes)
-
         # Check API keys against the new config, so a key staged in the same
         # apply as the provider switch counts.
-        changed_providers = {
-            field: value
-            for field, value in raw_changes.items()
-            if field in ("provider", "secondary_provider")
-        }
-        for field, provider_name in changed_providers.items():
-            try:
-                provider = Provider(provider_name)
-            except ValueError:
-                return f"Unknown provider: {provider_name}"
-            key_field = PROVIDER_KEY_FIELD.get(provider)
-            if key_field and not getattr(new_cfg, key_field, None):
-                return format_missing_api_key_message(provider, key_field)
+        for field in ("provider", "secondary_provider"):
+            if field not in raw_changes:
+                continue
+            provider = getattr(new_cfg, field)
+            for key in PROVIDER_SPECS[provider].required_fields:
+                if key.secret and not getattr(new_cfg, key.field) and not has_other_auth(key):
+                    return format_missing_api_key_message(provider, key.field)
 
         error = await self._rebuild_agent(new_cfg, mcp_servers)
         if error is None:
@@ -1019,7 +1118,11 @@ class CLIController:
         return error
 
     async def _rebuild_agent(
-        self, new_base_config: OpenDataSciConfig, mcp_servers: list[MCPServerSpec] | None = None
+        self,
+        new_base_config: OpenDataSciConfig,
+        mcp_servers: list[MCPServerSpec] | None = None,
+        *,
+        session_id: str | None = None,
     ) -> str | None:
         """Boot a fresh agent from *new_base_config*, swapping it in only on success.
 
@@ -1031,16 +1134,18 @@ class CLIController:
         *mcp_servers*, when given, overrides the global file's MCP
         servers for this rebuild (used by the /config panel to apply staged
         additions/removals before they're persisted to disk).
+
+        The new agent carries on the conversation of *session_id*, by default
+        the current one.
         """
         exit_stack = AsyncExitStack()
         try:
             if mcp_servers is None:
                 mcp_servers = load_global_mcp_servers()
-            cfg = new_base_config.model_copy(
-                update={"mcp_servers": self._agent_mcp_servers(mcp_servers)}
-            )
+            cfg = new_base_config.updated({"mcp_servers": self._agent_mcp_servers(mcp_servers)})
+            session_id = session_id or self._session_id
             agent = await exit_stack.enter_async_context(
-                create_desktop_agent(self._workspace_path, config=cfg)
+                create_desktop_agent(self._workspace_path, session_id=session_id, config=cfg)
             )
             workspace_path = Path(agent._workspace.get_reference())
             service = OpenDataSciTuiService(
@@ -1054,6 +1159,8 @@ class CLIController:
         old_exit_stack = self._exit_stack
         self._service = service
         self._exit_stack = exit_stack
+        self._session_id = session_id
+        self._workspace_root = workspace_path
         self._base_config = new_base_config
         self._cfg = cfg
         if old_service is not None:
@@ -1065,12 +1172,24 @@ class CLIController:
         self._ui.set_model_info(self._describe_model(new_base_config))
         return None
 
+    async def _cancel_turn(self) -> None:
+        """Cancel the running turn and wait for it to end, so it writes nothing
+        to the conversation afterwards."""
+        turn = self._turn_task
+        self._ui.stop_agent()
+        if turn is None:
+            return
+        turn.cancel()  # the UI only cancels the turns it started
+        _, pending = await asyncio.wait({turn}, timeout=_STOP_TIMEOUT_SECONDS)
+        if pending:
+            logger.warning("The agent's turn is still running after being stopped")
+
     async def stop_agent(self) -> None:
         """Stop the currently running agent turn."""
         if not self._agent_running:
             await self._ui.add_message("agent", "No agent is currently running.").finish()
             return
-        self._ui.stop_agent()
+        await self._cancel_turn()
         if self._service is not None:
             await self._service.rewind_turn()
         await self._ui.add_message("agent", "Agent stopped. You can continue from here.").finish()

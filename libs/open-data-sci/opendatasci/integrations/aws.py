@@ -12,6 +12,8 @@ from opendatasci._utils.s3_utils import is_missing_key
 from opendatasci.integrations.base import BaseMCPServerStore
 from opendatasci.tools.mcp import MCPServerSpec, parse_mcp_servers
 
+__all__ = ["S3MCPServerStore"]
+
 logger = logging.getLogger(__name__)
 
 # Characters Secrets Manager allows in a name, except "/": a name can't leave

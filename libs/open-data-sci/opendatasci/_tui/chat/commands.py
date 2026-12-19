@@ -1,6 +1,7 @@
 """Slash command registry and display-text formatters for the OpenDataSci TUI."""
 
-from opendatasci.models.providers import Provider
+from opendatasci.configs import OpenDataSciConfig
+from opendatasci.models.providers import PROVIDER_SPECS, Provider
 
 SLASH_COMMANDS: list[str] = [
     "/cancel-all-messages",
@@ -12,6 +13,7 @@ SLASH_COMMANDS: list[str] = [
     "/help",
     "/ls-workspace",
     "/models",
+    "/resume",
     "/settings",
     "/when-done",
 ]
@@ -26,6 +28,7 @@ SLASH_COMMAND_DESCRIPTIONS: dict[str, str] = {
     "/help": "Show all commands",
     "/ls-workspace": "List workspace files",
     "/models": "Pick the primary and secondary provider and model",
+    "/resume": "Carry on an earlier conversation in this workspace",
     "/settings": "Same as /config",
     "/when-done": "Tell the agent what to do once it has answered",
 }
@@ -33,6 +36,7 @@ SLASH_COMMAND_DESCRIPTIONS: dict[str, str] = {
 # What a command takes after it, shown dimmed in the input until the user types it.
 SLASH_COMMAND_ARGUMENT_HINTS: dict[str, str] = {
     "/compact": "what should I remember?",
+    "/resume": "number, or none to list",
     "/when-done": "what to do next?",
 }
 
@@ -41,18 +45,6 @@ SLASH_COMMAND_ARGUMENT_HINTS: dict[str, str] = {
 SLASH_COMMAND_SHORTCUTS: dict[str, str] = {
     "/clear": "Ctrl+L",
 }
-
-_PROVIDER_DISPLAY: dict[Provider, str] = {
-    Provider.ANTHROPIC: "Anthropic",
-    Provider.OPENAI: "OpenAI",
-    Provider.BEDROCK: "AWS Bedrock",
-    Provider.GEMINI: "Google",
-    Provider.VERTEXAI: "Google Vertex AI",
-    Provider.AZURE: "Azure OpenAI",
-    Provider.OLLAMA: "Ollama",
-    Provider.OPENAI_COMPATIBLE_SERVER: "OpenAI-compatible server",
-}
-
 
 _COMMAND_HELP_TEXT: dict[str, str] = {
     "/cancel-all-messages": "Cancel all messages queued while the agent was busy",
@@ -67,6 +59,10 @@ _COMMAND_HELP_TEXT: dict[str, str] = {
     "/help": "Show this help message",
     "/ls-workspace": "List files in the workspace",
     "/models": "Pick the primary and secondary provider and model",
+    "/resume": (
+        "List the earlier conversations in this workspace, or carry one on by its "
+        "number (e.g. `/resume 1`)"
+    ),
     "/settings": "Same as /config",
     "/when-done": (
         "Send a message only once the agent has given its final answer, after anything "
@@ -100,13 +96,10 @@ def format_help_message() -> str:
     return "\n".join(lines)
 
 
-def format_missing_api_key_message(provider: str, key_field: str) -> str:
+def format_missing_api_key_message(provider: Provider, key_field: str) -> str:
     """Return the Markdown text shown when switching to *provider* needs a missing API key."""
-    try:
-        provider_label = _PROVIDER_DISPLAY[Provider(provider)]
-    except (KeyError, ValueError):
-        provider_label = provider.title()
-    env_var = key_field.upper()
+    provider_label = PROVIDER_SPECS[provider].label
+    env_var = OpenDataSciConfig.env_name(key_field)
     return (
         f"No API key configured for {provider_label}. "
         f"Set the {env_var} environment variable and try again."

@@ -3,6 +3,14 @@
 The desktop implementation is in :mod:`opendatasci.notebooks.desktop`.
 """
 
-from opendatasci.notebooks.base import BaseNotebookManager
+from opendatasci.notebooks.base import (
+    BaseNotebookManager,
+    CellChangedError,
+    NotebookChangedError,
+)
 
-__all__ = ["BaseNotebookManager"]
+__all__ = [
+    "BaseNotebookManager",
+    "CellChangedError",
+    "NotebookChangedError",
+]

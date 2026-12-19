@@ -19,12 +19,25 @@ from opendatasci.tools.coding import (
 _COMMAND_DECLINED_MESSAGE = ExecuteTool._COMMAND_DECLINED_MESSAGE
 
 
-def _sandbox(result: SandboxExecResult | None = None, platform: str = "Linux") -> MagicMock:
+def _sandbox(
+    result: SandboxExecResult | None = None,
+    platform: str = "Linux",
+    *,
+    controls_network: bool = False,
+    allowed: tuple[str, ...] = (),
+    can_expose_ports: bool = False,
+) -> MagicMock:
     sandbox = MagicMock(spec=BaseStatelessSandbox)
     sandbox.platform = platform
     sandbox.execute_command = AsyncMock(
         return_value=result or SandboxExecResult(success=True, stdout="ok")
     )
+    sandbox.controls_network = controls_network
+    sandbox.can_expose_ports = can_expose_ports
+    sandbox.disallowed_domains = MagicMock(
+        side_effect=lambda domains: [d for d in domains if d not in allowed]
+    )
+    sandbox.allow_domains = AsyncMock()
     return sandbox
 
 
@@ -36,16 +49,19 @@ def _task_manager() -> MagicMock:
 
 
 class _FakeApprovalManager(HumanApprovalBaseManager):
-    def __init__(self, approve: bool = True) -> None:
+    def __init__(self, approve: bool = True, approve_actions: bool = True) -> None:
         self.approve = approve
+        self.approve_actions = approve_actions
         self.commands: list[str] = []
+        self.actions: list[tuple[str, str, str]] = []
 
     async def ask_for_command_approval(self, command: str) -> bool:
         self.commands.append(command)
         return self.approve
 
     async def ask_for_approval(self, action: str, description: str, heads_up: str = "") -> bool:
-        raise AssertionError("execute asks for command approval only")
+        self.actions.append((action, description, heads_up))
+        return self.approve_actions
 
 
 def _worker_execute(sandbox: MagicMock) -> BaseTool:
@@ -291,4 +307,154 @@ class TestExecuteApproval:
         tool = _main_execute(_sandbox(), manager, approval)
         result = await _call(tool, request_approval=True, run_mode="background")
         assert result == _COMMAND_DECLINED_MESSAGE
+        manager.submit_task.assert_not_awaited()
+
+
+# ---------------------------------------------------------------------------
+# execute — network: only allowed domains, more with the user's approval
+# ---------------------------------------------------------------------------
+
+
+class TestExecuteNetwork:
+    def test_where_the_sandbox_controls_the_network_the_agent_is_told_how_to_get_more(
+        self,
+    ) -> None:
+        main = _main_execute(_sandbox(controls_network=True)).description
+        worker = _worker_execute(_sandbox(controls_network=True)).description
+        assert "network_domains" in main
+        assert "only the domains the user allows" in worker
+        assert "network_domains" not in worker  # workers can't ask the user
+
+    def test_elsewhere_nothing_is_said_about_the_network(self) -> None:
+        assert "network_domains" not in _main_execute(_sandbox()).description
+        assert "domains" not in _worker_execute(_sandbox()).description
+
+    def test_nothing_says_the_network_is_github_only_any_more(self) -> None:
+        for sandbox in (_sandbox(), _sandbox(controls_network=True)):
+            assert "closed except" not in _main_execute(sandbox).description
+
+    async def test_domains_already_allowed_are_not_asked_for(self) -> None:
+        sandbox = _sandbox(controls_network=True, allowed=("github.com",))
+        approval = _FakeApprovalManager()
+        await _call(_main_execute(sandbox, approval=approval), network_domains=["github.com"])
+        assert approval.actions == []
+        sandbox.allow_domains.assert_not_awaited()
+        sandbox.execute_command.assert_awaited_once()
+
+    async def test_new_domains_are_asked_for_once_and_allowed(self) -> None:
+        sandbox = _sandbox(controls_network=True, allowed=("github.com",))
+        approval = _FakeApprovalManager()
+        tool = _main_execute(sandbox, approval=approval)
+        await _call(tool, "wget https://data.gov/x", network_domains=["github.com", "Data.gov"])
+        [(action, description, heads_up)] = approval.actions
+        assert action == "Allow network access to: data.gov"
+        assert "rest of this session" in description
+        assert "send data" in heads_up
+        sandbox.allow_domains.assert_awaited_once_with(["data.gov"])
+        sandbox.execute_command.assert_awaited_once()
+
+    async def test_declined_domains_are_not_allowed_and_nothing_runs(self) -> None:
+        sandbox = _sandbox(controls_network=True)
+        approval = _FakeApprovalManager(approve_actions=False)
+        result = await _call(
+            _main_execute(sandbox, approval=approval), network_domains=["data.gov"]
+        )
+        assert "declined network access to data.gov" in result
+        sandbox.allow_domains.assert_not_awaited()
+        sandbox.execute_command.assert_not_awaited()
+
+    @pytest.mark.parametrize(
+        "domain", ["https://data.gov", "data.gov/path", "localhost", "*.com", "a b.com", ""]
+    )
+    async def test_anything_but_a_domain_is_refused(self, domain: str) -> None:
+        sandbox = _sandbox(controls_network=True)
+        approval = _FakeApprovalManager()
+        result = await _call(_main_execute(sandbox, approval=approval), network_domains=[domain])
+        assert "not a domain" in result
+        assert approval.actions == []
+        sandbox.execute_command.assert_not_awaited()
+
+    async def test_wildcards_are_accepted_for_subdomains(self) -> None:
+        sandbox = _sandbox(controls_network=True)
+        await _call(_main_execute(sandbox), network_domains=["*.kaggle.com"])
+        sandbox.allow_domains.assert_awaited_once_with(["*.kaggle.com"])
+
+    async def test_a_sandbox_without_network_control_says_it_cannot(self) -> None:
+        sandbox = _sandbox()
+        result = await _call(_main_execute(sandbox), network_domains=["data.gov"])
+        assert "can't" in result
+        sandbox.execute_command.assert_not_awaited()
+
+    async def test_domains_are_approved_before_the_command_is(self) -> None:
+        sandbox = _sandbox(controls_network=True)
+        approval = _FakeApprovalManager(approve=False)
+        await _call(
+            _main_execute(sandbox, approval=approval),
+            network_domains=["data.gov"],
+            request_approval=True,
+        )
+        assert len(approval.actions) == 1 and approval.commands == ["ls"]
+        sandbox.execute_command.assert_not_awaited()
+
+    async def test_the_main_agent_is_told_how_to_ask_for_blocked_hosts(self) -> None:
+        blocked = SandboxExecResult(
+            success=False, error="exit 6", blocked_domains=["data.gov", "cdn.data.gov"]
+        )
+        result = await _call(_main_execute(_sandbox(blocked, controls_network=True)))
+        assert "Blocked: data.gov, cdn.data.gov" in result
+        assert 'network_domains=["data.gov", "cdn.data.gov"]' in result
+
+    async def test_a_worker_is_told_to_report_blocked_hosts(self) -> None:
+        blocked = SandboxExecResult(success=False, error="exit 6", blocked_domains=["data.gov"])
+        result = await _call(_worker_execute(_sandbox(blocked, controls_network=True)))
+        assert "Blocked: data.gov" in result
+        assert "in your answer" in result
+
+    async def test_background_results_report_blocked_hosts_too(self) -> None:
+        blocked = SandboxExecResult(success=True, stdout="x", blocked_domains=["data.gov"])
+        manager = _task_manager()
+        await _call(
+            _main_execute(_sandbox(blocked, controls_network=True), manager),
+            run_mode="background",
+        )
+        work = manager.submit_task.await_args.args[0]
+        assert "Blocked: data.gov" in await work(uuid4())
+
+
+# ---------------------------------------------------------------------------
+# execute — serving: a server the user can open
+# ---------------------------------------------------------------------------
+
+
+class TestExecuteServe:
+    def test_serving_is_described_only_where_the_sandbox_can(self) -> None:
+        assert "serve_port" in _main_execute(_sandbox(can_expose_ports=True)).description
+        assert "serve_port" not in _main_execute(_sandbox()).description
+
+    async def test_a_server_runs_in_the_background_with_its_port_exposed(self) -> None:
+        sandbox = _sandbox(can_expose_ports=True)
+        manager = _task_manager()
+        result = await _call(
+            _main_execute(sandbox, manager), "streamlit run app.py", serve_port=8501
+        )
+        assert "http://127.0.0.1:8501" in result
+        assert "stop_task" in result
+        work = manager.submit_task.await_args.args[0]
+        await work(uuid4())
+        assert sandbox.execute_command.await_args.kwargs["expose_port"] == 8501
+
+    async def test_a_sandbox_that_cannot_expose_ports_says_so(self) -> None:
+        sandbox = _sandbox()
+        manager = _task_manager()
+        result = await _call(_main_execute(sandbox, manager), serve_port=8501)
+        assert "can't" in result
+        manager.submit_task.assert_not_awaited()
+
+    @pytest.mark.parametrize("port", [0, 80, 1023, 65536])
+    async def test_only_unprivileged_ports_are_served(self, port: int) -> None:
+        manager = _task_manager()
+        result = await _call(
+            _main_execute(_sandbox(can_expose_ports=True), manager), serve_port=port
+        )
+        assert "1024" in result
         manager.submit_task.assert_not_awaited()

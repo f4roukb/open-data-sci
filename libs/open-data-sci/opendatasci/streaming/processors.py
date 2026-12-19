@@ -8,7 +8,6 @@ from langgraph.errors import GraphBubbleUp
 from opendatasci._utils.message_utils import get_message_text_content
 from opendatasci.streaming.events import (
     AgentStreamEvent,
-    MessageEvent,
     ReasoningEvent,
     SubagentEvent,
     TaskDoneEvent,
@@ -34,9 +33,7 @@ class AgentTurnStreamProcessor:
 
     Maintains per-stream state (current text buffer, pending tool calls, etc.).
     Call ``process_event`` for each raw event; it returns zero or more
-    ``AgentStreamEvent`` objects to yield.  ``MessageEvent`` events carry
-    completed ``BaseMessage`` objects and are intended for callers that own
-    conversation-history accumulation.
+    ``AgentStreamEvent`` objects to yield.
     """
 
     def __init__(self) -> None:
@@ -225,8 +222,6 @@ class AgentTurnStreamProcessor:
         for msg in output_messages:
             if not isinstance(msg, AIMessage):
                 continue
-            out.append(MessageEvent(message=msg))
-
             if getattr(msg, "tool_calls", None):
                 for tc in msg.tool_calls:
                     out.extend(self._handle_tool_call(tc))
@@ -292,7 +287,7 @@ class AgentTurnStreamProcessor:
             ]
             events.append(
                 ToolCallEvent(
-                    content=str(tc["args"]),
+                    args=args,
                     tool=name,
                     tool_call_id=tc.get("id"),
                     task_summaries=task_summaries,
@@ -302,7 +297,7 @@ class AgentTurnStreamProcessor:
 
         events.append(
             ToolCallEvent(
-                content=str(tc["args"]),
+                args=args,
                 tool=name,
                 tool_call_id=tc.get("id"),
                 summary=args.get("summary", ""),
@@ -369,17 +364,13 @@ class AgentTurnStreamProcessor:
         tool_call_id = getattr(output, "tool_call_id", None) or event.get("data", {}).get(
             "tool_call_id"
         )
-        out: list[AgentStreamEvent] = []
-        if isinstance(output, ToolMessage):
-            out.append(MessageEvent(message=output))
-        out.append(
+        return [
             ToolResultEvent(
                 content=tool_content,
                 tool_call_id=tool_call_id,
                 is_error=is_error,
             )
-        )
-        return out
+        ]
 
     def _handle_tool_error(self, event: dict[str, Any]) -> list[AgentStreamEvent]:
         """Handle a tool call that raised instead of returning a ToolMessage.

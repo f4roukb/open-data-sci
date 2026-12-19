@@ -22,6 +22,7 @@ from opendatasci._tui.adapter import (
     EphemeralHandle,
     MessageHandle,
     PendingMessageHandle,
+    ProgressHandle,
     ThinkingHandle,
     TurnStatusHandle,
     UIAdapter,
@@ -159,6 +160,7 @@ class _RecordingUI(UIAdapter):
         self.ephemerals: list[_RecordingEphemeral] = []
         self.config_panels: list[tuple[object, dict, list[str], object]] = []
         self.theme_refreshes = 0
+        self.progress_labels: list[str] = []
 
     def add_message(self, role: str, content: str = "") -> MessageHandle:
         h = _RecordingMessageHandle(role, content)
@@ -187,6 +189,10 @@ class _RecordingUI(UIAdapter):
         return h
 
     def add_thinking_block(self) -> ThinkingHandle:
+        return _RecordingThinking()
+
+    def add_progress_indicator(self, label: str) -> ProgressHandle:
+        self.progress_labels.append(label)
         return _RecordingThinking()
 
     def clear_messages(self) -> None:
@@ -500,7 +506,6 @@ class TestRunAgent:
     async def test_tool_call_and_result_routed_to_presenter(self):
         events = [
             ToolCallEvent(
-                content="{}",
                 tool="list_workspace_files",
                 tool_call_id="id1",
                 summary="Listing",
@@ -521,7 +526,6 @@ class TestRunAgent:
         no ToolResultEvent was ever produced for a raising tool."""
         events = [
             ToolCallEvent(
-                content="{}",
                 tool="list_workspace_files",
                 tool_call_id="id1",
                 summary="Listing",
@@ -586,14 +590,12 @@ class TestStreamingAllEventTypes:
                 tool_name="list_workspace_files",
             ),
             ToolCallEvent(
-                content="{}",
                 tool="list_workspace_files",
                 tool_call_id="tc1",
                 summary="Listing",
             ),
             ToolResultEvent(content="files: a.csv", tool_call_id="tc1", is_error=False),
             ToolCallEvent(
-                content="{}",
                 tool="task",
                 tool_call_id="tc2",
                 task_summaries=["w1", "w2"],
@@ -627,7 +629,6 @@ class TestStreamingAllEventTypes:
         """Tools with show_tool_call=False emit tool_result without a paired ephemeral; no crash."""
         events = [
             ToolCallEvent(
-                content="{}",
                 tool="ask_user_mcq",
                 tool_call_id="hidden1",
                 summary="",

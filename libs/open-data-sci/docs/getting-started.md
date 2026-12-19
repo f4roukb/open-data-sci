@@ -29,27 +29,21 @@ sudo dnf install -y bubblewrap socat ripgrep
 sudo pacman -S --noconfirm bubblewrap socat ripgrep
 ```
 
-Additionally, install the [GitHub CLI](https://cli.github.com) (`gh`) to use the built-in **`github-com`** skill (the `execute` tool runs it as a shell command for read-oriented GitHub lookups):
+### What the sandbox allows
 
-```bash
-# macOS
-brew install gh
+The sandbox keeps out what the agent doesn't need — your credentials, your other files, sites you haven't approved — and lets it work normally otherwise.
 
-# Linux (Debian/Ubuntu)
-sudo apt install gh
+**Network.** Sandboxed code reaches only the domains you allow: by default GitHub, Hugging Face, arXiv and Yahoo Finance (`sandbox_allowed_domains` in the [config](api/config.md)). When the agent needs another site, it asks you first, naming the domains; once you agree, every command may reach them for the rest of the session. Allowing a site lets code send data to it too, so allow only what the task needs; to allow a domain for good, add it to `sandbox_allowed_domains`. A request to any other site fails, and the agent sees which host was blocked. Packages don't need the network: the agent installs them with `install_from_pypi`, outside the sandbox.
 
-# Linux (Fedora)
-sudo dnf install gh
+**Credentials stay outside.** Code in the sandbox can't read your credentials, and nothing hands them in. Where the agent needs to act as you, a tool outside the sandbox does it: `query_database` for databases, and `fetch_url` for web APIs, which sends the `Authorization` header you set per host in `fetch_url_credentials` (for example a GitHub token for `api.github.com`) and never shows it to the agent.
 
-# Linux (Arch)
-sudo pacman -S github-cli
-```
+**Tools work as usual.** Caches (Hugging Face models, PyTorch, pip, Matplotlib) go to `~/.opendatasci/cache`, kept between sessions, so a model downloads once. Git reads a config holding only your name and email, so the agent can commit in the workspace as you, and never waits for a password. Temporary files go to a private session folder.
 
-`gh` runs unauthenticated inside the sandbox (the sandbox denies read access to `~/.config/gh`, so it can't inherit a host `gh auth login` session) — fine for public read-only lookups, subject to GitHub's unauthenticated rate limits.
+**Servers you can open.** When the agent starts an app or server for you (Streamlit, Dash, a web page), it says where to open it: `http://127.0.0.1:<port>`. Only that port is shared with your machine, and only while the server runs.
 
 ### Sandbox filesystem access
 
-Sandboxed code can write only inside the active workspace. For reads, the sandbox denies every top-level dotfile/dotdir directly under your home directory (`~/.ssh`, `~/.aws`, `~/.config`, `~/.netrc`, `~/.config/gh`, etc.) by naming convention, plus a few macOS-specific credential stores (Keychain, browser/WebKit cookie jars) — not an exhaustive hand-picked list, so it also catches locations that weren't explicitly enumerated. It's a heuristic, not a guarantee: don't rely on it as the sole protection for anything you can't afford to leak. If your Python toolchain (pyenv/uv/rye) happens to live under one of those directories, only the minimal path down to the interpreter itself is left readable — everything else nearby (e.g. a Linux credential keyring next to a `uv`-managed interpreter) stays denied.
+Sandboxed code can write only inside the active workspace, its session folder and the cache folder. For reads, the sandbox denies every top-level dotfile/dotdir directly under your home directory (`~/.ssh`, `~/.aws`, `~/.config`, `~/.netrc`, `~/.config/gh`, etc.) by naming convention, plus a few macOS-specific credential stores (Keychain, browser/WebKit cookie jars) — not an exhaustive hand-picked list, so it also catches locations that weren't explicitly enumerated. It's a heuristic, not a guarantee: don't rely on it as the sole protection for anything you can't afford to leak. If your Python toolchain (pyenv/uv/rye) happens to live under one of those directories — or, for `~/.opendatasci`, the sandbox's own cache — only the minimal path down to the interpreter (or the cache) itself is left readable — everything else nearby (e.g. a Linux credential keyring next to a `uv`-managed interpreter) stays denied.
 
 ### Provider extras
 
@@ -62,11 +56,11 @@ The default installation covers Anthropic, OpenAI, Google Gemini (AI Studio), Az
 
 ### Python environment
 
-On your own machine, the agent's code runs in a Python environment of its own, created once at `~/.opendatasci/pyenvs/default` with the core data science libraries (pandas, polars, DuckDB, scikit-learn, statsmodels, matplotlib, ...). The first launch sets it up behind a progress bar. The environment lives outside your workspace, so executed code can use it but not alter it. The agent runs it as `python3` in its shell commands, which reach no network except GitHub's own hosts (for `gh`).
+On your own machine, the agent's code runs in a Python environment of its own, created once at `~/.opendatasci/pyenvs/default` with the core data science libraries (pandas, polars, DuckDB, scikit-learn, statsmodels, matplotlib, ...). The first launch sets it up behind a progress bar. The environment lives outside your workspace, so executed code can use it but not alter it. The agent runs it as `python3` in its shell commands, which reach only the [domains you allow](#what-the-sandbox-allows).
 
 The agent can add more from an allowlist of trusted packages (MLflow, LightGBM, XGBoost, Optuna, SHAP, ...) with its `install_from_pypi` tool. Only plain PyPI requirements are accepted, installed as prebuilt wheels with your API keys withheld from the installer. The built-in **`python-environment`** skill documents the environment and the installable libraries, including MLflow experiment tracking. This applies on the desktop; an agent served from the cloud runs code in a sandbox that brings its own packages, which the agent can list with `list_python_packages` but not change.
 
-**Deep learning** (PyTorch, JAX, Flax, Transformers, Sentence-Transformers) is off by default because it adds several gigabytes. The first launch asks whether to include it; or set `DEEP_LEARNING=true` (or `deep_learning: true` in a config file). It is required for the built-in **`deep-learning`** skill. It needs Linux, or macOS 14+ on Apple Silicon: PyTorch has no wheels for Intel Macs.
+**Deep learning** (PyTorch, JAX, Flax, Transformers, Sentence-Transformers) is off by default because it adds several gigabytes. The first launch asks whether to include it; or set `OPENDATASCI_DEEP_LEARNING=true` (or `deep_learning: true` in a config file). It is required for the built-in **`deep-learning`** skill. It needs Linux, or macOS 14+ on Apple Silicon: PyTorch has no wheels for Intel Macs.
 
 > **GPU access inside the sandbox is opt-in, and it's a real host-kernel exposure.** When the environment contains a deep-learning framework (`torch`, `jax`, `transformers`, `sentence-transformers`), the sandbox bind-mounts the host's accelerator device nodes (`/dev/nvidia*`, `/dev/dri/renderD*`, `/dev/dxg` for WSL2, and `/dev/accel/*` for NPUs on Linux) so those frameworks can actually use the hardware — otherwise sandboxed code has no path to accelerator hardware at all. This is a materially different risk than the sandbox's filesystem/network isolation: it hands sandboxed code direct `ioctl` access to the host kernel's GPU driver (GPU driver ioctl surfaces have a real CVE history), and there's no GPU-equivalent of the CPU/memory resource limits the sandbox otherwise enforces. A warning is logged whenever this activates. See the module docstring in `opendatasci/sandbox/desktop.py` for the full detail — deep learning on macOS runs on CPU only, with no accelerator passthrough. Leave deep learning off to disable this entirely.
 
@@ -121,7 +115,7 @@ Local providers (`ollama`, `openai_compatible_server`) support **Qwen 3.5 up to 
     # Long-lived IAM key
     export AWS_ACCESS_KEY_ID=...
     export AWS_SECRET_ACCESS_KEY=...
-    export REGION=us-east-1
+    export OPENDATASCI_AWS_REGION=us-east-1
     opendatasci data.csv --config examples/configs/config_bedrock.yaml
 
     # Or use an IAM role / EC2 instance profile — no env vars needed
@@ -199,9 +193,9 @@ later from `/config` (or `/settings`) without relaunching.
 
 | Key | Action |
 |-----|--------|
-| `Ctrl+C` | Stop the running agent turn; press again while idle to quit |
+| `Ctrl+C` | Stop the running agent turn; press twice while idle to quit |
 | `Ctrl+L` | Clear conversation |
-| `Escape` | Focus input box; step back a level in `/config` |
+| `Escape` | Stop the running agent turn (an open completion popup or pending paste is dismissed first); while idle, focus input box; step back a level in `/config` |
 | `Tab` | Cycle `@file` and `/command` completions |
 | `↑` / `↓` | Navigate input history or completion suggestions |
 
@@ -230,6 +224,7 @@ The Python API is async-first. Every public method that touches the network is a
 import asyncio
 from opendatasci import create_desktop_agent, Invocation
 
+
 async def main() -> None:
     async with create_desktop_agent("sales.csv") as agent:
         invocation = Invocation.from_text("What is the average revenue by region?")
@@ -238,6 +233,7 @@ async def main() -> None:
                 print(event.content, end="", flush=True)
             elif event.type == "response":
                 print()  # newline after final answer
+
 
 asyncio.run(main())
 ```
@@ -254,7 +250,9 @@ config = OpenDataSciConfig(
 )
 
 async with create_desktop_agent("data.parquet", config=config) as agent:
-    async for event in agent.astream(Invocation.from_text("Train a gradient-boosting model on the target column.")):
+    async for event in agent.astream(
+        Invocation.from_text("Train a gradient-boosting model on the target column.")
+    ):
         ...
 ```
 
@@ -272,7 +270,7 @@ async for event in agent.astream(invocation):
             # Reasoning text, from providers that return it (not Claude)
             pass
         case "tool_call":
-            print(f"\n[tool] {event.content}")
+            print(f"\n[tool] {event.tool}: {event.summary}")
         case "tool_result":
             pass
         case "task_done":
@@ -285,7 +283,9 @@ async for event in agent.astream(invocation):
         case "approval_required":
             # Agent needs yes/no approval, e.g. to run a command — resume with resume_with_approval()
             answer = input(event.description + " Allow? (y/n): ")
-            async for follow_up in agent.resume_with_approval(answer.strip().lower().startswith("y")):
+            async for follow_up in agent.resume_with_approval(
+                answer.strip().lower().startswith("y")
+            ):
                 pass  # handle follow_up events as usual
         case "response":
             # Final assembled answer — end of turn
@@ -358,7 +358,9 @@ MCP servers aren't configured per-workspace. Add them either:
 
 - Or by setting `mcp_servers` directly in `OpenDataSciConfig`.
 
-A server is enabled in every agentic mode unless one of its `enable_in_execution_mode`, `enable_in_plan_mode`, `enable_in_self_review_mode`, `enable_in_notebook_mode` or `enable_in_computer_use_mode` keys is `false`; in the TUI, select the server under `/config` → Integrations → MCP Servers to tick its modes.
+A server's tools go to the main agent only, unless its `available_to` key is `"workers"` (only the workers it starts) or `"all"` (both).
+
+For the main agent, a server's tools are offered in every agentic mode unless its `modes` key lists the ones to offer them in, e.g. `["computer_use"]`, among `execution`, `plan`, `self_review`, `notebook` and `computer_use`; in the TUI, select the server under `/config` → Integrations → MCP Servers to tick its modes.
 
 Only the `http` and `sse` transports are supported.
 
@@ -372,29 +374,29 @@ Create `.opendatasci/skills/` in your workspace and add skill folders in the ope
 
 | Variable | Description |
 |----------|-------------|
-| `PROVIDER` | LLM provider for the primary model (default: `anthropic`) |
-| `MODEL` | Primary model identifier (default: provider default) |
-| `SECONDARY_PROVIDER` | Provider for the secondary model (default: `anthropic`) |
-| `SECONDARY_MODEL` | Secondary model for lightweight tasks (default: provider default) |
+| `OPENDATASCI_PROVIDER` | LLM provider for the primary model (default: `anthropic`) |
+| `OPENDATASCI_MODEL` | Primary model identifier (default: provider default) |
+| `OPENDATASCI_SECONDARY_PROVIDER` | Provider for the secondary model (default: same as `OPENDATASCI_PROVIDER`) |
+| `OPENDATASCI_SECONDARY_MODEL` | Secondary model for lightweight tasks (default: provider default) |
 | `ANTHROPIC_API_KEY` | Anthropic API key |
 | `OPENAI_API_KEY` | OpenAI / OpenAI-compatible server API key |
 | `GOOGLE_API_KEY` | Google Gemini API key |
 | `AZURE_OPENAI_API_KEY` | Azure OpenAI API key. If unset, a service principal is used (`AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`) |
 | `AZURE_OPENAI_ENDPOINT` | Azure OpenAI resource URL (requests use the v1 GA API, `{endpoint}/openai/v1/`) |
-| `REGION` | Cloud region (Bedrock, default: `us-east-1`) |
+| `OPENDATASCI_AWS_REGION` | Cloud region (Bedrock, default: `us-east-1`) |
 | `GOOGLE_CLOUD_PROJECT` | GCP project ID (Vertex AI) |
 | `GOOGLE_CLOUD_LOCATION` | Vertex AI region |
-| `LLM_SERVER_BASE_URL` | Custom endpoint (Ollama / OpenAI-compatible server) |
-| `NAME` | Display name for the agent (default: `Sai`) |
-| `MCP_SERVERS` | MCP servers the agent may connect to |
-| `DATABASE_CONNECTIONS` | Databases a desktop agent may query, as JSON `{"name": "sqlalchemy-url"}` |
-| `DISABLED_TOOLS` / `ENABLED_TOOLS` | Built-in tools turned off / on (see [OpenDataSciConfig](api/config.md)) |
-| `SKILLS_DIRECTORY` | Path to a directory of custom skill folders, loaded in addition to built-ins |
-| `BUILTIN_SKILLS_DIRECTORY` | Override the bundled built-in skills directory |
-| `WORKER_TIMEOUT_SECONDS` | Max seconds to wait for spawned workers to finish (default: `300`) |
-| `AUTOCOMPACTION_THRESHOLD` | Token count at which context is compacted mid-turn (default: `250000`) |
-| `CODE_EXEC_TIMEOUT` | Max seconds for one sandbox execution (default: `1800`) |
-| `NOTEBOOK_CELL_TIMEOUT` | Max seconds a notebook cell runs before it is interrupted (default: `1800`) |
-| `DEEP_LEARNING` | Include the deep-learning frameworks in the desktop Python environment (default: `false`) |
+| `OPENDATASCI_LLM_SERVER_BASE_URL` | Custom endpoint (Ollama / OpenAI-compatible server) |
+| `OPENDATASCI_NAME` | Display name for the agent (default: `Sai`) |
+| `OPENDATASCI_MCP_SERVERS` | MCP servers the agent may connect to |
+| `OPENDATASCI_DATABASE_CONNECTIONS` | Databases a desktop agent may query, as JSON `{"name": "sqlalchemy-url"}` |
+| `OPENDATASCI_DISABLED_TOOLS` / `OPENDATASCI_ENABLED_TOOLS` | Built-in tools turned off / on (see [OpenDataSciConfig](api/config.md)) |
+| `OPENDATASCI_SKILLS_DIRECTORY` | Path to a directory of custom skill folders, loaded in addition to built-ins |
+| `OPENDATASCI_BUILTIN_SKILLS_DIRECTORY` | Override the bundled built-in skills directory |
+| `OPENDATASCI_WORKER_TIMEOUT_SECONDS` | Max seconds to wait for spawned workers to finish (default: `300`) |
+| `OPENDATASCI_AUTOCOMPACTION_THRESHOLD` | Token count at which context is compacted mid-turn (default: `250000`) |
+| `OPENDATASCI_DESKTOP_CODE_EXEC_TIMEOUT` | Max seconds for one sandbox execution (default: `1800`) |
+| `OPENDATASCI_DESKTOP_NOTEBOOK_CELL_TIMEOUT` | Max seconds a notebook cell runs before it is interrupted (default: `1800`) |
+| `OPENDATASCI_DEEP_LEARNING` | Include the deep-learning frameworks in the desktop Python environment (default: `false`) |
 
 A `.env` file in the current working directory is loaded automatically on startup.

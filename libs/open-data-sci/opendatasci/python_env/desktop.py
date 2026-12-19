@@ -22,6 +22,8 @@ from opendatasci.python_env.requirements import (
     validate_requirements,
 )
 
+__all__ = ["DesktopPythonEnv", "create_desktop_python_env"]
+
 _READY_MARKER = ".opendatasci-ready"
 
 # The installer is the only part of OpenDataSci that runs third-party code

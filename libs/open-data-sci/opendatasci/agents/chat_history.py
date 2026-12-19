@@ -29,6 +29,10 @@ logger = logging.getLogger(__name__)
 
 CHAT_MAX_TURN_SUMMARIES: int = 25
 _CHAT_TURN_SUMMARY_WINDOW_SIZE: int = 10
+# Past the window, the oldest summaries are dropped this many at a time, so the
+# start of the summaries, and the prompt prefix providers cache, changes every
+# few turns rather than every turn.
+_CHAT_TURN_SUMMARY_DROP_BATCH: int = 5
 
 
 class BaseChatHistoryBuilder(ABC):
@@ -39,6 +43,11 @@ class BaseChatHistoryBuilder(ABC):
     @abstractmethod
     def cancel_pending_tasks(self) -> None:
         """Discard any pending without recording it."""
+
+    @property
+    @abstractmethod
+    def has_pending_tasks(self) -> bool:
+        """Whether a turn's summary is pending, not yet recorded."""
 
     @abstractmethod
     async def flush_pending_tasks(self) -> ChatTurnSummary | None:
@@ -129,6 +138,11 @@ class ChatHistoryBuilder(BaseChatHistoryBuilder):
             for summary in turn_summaries
         ]
 
+    @property
+    def has_pending_tasks(self) -> bool:
+        """Whether a turn's summary is pending, not yet recorded."""
+        return self._pending_task is not None
+
     def cancel_pending_tasks(self) -> None:
         """Discard any pending task without recording it."""
         if self._pending_task is not None:
@@ -161,7 +175,9 @@ class ChatHistoryBuilder(BaseChatHistoryBuilder):
         record = await self.flush_pending_tasks()
         if record is not None:
             summaries.append(record)
-        summaries = summaries[-self._window_size :]
+        batch = min(_CHAT_TURN_SUMMARY_DROP_BATCH, self._window_size)
+        while len(summaries) > self._window_size:
+            summaries = summaries[batch:]
 
         # Once the summary window is full the compaction is no longer needed —
         # recent summaries cover enough history on their own.

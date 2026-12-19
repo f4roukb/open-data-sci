@@ -70,10 +70,10 @@ aws sso login && opendatasci sales.csv --config examples/configs/config_bedrock.
 
 ```bash
 # Default region (us-east-1) and default model
-REGION=us-east-1 opendatasci sales.csv --config examples/configs/config_bedrock.yaml
+OPENDATASCI_AWS_REGION=us-east-1 opendatasci sales.csv --config examples/configs/config_bedrock.yaml
 
 # Explicit region — edit `model:` in a copy of the config for a different model
-REGION=us-west-2 opendatasci sales.csv --config examples/configs/config_bedrock.yaml
+OPENDATASCI_AWS_REGION=us-west-2 opendatasci sales.csv --config examples/configs/config_bedrock.yaml
 ```
 
 ### Cross-region inference model IDs
@@ -135,7 +135,7 @@ only the setup and launch command differ.
 
 ## Tips
 
-**Region selection:** Use `REGION=us-east-1` for the widest model availability.
+**Region selection:** Use `OPENDATASCI_AWS_REGION=us-east-1` for the widest model availability.
 Not all models are available in every region — the Bedrock console shows coverage.
 
 **IAM permissions:** The calling principal needs the `bedrock:InvokeModel` and

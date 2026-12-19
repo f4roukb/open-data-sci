@@ -1,4 +1,4 @@
-.PHONY: help install install-dev install-system-dependencies format format-check lint lint-fix type-check deadcode static-checks all clean test test-unit test-component test-integration docs docs-serve pyenv-lock test-pyenv
+.PHONY: help install install-dev install-system-dependencies format format-check lint lint-fix type-check deadcode static-checks all clean test test-unit test-component docs docs-serve pyenv-lock test-pyenv
 
 PACKAGE = opendatasci
 RUFF_PATHS = $(PACKAGE) examples
@@ -21,7 +21,6 @@ help:
 	@echo "  test           Run all tests (unit + component)"
 	@echo "  test-unit      Run unit tests only"
 	@echo "  test-component       Run component tests only"
-	@echo "  test-integration     Run integration tests (real sandbox; skipped if unavailable)"
 	@echo "  docs           Build documentation to site/"
 	@echo "  docs-serve     Serve documentation locally with live-reload"
 	@echo "  clean          Remove build artifacts and caches"
@@ -91,16 +90,13 @@ test-pyenv:
 
 all: format lint-fix type-check
 
-test: test-unit test-component test-integration
+test: test-unit test-component
 
 test-unit:
 	uv run pytest tests/unit -n auto --cov=$(PACKAGE) --cov-report=term-missing --cov-report=html:coverage/unit --cov-report=xml:coverage/unit.xml --junitxml=coverage/unit-junit.xml -o junit_family=legacy
 
 test-component:
 	uv run pytest tests/component -n auto --cov=$(PACKAGE) --cov-report=term-missing --cov-report=html:coverage/component --cov-report=xml:coverage/component.xml --junitxml=coverage/component-junit.xml -o junit_family=legacy
-
-test-integration:
-	uv run pytest tests/integration
 
 clean:
 	rm -rf build/

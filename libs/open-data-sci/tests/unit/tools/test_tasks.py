@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
+from langchain_core.tools import BaseTool
 
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.sandbox.base import BaseStatelessSandbox, BaseStatelessSandboxFactory
@@ -16,6 +17,8 @@ from opendatasci.tasks.base import (
     BackgroundTaskStatus,
 )
 from opendatasci.tasks.desktop import DesktopBackgroundTaskManager
+from opendatasci.tools.base import ToolOutputQueue
+from opendatasci.tools.shared import create_shared_tools
 from opendatasci.tools.tasks import (
     CheckTaskTool,
     ListTasksTool,
@@ -342,6 +345,7 @@ def _make_workspace() -> MagicMock:
     wb = MagicMock(spec=BaseWorkspace)
     # _run_one does Path(workspace.get_reference()), so a real path-like is needed.
     wb.get_reference.return_value = "/tmp/workspace"
+    wb.local_directory = None
     return wb
 
 
@@ -399,6 +403,7 @@ class TestCreateTaskToolsStructure:
     def test_returns_list_with_one_tool(self) -> None:
         tools = create_task_tools(
             _make_workspace(),
+            session_temp_dir=Path("/session"),
             datasci_config=OpenDataSciConfig(),
             sandbox_factory=_make_sandbox_factory(),
             background_task_manager=DesktopBackgroundTaskManager(),
@@ -409,6 +414,7 @@ class TestCreateTaskToolsStructure:
     def test_tool_name_is_task(self) -> None:
         tools = create_task_tools(
             _make_workspace(),
+            session_temp_dir=Path("/session"),
             datasci_config=OpenDataSciConfig(),
             sandbox_factory=_make_sandbox_factory(),
             background_task_manager=DesktopBackgroundTaskManager(),
@@ -423,6 +429,7 @@ _AGENT_PATCH = "opendatasci.tools.tasks.WorkerAgent"
 def _make_tool(**overrides) -> TaskTool:
     kwargs = {
         "workspace": _make_workspace(),
+        "session_temp_dir": Path("/session"),
         "datasci_config": OpenDataSciConfig(),
         "sandbox_factory": _make_sandbox_factory(),
         "skill_store": _make_store(),
@@ -508,6 +515,50 @@ class TestRunOne:
         ]
         assert len(file_tools) == 3
         assert all(t.workspace is tool.workspace for t in file_tools)  # type: ignore[attr-defined]
+
+    @staticmethod
+    async def _worker_tools(tool: TaskTool) -> dict[str, BaseTool]:
+        with patch(_AGENT_PATCH) as mock_agent_cls:
+            mock_agent_cls.return_value.ainvoke = AsyncMock(return_value="ok")
+            await tool._arun_one(
+                0, TaskTool.TaskDetails(subtask="x", summary="y"), None, MagicMock()
+            )
+        return {t.name: t for t in mock_agent_cls.call_args.kwargs["tools"]}
+
+    async def test_worker_tools(self) -> None:
+        cloud = {
+            "execute",
+            "list_python_packages",
+            "load_skill",
+            "list_skills",
+            "read_file",
+            "edit_file",
+            "write_file",
+            "web_search",
+            "fetch_url",
+        }
+        assert set(await self._worker_tools(_make_tool())) == cloud
+        desktop = _make_workspace()
+        desktop.local_directory = Path("/tmp/workspace")
+        tools = await self._worker_tools(_make_tool(workspace=desktop))
+        assert set(tools) == cloud | {"grep", "list_workspace_files"}
+
+    async def test_worker_fetches_like_the_agent_and_can_read_the_result(self) -> None:
+        config = OpenDataSciConfig(fetch_url_credentials={"api.github.com": "Bearer t"})
+        tools = await self._worker_tools(_make_tool(datasci_config=config))
+        fetch, read = tools["fetch_url"], tools["read_file"]
+        assert fetch.credentials == {"api.github.com": "Bearer t"}  # type: ignore[attr-defined]
+        assert read.readable_dirs == (fetch.results_dir,)  # type: ignore[attr-defined]
+        assert fetch.results_dir == Path("/session/tool_results")  # type: ignore[attr-defined]
+
+    async def test_worker_gets_the_current_mcp_tools_for_workers(self) -> None:
+        lookup = MagicMock(spec=BaseTool)
+        lookup.name = "lookup"
+        available: list[BaseTool] = []
+        tool = _make_tool(mcp_tools=lambda: available)
+        assert "lookup" not in await self._worker_tools(tool)
+        available.append(lookup)
+        assert "lookup" in await self._worker_tools(tool)
 
     @pytest.mark.asyncio
     async def test_worker_toolset_same_in_background_and_foreground_mode(self) -> None:
@@ -598,6 +649,7 @@ class TestTaskTool:
     ):
         tools = create_task_tools(
             _make_workspace(),
+            session_temp_dir=Path("/session"),
             datasci_config=datasci_config or OpenDataSciConfig(),
             sandbox_factory=_make_sandbox_factory(),
             skill_store=store or _make_store(),
@@ -688,9 +740,11 @@ class TestTaskTool:
             await _drain_emit_tasks()
 
         done = [p for p in recorded if p.get("event_type") == "task_done"]
-        assert done
+        assert len(done) == 1
         assert done[0]["task_idx"] == 0
         assert done[0]["success"] is True
+        # Completion is told once.
+        assert {p["event_type"] for p in recorded} == {"task_started", "task_done"}
 
     @pytest.mark.asyncio
     async def test_task_started_event_dispatched(self) -> None:
@@ -722,6 +776,7 @@ class TestTaskTool:
         mock_store.load = AsyncMock(return_value=None)
         tools = create_task_tools(
             _make_workspace(),
+            session_temp_dir=Path("/session"),
             datasci_config=OpenDataSciConfig(),
             sandbox_factory=_make_sandbox_factory(),
             skill_store=mock_store,
@@ -932,3 +987,29 @@ class TestWorkerMessaging:
                 (record,) = await manager.list_tasks()
                 await asyncio.sleep(0.05)
         assert f"worker agent ID: {record.task_id.hex[:8]}" in result
+
+
+class TestWorkerTools:
+    async def test_a_worker_has_the_agents_shared_tools(self) -> None:
+        """A tool added to the shared ones reaches workers too."""
+        workspace = _make_workspace()
+        workspace.local_directory = Path("/tmp/workspace")
+        tool = _make_tool(workspace=workspace)
+        with patch(_AGENT_PATCH) as mock_agent_cls:
+            mock_agent_cls.return_value.ainvoke = AsyncMock(return_value="ok")
+            await tool._arun_one(
+                0, TaskTool.TaskDetails(subtask="T.", summary="s"), None, MagicMock()
+            )
+        names = [t.name for t in mock_agent_cls.call_args.kwargs["tools"]]
+        shared = create_shared_tools(
+            workspace,
+            MagicMock(spec=BaseStatelessSandbox),
+            _make_store(),
+            ToolOutputQueue(),
+            Path("/session"),
+            OpenDataSciConfig(),
+            agent_messaging=False,
+            list_packages=True,
+        )
+        assert names == [t.name for t in shared]
+        assert {"execute", "fetch_url", "grep", "load_skill", "read_file"} <= set(names)

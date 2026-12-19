@@ -180,15 +180,6 @@ class TestStreamEventProcessor:
         assert len(tool_result_events) == 1
         assert tool_result_events[0].content == "result"
 
-    def test_process_tool_end_emits_message_event(self) -> None:
-        p = self._proc()
-        tool_msg = ToolMessage(content="r", tool_call_id="tc1")
-        event = {"event": "on_tool_end", "data": {"output": tool_msg}}
-        results = p.process_event(event)
-        message_events = [e for e in results if e.type == "message"]
-        assert len(message_events) == 1
-        assert message_events[0].message is tool_msg
-
     def test_process_tool_end_empty_output_returns_nothing(self) -> None:
         p = self._proc()
         event = {"event": "on_tool_end", "data": {"output": None}}
@@ -208,17 +199,13 @@ class TestStreamEventProcessor:
 
         p = self._proc()
         tool_msg = ToolMessage(content="Plan recorded.", tool_call_id="plan-tc")
-        cmd = Command(update={"is_plan_mode": False, "messages": [tool_msg]})
+        cmd = Command(update={"mode": "execution", "messages": [tool_msg]})
         event = {"event": "on_tool_end", "data": {"output": cmd}}
         results = p.process_event(event)
         tool_results = [e for e in results if e.type == "tool_result"]
         assert len(tool_results) == 1
         assert tool_results[0].content == "Plan recorded."
         assert tool_results[0].tool_call_id == "plan-tc"
-        # The unwrapped ToolMessage must also be recorded as generated output.
-        from opendatasci.streaming.events import MessageEvent
-
-        assert any(isinstance(e, MessageEvent) and e.message is tool_msg for e in results)
 
     def test_process_tool_end_command_without_messages_passes_through(self) -> None:
         """A Command carrying no messages list must not crash; the output is
@@ -226,7 +213,7 @@ class TestStreamEventProcessor:
         from langgraph.types import Command
 
         p = self._proc()
-        cmd = Command(update={"is_plan_mode": True})
+        cmd = Command(update={"mode": "plan"})
         event = {"event": "on_tool_end", "data": {"output": cmd}}
         results = p.process_event(event)
         assert len(results) == 1
@@ -250,16 +237,6 @@ class TestStreamEventProcessor:
         assert len(tool_results) == 1
         assert tool_results[0].tool_call_id == "mcp-tc1"
         assert tool_results[0].content == "raw string result"
-
-    def test_process_tool_end_string_output_no_message_event_emitted(self) -> None:
-        """A raw-string output is not a ToolMessage so no MessageEvent must be emitted."""
-        p = self._proc()
-        event = {
-            "event": "on_tool_end",
-            "data": {"output": "plain result", "tool_call_id": "mcp-tc2"},
-        }
-        results = p.process_event(event)
-        assert not any(e.type == "message" for e in results)
 
     def test_process_tool_end_tool_message_id_takes_precedence_over_data(self) -> None:
         """When the output IS a ToolMessage, its own tool_call_id must win over event["data"]."""
@@ -622,19 +599,6 @@ class TestStreamEventProcessor:
         p.process_event(event)
         assert not p._has_streamed_tokens
 
-    def test_process_chain_end_adds_ai_message_to_generated(self) -> None:
-        p = self._proc()
-        ai_msg = AIMessage(content="hi")
-        event = {
-            "event": "on_chain_end",
-            "name": "agent",
-            "data": {"output": {"messages": [ai_msg]}},
-        }
-        results = p.process_event(event)
-        from opendatasci.streaming.events import MessageEvent
-
-        assert any(isinstance(e, MessageEvent) and e.message is ai_msg for e in results)
-
     def test_chain_end_with_non_ai_message_ignored(self) -> None:
         p = self._proc()
         human_msg = HumanMessage(content="hi")
@@ -644,7 +608,7 @@ class TestStreamEventProcessor:
             "data": {"output": {"messages": [human_msg]}},
         }
         results = p.process_event(event)
-        assert not any(e.type == "message" for e in results)
+        assert results == []
 
     def test_chain_end_wrong_name_ignored(self) -> None:
         p = self._proc()
@@ -656,7 +620,7 @@ class TestStreamEventProcessor:
             "data": {"output": {"messages": [ai_msg]}},
         }
         results = p.process_event(event)
-        assert not any(e.type == "message" for e in results)
+        assert results == []
 
     def test_subagent_tagged_stream_event_dropped(self) -> None:
         """Worker chat-model stream chunks must not produce token events."""
@@ -1069,6 +1033,13 @@ def _chain_end_with_tool_calls(tool_calls: list[dict]) -> dict:
 
 
 class TestSpawnWorkersToolCall:
+    def test_tool_call_carries_its_arguments(self) -> None:
+        call = {"name": "execute", "args": {"command": "ls", "summary": "List"}, "id": "t1"}
+        events = AgentTurnStreamProcessor().process_event(_chain_end_with_tool_calls([call]))
+        [event] = [e for e in events if e.type == "tool_call"]
+        assert event.args == call["args"]
+        assert event.summary == "List"
+
     def _proc(self) -> AgentTurnStreamProcessor:
         return AgentTurnStreamProcessor()
 

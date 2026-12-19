@@ -121,8 +121,8 @@ async def main() -> None:
             log.info("Created %s", p)
 
     # An OpenAI-compatible server (e.g. vLLM) must be running before this line executes.
-    # Set LLM_SERVER_BASE_URL if your server is not on the default
-    # http://localhost:8000/v1 — e.g. LLM_SERVER_BASE_URL=http://gpu-box:8000/v1
+    # Set OPENDATASCI_LLM_SERVER_BASE_URL if your server is not on the default
+    # http://localhost:8000/v1 — e.g. OPENDATASCI_LLM_SERVER_BASE_URL=http://gpu-box:8000/v1
     config = OpenDataSciConfig(
         provider="openai_compatible_server",
         model="Qwen/Qwen3.5-4B",

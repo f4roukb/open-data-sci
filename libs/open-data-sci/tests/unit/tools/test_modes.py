@@ -2,23 +2,32 @@
 
 import pytest
 from langchain_core.messages import ToolMessage
+from langchain_core.utils.function_calling import convert_to_openai_tool
 from langgraph.types import Command
 
 from opendatasci.agents.states import AgentState
+from opendatasci.memory.messages import SkillMessage
 from opendatasci.memory.plans import Plan
+from opendatasci.modes import AgentMode
 from opendatasci.skills.desktop import DesktopSkillStore
+from opendatasci.tools.base import ToolOutputQueue
 from opendatasci.tools.modes import (
-    AgentMode,
+    DEFAULT_MODES,
+    MODE_EXIT_TOOLS,
+    MODE_SPECS,
     ExitComputerUseModeTool,
     ExitNotebookModeTool,
     ExitPlanModeTool,
     ExitSelfReviewModeTool,
     SwitchModeTool,
+    available_modes,
     create_mode_tools,
 )
 
 _CALL_ID = "test_call_id"
 _STORE = DesktopSkillStore()
+_WITH_NOTEBOOKS = DEFAULT_MODES | {AgentMode.NOTEBOOK}
+_WITH_COMPUTER = DEFAULT_MODES | {AgentMode.COMPUTER_USE}
 
 
 # ---------------------------------------------------------------------------
@@ -26,8 +35,11 @@ _STORE = DesktopSkillStore()
 # ---------------------------------------------------------------------------
 
 
-def _switch_tool() -> SwitchModeTool:
-    return SwitchModeTool(skill_store=_STORE)
+def _switch_tool(outputs: ToolOutputQueue | None = None) -> SwitchModeTool:
+    return SwitchModeTool(
+        skill_store=_STORE,
+        tool_outputs=outputs or ToolOutputQueue(),
+    )
 
 
 async def _invoke_switch(
@@ -35,10 +47,9 @@ async def _invoke_switch(
     *,
     mode: AgentMode,
     skill: str | None = None,
-    is_plan_mode: bool = False,
-    is_self_review_mode: bool = False,
+    current: AgentMode = AgentMode.EXECUTION,
 ) -> Command:
-    state = AgentState(is_plan_mode=is_plan_mode, is_self_review_mode=is_self_review_mode)
+    state = AgentState(mode=current)
     args: dict = {"mode": mode.value, "summary": "s", "communication": "c", "state": state}
     if skill is not None:
         args["skill"] = skill
@@ -83,8 +94,30 @@ def _message_content(result: Command) -> str:
 
 class TestCreateModeToolsStructure:
     def test_plan_and_self_review_are_always_offered(self) -> None:
-        names = {t.name for t in create_mode_tools(_STORE)}
+        names = {t.name for t in create_mode_tools(_STORE, ToolOutputQueue())}
         assert names == {"switch_mode", "exit_self_review_mode", "exit_plan_mode"}
+
+
+class TestModeSpecs:
+    def test_every_mode_has_a_spec_and_an_exit_tool_of_its_own(self) -> None:
+        assert set(MODE_SPECS) == set(AgentMode)
+        assert len(MODE_EXIT_TOOLS) == len(AgentMode) - 1
+        offered = {t.name for t in create_mode_tools(_STORE, ToolOutputQueue(), AgentMode)}
+        assert offered == {"switch_mode", *MODE_EXIT_TOOLS}
+
+    def test_an_agent_has_the_modes_its_tools_can_leave(self) -> None:
+        tools = create_mode_tools(_STORE, ToolOutputQueue(), _WITH_NOTEBOOKS)
+        assert available_modes(tools) == _WITH_NOTEBOOKS
+        assert available_modes([]) == {AgentMode.EXECUTION}
+
+    def test_the_model_is_not_offered_execution_mode_to_enter(self) -> None:
+        parameters = convert_to_openai_tool(_switch_tool())["function"]["parameters"]
+        assert parameters["properties"]["mode"]["enum"] == [
+            "plan",
+            "self_review",
+            "notebook",
+            "computer_use",
+        ]
 
 
 # ---------------------------------------------------------------------------
@@ -94,9 +127,9 @@ class TestCreateModeToolsStructure:
 
 class TestSwitchToPlanMode:
     @pytest.mark.asyncio
-    async def test_sets_is_plan_mode_true_in_state(self) -> None:
+    async def test_enters_plan_mode(self) -> None:
         result = await _invoke_switch(_switch_tool(), mode=AgentMode.PLAN)
-        assert result.update.get("is_plan_mode") is True
+        assert result.update["mode"] is AgentMode.PLAN
 
     @pytest.mark.asyncio
     async def test_returns_command(self) -> None:
@@ -106,7 +139,7 @@ class TestSwitchToPlanMode:
     @pytest.mark.asyncio
     async def test_response_mentions_plan_mode(self) -> None:
         result = await _invoke_switch(_switch_tool(), mode=AgentMode.PLAN)
-        assert "Plan Mode" in _message_content(result)
+        assert "Plan mode" in _message_content(result)
 
     @pytest.mark.asyncio
     async def test_response_instructs_to_call_exit(self) -> None:
@@ -125,9 +158,9 @@ class TestSwitchToPlanMode:
         result = await _invoke_switch(
             _switch_tool(),
             mode=AgentMode.PLAN,
-            is_self_review_mode=True,
+            current=AgentMode.SELF_REVIEW,
         )
-        assert result.update.get("is_plan_mode") is None
+        assert "mode" not in result.update
         assert "already in self-review mode" in _message_content(result).lower()
 
     @pytest.mark.asyncio
@@ -135,7 +168,7 @@ class TestSwitchToPlanMode:
         result = await _invoke_switch(
             _switch_tool(),
             mode=AgentMode.PLAN,
-            is_plan_mode=True,
+            current=AgentMode.PLAN,
         )
         assert "already in plan mode" in _message_content(result).lower()
 
@@ -148,18 +181,22 @@ class TestSwitchToPlanMode:
 class TestSwitchToSelfReviewMode:
     @pytest.mark.asyncio
     async def test_blocked_when_plan_mode_active(self) -> None:
-        result = await _invoke_switch(_switch_tool(), mode=AgentMode.SELF_REVIEW, is_plan_mode=True)
+        result = await _invoke_switch(
+            _switch_tool(), mode=AgentMode.SELF_REVIEW, current=AgentMode.PLAN
+        )
         assert "already in plan mode" in _message_content(result).lower()
 
     @pytest.mark.asyncio
     async def test_does_not_set_self_review_when_plan_mode_active(self) -> None:
-        result = await _invoke_switch(_switch_tool(), mode=AgentMode.SELF_REVIEW, is_plan_mode=True)
-        assert "is_self_review_mode" not in result.update
+        result = await _invoke_switch(
+            _switch_tool(), mode=AgentMode.SELF_REVIEW, current=AgentMode.PLAN
+        )
+        assert "mode" not in result.update
 
     @pytest.mark.asyncio
-    async def test_sets_is_self_review_mode_true_in_state(self) -> None:
+    async def test_enters_self_review_mode(self) -> None:
         result = await _invoke_switch(_switch_tool(), mode=AgentMode.SELF_REVIEW)
-        assert result.update.get("is_self_review_mode") is True
+        assert result.update["mode"] is AgentMode.SELF_REVIEW
 
     @pytest.mark.asyncio
     async def test_response_mentions_self_review_mode(self) -> None:
@@ -186,11 +223,22 @@ class TestSwitchToSelfReviewMode:
         assert skills[0].name == "data-science"
 
     @pytest.mark.asyncio
+    async def test_valid_skill_reaches_the_conversation(self) -> None:
+        outputs = ToolOutputQueue()
+        result = await _invoke_switch(
+            _switch_tool(outputs), mode=AgentMode.SELF_REVIEW, skill="data-science"
+        )
+        [message] = await outputs.pull()
+        assert isinstance(message, SkillMessage)
+        assert message.skill == "data-science"
+        assert "next message" in _message_content(result)
+
+    @pytest.mark.asyncio
     async def test_valid_skill_still_enables_self_review_mode(self) -> None:
         result = await _invoke_switch(
             _switch_tool(), mode=AgentMode.SELF_REVIEW, skill="data-science"
         )
-        assert result.update.get("is_self_review_mode") is True
+        assert result.update["mode"] is AgentMode.SELF_REVIEW
 
     @pytest.mark.asyncio
     async def test_unknown_skill_returns_error(self) -> None:
@@ -204,7 +252,7 @@ class TestSwitchToSelfReviewMode:
         result = await _invoke_switch(
             _switch_tool(), mode=AgentMode.SELF_REVIEW, skill="nonexistent_skill"
         )
-        assert "is_self_review_mode" not in result.update
+        assert "mode" not in result.update
 
     @pytest.mark.asyncio
     async def test_command_includes_tool_message_with_correct_id(self) -> None:
@@ -216,7 +264,7 @@ class TestSwitchToSelfReviewMode:
     @pytest.mark.asyncio
     async def test_blocked_when_already_in_self_review_mode(self) -> None:
         result = await _invoke_switch(
-            _switch_tool(), mode=AgentMode.SELF_REVIEW, is_self_review_mode=True
+            _switch_tool(), mode=AgentMode.SELF_REVIEW, current=AgentMode.SELF_REVIEW
         )
         assert "already in self-review mode" in _message_content(result).lower()
 
@@ -236,10 +284,10 @@ class TestExitPlanMode:
         assert plan.created_at.tzinfo is not None
 
     @pytest.mark.asyncio
-    async def test_sets_is_plan_mode_false_in_state(self) -> None:
+    async def test_returns_to_execution_mode(self) -> None:
         tool = ExitPlanModeTool()
         result = await _invoke_exit_plan(tool)
-        assert result.update.get("is_plan_mode") is False
+        assert result.update["mode"] is AgentMode.EXECUTION
 
     @pytest.mark.asyncio
     async def test_returns_command(self) -> None:
@@ -273,9 +321,9 @@ class TestExitPlanMode:
 
 class TestExitSelfReviewMode:
     @pytest.mark.asyncio
-    async def test_sets_is_self_review_mode_false_in_state(self) -> None:
+    async def test_returns_to_execution_mode(self) -> None:
         result = await _invoke_exit_self_review(ExitSelfReviewModeTool())
-        assert result.update.get("is_self_review_mode") is False
+        assert result.update["mode"] is AgentMode.EXECUTION
 
     @pytest.mark.asyncio
     async def test_response_contains_review_text(self) -> None:
@@ -303,25 +351,27 @@ class TestExitSelfReviewMode:
 
 class TestNotebookMode:
     def test_offered_only_with_notebooks(self) -> None:
-        with_notebooks = create_mode_tools(_STORE, notebooks=True)
+        with_notebooks = create_mode_tools(_STORE, ToolOutputQueue(), modes=_WITH_NOTEBOOKS)
         assert {t.name for t in with_notebooks} == {
             "switch_mode",
             "exit_self_review_mode",
             "exit_plan_mode",
             "exit_notebook_mode",
         }
-        assert "notebook" in with_notebooks[0].description
-        assert "notebook" not in create_mode_tools(_STORE)[0].description
+        assert '"notebook"' in with_notebooks[0].description
+        assert "notebook" not in create_mode_tools(_STORE, ToolOutputQueue())[0].description
 
     async def test_unavailable_without_notebooks(self) -> None:
         result = await _invoke_switch(_switch_tool(), mode=AgentMode.NOTEBOOK)
-        assert "is_notebook_mode" not in result.update
+        assert "mode" not in result.update
         assert "unavailable" in _message_content(result)
 
     async def test_enter_and_exit(self) -> None:
-        switch = SwitchModeTool(skill_store=_STORE, notebooks=True)
+        switch = SwitchModeTool(
+            skill_store=_STORE, tool_outputs=ToolOutputQueue(), modes=_WITH_NOTEBOOKS
+        )
         entered = await _invoke_switch(switch, mode=AgentMode.NOTEBOOK)
-        assert entered.update["is_notebook_mode"] is True
+        assert entered.update["mode"] is AgentMode.NOTEBOOK
         assert "exit_notebook_mode" in _message_content(entered)
 
         exit_tool = ExitNotebookModeTool()
@@ -333,12 +383,14 @@ class TestNotebookMode:
                 "type": "tool_call",
             }
         )
-        assert exited.update["is_notebook_mode"] is False
+        assert exited.update["mode"] is AgentMode.EXECUTION
         assert "execute" in _message_content(exited)
 
     async def test_no_other_mode_from_notebook_mode(self) -> None:
-        switch = SwitchModeTool(skill_store=_STORE, notebooks=True)
-        state = AgentState(is_notebook_mode=True)
+        switch = SwitchModeTool(
+            skill_store=_STORE, tool_outputs=ToolOutputQueue(), modes=_WITH_NOTEBOOKS
+        )
+        state = AgentState(mode=AgentMode.NOTEBOOK)
         result = await switch.ainvoke(
             {
                 "name": switch.name,
@@ -358,15 +410,17 @@ class TestNotebookMode:
 
 class TestComputerUseMode:
     def test_offered_only_with_a_computer(self) -> None:
-        with_computer = create_mode_tools(_STORE, computer_use=True)
+        with_computer = create_mode_tools(_STORE, ToolOutputQueue(), modes=_WITH_COMPUTER)
         assert "exit_computer_use_mode" in {t.name for t in with_computer}
         assert '"computer_use"' in with_computer[0].description
-        without = create_mode_tools(_STORE)
+        without = create_mode_tools(_STORE, ToolOutputQueue())
         assert "exit_computer_use_mode" not in {t.name for t in without}
         assert "computer_use" not in without[0].description
 
     def test_switch_mode_names_every_mode_it_can_enter(self) -> None:
-        both = create_mode_tools(_STORE, notebooks=True, computer_use=True)[0].description
+        both = create_mode_tools(_STORE, ToolOutputQueue(), modes=frozenset(AgentMode))[
+            0
+        ].description
         for mode in ('"plan"', '"self_review"', '"notebook"', '"computer_use"'):
             assert mode in both
         assert "exit_notebook_mode" in both
@@ -374,13 +428,15 @@ class TestComputerUseMode:
 
     async def test_unavailable_without_a_computer(self) -> None:
         result = await _invoke_switch(_switch_tool(), mode=AgentMode.COMPUTER_USE)
-        assert "is_computer_use_mode" not in result.update
+        assert "mode" not in result.update
         assert "unavailable" in _message_content(result)
 
     async def test_enter_and_exit(self) -> None:
-        switch = SwitchModeTool(skill_store=_STORE, computer_use=True)
+        switch = SwitchModeTool(
+            skill_store=_STORE, tool_outputs=ToolOutputQueue(), modes=_WITH_COMPUTER
+        )
         entered = await _invoke_switch(switch, mode=AgentMode.COMPUTER_USE)
-        assert entered.update["is_computer_use_mode"] is True
+        assert entered.update["mode"] is AgentMode.COMPUTER_USE
         for tool in ("open_file_on_screen", "take_screenshot", "exit_computer_use_mode"):
             assert tool in _message_content(entered)
 
@@ -393,10 +449,12 @@ class TestComputerUseMode:
                 "type": "tool_call",
             }
         )
-        assert exited.update["is_computer_use_mode"] is False
+        assert exited.update["mode"] is AgentMode.EXECUTION
 
     async def test_no_other_mode_from_computer_use_mode(self) -> None:
-        switch = SwitchModeTool(skill_store=_STORE, notebooks=True, computer_use=True)
+        switch = SwitchModeTool(
+            skill_store=_STORE, tool_outputs=ToolOutputQueue(), modes=frozenset(AgentMode)
+        )
         result = await switch.ainvoke(
             {
                 "name": switch.name,
@@ -405,10 +463,10 @@ class TestComputerUseMode:
                     "mode": "notebook",
                     "summary": "s",
                     "communication": "c",
-                    "state": AgentState(is_computer_use_mode=True),
+                    "state": AgentState(mode=AgentMode.COMPUTER_USE),
                 },
                 "type": "tool_call",
             }
         )
-        assert "already in computer-use mode" in _message_content(result)
+        assert "already in computer use mode" in _message_content(result)
         assert "exit_computer_use_mode" in _message_content(result)

@@ -12,7 +12,7 @@ In computer-use mode (`switch_mode(mode="computer_use")`), the agent works on th
 
 `open_file_on_screen` and `take_screenshot` ask for approval through the agent's `HumanApprovalBaseManager` unless `request_approval=False` (default `True`). The agent sets it to `False` only when the user asked for that action. The screenshot approval shows the agent's purpose, and warns that everything visible is sent to the model's provider. Like notebook mode, computer-use mode lasts across turns until `exit_computer_use_mode`.
 
-Most providers accept images only in user messages, and a user message can't come between the results of one step's tool calls. So `take_screenshot` returns a short text result, and puts the image in a `ToolOutputMessage` (origin `tool`) in the agent's `ToolOutputQueue`. The agent's synchronization step delivers it right after the tool results, followed by finished background tasks and messages from other agents.
+Most providers accept images only in user messages, and a user message can't come between the results of one step's tool calls. So `take_screenshot` (like `view_image`, which every mode has) returns a short text result, and puts the image in a `ToolOutputMessage` (origin `tool`) in the agent's `ToolOutputQueue`. The agent's synchronization step delivers it right after the tool results, followed by finished background tasks and messages from other agents.
 
 ## Wiring
 
@@ -27,7 +27,7 @@ agent = Agent(
 )
 ```
 
-`create_desktop_agent()` keeps screenshots in the session's temporary folder, `<tmp>/opendatasci-<session>/screenshots/`. The folder is readable only by the user.
+`create_desktop_agent()` keeps screenshots in the session's temporary folder, under `screenshots/`. The folder is readable only by the user, and not by other sessions' code.
 
 You can also use a manager on its own:
 

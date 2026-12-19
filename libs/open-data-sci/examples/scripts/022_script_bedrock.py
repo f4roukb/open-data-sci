@@ -10,7 +10,7 @@ Prerequisites:
     # Enable model access in the AWS Bedrock console, then authenticate:
     export AWS_ACCESS_KEY_ID=AKIA...
     export AWS_SECRET_ACCESS_KEY=...
-    export REGION=us-east-1   # or whichever region has model access
+    export OPENDATASCI_AWS_REGION=us-east-1   # or whichever region has model access
 
 Usage:
     python 022_script_bedrock.py
@@ -123,7 +123,7 @@ async def main() -> None:
             _write_sales_csv(p, month, rng)
             log.info("Created %s", p)
 
-    # aws_region falls back to the REGION env var, then "us-east-1".
+    # aws_region falls back to the OPENDATASCI_AWS_REGION env var, then "us-east-1".
     # The cross-region inference model ID prefix (us., eu.) must match the
     # region you are authenticated against; global. routes across regions.
     config = OpenDataSciConfig(

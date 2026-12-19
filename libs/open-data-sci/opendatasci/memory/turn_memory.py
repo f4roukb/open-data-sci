@@ -8,7 +8,12 @@ from langchain_core.messages.utils import count_tokens_approximately
 from pydantic import BaseModel
 
 from opendatasci._utils.message_utils import render_turn
-from opendatasci.memory.messages import TaskMessage, is_ongoing_turn
+from opendatasci.memory.messages import (
+    SkillMessage,
+    TaskMessage,
+    ToolOutputMessage,
+    is_ongoing_turn,
+)
 from opendatasci.models.factory import bind_structured_output
 from opendatasci.prompts.prompt_templates import MIDTURN_COMPACTOR_SYSTEM_PROMPT
 
@@ -46,7 +51,9 @@ class AgentLoopCompactor:
         """Compact *turn* by summarising intermediate steps and return the reduced message list.
 
         The original user message and the most recent agent step are always preserved;
-        only the intermediate steps between them are replaced by a summary.
+        only the intermediate steps between them are replaced by a summary. The
+        skill the agent loaded in those steps, and its file, follow the user
+        message, so the agent keeps following them.
 
         Returns *turn* unchanged if it is not an ongoing turn, if there are no
         intermediate steps to compact, or if the LLM call fails.
@@ -79,10 +86,23 @@ class AgentLoopCompactor:
             user_message: BaseMessage = turn[0]
             compaction_message: BaseMessage = result.to_message()
             rest_of_turn: list[BaseMessage] = turn[last_ai_idx:]
-            return [user_message, compaction_message, *rest_of_turn]
+            return [user_message, *_loaded_skill(intermediate), compaction_message, *rest_of_turn]
         except Exception:
             logger.exception("AgentLoopCompactor LLM call failed; return uncompacted turn")
             return turn
+
+
+def _loaded_skill(messages: list[BaseMessage]) -> list[SkillMessage]:
+    """The last skill loaded in *messages*, then the last file loaded after it:
+    loading a skill replaces the one before and its file."""
+    loaded: list[SkillMessage] = []
+    for message in messages:
+        if isinstance(message, SkillMessage):
+            if message.path is None:
+                loaded = [message]
+            elif loaded:
+                loaded = [loaded[0], message]
+    return loaded
 
 
 class TurnRewinder:
@@ -119,10 +139,13 @@ class TurnRewinder:
         """
         # Locate the last message of the opening run (the most recent
         # HumanMessage), then walk backward through the contiguous run of
-        # HumanMessages to find where it begins.
+        # HumanMessages to find where it begins. What a tool left for the model
+        # (ToolOutputMessage, SkillMessage) comes mid-turn, so it never opens one.
         end_of_opener = -1
         for i in range(len(chat_history) - 1, -1, -1):
-            if isinstance(chat_history[i], HumanMessage):
+            if isinstance(chat_history[i], HumanMessage) and not isinstance(
+                chat_history[i], ToolOutputMessage | SkillMessage
+            ):
                 end_of_opener = i
                 break
 

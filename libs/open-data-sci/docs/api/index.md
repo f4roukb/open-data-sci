@@ -13,7 +13,6 @@ This section documents the full public Python API for `opendatasci`.
 - **Serve it to other agents** — mount A2A protocol routes in your own ASGI app with `opendatasci.api.a2a` ([Serving over A2A](a2a.md)).
 - **Let agents coordinate** — agents and workers sharing a workspace list and message each other ([Agent Messaging](communication.md)).
 - **Run it on the desktop or in AWS** — the desktop defaults, or S3, DynamoDB and Bedrock AgentCore backends for a multi-tenant service ([Deploying on AWS](cloud.md)).
-- **Embed the terminal experience** — `OpenDataSciTuiService` is the layer the TUI is built on, for embedding it elsewhere.
 
 ## Public API summary
 
@@ -21,16 +20,61 @@ All of the following are importable directly from `opendatasci`:
 
 ```python
 from opendatasci import (
-    create_desktop_agent,   # Factory: build a fully-wired desktop agent from a path
-    Agent,                  # The agent class itself, for wiring your own dependencies
-    Invocation,             # One user message for agent.astream()
-    OpenDataSciConfig,      # Configuration dataclass
-    DesktopWorkspace,         # Filesystem-backed workspace
-    AgentStreamEvent,       # Streaming event dataclass
-    SandboxExecResult,      # Code execution result dataclass
-    ChatTurnContext,        # Assembled per-turn context (compaction + summaries + ongoing turn messages)
+    create_desktop_agent,  # Factory: build a fully-wired desktop agent from a path
+    Agent,  # The agent class itself, for wiring your own dependencies
+    Invocation,  # One user message for agent.astream()
+    OpenDataSciConfig,  # Configuration dataclass
+    DesktopWorkspace,  # Filesystem-backed workspace
+    AgentStreamEvent,  # Streaming event dataclass
+    SandboxExecResult,  # Code execution result dataclass
+    ChatTurnContext,  # Assembled per-turn context (compaction + summaries + ongoing turn messages)
 )
 ```
+
+## What is public
+
+The public API is the names below, imported from the modules below. They keep their place: moving, renaming or removing one is a breaking change, announced as such in the changelog. Everything else is internal and may change in any release, including modules not listed (such as `opendatasci.sandbox.base`) and any whose name starts with an underscore.
+
+The `aws` modules need the `aws` extra.
+
+| Module | Names |
+|--------|-------|
+| `opendatasci` | `Agent`, `Invocation`, `create_desktop_agent`, `ChatTurnContext`, `OpenDataSciConfig`, `SandboxExecResult`, `AgentStreamEvent`, `DesktopWorkspace` |
+| `opendatasci.agents` | `Agent`, `ApprovalRequest`, `ConversationTurn`, `InputRequest`, `Invocation`, `Transcript`, `WorkerAgent`, `ask_user`, `pending_request` |
+| `opendatasci.agents.desktop_sessions` | `DesktopConversation`, `import_desktop_conversation`, `list_desktop_conversations`, `open_desktop_checkpointer` |
+| `opendatasci.api.a2a` | `agent_card`, `create_a2a_routes` |
+| `opendatasci.aws_credentials` | `assume_role_session` |
+| `opendatasci.communication` | `AgentInfo`, `AgentType`, `BaseCrossSessionCommunicationManager`, `InterAgentMessage`, `new_agent_id` |
+| `opendatasci.communication.desktop` | `DesktopCrossSessionCommunicationManager`, `agent_messaging_dir` |
+| `opendatasci.computer_use` | `App`, `AppNotFoundError`, `BaseComputerUseManager`, `ComputerUseError`, `LinuxComputerUseManager`, `MacOSComputerUseManager`, `Window`, `choose_app`, `create_computer_use_manager` |
+| `opendatasci.configs` | `OpenDataSciConfig`, `OpenDataSciMode` |
+| `opendatasci.context` | `BaseContextStore` |
+| `opendatasci.context.aws` | `DynamoDBContextStore`, `create_table` |
+| `opendatasci.context.desktop` | `DesktopContextStore` |
+| `opendatasci.human_inputs` | `CommandImpactAssessment`, `HumanApprovalBaseManager`, `HumanApprovalManager` |
+| `opendatasci.integrations` | `BaseMCPServerStore`, `StaticMCPServerStore` |
+| `opendatasci.integrations.aws` | `S3MCPServerStore` |
+| `opendatasci.memory.chat_memory` | `ChatHistoryCompaction`, `ChatTurnContext`, `ChatTurnSummary` |
+| `opendatasci.memory.messages` | `AgentMessage`, `AgentToAgentMessage`, `CompactionMessage`, `PlanMessage`, `SkillMessage`, `SummaryMessage`, `TaskMessage`, `ToolOutputMessage`, `UserMessage` |
+| `opendatasci.models` | `Provider` |
+| `opendatasci.notebooks` | `BaseNotebookManager`, `CellChangedError`, `NotebookChangedError` |
+| `opendatasci.notebooks.desktop` | `DesktopIPythonNotebookManager` |
+| `opendatasci.python_env` | `BasePythonEnv`, `PythonEnvSetupError`, `UntrustedRequirementError`, `trusted_packages`, `validate_requirements` |
+| `opendatasci.python_env.desktop` | `DesktopPythonEnv`, `create_desktop_python_env` |
+| `opendatasci.sandbox` | `BaseStatefulSandbox`, `BaseStatelessSandbox`, `BaseStatelessSandboxFactory`, `SandboxExecResult`, `StatefulExecResult` |
+| `opendatasci.sandbox.aws` | `AgentCoreSandbox`, `AgentCoreSandboxFactory` |
+| `opendatasci.sandbox.desktop` | `DesktopIPythonSandbox`, `DesktopSandbox`, `DesktopSandboxFactory`, `DesktopSandboxPolicy` |
+| `opendatasci.skills` | `BaseSkillStore`, `Skill`, `SkillFile` |
+| `opendatasci.skills.aws` | `S3SkillStore` |
+| `opendatasci.skills.desktop` | `DesktopSkillStore` |
+| `opendatasci.streaming` | `AgentStreamEvent`, `ApprovalRequiredEvent`, `BaseAgentStreamEvent`, `ErrorEvent`, `InputRequiredEvent`, `ReasoningEvent`, `ResponseEvent`, `SubagentEvent`, `TaskDoneEvent`, `TokenEvent`, `ToolCallEvent`, `ToolCommunicationEvent`, `ToolResultEvent`, `UsageEvent`, `AgentTurnStreamProcessor` |
+| `opendatasci.tasks` | `BackgroundTaskManagerBase`, `BackgroundTaskRecord`, `BackgroundTaskStatus`, `BackgroundTaskUpdate`, `BackgroundTaskUpdateEvent`, `BackgroundTaskUpdateKind`, `RunMode` |
+| `opendatasci.tasks.aws` | `DynamoDBBackgroundTaskManager`, `create_table` |
+| `opendatasci.tasks.desktop` | `DesktopBackgroundTaskManager`, `worker_outputs_dir` |
+| `opendatasci.tools` | `AgentMode`, `MCPAudience`, `MCPServerSpec`, `MCPTransport`, `ToolOutputQueue` |
+| `opendatasci.workspace` | `BaseWorkspace`, `WorkspaceConflictError`, `WorkspaceFile` |
+| `opendatasci.workspace.aws` | `S3Workspace` |
+| `opendatasci.workspace.desktop` | `DesktopWorkspace` |
 
 ## Pages
 
@@ -39,7 +83,6 @@ from opendatasci import (
 | [create_desktop_agent](open_data_sci.md) | `create_desktop_agent()` — the recommended way to build an agent on the desktop |
 | [Agent](agent.md) | Full agent class: `astream`, `rewind_turn`, `compact_chat_history`, interrupts, `WorkerAgent`, … |
 | [OpenDataSciConfig](config.md) | All configuration fields and environment variable mappings |
-| [TUI Service](session_manager.md) | `OpenDataSciTuiService` — service layer used by the terminal UI |
 | [Memory](memory.md) | `ChatTurnContext`, `ChatTurnSummary`, `ChatHistoryCompaction`, message provenance tagging |
 | [Workspace](workbench.md) | `BaseWorkspace`, `DesktopWorkspace` |
 | [Skills](skills.md) | `Skill`, `SkillFile`, `BaseSkillStore`, `DesktopSkillStore` |

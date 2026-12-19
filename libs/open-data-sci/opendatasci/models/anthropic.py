@@ -3,6 +3,7 @@ from typing import Any
 from langchain_core.language_models import BaseChatModel
 
 from opendatasci.configs import OpenDataSciConfig
+from opendatasci.models.providers import SECONDARY_MAX_TOKENS
 
 # Only Claude 5.5-generation models (Opus / Sonnet / Haiku 5.5, Fable 5.2) are
 # supported.  All of them share the same request surface:
@@ -18,37 +19,19 @@ from opendatasci.configs import OpenDataSciConfig
 ADAPTIVE_THINKING_NO_DISPLAY = {"type": "adaptive", "display": "omitted"}
 
 
-def create_anthropic_model(config: OpenDataSciConfig) -> BaseChatModel:
-    """Instantiate a ``ChatAnthropic`` model with adaptive thinking at ``medium`` effort."""
-    try:
-        from langchain_anthropic import ChatAnthropic
-    except ImportError as exc:
-        raise ValueError("langchain-anthropic is not installed.") from exc
-    return ChatAnthropic(
-        model=config.model,
-        api_key=config.anthropic_api_key,
-        max_tokens=16000,
-        thinking=ADAPTIVE_THINKING_NO_DISPLAY,
-        effort="medium",
-    )
+def create_anthropic_model(config: OpenDataSciConfig, *, secondary: bool = False) -> BaseChatModel:
+    """Instantiate a ``ChatAnthropic`` model with adaptive thinking at ``medium`` effort.
 
-
-def create_anthropic_secondary_model(config: OpenDataSciConfig) -> BaseChatModel:
-    """Instantiate a cheap ``ChatAnthropic`` model for auxiliary tasks.
-
-    Thinking cannot be turned off on current Claude models, so the secondary
-    model runs adaptive thinking at ``medium`` effort, like every model.
-    ``max_tokens`` leaves headroom for that thinking on top of the short
-    auxiliary answer.
+    The *secondary* model too: thinking can't be turned off on current Claude models.
     """
     try:
         from langchain_anthropic import ChatAnthropic
     except ImportError as exc:
         raise ValueError("langchain-anthropic is not installed.") from exc
     return ChatAnthropic(
-        model=config.secondary_model,
+        model=config.secondary_model if secondary else config.model,
         api_key=config.anthropic_api_key,
-        max_tokens=4000,
+        max_tokens=SECONDARY_MAX_TOKENS if secondary else 16000,
         thinking=ADAPTIVE_THINKING_NO_DISPLAY,
         effort="medium",
     )

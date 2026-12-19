@@ -7,6 +7,7 @@ import json
 import logging
 import re
 from datetime import datetime
+from pathlib import Path
 from typing import Annotated, Any, Awaitable, Callable, ClassVar, override
 from uuid import UUID
 
@@ -28,10 +29,8 @@ from opendatasci.tasks.base import (
     BackgroundTaskStatus,
     RunMode,
 )
-from opendatasci.tools.base import OpenDataSciBaseTool
-from opendatasci.tools.coding import create_coding_tools
-from opendatasci.tools.files import create_file_tools
-from opendatasci.tools.skills import create_skill_tools
+from opendatasci.tools.base import OpenDataSciBaseTool, ToolOutputQueue
+from opendatasci.tools.shared import create_shared_tools
 from opendatasci.workspace.base import BaseWorkspace
 
 logger = logging.getLogger(__name__)
@@ -64,6 +63,8 @@ Spawn 1-3 independent workers to execute narrow, concrete subtasks.
 
 Workers are fully isolated: no shared state, no conversation history, no context from
 other subtasks. Each subtask runs to completion independently before results are collected.
+They can run commands, work with files, load skills and search the web, but not work in
+notebooks, install packages or ask the user anything: do that yourself before you delegate.
 
 # When to use this tool
 - For specific, orthogonal actions with a clearly defined outcome that can run concurrently:
@@ -116,7 +117,11 @@ Args:
     sandbox_factory: BaseStatelessSandboxFactory
     skill_store: BaseSkillStore
     background_task_manager: BackgroundTaskManagerBase
+    # The session's folder, where workers' tools save their results too.
+    session_temp_dir: Path
     cross_session_manager: BaseCrossSessionCommunicationManager | None = None
+    # The MCP tools workers get, asked when each one starts.
+    mcp_tools: Callable[[], list[BaseTool]] = lambda: []
 
     @staticmethod
     def _worker_id(task_id: UUID) -> str:
@@ -179,14 +184,21 @@ Args:
         exc_info: BaseException | None = None
 
         async with self.sandbox_factory.create(
-            workspace=self.workspace.get_reference()
+            workspace=self.workspace.get_reference(), session_temp_dir=self.session_temp_dir
         ) as worker_sandbox:
-            tools: list[BaseTool] = [
-                *create_coding_tools(worker_sandbox),
-                *create_skill_tools(self.skill_store),
-                *create_file_tools(
-                    self.workspace, agent_messaging=self.cross_session_manager is not None
+            tool_outputs = ToolOutputQueue()
+            tools = [
+                *create_shared_tools(
+                    self.workspace,
+                    worker_sandbox,
+                    self.skill_store,
+                    tool_outputs,
+                    self.session_temp_dir,
+                    self.datasci_config,
+                    agent_messaging=self.cross_session_manager is not None,
+                    list_packages=True,
                 ),
+                *self.mcp_tools(),
             ]
 
             agent = WorkerAgent(
@@ -195,6 +207,7 @@ Args:
                 # With messaging, the worker is an agent others can list and message.
                 cross_session_manager=self.cross_session_manager,
                 agent_id=self._worker_id(task_id) if task_id is not None else None,
+                tool_outputs=tool_outputs,
             )
             emit("task_started", subtask.summary)
 
@@ -216,9 +229,7 @@ Args:
                 raise
             finally:
                 if not cancelled:
-                    success = exc_info is None
-                    emit("task_finished", subtask.summary, {"success": success})
-                    emit("task_done", subtask.summary, {"success": success})
+                    emit("task_done", subtask.summary, {"success": exc_info is None})
 
     async def _run_to_completion(
         self,
@@ -300,7 +311,9 @@ def create_task_tools(
     sandbox_factory: BaseStatelessSandboxFactory,
     background_task_manager: BackgroundTaskManagerBase,
     skill_store: BaseSkillStore,
+    session_temp_dir: Path,
     cross_session_manager: BaseCrossSessionCommunicationManager | None = None,
+    mcp_tools: Callable[[], list[BaseTool]] = lambda: [],
 ) -> list[BaseTool]:
     """Return the ``task`` tool — task creation only.
 
@@ -323,6 +336,10 @@ def create_task_tools(
                          then runs as an agent of its own (``agent_type`` "worker", ID the
                          first 8 hex digits of its task ID) that other agents — including
                          other workers — can list and message.
+        session_temp_dir: The session's temp folder (see
+                         :func:`~opendatasci.tools.factory.create_agent_tools`),
+                         which its workers share.
+        mcp_tools:       Returns the MCP tools workers get, asked when each one starts.
     """
     return [
         TaskTool(
@@ -331,7 +348,9 @@ def create_task_tools(
             sandbox_factory=sandbox_factory,
             skill_store=skill_store,
             background_task_manager=background_task_manager,
+            session_temp_dir=session_temp_dir,
             cross_session_manager=cross_session_manager,
+            mcp_tools=mcp_tools,
         )
     ]
 

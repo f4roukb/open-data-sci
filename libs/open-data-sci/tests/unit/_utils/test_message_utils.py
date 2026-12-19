@@ -9,7 +9,8 @@ from opendatasci._utils.message_utils import (
     render_turn,
     to_text_content_blocks,
 )
-from opendatasci.memory.messages import AgentMessage, UserMessage, is_ongoing_turn
+from opendatasci.memory.messages import AgentMessage, SkillMessage, UserMessage, is_ongoing_turn
+from opendatasci.skills.base import Skill, SkillFile
 
 # ---------------------------------------------------------------------------
 # prepend_messages
@@ -289,3 +290,11 @@ class TestExtractThinking:
     def test_unknown_block_type_ignored(self) -> None:
         msg = AgentMessage(content=[{"type": "tool_use", "id": "x"}])
         assert get_thoughts(msg) == ""
+
+
+def test_render_turn_names_a_loaded_skill_without_its_content() -> None:
+    turn = [
+        SkillMessage.of(Skill(name="alpha", content="long body")),
+        SkillMessage.of(SkillFile(skill="alpha", path="r.md", content="long file")),
+    ]
+    assert render_turn(turn) == "[SKILL LOADED: alpha]\n\n[SKILL FILE LOADED: alpha/r.md]"

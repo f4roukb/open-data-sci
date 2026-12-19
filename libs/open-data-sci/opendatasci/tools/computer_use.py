@@ -7,16 +7,14 @@ scaled down to a size models read well.
 """
 
 import asyncio
-import base64
-import io
 import json
 from pathlib import Path
 from typing import Any, ClassVar, override
 
 from langchain_core.tools import BaseTool
-from PIL import Image
 from pydantic import BaseModel
 
+from opendatasci._utils.image_utils import image_block
 from opendatasci.computer_use import (
     AppNotFoundError,
     BaseComputerUseManager,
@@ -26,10 +24,6 @@ from opendatasci.computer_use import (
 from opendatasci.human_inputs.human_approval import HumanApprovalBaseManager
 from opendatasci.memory.messages import ToolOutputMessage
 from opendatasci.tools.base import OpenDataSciBaseTool, ToolOutputQueue
-
-# The longest side of a screenshot as the model sees it: models scale larger
-# images down anyway, at the cost of more tokens.
-_MAX_IMAGE_EDGE = 1568
 
 _SAY_ARGS = """\
     summary:       3-4 word status label (e.g. "Opening the notebook").
@@ -196,7 +190,7 @@ Args:
         ):
             return "The user declined the screenshot: ask them what they want."
         path = await self.manager.take_screenshot(window_id)
-        image = await asyncio.to_thread(_image_block, path)
+        image = await asyncio.to_thread(image_block, path)
         text = f"Screenshot of {target} ({path.name}), taken to: {purpose}"
         await self.tool_outputs.put(
             ToolOutputMessage(content=[{"type": "text", "text": text}, image])
@@ -210,16 +204,6 @@ def _workspace_path(workspace_dir: Path, path: str) -> Path | None:
     root = workspace_dir.resolve()
     target = (root / path).resolve()
     return target if target.is_relative_to(root) else None
-
-
-def _image_block(path: Path) -> dict[str, Any]:
-    """The PNG at *path* as a content block, scaled down to fit ``_MAX_IMAGE_EDGE``."""
-    with Image.open(path) as image:
-        image.thumbnail((_MAX_IMAGE_EDGE, _MAX_IMAGE_EDGE))
-        buffer = io.BytesIO()
-        image.save(buffer, format="PNG", optimize=True)
-    data = base64.b64encode(buffer.getvalue()).decode("ascii")
-    return {"type": "image", "base64": data, "mime_type": "image/png"}
 
 
 COMPUTER_USE_TOOL_NAMES = frozenset(

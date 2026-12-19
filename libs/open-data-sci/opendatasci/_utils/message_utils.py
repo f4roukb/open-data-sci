@@ -35,15 +35,25 @@ def render_turn(messages: list[BaseMessage]) -> str:
     Each message type is formatted as follows:
 
     - ``HumanMessage`` → ``User: <content>``
+    - A loaded skill → ``[SKILL LOADED: <skill>]`` or ``[SKILL FILE LOADED: <skill>/<path>]``,
+      without its content
     - ``AIMessage`` with tool calls → ``[TOOL CALL: <name>]\\n<args>`` (one entry per call)
     - ``AIMessage`` without tool calls → ``Agent: <text>``
     - ``ToolMessage`` → ``[TOOL OUTPUT]\\n<content>``
 
     Other message types are silently skipped.
     """
+    # Imported here: the messages module imports this one.
+    from opendatasci.memory.messages import SkillMessage
+
     parts: list[str] = []
     for msg in messages:
-        if isinstance(msg, HumanMessage):
+        if isinstance(msg, SkillMessage):
+            if msg.path is None:
+                parts.append(f"[SKILL LOADED: {msg.skill}]")
+            else:
+                parts.append(f"[SKILL FILE LOADED: {msg.skill}/{msg.path}]")
+        elif isinstance(msg, HumanMessage):
             content = get_message_text_content(msg)
             if content:
                 parts.append(f"User: {content}")

@@ -9,6 +9,8 @@ from opendatasci._utils.s3_utils import is_missing_key, normalize_key
 from opendatasci.configs import OpenDataSciMode
 from opendatasci.skills.base import SKILL_FILE, BaseSkillStore, Skill, SkillFile
 
+__all__ = ["S3SkillStore"]
+
 
 class S3SkillStore(BaseSkillStore):
     """Loads Agent Skills from ``s3://<bucket>/<tenant_id>/<prefix>``.

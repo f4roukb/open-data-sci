@@ -64,7 +64,6 @@ nav:
       - create_desktop_agent: api/open_data_sci.md
       - Agent: api/agent.md
       - OpenDataSciConfig: api/config.md
-      - TUI Service: api/session_manager.md
       - Memory: api/memory.md
       - Workspace: api/workbench.md
       - Skills: api/skills.md

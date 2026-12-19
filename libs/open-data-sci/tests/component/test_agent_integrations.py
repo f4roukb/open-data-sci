@@ -16,6 +16,7 @@ from langchain_core.messages import AIMessage
 
 from opendatasci.agents.agents import Invocation
 from opendatasci.agents.states import AgentState
+from opendatasci.modes import AgentMode
 
 
 def _ai_with_tool_call(name: str, args: dict, call_id: str = "call_1") -> AIMessage:
@@ -94,9 +95,9 @@ class TestSpawnWorkersFlow:
         # Both workers emitted at least one task_done signal (consumed by orchestrator).
         task_done = [e for e in events if e.type == "task_done"]
         assert len(task_done) >= 2
-        # Sub-agent events (task_started, task_finished) propagate as subagent_event.
+        # Sub-agent events (task_started, the tools they use) propagate as subagent_event.
         subagent_events = [e for e in events if e.type == "subagent_event"]
-        assert subagent_events  # at least one (task_started or task_finished)
+        assert subagent_events
         # Final tool_result for task contains both workers' outputs.
         tool_result = next(e for e in events if e.type == "tool_result")
         assert "found 2 columns" in tool_result.content
@@ -161,15 +162,9 @@ class TestPlanModeFlow:
         svc = await loaded_scripted_service([AIMessage(content="ok")])
         agent = svc._agent
 
-        assert agent._get_active_llm_with_tools(AgentState()) is agent._llm_with_tools
-        assert (
-            agent._get_active_llm_with_tools(AgentState(is_plan_mode=True))
-            is agent._llm_with_tools_plan
-        )
-        assert (
-            agent._get_active_llm_with_tools(AgentState(is_self_review_mode=True))
-            is agent._llm_with_tools_self_review
-        )
+        for mode in AgentMode:
+            bound = agent._get_active_llm_with_tools(AgentState(mode=mode))
+            assert bound is agent._llms_by_mode[mode]
 
 
 # ---------------------------------------------------------------------------
@@ -219,7 +214,7 @@ class TestSelfReviewModeFlow:
         """switch_mode refuses to enter self-review while plan mode is active.
 
         Plan mode is established by scripting a first switch_mode call
-        so the is_plan_mode flag is set in LangGraph state before the second
+        so plan mode is set in LangGraph state before the second
         switch_mode(mode="self_review") call runs.
         """
         svc = await loaded_scripted_service(

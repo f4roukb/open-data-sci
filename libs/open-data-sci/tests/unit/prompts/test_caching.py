@@ -1,7 +1,6 @@
 """Unit tests for the cached_system_prompt dispatcher in opendatasci.prompts.caching.
 
-Per-provider cached_system_prompt helpers are tested in their own model factory test
-files (test_anthropic, test_aws, test_openai, etc.).
+The Anthropic and Bedrock formats are tested in test_anthropic and test_aws.
 """
 
 import pytest
@@ -32,7 +31,3 @@ class TestDispatcher:
     )
     def test_automatic_providers_return_plain_string(self, provider: Provider) -> None:
         assert cached_system_prompt(_PROMPT, provider) == _PROMPT
-
-    def test_unknown_provider_raises(self) -> None:
-        with pytest.raises(ValueError):
-            cached_system_prompt(_PROMPT, "mystery")  # type: ignore[arg-type]

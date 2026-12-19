@@ -11,6 +11,7 @@ from opendatasci.communication import BaseCrossSessionCommunicationManager
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.context.base import BaseContextStore
 from opendatasci.human_inputs.human_approval import HumanApprovalBaseManager
+from opendatasci.modes import AgentMode
 from opendatasci.python_env.base import BasePythonEnv
 from opendatasci.sandbox.base import BaseStatelessSandbox, BaseStatelessSandboxFactory
 from opendatasci.skills.base import BaseSkillStore
@@ -19,12 +20,8 @@ from opendatasci.tools.base import ToolOutputQueue
 from opendatasci.tools.coding import ExecuteTool
 from opendatasci.tools.computer_use import COMPUTER_USE_TOOL_NAMES
 from opendatasci.tools.factory import (
-    create_computer_use_mode_tools,
-    create_default_mode_tools,
-    create_execution_mode_tools,
-    create_notebook_mode_tools,
-    create_plan_mode_tools,
-    create_self_review_mode_tools,
+    create_agent_tools,
+    mode_tools,
     toggleable_tools,
     without_disabled_tools,
 )
@@ -63,10 +60,12 @@ def _tools(
     context_store: BaseContextStore | None = None,
     **kwargs: Any,
 ) -> list[BaseTool]:
-    """``create_execution_mode_tools`` with stub dependencies, overridable by keyword."""
+    """``create_agent_tools`` with stub dependencies, overridable by keyword."""
     kwargs.setdefault("skill_store", MagicMock(spec=BaseSkillStore))
     kwargs.setdefault("background_task_manager", DesktopBackgroundTaskManager())
-    return create_execution_mode_tools(
+    kwargs.setdefault("tool_outputs", ToolOutputQueue())
+    kwargs.setdefault("session_temp_dir", Path("/session"))
+    return create_agent_tools(
         workspace or _make_workspace(),
         _make_sandbox(),
         context_store,
@@ -80,7 +79,7 @@ def _names(**kwargs: Any) -> set[str]:
 
 
 # ---------------------------------------------------------------------------
-# create_execution_mode_tools
+# create_agent_tools
 # ---------------------------------------------------------------------------
 
 
@@ -112,13 +111,6 @@ class TestCreateMainAgentTools:
             computer_use_manager=computer, tool_outputs=ToolOutputQueue()
         )
         assert not computer_use_tools & _names(workspace=_make_workspace(has_workspace=True))
-
-    def test_screenshots_need_somewhere_to_go(self, tmp_path: Path) -> None:
-        with pytest.raises(ValueError, match="tool_outputs"):
-            _tools(
-                workspace=_make_workspace(has_workspace=True),
-                computer_use_manager=FakeComputer(tmp_path),
-            )
 
     def test_includes_core_tools(self) -> None:
         assert {
@@ -152,6 +144,17 @@ class TestCreateMainAgentTools:
         assert "profile_dataset" in _names(workspace=_make_workspace(has_workspace=True))
         assert "profile_dataset" not in _names()
 
+    def test_views_images_only_on_the_desktop(self) -> None:
+        assert "view_image" in _names(workspace=_make_workspace(has_workspace=True))
+        assert "view_image" not in _names()
+
+    def test_every_mode_can_view_images(self) -> None:
+        tools = _tools(
+            workspace=_make_workspace(has_workspace=True), tool_outputs=ToolOutputQueue()
+        )
+        for mode in AgentMode:
+            assert "view_image" in {t.name for t in mode_tools(tools, mode)}
+
     def test_plan_mode_needs_no_context_store(self) -> None:
         names = _names()
         assert "switch_mode" in names
@@ -173,6 +176,11 @@ class TestCreateMainAgentTools:
         manager = MagicMock(spec=BaseCrossSessionCommunicationManager)
         task = next(t for t in _tools(cross_session_manager=manager) if t.name == "task")
         assert task.cross_session_manager is manager  # type: ignore[attr-defined]
+
+    def test_workers_get_their_mcp_tools(self) -> None:
+        mcp_tools = MagicMock()
+        task = next(t for t in _tools(worker_mcp_tools=mcp_tools) if t.name == "task")
+        assert task.mcp_tools is mcp_tools  # type: ignore[attr-defined]
 
     def test_with_an_environment_installs_rather_than_lists_packages(self) -> None:
         names = _names(python_env=MagicMock(spec=BasePythonEnv))
@@ -205,6 +213,11 @@ class TestCreateMainAgentTools:
         )
         assert "query_database" not in names
 
+    def test_fetch_url_gets_the_configured_credentials(self) -> None:
+        config = OpenDataSciConfig(fetch_url_credentials={"api.github.com": "Bearer t"})
+        fetch = next(t for t in _tools(datasci_config=config) if t.name == "fetch_url")
+        assert fetch.credentials == {"api.github.com": "Bearer t"}  # type: ignore[attr-defined]
+
     def test_excludes_mcp_tools_when_config_has_no_urls(self) -> None:
         assert "mcp" not in " ".join(_names(datasci_config=OpenDataSciConfig())).lower()
 
@@ -226,7 +239,7 @@ class TestCreateMainAgentTools:
 
 
 # ---------------------------------------------------------------------------
-# create_plan_mode_tools / create_self_review_mode_tools
+# mode_tools
 # ---------------------------------------------------------------------------
 
 
@@ -250,42 +263,42 @@ _FULL_TOOL_SET = _fake_tools(
 
 class TestCreatePlanModeTools:
     def test_keeps_execution_and_exit_plan_mode_tools(self) -> None:
-        names = {t.name for t in create_plan_mode_tools(_FULL_TOOL_SET)}
+        names = {t.name for t in mode_tools(_FULL_TOOL_SET, AgentMode.PLAN)}
         assert names == {"execute", "exit_plan_mode"}
 
     def test_excludes_task(self) -> None:
-        names = {t.name for t in create_plan_mode_tools(_FULL_TOOL_SET)}
+        names = {t.name for t in mode_tools(_FULL_TOOL_SET, AgentMode.PLAN)}
         assert "task" not in names
 
     def test_excludes_switch_mode(self) -> None:
-        names = {t.name for t in create_plan_mode_tools(_FULL_TOOL_SET)}
+        names = {t.name for t in mode_tools(_FULL_TOOL_SET, AgentMode.PLAN)}
         assert "switch_mode" not in names
 
     def test_excludes_exit_self_review_mode(self) -> None:
-        names = {t.name for t in create_plan_mode_tools(_FULL_TOOL_SET)}
+        names = {t.name for t in mode_tools(_FULL_TOOL_SET, AgentMode.PLAN)}
         assert "exit_self_review_mode" not in names
 
     def test_absent_exit_plan_mode_stays_absent(self) -> None:
         tools = _fake_tools("execute", "task", "switch_mode")
-        names = {t.name for t in create_plan_mode_tools(tools)}
+        names = {t.name for t in mode_tools(tools, AgentMode.PLAN)}
         assert "exit_plan_mode" not in names
 
 
 class TestCreateSelfReviewModeTools:
     def test_keeps_execution_and_exit_self_review_mode_tools(self) -> None:
-        names = {t.name for t in create_self_review_mode_tools(_FULL_TOOL_SET)}
+        names = {t.name for t in mode_tools(_FULL_TOOL_SET, AgentMode.SELF_REVIEW)}
         assert names == {"execute", "exit_self_review_mode"}
 
     def test_excludes_task(self) -> None:
-        names = {t.name for t in create_self_review_mode_tools(_FULL_TOOL_SET)}
+        names = {t.name for t in mode_tools(_FULL_TOOL_SET, AgentMode.SELF_REVIEW)}
         assert "task" not in names
 
     def test_excludes_switch_mode(self) -> None:
-        names = {t.name for t in create_self_review_mode_tools(_FULL_TOOL_SET)}
+        names = {t.name for t in mode_tools(_FULL_TOOL_SET, AgentMode.SELF_REVIEW)}
         assert "switch_mode" not in names
 
     def test_excludes_exit_plan_mode(self) -> None:
-        names = {t.name for t in create_self_review_mode_tools(_FULL_TOOL_SET)}
+        names = {t.name for t in mode_tools(_FULL_TOOL_SET, AgentMode.SELF_REVIEW)}
         assert "exit_plan_mode" not in names
 
 
@@ -303,19 +316,17 @@ _WITH_NOTEBOOKS = _fake_tools(
 
 
 class TestNotebookModeTools:
-    def test_execution_mode_has_no_notebook_tools(self) -> None:
-        names = {t.name for t in create_default_mode_tools(_WITH_NOTEBOOKS)}
+    def test_execution_mode_has_no_notebook_tools_and_no_exits(self) -> None:
+        names = {t.name for t in mode_tools(_WITH_NOTEBOOKS, AgentMode.EXECUTION)}
         assert names == {
             "execute",
             "task",
             "read_file",
             "switch_mode",
-            "exit_plan_mode",
-            "exit_self_review_mode",
         }
 
     def test_notebook_mode_runs_cells_instead_of_commands(self) -> None:
-        names = {t.name for t in create_notebook_mode_tools(_WITH_NOTEBOOKS)}
+        names = {t.name for t in mode_tools(_WITH_NOTEBOOKS, AgentMode.NOTEBOOK)}
         assert names == {
             "read_file",
             "exit_notebook_mode",
@@ -324,12 +335,12 @@ class TestNotebookModeTools:
         }
 
     def test_plan_and_self_review_have_no_notebook_tools(self) -> None:
-        assert {t.name for t in create_plan_mode_tools(_WITH_NOTEBOOKS)} == {
+        assert {t.name for t in mode_tools(_WITH_NOTEBOOKS, AgentMode.PLAN)} == {
             "execute",
             "read_file",
             "exit_plan_mode",
         }
-        assert {t.name for t in create_self_review_mode_tools(_WITH_NOTEBOOKS)} == {
+        assert {t.name for t in mode_tools(_WITH_NOTEBOOKS, AgentMode.SELF_REVIEW)} == {
             "execute",
             "read_file",
             "exit_self_review_mode",
@@ -362,16 +373,11 @@ _WITH_COMPUTER = _fake_tools(
 class TestComputerUseModeTools:
     def test_only_computer_use_mode_has_its_tools(self) -> None:
         computer_use_tools = {"exit_computer_use_mode", "open_file_on_screen", "take_screenshot"}
-        for mode_tools in (
-            create_default_mode_tools,
-            create_plan_mode_tools,
-            create_self_review_mode_tools,
-            create_notebook_mode_tools,
-        ):
-            assert not computer_use_tools & {t.name for t in mode_tools(_WITH_COMPUTER)}
+        for mode in set(AgentMode) - {AgentMode.COMPUTER_USE}:
+            assert not computer_use_tools & {t.name for t in mode_tools(_WITH_COMPUTER, mode)}
 
     def test_computer_use_mode_adds_the_desktop_to_execution(self) -> None:
-        assert {t.name for t in create_computer_use_mode_tools(_WITH_COMPUTER)} == {
+        assert {t.name for t in mode_tools(_WITH_COMPUTER, AgentMode.COMPUTER_USE)} == {
             "execute",
             "task",
             "exit_computer_use_mode",
@@ -421,36 +427,26 @@ class TestDisabledTools:
 # ---------------------------------------------------------------------------
 
 
-def _mcp_tool(name: str, **modes: bool) -> MCPTool:
+def _mcp_tool(name: str, modes: set[AgentMode]) -> MCPTool:
     return MCPTool(
         name=name,
         description="",
         args_schema=_build_args_model(name, {}),
-        server=MCPServerSpec(name=name, url=f"http://{name}", **modes),
+        server=MCPServerSpec(name=name, url=f"http://{name}", modes=frozenset(modes)),
         mcp_tool_name=name,
     )
 
 
-_MODE_TOOLS = {
-    "enable_in_execution_mode": create_default_mode_tools,
-    "enable_in_plan_mode": create_plan_mode_tools,
-    "enable_in_self_review_mode": create_self_review_mode_tools,
-    "enable_in_notebook_mode": create_notebook_mode_tools,
-    "enable_in_computer_use_mode": create_computer_use_mode_tools,
-}
+@pytest.mark.parametrize("mode", AgentMode)
+def test_a_servers_tools_are_offered_only_in_its_modes(mode: AgentMode) -> None:
+    everywhere, here = _mcp_tool("everywhere", set(AgentMode)), _mcp_tool("here", {mode})
+    for other in AgentMode:
+        expected = [everywhere, here] if other is mode else [everywhere]
+        assert mode_tools([everywhere, here], other) == expected
 
 
-class TestServerAgenticModes:
-    @pytest.mark.parametrize("toggle", list(_MODE_TOOLS))
-    def test_a_server_off_in_a_mode_has_no_tools_there(self, toggle: str) -> None:
-        tools = [_mcp_tool("on"), _mcp_tool("off", **{toggle: False})]
-        for mode_flag, mode_tools in _MODE_TOOLS.items():
-            names = {t.name for t in mode_tools(tools)}
-            expected = {"on"} if mode_flag == toggle else {"on", "off"}
-            assert names == expected, mode_flag
-
-    def test_a_server_attached_to_computer_use_mode_only(self) -> None:
-        modes = {toggle: toggle == "enable_in_computer_use_mode" for toggle in _MODE_TOOLS}
-        tools = [_mcp_tool("cu", **modes)]
-        offered = {toggle for toggle, mode_tools in _MODE_TOOLS.items() if mode_tools(tools)}
-        assert offered == {"enable_in_computer_use_mode"}
+def test_load_skill_and_switch_mode_leave_skills_in_the_agents_queue() -> None:
+    outputs = ToolOutputQueue()
+    tools = {t.name: t for t in _tools(tool_outputs=outputs)}
+    assert tools["load_skill"].tool_outputs is outputs  # type: ignore[attr-defined]
+    assert tools["switch_mode"].tool_outputs is outputs  # type: ignore[attr-defined]

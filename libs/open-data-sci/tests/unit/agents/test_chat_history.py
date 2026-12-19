@@ -180,16 +180,36 @@ class TestChatHistoryBuilder:
         )
         assert ctx.chat_history_compaction is None
 
-    async def test_summary_window_trims_oldest(self) -> None:
-        builder = self._builder(window_size=2)
-        summaries = [_summary(user=f"q{i}") for i in range(5)]
+    async def _kept(self, builder: ChatHistoryBuilder, count: int) -> list[str]:
+        summaries = [_summary(user=f"q{i}") for i in range(count)]
         ctx = await builder.build(
             [UserMessage(content=to_text_content_blocks("x"))], summaries, None
         )
-        assert len(ctx.turn_summaries) == 2
+        return [s.user_message for s in ctx.turn_summaries]
+
+    async def test_summaries_are_kept_up_to_the_window(self) -> None:
+        builder = ChatHistoryBuilder(summarizer_llm=None)
+        assert await self._kept(builder, 10) == [f"q{i}" for i in range(10)]
+
+    async def test_past_the_window_the_oldest_five_are_dropped_at_once(self) -> None:
+        """Dropping one summary a turn would change the start of the summaries every
+        turn, and with it the prompt prefix the provider caches. Dropping five at a
+        time changes it every fifth turn."""
+        builder = ChatHistoryBuilder(summarizer_llm=None)
+        assert await self._kept(builder, 11) == [f"q{i}" for i in range(5, 11)]
+
+    async def test_the_dropped_summaries_leave_the_prompt(self) -> None:
+        builder = ChatHistoryBuilder(summarizer_llm=None)
+        summaries = [_summary(user=f"q{i}") for i in range(11)]
+        ctx = await builder.build(
+            [UserMessage(content=to_text_content_blocks("x"))], summaries, None
+        )
         rendered = " ".join(get_message_text_content(m) for m in ctx.messages)
-        assert "q3" in rendered or "q4" in rendered
-        assert "q0" not in rendered
+        assert "q5" in rendered
+        assert "q4" not in rendered
+
+    async def test_a_window_smaller_than_five_drops_down_to_fit(self) -> None:
+        assert len(await self._kept(self._builder(window_size=2), 5)) <= 2
 
 
 # ---------------------------------------------------------------------------

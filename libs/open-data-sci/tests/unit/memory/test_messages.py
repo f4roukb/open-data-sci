@@ -12,11 +12,13 @@ from opendatasci.memory.messages import (
     CompactionMessage,
     MessageOrigin,
     PlanMessage,
+    SkillMessage,
     SummaryMessage,
     ToolOutputMessage,
     UserMessage,
     is_user_message,
 )
+from opendatasci.skills.base import Skill, SkillFile
 
 _TS = datetime(2024, 6, 1, tzinfo=timezone.utc)
 
@@ -135,6 +137,32 @@ class TestToolOutputMessage:
         assert "<origin>tool</origin>" in get_message_text_content(rendered)
         assert rendered.content[-1] == image
         assert msg.content[0] == {"type": "text", "text": "screenshot"}
+
+
+class TestSkillMessage:
+    def test_carries_a_skill_as_a_human_message_from_the_harness(self) -> None:
+        msg = SkillMessage.of(Skill(name="alpha", content="alpha body"))
+        assert isinstance(msg, HumanMessage)
+        assert msg.origin is MessageOrigin.HARNESS
+        assert (msg.skill, msg.path) == ("alpha", None)
+        assert not is_user_message(msg)
+        assert get_message_text_content(msg) == '<skill name="alpha">\nalpha body\n</skill>'
+
+    def test_carries_a_skill_file(self) -> None:
+        msg = SkillMessage.of(SkillFile(skill="alpha", path="references/deep.md", content="deep"))
+        assert (msg.skill, msg.path) == ("alpha", "references/deep.md")
+        assert get_message_text_content(msg) == (
+            '<skill_file skill="alpha" path="references/deep.md">\ndeep\n</skill_file>'
+        )
+
+    def test_render_tags_its_origin_and_timestamp(self) -> None:
+        msg = SkillMessage.of(Skill(name="alpha", content="alpha body")).model_copy(
+            update={"created_at": _TS}
+        )
+        text = get_message_text_content(msg.render())
+        assert "<origin>harness</origin>" in text
+        assert _TS.isoformat()[:10] in text
+        assert "alpha body" in text
 
 
 _TS_START = datetime(2024, 5, 31, tzinfo=timezone.utc)

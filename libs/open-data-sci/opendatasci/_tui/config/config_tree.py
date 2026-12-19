@@ -10,26 +10,26 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Literal, Mapping
 
+from pydantic import SecretStr
+
 from opendatasci._tui import tips as _tips
-from opendatasci._tui.chat.commands import _PROVIDER_DISPLAY
-from opendatasci._tui.config.onboarding import PROVIDER_REQUIRED_FIELDS
 from opendatasci._tui.style import theme as _theme
 from opendatasci.configs import (
-    DEFAULT_MODEL,
-    DEFAULT_SECONDARY_MODEL,
     OpenDataSciConfig,
 )
-from opendatasci.models.providers import Provider
+from opendatasci.models.providers import PROVIDER_SPECS, Provider, ProviderSpec, RequiredField
 
-# Providers with no fixed model catalog — the model is whatever the user's
-# self-hosted endpoint exposes, so picking one always falls back to free text.
 # Staged-value key of a tool's Enabled row: TOOL_FIELD_PREFIX + tool name.
 TOOL_FIELD_PREFIX = "tool:"
 
-_NO_CATALOG_PROVIDERS = frozenset({Provider.OLLAMA, Provider.OPENAI_COMPATIBLE_SERVER})
 
 # The four OpenDataSciConfig fields a startup/config selection can touch.
 SELECTION_FIELDS: tuple[str, ...] = ("provider", "model", "secondary_provider", "secondary_model")
+
+# What the providers need, as listed in their specs.
+PROVIDER_FIELDS: tuple[RequiredField, ...] = tuple(
+    field for spec in PROVIDER_SPECS.values() for field in spec.required_fields
+)
 
 # How a staged string converts back into its OpenDataSciConfig value.  Fields
 # not listed here (provider / model selections, name) are plain strings.
@@ -39,13 +39,11 @@ SELECTION_FIELDS: tuple[str, ...] = ("provider", "model", "secondary_provider", 
 #   positive_int   int > 0
 FieldKind = Literal["optional_str", "optional_path", "optional_float", "positive_int"]
 FIELD_KINDS: dict[str, FieldKind] = {
-    "anthropic_api_key": "optional_str",
-    "openai_api_key": "optional_str",
-    "google_api_key": "optional_str",
-    "azure_api_key": "optional_str",
-    "azure_endpoint": "optional_str",
-    "google_cloud_project": "optional_str",
-    "google_cloud_location": "optional_str",
+    **{
+        field.field: "optional_str"
+        for field in PROVIDER_FIELDS
+        if OpenDataSciConfig.model_fields[field.field].default is None
+    },
     "llm_server_base_url": "optional_str",
     "skills_directory": "optional_path",
     "worker_timeout_seconds": "optional_float",
@@ -57,9 +55,9 @@ FIELD_KINDS: dict[str, FieldKind] = {
 # Provider credentials and endpoints: what onboarding collects, plus the
 # self-hosted server URL.  /config persists these to the secrets store, not to
 # the plain settings file.
-CREDENTIAL_FIELDS: frozenset[str] = frozenset(
-    {f.field for fields in PROVIDER_REQUIRED_FIELDS.values() for f in fields}
-) | {"llm_server_base_url"}
+CREDENTIAL_FIELDS: frozenset[str] = frozenset({field.field for field in PROVIDER_FIELDS}) | {
+    "llm_server_base_url"
+}
 
 
 def coerce_value(field_name: str, raw: str) -> object:
@@ -156,38 +154,36 @@ class ConfigNode:
 
 
 def _provider_options(_staged: dict[str, str]) -> list[ConfigOption]:
-    options = [ConfigOption(p.value, _PROVIDER_DISPLAY.get(p, p.value.title())) for p in Provider]
+    options = [ConfigOption(p.value, spec.label) for p, spec in PROVIDER_SPECS.items()]
     return sorted(options, key=lambda o: o.label.lower())
+
+
+def _staged_spec(provider_value: str) -> ProviderSpec | None:
+    try:
+        return PROVIDER_SPECS[Provider(provider_value)]
+    except ValueError:
+        return None
 
 
 def _model_options_for(provider_field: str) -> Callable[[dict[str, str]], list[ConfigOption]]:
     def resolve(staged: dict[str, str]) -> list[ConfigOption]:
-        try:
-            provider = Provider(staged.get(provider_field, ""))
-        except ValueError:
+        spec = _staged_spec(staged.get(provider_field, ""))
+        if spec is None or not spec.has_catalog:
             return []
-        if provider in _NO_CATALOG_PROVIDERS:
-            return []
-        candidates = {DEFAULT_MODEL.get(provider), DEFAULT_SECONDARY_MODEL.get(provider)}
-        return [ConfigOption(m, m) for m in sorted(c for c in candidates if c)]
+        models = sorted({spec.default_model, spec.default_secondary_model})
+        return [ConfigOption(model, model) for model in models]
 
     return resolve
 
 
 def _default_model_for(provider_value: str) -> str:
-    try:
-        provider = Provider(provider_value)
-    except ValueError:
-        return ""
-    return DEFAULT_MODEL.get(provider, "")
+    spec = _staged_spec(provider_value)
+    return spec.default_model if spec is not None else ""
 
 
 def _default_secondary_model_for(provider_value: str) -> str:
-    try:
-        provider = Provider(provider_value)
-    except ValueError:
-        return ""
-    return DEFAULT_SECONDARY_MODEL.get(provider, "")
+    spec = _staged_spec(provider_value)
+    return spec.default_secondary_model if spec is not None else ""
 
 
 def build_theme_leaf() -> ConfigLeaf:
@@ -303,8 +299,43 @@ def build_worker_timeout_leaf() -> ConfigLeaf:
     )
 
 
-def _provider_header(key: str, provider: Provider) -> ConfigNode:
-    return ConfigNode(key=key, label=_PROVIDER_DISPLAY.get(provider, provider.value), header=True)
+def _provider_field_node(field: RequiredField) -> ConfigNode:
+    leaf = (
+        build_api_key_leaf(field.field)
+        if field.secret
+        else build_text_leaf(
+            field.field,
+            field.placeholder,
+            # Empty means unset, for the fields that can be.
+            allow_empty=field.field in FIELD_KINDS,
+            validate=_validate_url if field.is_url else None,
+        )
+    )
+    return ConfigNode(key=field.field, label=field.short_label, leaf=leaf)
+
+
+def _provider_nodes() -> list[ConfigNode]:
+    """Each provider's settings under its name, in the order of the provider picker."""
+    groups = [
+        (spec.label, provider.value, [_provider_field_node(f) for f in spec.required_fields])
+        for provider, spec in PROVIDER_SPECS.items()
+        if spec.required_fields
+    ]
+    server_url = ConfigNode(
+        key="llm_server_base_url",
+        label="Server URL",
+        leaf=build_text_leaf(
+            "llm_server_base_url",
+            "Empty: provider default (localhost)",
+            validate=_validate_url,
+        ),
+    )
+    # One server URL, whichever the provider of local models.
+    groups.append(("Local / self-hosted", "local", [server_url]))
+    nodes: list[ConfigNode] = []
+    for label, key, settings in sorted(groups, key=lambda group: group[0].lower()):
+        nodes += [ConfigNode(key=f"{key}_header", label=label, header=True), *settings]
+    return nodes
 
 
 def _format_number(value: float) -> str:
@@ -426,68 +457,7 @@ def build_config_tree(tools: Mapping[str, str] | None = None) -> ConfigNode:
             ConfigNode(
                 key="providers",
                 label="Providers",
-                children=[
-                    _provider_header("anthropic_header", Provider.ANTHROPIC),
-                    ConfigNode(
-                        key="anthropic_api_key",
-                        label="API key",
-                        leaf=build_api_key_leaf("anthropic_api_key"),
-                    ),
-                    _provider_header("bedrock_header", Provider.BEDROCK),
-                    ConfigNode(
-                        key="aws_region",
-                        label="Region",
-                        leaf=build_text_leaf("aws_region", "e.g. us-east-1", allow_empty=False),
-                    ),
-                    _provider_header("azure_header", Provider.AZURE),
-                    ConfigNode(
-                        key="azure_api_key",
-                        label="API key",
-                        leaf=build_api_key_leaf("azure_api_key"),
-                    ),
-                    ConfigNode(
-                        key="azure_endpoint",
-                        label="Endpoint",
-                        leaf=build_text_leaf(
-                            "azure_endpoint",
-                            "https://my-resource.openai.azure.com",
-                            validate=_validate_url,
-                        ),
-                    ),
-                    _provider_header("gemini_header", Provider.GEMINI),
-                    ConfigNode(
-                        key="google_api_key",
-                        label="API key",
-                        leaf=build_api_key_leaf("google_api_key"),
-                    ),
-                    _provider_header("vertexai_header", Provider.VERTEXAI),
-                    ConfigNode(
-                        key="google_cloud_project",
-                        label="Project",
-                        leaf=build_text_leaf("google_cloud_project", "GCP project ID"),
-                    ),
-                    ConfigNode(
-                        key="google_cloud_location",
-                        label="Location",
-                        leaf=build_text_leaf("google_cloud_location", "e.g. us-central1"),
-                    ),
-                    ConfigNode(key="local_header", label="Local / self-hosted", header=True),
-                    ConfigNode(
-                        key="llm_server_base_url",
-                        label="Server URL",
-                        leaf=build_text_leaf(
-                            "llm_server_base_url",
-                            "Empty: provider default (localhost)",
-                            validate=_validate_url,
-                        ),
-                    ),
-                    _provider_header("openai_header", Provider.OPENAI),
-                    ConfigNode(
-                        key="openai_api_key",
-                        label="API key",
-                        leaf=build_api_key_leaf("openai_api_key"),
-                    ),
-                ],
+                children=_provider_nodes(),
             ),
             ConfigNode(
                 key="sandbox",
@@ -534,6 +504,8 @@ def build_config_tree(tools: Mapping[str, str] | None = None) -> ConfigNode:
 def _as_text(value: object) -> str:
     if value is None:
         return ""
+    if isinstance(value, SecretStr):
+        return value.get_secret_value()
     if isinstance(value, float):
         return _format_number(value)
     return str(value)
@@ -549,9 +521,8 @@ def initial_values(cfg: OpenDataSciConfig, theme_name: str) -> dict[str, str]:
         "secondary_provider": str(cfg.secondary_provider),
         "secondary_model": cfg.secondary_model,
         "name": cfg.name,
-        "aws_region": cfg.aws_region,
     }
-    for field_name in FIELD_KINDS:
+    for field_name in {*FIELD_KINDS, *(required.field for required in PROVIDER_FIELDS)}:
         values[field_name] = _as_text(getattr(cfg, field_name))
     return values
 

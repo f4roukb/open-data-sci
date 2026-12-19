@@ -29,6 +29,7 @@ from opendatasci._tui.chat.widgets import (
     CompletionPopup,
     MessageBubble,
     PendingMessageBubble,
+    ProgressIndicator,
     SmartInput,
     ThinkingBlock,
     ToolCallBlock,
@@ -37,8 +38,8 @@ from opendatasci._tui.chat.widgets import (
 )
 from opendatasci._tui.screens.setup_screen import SetupScreen
 from opendatasci._tui.screens.startup_wizard_screen import StartupWizardScreen
-from opendatasci.configs import DEFAULT_MODEL, OpenDataSciConfig
-from opendatasci.models.providers import Provider
+from opendatasci.configs import OpenDataSciConfig
+from opendatasci.models.providers import PROVIDER_SPECS, Provider
 from opendatasci.sandbox.desktop import SystemDependencyStatus
 
 # ---------------------------------------------------------------------------
@@ -125,6 +126,7 @@ class TestAppShell:
         assert isinstance(app.add_ephemeral_block("", "tool", "summary"), ToolCallBlock)
         assert isinstance(app.add_task_block("", ["w1"]), ToolCallBlock)
         assert isinstance(app.add_thinking_block(), ThinkingBlock)
+        assert isinstance(app.add_progress_indicator("Compacting"), ProgressIndicator)
         await pilot.pause()
 
         app.clear_messages()
@@ -670,7 +672,7 @@ class TestMainArgParsing:
         config: OpenDataSciConfig = kwargs["datasci_config"]
         assert kwargs["workspace_path"] == str(data)
         assert config.provider == Provider.ANTHROPIC
-        assert config.model == DEFAULT_MODEL[Provider.ANTHROPIC]
+        assert config.model == PROVIDER_SPECS[Provider.ANTHROPIC].default_model
         assert config.secondary_provider == Provider.ANTHROPIC
         app_cls_stub.return_value.run.assert_called_once()
 

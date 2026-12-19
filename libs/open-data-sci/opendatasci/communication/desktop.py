@@ -24,6 +24,8 @@ from opendatasci.communication.base import (
     InterAgentMessage,
 )
 
+__all__ = ["DesktopCrossSessionCommunicationManager", "agent_messaging_dir"]
+
 _PRESENCE_FILE = "presence.json"
 _INBOX_DIRNAME = "inbox"
 

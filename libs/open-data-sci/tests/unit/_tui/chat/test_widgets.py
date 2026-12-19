@@ -23,6 +23,7 @@ from opendatasci._tui.chat.widgets import (
     MessagesContainer,
     PendingMessageBubble,
     PendingMessagePanel,
+    ProgressIndicator,
     SmartInput,
     ThinkingBlock,
     ToolCallBlock,
@@ -1212,6 +1213,51 @@ class TestThinkingBlock:
 
 
 # ---------------------------------------------------------------------------
+# ProgressIndicator
+# ---------------------------------------------------------------------------
+
+
+class TestProgressIndicator:
+    def _make(self) -> ProgressIndicator:
+        indicator = ProgressIndicator("Compacting")
+        indicator.update = MagicMock()  # type: ignore[assignment]
+        return indicator
+
+    def test_starts_with_one_dot(self) -> None:
+        assert str(ProgressIndicator("Compacting").content).endswith("Compacting.")
+
+    def test_dots_cycle_one_two_three(self) -> None:
+        indicator = self._make()
+        seen = []
+        for _ in range(4):
+            indicator._tick()
+            seen.append(indicator.update.call_args[0][0].plain)
+        assert seen == ["Compacting..", "Compacting...", "Compacting.", "Compacting.."]
+
+    def test_uses_text_muted_color(self) -> None:
+        from opendatasci._tui.style import theme as _theme
+
+        indicator = self._make()
+        indicator._tick()
+        rendered: Text = indicator.update.call_args[0][0]
+        assert any(_theme.active["text_muted"] in str(span.style) for span in rendered._spans)
+
+    def test_dismiss_removes_it(self) -> None:
+        indicator = self._make()
+        indicator.remove = MagicMock()  # type: ignore[assignment]
+        indicator.dismiss()
+        indicator.remove.assert_called_once()
+
+
+class TestPendingMessageBubbleColors:
+    def test_uses_grey_palette_colors_not_warning(self) -> None:
+        css = PendingMessageBubble.DEFAULT_CSS
+        assert "warning" not in css
+        assert "$ods-surface-alt" in css
+        assert "$ods-text-muted" in css
+
+
+# ---------------------------------------------------------------------------
 # _InputHistory — navigation logic
 # ---------------------------------------------------------------------------
 
@@ -1811,7 +1857,7 @@ class TestPendingMessageBubbleMount:
         bubble.update.assert_called_once()
 
     def test_on_mount_renders_bare_text(self) -> None:
-        # No "Queued" label: the warning-colored border/background already
+        # No "Queued" label: the grey border/background already
         # signals queued state, so the text is shown as-is.
         bubble = PendingMessageBubble("my pending query")
         bubble.update = MagicMock()

@@ -10,6 +10,7 @@ from opendatasci._utils.message_utils import get_message_text_content, to_text_c
 from opendatasci.agents.nodes import AgentNode, SynchronizationNode
 from opendatasci.agents.states import AgentState
 from opendatasci.memory.messages import AgentMessage, TaskMessage, UserMessage
+from opendatasci.modes import AgentMode
 from opendatasci.tasks.desktop import DesktopBackgroundTaskManager
 
 
@@ -227,12 +228,12 @@ class TestAgentNode:
             chat_history_builder=None,
         )
         state = AgentState(
-            messages=[UserMessage(content=to_text_content_blocks("hi"))], is_plan_mode=True
+            messages=[UserMessage(content=to_text_content_blocks("hi"))], mode=AgentMode.PLAN
         )
         await node.ainvoke(state)
 
         assert len(received_states) == 1
-        assert received_states[0].is_plan_mode is True
+        assert received_states[0].mode is AgentMode.PLAN
 
 
 # ---------------------------------------------------------------------------

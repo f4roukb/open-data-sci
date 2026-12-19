@@ -22,8 +22,8 @@ class InstallFromPyPITool(OpenDataSciBaseTool):
     name: str = TOOL_NAME
     description: str = (
         "Install Python packages into the environment that execute runs in.\n\n"
-        "Code execution itself has no network access, so install what the task needs "
-        "before importing it. Use one shared environment for the whole task rather than "
+        "Code can't install packages itself (it can't reach PyPI), so install what the "
+        "task needs before importing it. Use one shared environment for the whole task rather than "
         "installing the same packages repeatedly. Requirements are plain PyPI names with "
         'optional extras and version specifiers (e.g. "mlflow>=3"); only trusted packages '
         "are allowed, listed in the python-environment skill. Load that skill first.\n\n"

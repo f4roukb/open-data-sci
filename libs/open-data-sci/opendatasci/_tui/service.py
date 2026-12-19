@@ -7,7 +7,7 @@ import logging
 from pathlib import Path
 from typing import Any, AsyncIterator
 
-from opendatasci.agents.agents import BaseOpenDataSciAgent, Invocation
+from opendatasci.agents.agents import BaseOpenDataSciAgent, Invocation, Transcript
 from opendatasci.communication.base import BaseCrossSessionCommunicationManager
 from opendatasci.sandbox.base import BaseStatelessSandbox
 from opendatasci.streaming import AgentStreamEvent
@@ -92,6 +92,10 @@ class OpenDataSciTuiService:
         """Compact the conversation history, following the user's *instructions*
         if any, and return the summary."""
         return await self._agent.compact_chat_history(instructions=instructions)
+
+    async def get_transcript(self) -> Transcript:
+        """The conversation as the user saw it, to show it again."""
+        return await self._agent.get_transcript()
 
     def get_workspace_files(self) -> list[str]:
         """Return names of files/dirs visible in the workspace, relative to its root.

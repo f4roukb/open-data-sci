@@ -846,8 +846,8 @@ class TestTaskUpdates:
 
 
 class TestWorkerOutputsDir:
-    def test_uses_the_desktop_session_temp_dir(self) -> None:
-        from opendatasci._utils.fs_utils import desktop_session_temp_dir
+    def test_is_in_the_sessions_temp_dir(self) -> None:
+        from opendatasci._utils.fs_utils import session_temp_dir
         from opendatasci.tasks.desktop import worker_outputs_dir
 
-        assert worker_outputs_dir() == desktop_session_temp_dir() / "outputs" / "workers"
+        assert worker_outputs_dir("t", "s") == session_temp_dir("t", "s") / "outputs" / "workers"

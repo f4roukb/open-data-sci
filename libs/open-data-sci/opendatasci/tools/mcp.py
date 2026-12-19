@@ -26,6 +26,7 @@ from mcp.types import TextContent
 from mcp.types import Tool as MCPToolDef
 from pydantic import BaseModel, ConfigDict, Field, create_model
 
+from opendatasci.modes import AgentMode
 from opendatasci.tools.base import OpenDataSciBaseTool
 
 # Timeout for an actual tool call — these can legitimately take a while.
@@ -52,31 +53,37 @@ class MCPTransport(StrEnum):
     SSE = "sse"
 
 
+class MCPAudience(StrEnum):
+    """Who an MCP server's tools are available to."""
+
+    AGENT = "agent"
+    WORKERS = "workers"
+    ALL = "all"
+
+
 class MCPServerSpec(BaseModel):
-    """One configured MCP server: how to connect to it, what to call it, and
-    the agentic modes its tools are offered in (every mode by default)."""
+    """One configured MCP server: how to connect to it, what to call it, who
+    its tools are available to (the main agent only by default), and the main
+    agent's modes they are offered in (every mode by default)."""
 
     model_config = ConfigDict(frozen=True)
 
     name: str
     url: str
     transport: MCPTransport = MCPTransport.HTTP
-    headers: dict[str, str] = Field(default_factory=dict)
-    enable_in_execution_mode: bool = True
-    enable_in_plan_mode: bool = True
-    enable_in_self_review_mode: bool = True
-    enable_in_notebook_mode: bool = True
-    enable_in_computer_use_mode: bool = True
+    headers: dict[str, str] = Field(default_factory=dict, repr=False)  # may hold credentials
+    available_to: MCPAudience = MCPAudience.AGENT
+    modes: frozenset[AgentMode] = frozenset(AgentMode)
 
+    @property
+    def for_agent(self) -> bool:
+        """Whether the main agent gets the server's tools."""
+        return self.available_to is not MCPAudience.WORKERS
 
-AGENTIC_MODE_TOGGLES: dict[str, str] = {
-    "enable_in_execution_mode": "Execution mode",
-    "enable_in_plan_mode": "Plan mode",
-    "enable_in_self_review_mode": "Self-review mode",
-    "enable_in_notebook_mode": "Notebook mode",
-    "enable_in_computer_use_mode": "Computer use mode",
-}
-"""Each :class:`MCPServerSpec` field turning a server on or off in an agentic mode, with the mode's label."""
+    @property
+    def for_workers(self) -> bool:
+        """Whether the workers the agent starts get the server's tools."""
+        return self.available_to is not MCPAudience.AGENT
 
 
 def _sanitize_tool_name_part(value: str) -> str:
@@ -241,6 +248,13 @@ async def discover_mcp_tools(servers: list[MCPServerSpec]) -> list[BaseTool]:
     return [tool for server_tools in results for tool in server_tools]
 
 
+def _parse_modes(names: object) -> frozenset[AgentMode]:
+    """The modes a server's entry lists, every one if it lists none."""
+    if not isinstance(names, list):
+        return frozenset(AgentMode)
+    return frozenset(mode for mode in AgentMode if mode.value in names)
+
+
 def parse_mcp_servers(data: dict[str, Any]) -> list[MCPServerSpec]:
     """Extract :class:`MCPServerSpec` entries from a decoded ``mcp.json`` document."""
     servers: dict[str, dict[str, Any]] = data.get("mcpServers", {})
@@ -252,19 +266,19 @@ def parse_mcp_servers(data: dict[str, Any]) -> list[MCPServerSpec]:
             transport = MCPTransport(entry.get("type", entry.get("transport", "http")))
         except ValueError:
             transport = MCPTransport.HTTP
+        try:
+            available_to = MCPAudience(entry.get("available_to", MCPAudience.AGENT))
+        except ValueError:
+            available_to = MCPAudience.AGENT
         headers = entry.get("headers")
-        modes = {
-            toggle: entry[toggle]
-            for toggle in AGENTIC_MODE_TOGGLES
-            if isinstance(entry.get(toggle), bool)
-        }
         specs.append(
             MCPServerSpec(
                 name=name,
                 url=entry["url"],
                 transport=transport,
                 headers=headers if isinstance(headers, dict) else {},
-                **modes,
+                available_to=available_to,
+                modes=_parse_modes(entry.get("modes")),
             )
         )
     return specs

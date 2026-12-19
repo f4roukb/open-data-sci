@@ -6,7 +6,7 @@ from typing import Any, override
 from langchain_core.tools import BaseTool
 
 from opendatasci._utils.casing_utils import camel_to_snake_keys
-from opendatasci.memory.messages import ToolOutputMessage
+from opendatasci.memory.messages import SkillMessage, ToolOutputMessage
 
 
 class OpenDataSciBaseTool(BaseTool):
@@ -59,17 +59,18 @@ class ToolOutputQueue:
     user messages, and a user message can't come between the results of one
     step's tool calls. Tools put such outputs here, and the agent's
     synchronization step delivers them, with the other updates that arrive
-    mid-turn (finished background tasks, messages from other agents).
+    mid-turn (finished background tasks, messages from other agents). A skill
+    the agent loads reaches it the same way, so the system prompt never changes.
     """
 
     def __init__(self) -> None:
-        self._messages: list[ToolOutputMessage] = []
+        self._messages: list[ToolOutputMessage | SkillMessage] = []
 
-    async def put(self, message: ToolOutputMessage) -> None:
+    async def put(self, message: ToolOutputMessage | SkillMessage) -> None:
         """Leave *message* for the model."""
         self._messages.append(message)
 
-    async def pull(self) -> list[ToolOutputMessage]:
+    async def pull(self) -> list[ToolOutputMessage | SkillMessage]:
         """The messages left since the last pull, oldest first."""
         messages, self._messages = self._messages, []
         return messages

@@ -1,4 +1,4 @@
-"""Component-test conftest: stubs native modules and provides shared fixtures.
+"""Component-test conftest: shared fixtures.
 
 Component tests exercise the TUI service layer with a *real* ``Agent``
 wired together, but with external boundaries (LLM API, sandbox) replaced by
@@ -6,54 +6,10 @@ lightweight stubs.  The agent is wrapped in the production
 ``OpenDataSciTuiService`` exactly as the controller wires it at boot.
 """
 
-# ---------------------------------------------------------------------------
-# Stub unavailable native modules BEFORE any opendatasci imports
-# ---------------------------------------------------------------------------
-import sys
-from types import ModuleType
-from unittest.mock import AsyncMock, MagicMock
-
-
-def _make_sandbox_runtime_stub() -> ModuleType:
-    mod = ModuleType("sandbox_runtime")
-    mod.__path__ = []  # mark as a package so `sandbox_runtime.utils.platform` resolves
-
-    config_cls = MagicMock(name="SandboxRuntimeConfig")
-    config_cls.return_value = MagicMock()
-
-    manager_cls = MagicMock(name="SandboxManager")
-    manager_cls.initialize = AsyncMock()
-    manager_cls.reset = AsyncMock()
-    manager_cls.wrap_with_sandbox = AsyncMock(return_value=("", "", 0))
-    manager_cls.check_dependencies = MagicMock(return_value=True)
-    manager_cls.is_supported_platform = MagicMock(return_value=True)
-
-    mod.SandboxRuntimeConfig = config_cls  # type: ignore[attr-defined]
-    mod.SandboxManager = manager_cls  # type: ignore[attr-defined]
-    return mod
-
-
-def _make_sandbox_runtime_utils_platform_stub() -> ModuleType:
-    mod = ModuleType("sandbox_runtime.utils.platform")
-    mod.get_platform = MagicMock(return_value="linux")  # type: ignore[attr-defined]
-    return mod
-
-
-if "sandbox_runtime" not in sys.modules:
-    sys.modules["sandbox_runtime"] = _make_sandbox_runtime_stub()
-    utils_mod = ModuleType("sandbox_runtime.utils")
-    utils_mod.__path__ = []
-    sys.modules["sandbox_runtime.utils"] = utils_mod
-    sys.modules["sandbox_runtime.utils.platform"] = _make_sandbox_runtime_utils_platform_stub()
-
-# ---------------------------------------------------------------------------
-# Standard imports (after stub is in place)
-# ---------------------------------------------------------------------------
-
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator, Iterable
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
@@ -61,6 +17,7 @@ from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import MemorySaver
 
 from opendatasci._tui.service import OpenDataSciTuiService
+from opendatasci._utils.fs_utils import session_temp_dir
 from opendatasci.agents.agents import Agent
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.context.desktop import DesktopContextStore
@@ -71,7 +28,8 @@ from opendatasci.sandbox.base import (
 )
 from opendatasci.skills.desktop import DesktopSkillStore
 from opendatasci.tasks.desktop import DesktopBackgroundTaskManager
-from opendatasci.tools.factory import create_execution_mode_tools
+from opendatasci.tools.base import ToolOutputQueue
+from opendatasci.tools.factory import create_agent_tools
 from opendatasci.workspace.desktop import DesktopWorkspace
 
 # ---------------------------------------------------------------------------
@@ -133,7 +91,7 @@ class _StubSandboxFactory(BaseStatelessSandboxFactory):
     def __init__(self, sandbox: BaseStatelessSandbox) -> None:
         self._sandbox = sandbox
 
-    def create(self, workspace: str | None = None):
+    def create(self, workspace: str | None = None, *, session_temp_dir: Path | None = None):
         sandbox = self._sandbox
 
         @asynccontextmanager
@@ -255,13 +213,16 @@ async def _build_entered_service(
             return_value=coding_llm,
         ),
     ):
-        tools = create_execution_mode_tools(
+        tool_outputs = ToolOutputQueue()
+        tools = create_agent_tools(
             workspace,
             sandbox,
             context_store,
             sandbox_factory=factory,
             skill_store=skill_store,
             background_task_manager=task_manager,
+            tool_outputs=tool_outputs,
+            session_temp_dir=session_temp_dir("test-tenant", session_id),
             datasci_config=config,
         )
 
@@ -281,6 +242,7 @@ async def _build_entered_service(
             checkpointer=MemorySaver(),
             config=config,
             tools=tools,
+            tool_outputs=tool_outputs,
         )
         await agent.__aenter__()
 

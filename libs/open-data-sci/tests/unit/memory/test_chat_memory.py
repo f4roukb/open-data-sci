@@ -19,7 +19,12 @@ from opendatasci.memory.chat_memory import (
     ChatTurnSummary,
     TurnStepBatchSummary,
 )
-from opendatasci.memory.messages import AgentMessage, UserMessage
+from opendatasci.memory.messages import (
+    AgentMessage,
+    AgentToAgentMessage,
+    TaskMessage,
+    UserMessage,
+)
 
 _TS1 = datetime(2024, 6, 1, tzinfo=timezone.utc)
 _TS2 = datetime(2024, 6, 2, tzinfo=timezone.utc)
@@ -248,6 +253,18 @@ class TestChatTurnSummarizer:
         assert record is not None
         assert record.turn_start_timestamp == _TS1
 
+    @pytest.mark.parametrize("opener", [UserMessage, TaskMessage, AgentToAgentMessage])
+    async def test_summarizes_a_turn_whatever_started_it(self, opener: type) -> None:
+        s = ChatTurnSummarizer(summarizer_llm=None)
+        turn = [
+            opener(content=to_text_content_blocks("q"), created_at=_TS1),
+            AgentMessage(content="a"),
+        ]
+        record = await s.summarize_turn(turn)
+        assert record is not None
+        assert record.turn_start_timestamp == _TS1
+        assert (record.user_message, record.agent_response) == ("q", "a")
+
 
 # ---------------------------------------------------------------------------
 # ChatHistoryCompactor
@@ -270,6 +287,19 @@ class TestChatHistoryCompactor:
         assert isinstance(result, ChatHistoryCompaction)
         assert result.content == "folded summary"
         assert result.timespan is not None
+
+    async def test_compacts_a_turn_started_by_another_agent(self) -> None:
+        llm = MagicMock()
+        llm.ainvoke = AsyncMock(return_value=AIMessage(content="folded"))
+        turn = [
+            AgentToAgentMessage(content=to_text_content_blocks("q"), created_at=_TS1),
+            AgentMessage(content="a"),
+        ]
+
+        result = await ChatHistoryCompactor(llm=llm).compact(None, [], turn)
+
+        assert result.timespan is not None
+        assert result.timespan[0] == _TS1
 
     async def test_the_users_instructions_end_the_prompt(self) -> None:
         llm = MagicMock()

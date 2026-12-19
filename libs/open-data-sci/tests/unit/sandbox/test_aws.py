@@ -236,6 +236,17 @@ async def test_execute_command_reports_output_lines_after_the_run() -> None:
     assert lines == ["a", "b"]
 
 
+async def test_ports_cannot_be_exposed_from_agentcore() -> None:
+    client = FakeClient()
+    async with AgentCoreSandboxFactory(client=client).create() as sandbox:
+        assert not sandbox.can_expose_ports
+        assert not sandbox.controls_network
+        result = await sandbox.execute_command("streamlit run app.py", expose_port=8501)
+    assert result.success is False
+    assert "can't expose ports" in (result.error or "")
+    assert not any(kind == "command" for kind, _ in client.calls)
+
+
 async def test_runs_on_linux() -> None:
     async with AgentCoreSandboxFactory(client=FakeClient()).create() as sandbox:
         assert sandbox.platform == "Linux"

@@ -9,8 +9,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from mcp.types import TextContent
 
+from opendatasci.modes import AgentMode
 from opendatasci.tools.mcp import (
-    AGENTIC_MODE_TOGGLES,
+    MCPAudience,
     MCPServerSpec,
     MCPTool,
     MCPTransport,
@@ -87,18 +88,49 @@ class TestParseMcpServers:
 
     def test_servers_are_enabled_in_every_mode_by_default(self) -> None:
         [spec] = parse_mcp_servers({"mcpServers": {"a": {"url": "http://localhost:8080"}}})
-        assert all(getattr(spec, toggle) for toggle in AGENTIC_MODE_TOGGLES)
+        assert spec.modes == set(AgentMode)
 
-    def test_reads_mode_flags(self) -> None:
-        entry = {"url": "http://localhost:8080", "enable_in_execution_mode": False}
+    @pytest.mark.parametrize(
+        ("listed", "expected"),
+        [
+            (["execution", "plan"], {AgentMode.EXECUTION, AgentMode.PLAN}),
+            (["plan", "unknown", 3], {AgentMode.PLAN}),
+            ([], set()),
+            ("plan", set(AgentMode)),
+            (None, set(AgentMode)),
+        ],
+    )
+    def test_reads_the_modes(self, listed: object, expected: set[AgentMode]) -> None:
+        entry = {"url": "http://localhost:8080", "modes": listed}
         [spec] = parse_mcp_servers({"mcpServers": {"a": entry}})
-        assert spec.enable_in_execution_mode is False
-        assert spec.enable_in_computer_use_mode is True
+        assert spec.modes == expected
 
-    def test_non_boolean_mode_flag_keeps_the_default(self) -> None:
-        entry = {"url": "http://localhost:8080", "enable_in_plan_mode": "no"}
-        [spec] = parse_mcp_servers({"mcpServers": {"a": entry}})
-        assert spec.enable_in_plan_mode is True
+    @pytest.mark.parametrize(
+        ("entry", "expected"),
+        [
+            ({}, MCPAudience.AGENT),
+            ({"available_to": "workers"}, MCPAudience.WORKERS),
+            ({"available_to": "all"}, MCPAudience.ALL),
+            ({"available_to": "everyone"}, MCPAudience.AGENT),
+            ({"available_to": ["all"]}, MCPAudience.AGENT),
+        ],
+    )
+    def test_reads_who_a_server_is_for(self, entry: dict[str, Any], expected: MCPAudience) -> None:
+        data = {"mcpServers": {"a": {"url": "http://localhost:8080", **entry}}}
+        [spec] = parse_mcp_servers(data)
+        assert spec.available_to is expected
+
+    def test_who_each_audience_includes(self) -> None:
+        offered = {
+            audience: (spec.for_agent, spec.for_workers)
+            for audience in MCPAudience
+            for spec in [MCPServerSpec(name="a", url="http://a", available_to=audience)]
+        }
+        assert offered == {
+            MCPAudience.AGENT: (True, False),
+            MCPAudience.WORKERS: (False, True),
+            MCPAudience.ALL: (True, True),
+        }
 
 
 # ---------------------------------------------------------------------------

@@ -1,13 +1,11 @@
 """The desktop agent: an :class:`Agent` wired with the desktop implementations."""
 
-import getpass
 import uuid
 from pathlib import Path
 
-from langgraph.checkpoint.memory import MemorySaver
-
-from opendatasci._utils.fs_utils import SCREENSHOTS_DIR, desktop_session_temp_dir
+from opendatasci._utils.fs_utils import SCREENSHOTS_DIR, session_temp_dir
 from opendatasci.agents.agents import Agent
+from opendatasci.agents.desktop_sessions import desktop_tenant_id, open_desktop_checkpointer
 from opendatasci.communication.desktop import DesktopCrossSessionCommunicationManager
 from opendatasci.computer_use import create_computer_use_manager
 from opendatasci.configs import OpenDataSciConfig, OpenDataSciMode
@@ -20,14 +18,6 @@ from opendatasci.skills.desktop import DesktopSkillStore
 from opendatasci.tasks.desktop import DesktopBackgroundTaskManager, worker_outputs_dir
 from opendatasci.workspace.base import OPENDATASCI_DIRNAME
 from opendatasci.workspace.desktop import WORKSPACE_SKILLS_DIRNAME, DesktopWorkspace
-
-
-def desktop_tenant_id() -> str:
-    """The desktop's single tenant: the OS user, or ``"desktop"`` when unknown."""
-    try:
-        return getpass.getuser()
-    except (OSError, KeyError):
-        return "desktop"
 
 
 def create_desktop_agent(
@@ -45,7 +35,10 @@ def create_desktop_agent(
                 ...
 
     Everything is kept on the desktop: dataset knowledge in the workspace's
-    ``.opendatasci/`` folder, the conversation and its plan in memory. Code
+    ``.opendatasci/`` folder, the conversation and its plan in the session's
+    temporary folder, saved when a turn ends or pauses (see
+    :mod:`~opendatasci.agents.desktop_sessions`); an agent given the same
+    *session_id* carries it on. Code
     runs in the SRT sandbox, in a managed Python environment the agent can
     install packages into, and agents in the same workspace can message each
     other. In notebook mode, the agent writes and runs notebooks in the
@@ -57,8 +50,9 @@ def create_desktop_agent(
 
     Args:
         path: Path to the data file or workspace directory to load.
-        session_id: Identifier for this session. Generated automatically
-            when omitted.
+        session_id: Identifier for this session: the conversation saved under it
+            in this process is carried on.
+            Generated automatically when omitted.
         config: LLM provider and model settings. Falls back to the library
             default when omitted.
 
@@ -69,6 +63,8 @@ def create_desktop_agent(
     directory = workspace.local_directory
     config = config or OpenDataSciConfig()
     session_id = session_id or uuid.uuid4().hex
+    tenant_id = desktop_tenant_id()
+    temp_dir = session_temp_dir(tenant_id, session_id)
     python_env = create_desktop_python_env(deep_learning=config.deep_learning)
     skill_directories = [
         config.builtin_skills_directory,
@@ -78,22 +74,29 @@ def create_desktop_agent(
     return Agent(
         workspace=workspace,
         session_id=session_id,
-        tenant_id=desktop_tenant_id(),
+        tenant_id=tenant_id,
         context_store=DesktopContextStore(workspace_path=directory),
         skill_store=DesktopSkillStore(skill_directories, mode=OpenDataSciMode.DESKTOP),
-        background_task_manager=DesktopBackgroundTaskManager(output_root=worker_outputs_dir()),
-        sandbox_factory=DesktopSandboxFactory(
-            command_timeout=config.desktop_code_exec_timeout, python_env=python_env
+        background_task_manager=DesktopBackgroundTaskManager(
+            output_root=worker_outputs_dir(tenant_id, session_id)
         ),
-        checkpointer=MemorySaver(),
+        sandbox_factory=DesktopSandboxFactory(
+            command_timeout=config.desktop_code_exec_timeout,
+            python_env=python_env,
+            allowed_domains=config.sandbox_allowed_domains,
+        ),
+        checkpointer=open_desktop_checkpointer(directory, session_id),
+        durability="exit",
         config=config,
         cross_session_manager=DesktopCrossSessionCommunicationManager(directory),
         mcp_server_store=StaticMCPServerStore(config.mcp_servers),
         python_env=python_env,
         notebook_manager=DesktopIPythonNotebookManager(
-            directory, timeout=config.desktop_notebook_cell_timeout, python_env=python_env
+            directory,
+            timeout=config.desktop_notebook_cell_timeout,
+            python_env=python_env,
+            allowed_domains=config.sandbox_allowed_domains,
+            session_temp_dir=temp_dir,
         ),
-        computer_use_manager=create_computer_use_manager(
-            desktop_session_temp_dir() / SCREENSHOTS_DIR
-        ),
+        computer_use_manager=create_computer_use_manager(temp_dir / SCREENSHOTS_DIR),
     )

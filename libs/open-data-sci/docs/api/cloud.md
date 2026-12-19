@@ -41,9 +41,13 @@ checkpointer = DynamoDBSaver(table_name="ods-checkpoints", consistent_read=True)
 
 def build_agent(tenant_id: str, session_id: str) -> Agent:
     # The tenant's data is reached as the tenant's role (see "Tenant permissions").
-    tenant = assume_role_session(f"arn:aws:iam::123456789012:role/ods-tenant-{tenant_id}", tenant_id)
+    tenant = assume_role_session(
+        f"arn:aws:iam::123456789012:role/ods-tenant-{tenant_id}", tenant_id
+    )
     s3 = tenant.client("s3")
-    workspace = S3Workspace(bucket="ods-data", tenant_id=tenant_id, workspace_id="default", client=s3)
+    workspace = S3Workspace(
+        bucket="ods-data", tenant_id=tenant_id, workspace_id="default", client=s3
+    )
     return Agent(
         workspace=workspace,
         session_id=session_id,
@@ -52,7 +56,10 @@ def build_agent(tenant_id: str, session_id: str) -> Agent:
             table_name="ods-context", tenant_id=tenant_id, workspace=workspace, client=ddb
         ),
         skill_store=S3SkillStore(
-            bucket="ods-skills", tenant_id=tenant_id, client=s3, fallback=DesktopSkillStore(),
+            bucket="ods-skills",
+            tenant_id=tenant_id,
+            client=s3,
+            fallback=DesktopSkillStore(),
             mode=OpenDataSciMode.CLOUD,  # hides desktop-only skills, the fallback's included
         ),
         sandbox_factory=AgentCoreSandboxFactory(
@@ -60,12 +67,18 @@ def build_agent(tenant_id: str, session_id: str) -> Agent:
             session=tenant,
         ),
         background_task_manager=DynamoDBBackgroundTaskManager(
-            table_name="ods-tasks", tenant_id=tenant_id, session_id=session_id, client=ddb,
-            outputs_bucket="ods-outputs", s3_client=s3,  # optional
+            table_name="ods-tasks",
+            tenant_id=tenant_id,
+            session_id=session_id,
+            client=ddb,
+            outputs_bucket="ods-outputs",
+            s3_client=s3,  # optional
         ),
         checkpointer=checkpointer,
         mcp_server_store=S3MCPServerStore(
-            bucket="ods-config", tenant_id=tenant_id, client=s3,
+            bucket="ods-config",
+            tenant_id=tenant_id,
+            client=s3,
             secrets_client=tenant.client("secretsmanager"),
         ),
     )
@@ -132,7 +145,7 @@ Each tenant's MCP servers, in the desktop's `mcp.json` format at `s3://<bucket>/
 }}}
 ```
 
-As on the desktop, `enable_in_<mode>_mode` keys set to `false` keep a server's tools out of those agentic modes. A server whose secret cannot be read is left out, and a missing or malformed file lists none; both are logged. The service needs `s3:GetObject` on the file and `secretsmanager:GetSecretValue` on `arn:aws:secretsmanager:<region>:<account>:secret:opendatasci/*`. An `Agent` without a `mcp_server_store` uses no MCP servers: `OpenDataSciConfig.mcp_servers` is read only by `create_desktop_agent()`. For another backend, implement `BaseMCPServerStore.list_servers()`.
+As on the desktop, `available_to` (`agent`, the default, `workers` or `all`) says who gets a server's tools, and `modes` lists the agentic modes they are offered in (every one by default). A server whose secret cannot be read is left out, and a missing or malformed file lists none; both are logged. The service needs `s3:GetObject` on the file and `secretsmanager:GetSecretValue` on `arn:aws:secretsmanager:<region>:<account>:secret:opendatasci/*`. An `Agent` without a `mcp_server_store` uses no MCP servers: `OpenDataSciConfig.mcp_servers` is read only by `create_desktop_agent()`. For another backend, implement `BaseMCPServerStore.list_servers()`.
 
 ### Code execution — `AgentCoreSandboxFactory`
 
@@ -143,6 +156,7 @@ Requirements and limits:
 - S3 sync needs a **custom code interpreter** (not `aws.codeinterpreter.v1`) with network access to S3. The tenant's role needs `s3:ListBucket` on the bucket for its prefix and `s3:GetObject` / `s3:PutObject` on `arn:aws:s3:::<bucket>/<prefix>/*`. The service calling it needs `bedrock-agentcore:StartCodeInterpreterSession`, `InvokeCodeInterpreter` and `StopCodeInterpreterSession`.
 - The whole prefix is downloaded on first use — not suited to very large datasets. Deleted files are not removed from S3.
 - One code snippet is limited to about 96 KB, and printed output arrives when the execution ends rather than line by line.
+- The session's network is the code interpreter's own network mode: the agent can't ask the user for more domains (`execute` has no `network_domains` here), nor show the user a server (`serve_port`). `fetch_url` saves to a temp folder of the service that only the same tenant's session reads, and which the code interpreter can't see, so its downloads are for `read_file`, not for code.
 
 ### Checkpoints — `DynamoDBSaver`
 

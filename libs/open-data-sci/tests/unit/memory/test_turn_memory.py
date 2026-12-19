@@ -1,10 +1,19 @@
 """Unit tests for TurnRewinder in opendatasci.agents.turn_memory."""
 
+from unittest.mock import AsyncMock, MagicMock
+
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 
 from opendatasci._utils.message_utils import to_text_content_blocks
-from opendatasci.memory.messages import AgentMessage, TaskMessage, UserMessage
-from opendatasci.memory.turn_memory import TurnRewinder
+from opendatasci.memory.messages import (
+    AgentMessage,
+    SkillMessage,
+    TaskMessage,
+    ToolOutputMessage,
+    UserMessage,
+)
+from opendatasci.memory.turn_memory import AgentLoopCompactor, TurnRewinder, _CompactedAgentLoop
+from opendatasci.skills.base import Skill, SkillFile
 
 
 class TestTurnRewinder:
@@ -189,3 +198,97 @@ class TestTurnRewinder:
         result = self.rewinder.rewind_last_turn(messages)
         assert len(result) == 1
         assert isinstance(result[0], TaskMessage)
+
+
+def test_rewinds_the_whole_turn_when_a_tool_showed_an_image_in_it() -> None:
+    """What a tool leaves for the model is a HumanMessage, but never opens a turn."""
+    text = [{"type": "text", "text": "x"}]
+    earlier = [UserMessage(content=text), AgentMessage(content="hi")]
+    turn = [
+        UserMessage(content=text),
+        AgentMessage(content="", tool_calls=[{"name": "view_image", "args": {}, "id": "1"}]),
+        ToolMessage("ok", tool_call_id="1"),
+        ToolOutputMessage(content=text),
+        AgentMessage(content="done"),
+    ]
+    assert TurnRewinder().rewind_last_turn([*earlier, *turn]) == earlier
+    assert TurnRewinder().rewind_last_turn([*earlier, *turn], keep_user_message=True) == [
+        *earlier,
+        turn[0],
+    ]
+
+
+def test_rewinds_the_whole_turn_when_a_skill_was_loaded_in_it() -> None:
+    """A loaded skill is a HumanMessage, but never opens a turn."""
+    text = [{"type": "text", "text": "x"}]
+    earlier = [UserMessage(content=text), AgentMessage(content="hi")]
+    turn = [
+        UserMessage(content=text),
+        AgentMessage(content="", tool_calls=[{"name": "load_skill", "args": {}, "id": "1"}]),
+        ToolMessage("ok", tool_call_id="1"),
+        SkillMessage.of(Skill(name="alpha", content="body")),
+        AgentMessage(content="done"),
+    ]
+    assert TurnRewinder().rewind_last_turn([*earlier, *turn]) == earlier
+
+
+class TestAgentLoopCompactorKeepsLoadedSkills:
+    """Compacting a turn's steps must not lose the skill the agent is following."""
+
+    @staticmethod
+    def _step(call_id: str, name: str = "execute") -> list:
+        return [
+            AgentMessage(content="", tool_calls=[{"name": name, "args": {}, "id": call_id}]),
+            ToolMessage("ok", tool_call_id=call_id),
+        ]
+
+    @staticmethod
+    def _compactor() -> AgentLoopCompactor:
+        llm = MagicMock()
+        structured = MagicMock()
+        structured.ainvoke = AsyncMock(return_value=_CompactedAgentLoop(content="steps"))
+        llm.with_structured_output.return_value = structured
+        compactor = AgentLoopCompactor(llm=llm)
+        compactor._structured_llm = structured
+        return compactor
+
+    async def test_the_latest_skill_and_its_file_follow_the_user_message(self) -> None:
+        old_skill = SkillMessage.of(Skill(name="alpha", content="a"))
+        old_file = SkillMessage.of(SkillFile(skill="alpha", path="r.md", content="f"))
+        skill = SkillMessage.of(Skill(name="beta", content="b"))
+        file = SkillMessage.of(SkillFile(skill="beta", path="s.md", content="g"))
+        user = UserMessage(content=[{"type": "text", "text": "go"}])
+        last = self._step("9")
+        turn = [
+            user,
+            *self._step("1", "load_skill"), old_skill, old_file,
+            *self._step("2", "load_skill"), skill,
+            *self._step("3"),
+            *self._step("4", "load_skill"), file,
+            *last,
+        ]  # fmt: skip
+        compacted = await self._compactor().compact(turn)
+        assert compacted[:3] == [user, skill, file]
+        assert "steps" in str(compacted[3].content)
+        assert compacted[4:] == last
+
+    async def test_a_file_of_a_replaced_skill_is_dropped(self) -> None:
+        file = SkillMessage.of(SkillFile(skill="alpha", path="r.md", content="f"))
+        skill = SkillMessage.of(Skill(name="beta", content="b"))
+        user = UserMessage(content=[{"type": "text", "text": "go"}])
+        turn = [
+            user,
+            *self._step("1", "load_skill"), file,
+            *self._step("2", "load_skill"), skill,
+            *self._step("3"),
+        ]  # fmt: skip
+        compacted = await self._compactor().compact(turn)
+        assert compacted[:2] == [user, skill]
+        assert file not in compacted
+
+    async def test_a_skill_in_the_kept_last_step_is_not_repeated(self) -> None:
+        user = UserMessage(content=[{"type": "text", "text": "go"}])
+        skill = SkillMessage.of(Skill(name="beta", content="b"))
+        turn = [user, *self._step("1"), *self._step("2", "load_skill"), skill]
+        compacted = await self._compactor().compact(turn)
+        assert compacted.count(skill) == 1

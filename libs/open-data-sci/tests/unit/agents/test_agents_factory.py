@@ -28,7 +28,7 @@ class TestCreateDesktopAgent:
 
         with (
             patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x),
-            patch("opendatasci.agents.agents.create_execution_mode_tools", return_value=[]),
+            patch("opendatasci.agents.agents.create_agent_tools", return_value=[]),
             patch("opendatasci.agents.agents.AgentGraphFactory"),
             patch("opendatasci.agents.agents.create_model") as create_primary_mock,
             patch("opendatasci.agents.agents.create_secondary_model") as create_secondary_mock,
@@ -53,8 +53,6 @@ class TestCreateDesktopAgent:
         assert agent._sandbox_factory._command_timeout == 42
 
     def test_wires_the_desktop_implementations(self, tmp_path: Path) -> None:
-        from langgraph.checkpoint.memory import MemorySaver
-
         from opendatasci.agents.agents_factory import create_desktop_agent
         from opendatasci.context.desktop import DesktopContextStore
         from opendatasci.tasks.desktop import (
@@ -67,9 +65,37 @@ class TestCreateDesktopAgent:
         assert agent._session_id == "s1"
         assert isinstance(agent._context_store, DesktopContextStore)
         assert isinstance(agent._background_task_manager, DesktopBackgroundTaskManager)
-        assert agent._background_task_manager._output_root == worker_outputs_dir()
-        assert isinstance(agent._checkpointer, MemorySaver)
+        assert agent._background_task_manager._output_root == worker_outputs_dir(
+            getpass.getuser(), "s1"
+        )
         assert agent.tenant_id == getpass.getuser()
+
+    async def test_saves_the_conversation_in_the_sessions_temp_folder_when_a_run_ends(
+        self, tmp_path: Path
+    ) -> None:
+        from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+
+        from opendatasci._utils.fs_utils import session_temp_dir
+        from opendatasci.agents.agents_factory import create_desktop_agent
+
+        agent = create_desktop_agent(str(tmp_path), session_id="s1")
+        assert agent._durability == "exit"
+
+        @asynccontextmanager
+        async def _fake_create(*_args, **_kwargs):
+            yield MagicMock()
+
+        agent._sandbox_factory.create = _fake_create  # type: ignore[method-assign]
+        with (
+            patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x),
+            patch("opendatasci.agents.agents.create_agent_tools", return_value=[]),
+            patch("opendatasci.agents.agents.create_model"),
+            patch("opendatasci.agents.agents.create_secondary_model"),
+        ):
+            async with agent:
+                assert isinstance(agent._checkpointer, AsyncSqliteSaver)
+        database = session_temp_dir(getpass.getuser(), "s1") / "state" / "checkpoints" / "s1.sqlite"
+        assert database.is_file()
 
     async def test_mcp_servers_come_from_the_config(self, tmp_path: Path) -> None:
         from opendatasci.agents.agents_factory import create_desktop_agent
@@ -145,19 +171,33 @@ class TestCreateDesktopAgentNotebooks:
         assert manager._timeout == 7
 
 
+class TestCreateDesktopAgentNetwork:
+    def test_sandboxes_and_notebooks_reach_the_configured_domains(self, tmp_path: Path) -> None:
+        from opendatasci.agents.agents_factory import create_desktop_agent
+        from opendatasci.configs import OpenDataSciConfig
+
+        config = OpenDataSciConfig(sandbox_allowed_domains=["data.gov"])
+        agent = create_desktop_agent(str(tmp_path), config=config)
+
+        assert agent._sandbox_factory._allowed_domains == ["data.gov"]
+        assert agent._notebook_manager._allowed_domains == ["data.gov"]
+
+
 class TestCreateDesktopAgentComputerUse:
     def test_uses_this_computer_with_screenshots_in_the_sessions_temp_folder(
         self, tmp_path: Path
     ) -> None:
-        from opendatasci._utils.fs_utils import SCREENSHOTS_DIR, desktop_session_temp_dir
+        from opendatasci._utils.fs_utils import SCREENSHOTS_DIR, session_temp_dir
         from opendatasci.agents.agents_factory import create_desktop_agent
 
         computer = MagicMock()
         with patch(
             "opendatasci.agents.agents_factory.create_computer_use_manager", return_value=computer
         ) as create:
-            agent = create_desktop_agent(str(tmp_path))
-        create.assert_called_once_with(desktop_session_temp_dir() / SCREENSHOTS_DIR)
+            agent = create_desktop_agent(str(tmp_path), session_id="s1")
+        own = session_temp_dir(getpass.getuser(), "s1")
+        create.assert_called_once_with(own / SCREENSHOTS_DIR)
+        assert agent._notebook_manager._session_temp_dir == own
         assert agent._computer_use_manager is computer
 
 

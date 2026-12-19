@@ -173,6 +173,7 @@ class TestRegistryContents:
         assert REGISTRY["read_file"].label == "Reading file"
         assert REGISTRY["edit_file"].label == "Editing file"
         assert REGISTRY["write_file"].label == "Writing file"
+        assert REGISTRY["view_image"].label == "Viewing image"
 
     def test_list_workspace_files_label(self) -> None:
         assert REGISTRY["list_workspace_files"].label == "Listing workspace files"

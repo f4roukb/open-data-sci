@@ -4,11 +4,11 @@ import json
 import multiprocessing
 import os
 import shutil
-import tempfile
 from pathlib import Path
 
 import pytest
 
+from opendatasci._utils.fs_utils import opendatasci_temp_dir
 from opendatasci.communication.base import AgentType
 from opendatasci.communication.desktop import DesktopCrossSessionCommunicationManager
 
@@ -16,7 +16,7 @@ Manager = DesktopCrossSessionCommunicationManager
 
 
 def _messaging_dir() -> Path:
-    return Path(tempfile.gettempdir()) / "opendatasci" / "agent_messaging"
+    return opendatasci_temp_dir() / "agent_messaging"
 
 
 def _manager(workspace: Path, agent_id: str) -> Manager:

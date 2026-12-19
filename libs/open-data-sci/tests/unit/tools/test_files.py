@@ -1,19 +1,28 @@
 """Unit tests for opendatasci.tools.files (read_file / edit_file / write_file / grep)."""
 
+import base64
+import io
 from pathlib import Path
 
 import pytest
 from langchain_core.tools import BaseTool
+from PIL import Image
 
-from opendatasci.tools.files import GrepTool, create_file_tools
+from opendatasci.memory.messages import ToolOutputMessage
+from opendatasci.tools.base import ToolOutputQueue
+from opendatasci.tools.files import GrepTool, ViewImageTool, create_file_tools
 from opendatasci.workspace.desktop import DesktopWorkspace
 
 
 class Agent:
     """One agent's file tools; separate instances model separate agents."""
 
-    def __init__(self, root: Path, *, agent_messaging: bool = False) -> None:
-        tools = create_file_tools(DesktopWorkspace(root), agent_messaging=agent_messaging)
+    def __init__(
+        self, root: Path, *, agent_messaging: bool = False, readable_dirs: tuple[Path, ...] = ()
+    ) -> None:
+        tools = create_file_tools(
+            DesktopWorkspace(root), agent_messaging=agent_messaging, readable_dirs=readable_dirs
+        )
         self._tools: dict[str, BaseTool] = {tool.name: tool for tool in tools}
 
     async def call(self, name: str, **args: object) -> str:
@@ -68,6 +77,49 @@ class TestReadFile:
 
     async def test_path_outside_workspace_is_refused(self, agent: Agent) -> None:
         assert "outside the workspace" in await agent.read("../x.txt")
+
+
+class TestReadFileOutsideTheWorkspace:
+    """Files other tools saved outside the workspace (e.g. fetch_url's results)
+    are readable by absolute path, read-only."""
+
+    @pytest.fixture
+    def results(self, tmp_path: Path) -> Path:
+        (tmp_path / "results" / "fetch_url").mkdir(parents=True)
+        return tmp_path / "results"
+
+    @pytest.fixture
+    def agent(self, tmp_path: Path, results: Path) -> Agent:
+        (tmp_path / "ws").mkdir()
+        return Agent(tmp_path / "ws", readable_dirs=(results,))
+
+    async def test_reads_a_file_in_a_readable_dir_by_its_absolute_path(
+        self, agent: Agent, results: Path
+    ) -> None:
+        saved = results / "fetch_url" / "0123456789abcdef.txt"
+        saved.write_text("hello\n")
+        assert await agent.read(str(saved)) == "     1\thello"
+
+    async def test_other_absolute_paths_stay_unreadable(self, agent: Agent, tmp_path: Path) -> None:
+        (tmp_path / "secret.txt").write_text("s")
+        assert "outside the workspace" in await agent.read(str(tmp_path / "secret.txt"))
+
+    async def test_cannot_climb_out_of_a_readable_dir(
+        self, agent: Agent, tmp_path: Path, results: Path
+    ) -> None:
+        (tmp_path / "secret.txt").write_text("s")
+        assert "outside the workspace" in await agent.read(str(results / ".." / "secret.txt"))
+
+    async def test_a_missing_file_is_reported(self, agent: Agent, results: Path) -> None:
+        assert "not found" in await agent.read(str(results / "fetch_url" / "nope.txt"))
+
+    async def test_they_cannot_be_changed(self, agent: Agent, results: Path) -> None:
+        saved = results / "fetch_url" / "0123456789abcdef.txt"
+        saved.write_text("hello\n")
+        await agent.read(str(saved))
+        await agent.edit(str(saved), "hello", "bye")
+        await agent.write(str(saved), "bye")
+        assert saved.read_text() == "hello\n"
 
 
 class TestEditFile:
@@ -309,3 +361,75 @@ class TestGrep:
         result = await _grep(tmp_path, "target")
         assert result.count("a.txt:") == 200
         assert "truncated" in result
+
+
+class TestViewImage:
+    @pytest.fixture
+    def outputs(self) -> ToolOutputQueue:
+        return ToolOutputQueue()
+
+    @pytest.fixture
+    def downloads(self, tmp_path: Path) -> Path:
+        path = tmp_path / "downloads"
+        path.mkdir()
+        return path
+
+    @pytest.fixture
+    def root(self, tmp_path: Path) -> Path:
+        root = tmp_path / "workspace"
+        (root / "plots").mkdir(parents=True)
+        Image.new("RGB", (40, 20), "red").save(root / "plots" / "residuals.png")
+        return root
+
+    @pytest.fixture
+    def tool(self, root: Path, downloads: Path, outputs: ToolOutputQueue) -> ViewImageTool:
+        return ViewImageTool(
+            workspace=DesktopWorkspace(root), tool_outputs=outputs, readable_dirs=(downloads,)
+        )
+
+    @staticmethod
+    async def _view(tool: ViewImageTool, path: str) -> str:
+        result: str = await tool.ainvoke({"path": path, "summary": "s"})
+        return result
+
+    async def test_the_model_sees_the_image_after_the_tool_step(
+        self, tool: ViewImageTool, outputs: ToolOutputQueue
+    ) -> None:
+        result = await self._view(tool, "plots/residuals.png")
+        assert "next message" in result
+        [message] = await outputs.pull()
+        assert isinstance(message, ToolOutputMessage)
+        text, image = message.content
+        assert "plots/residuals.png" in text["text"]
+        assert image["type"] == "image"
+        assert Image.open(io.BytesIO(base64.b64decode(image["base64"]))).size == (40, 20)
+
+    async def test_views_a_downloaded_image(
+        self, tool: ViewImageTool, outputs: ToolOutputQueue, downloads: Path
+    ) -> None:
+        Image.new("RGB", (4, 4)).save(downloads / "a.png")
+        assert "next message" in await self._view(tool, str(downloads / "a.png"))
+        assert len(await outputs.pull()) == 1
+
+    @pytest.mark.parametrize(
+        ("path", "error"),
+        [
+            ("missing.png", "not found"),
+            ("plots", "is a directory"),
+            ("../secret.png", "outside the workspace"),
+            (".opendatasci/x.png", "internal"),
+            ("data.csv", "execute"),
+        ],
+    )
+    async def test_what_it_cannot_view(
+        self,
+        tool: ViewImageTool,
+        outputs: ToolOutputQueue,
+        root: Path,
+        path: str,
+        error: str,
+    ) -> None:
+        (root / "data.csv").write_text("x,y")
+        Image.new("RGB", (4, 4)).save(root.parent / "secret.png")
+        assert error in await self._view(tool, path)
+        assert await outputs.pull() == []

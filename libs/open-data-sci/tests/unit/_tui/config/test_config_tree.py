@@ -13,8 +13,8 @@ from opendatasci._tui.config.config_tree import (
     coerce_value,
     initial_values,
 )
-from opendatasci.configs import DEFAULT_MODEL, DEFAULT_SECONDARY_MODEL, OpenDataSciConfig
-from opendatasci.models.providers import Provider
+from opendatasci.configs import OpenDataSciConfig
+from opendatasci.models.providers import PROVIDER_SPECS, Provider
 
 
 def _options(provider: Provider) -> list[str]:
@@ -27,7 +27,10 @@ class TestModelPicker:
     @pytest.mark.parametrize("provider", [Provider.ANTHROPIC, Provider.BEDROCK, Provider.OPENAI])
     def test_offers_primary_and_secondary_defaults(self, provider: Provider) -> None:
         assert _options(provider) == sorted(
-            {DEFAULT_MODEL[provider], DEFAULT_SECONDARY_MODEL[provider]}
+            {
+                PROVIDER_SPECS[provider].default_model,
+                PROVIDER_SPECS[provider].default_secondary_model,
+            }
         )
 
     def test_unknown_provider_has_no_options(self) -> None:
@@ -47,6 +50,8 @@ _NOT_IN_PANEL = {
     "deep_learning",  # chosen in the environment setup step, or set in the config file
     "builtin_skills_directory",  # internal: the bundled skills
     "database_connections",  # credentials: set in the secrets file, env or config file
+    "fetch_url_credentials",  # same
+    "sandbox_allowed_domains",  # grown by approving domains as the agent asks; or the config file
     "disabled_tools",  # one Default/On/Off row per tool of the running agent, under Tools
     "enabled_tools",  # same
 }
@@ -102,8 +107,11 @@ class TestConfigCoverage:
             skills_directory=Path("/tmp/skills"),
         )
         values = initial_values(cfg, "dark")
+        assert values["azure_api_key"] == "k"
+        changes = {name: coerce_value(name, values[name]) for name in FIELD_KINDS}
+        updated = cfg.updated(changes)
         for field_name in FIELD_KINDS:
-            assert coerce_value(field_name, values[field_name]) == getattr(cfg, field_name)
+            assert getattr(updated, field_name) == getattr(cfg, field_name)
         assert values["worker_timeout_seconds"] == ""
         assert values["autocompaction_threshold"] == "50000"
 

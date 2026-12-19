@@ -22,6 +22,7 @@ def _make_sandbox_runtime_stub() -> ModuleType:
     manager_cls = MagicMock(name="SandboxManager")
     manager_cls.initialize = AsyncMock()
     manager_cls.reset = AsyncMock()
+    manager_cls.update_config = MagicMock()
     manager_cls.wrap_with_sandbox = AsyncMock(return_value=("", "", 0))
     manager_cls.check_dependencies = MagicMock(return_value=True)
     manager_cls.is_supported_platform = MagicMock(return_value=True)

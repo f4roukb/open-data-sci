@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
@@ -21,8 +22,11 @@ from opendatasci._tui.chat.file_refs import (
 )
 from opendatasci._tui.controller import CLIController
 from opendatasci._tui.style import theme as _theme
+from opendatasci.agents.agents import Invocation
+from opendatasci.agents.desktop_sessions import DesktopConversation
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.memory.messages import MessageOrigin
+from opendatasci.models.providers import PROVIDER_SPECS, Provider
 from opendatasci.streaming import (
     AgentStreamEvent,
     ApprovalRequiredEvent,
@@ -729,6 +733,27 @@ class TestCompact:
         await loaded_controller.compact()
         timer.stop.assert_called_once()
 
+    async def test_compact_shows_compacting_until_done(
+        self, loaded_controller: CLIController, mock_service: MagicMock, mock_ui: MagicMock
+    ) -> None:
+        indicator = mock_ui.add_progress_indicator.return_value
+
+        async def compact(instructions: str | None = None) -> str:
+            mock_ui.add_progress_indicator.assert_called_once_with("Compacting")
+            indicator.dismiss.assert_not_called()
+            return "summary"
+
+        mock_service.compact_chat_history = AsyncMock(side_effect=compact)
+        await loaded_controller.compact()
+        indicator.dismiss.assert_called_once()
+
+    async def test_compact_failure_removes_compacting(
+        self, loaded_controller: CLIController, mock_service: MagicMock, mock_ui: MagicMock
+    ) -> None:
+        mock_service.compact_chat_history = AsyncMock(side_effect=RuntimeError("timeout"))
+        await loaded_controller.compact()
+        mock_ui.add_progress_indicator.return_value.dismiss.assert_called_once()
+
 
 class TestShowHelp:
     async def test_show_help_includes_all_commands(
@@ -1335,6 +1360,70 @@ class TestStopAgent:
         await controller.stop_agent()
         mock_ui.stop_agent.assert_called_once()
 
+    @staticmethod
+    def _hang(mock_service: MagicMock) -> tuple[asyncio.Event, list[str]]:
+        """Make the agent's turn hang; returns its start event and a log of what happens."""
+        started, log = asyncio.Event(), []
+
+        async def astream(*_):
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                await asyncio.sleep(0)  # e.g. killing a subprocess
+                log.append("turn ended")
+            yield
+
+        async def rewind() -> None:
+            log.append("rewound")
+
+        mock_service.astream.side_effect = astream
+        mock_service.rewind_turn.side_effect = rewind
+        return started, log
+
+    async def test_rewinds_only_once_the_turn_has_ended(
+        self, loaded_controller: CLIController, mock_service: MagicMock
+    ) -> None:
+        started, log = self._hang(mock_service)
+        turn = asyncio.create_task(loaded_controller.run_agent("hi"))
+        await started.wait()
+
+        await loaded_controller.stop_agent()
+
+        assert log == ["turn ended", "rewound"]
+        assert turn.cancelled()
+        assert not loaded_controller.agent_running
+
+    async def test_stops_a_turn_the_app_started_and_keeps_its_watcher(
+        self, loaded_controller: CLIController, mock_service: MagicMock
+    ) -> None:
+        started, log = self._hang(mock_service)
+        watcher = asyncio.create_task(
+            loaded_controller._run_unprompted_turn([Invocation.from_text("task done")])
+        )
+        await started.wait()
+
+        await loaded_controller.stop_agent()
+        await watcher  # returns instead of being cancelled with the turn
+
+        assert log == ["turn ended", "rewound"]
+        assert not loaded_controller.agent_running
+
+    async def test_cancelling_the_watcher_ends_its_turn(
+        self, loaded_controller: CLIController, mock_service: MagicMock
+    ) -> None:
+        started, log = self._hang(mock_service)
+        watcher = asyncio.create_task(
+            loaded_controller._run_unprompted_turn([Invocation.from_text("task done")])
+        )
+        await started.wait()
+
+        watcher.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await watcher
+
+        assert log == ["turn ended"]
+
 
 # ---------------------------------------------------------------------------
 # CLIController — lifecycle
@@ -1416,6 +1505,7 @@ class TestSessionId:
         # create_desktop_agent was invoked for the workspace, and the resulting agent +
         # its sandbox were handed to the service.
         mock_create_agent.assert_called_once()
+        assert mock_create_agent.call_args.kwargs["session_id"] == "cafebabe"
         _, svc_kwargs = mock_service_cls.call_args
         assert svc_kwargs["agent"] is mock_agent
         assert svc_kwargs["sandbox"] is mock_sandbox
@@ -1987,7 +2077,8 @@ class TestApplyConfigChangesModelProvider:
     async def test_unknown_provider_is_rejected(self, controller: CLIController) -> None:
         error = await controller._apply_config_changes({"provider": "not-a-real-provider"})
         assert error is not None
-        assert "Unknown provider" in error
+        assert "Invalid value for provider" in error
+        assert controller._service is None
 
     async def test_missing_api_key_is_reported_without_rebuilding(
         self, controller: CLIController
@@ -1999,6 +2090,21 @@ class TestApplyConfigChangesModelProvider:
         assert error is not None
         assert "OpenAI" in error
         assert controller._service is None
+
+    async def test_azure_service_principal_needs_no_api_key(
+        self, controller: CLIController, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        for name in ("AZURE_TENANT_ID", "AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET"):
+            monkeypatch.setenv(name, "x")
+        with patch.object(controller, "_rebuild_agent", AsyncMock(return_value="stop")) as rebuild:
+            assert await controller._apply_config_changes({"provider": "azure"}) == "stop"
+        rebuild.assert_awaited_once()
+
+    async def test_a_local_server_needs_no_api_key(self, controller: CLIController) -> None:
+        with patch.object(controller, "_rebuild_agent", AsyncMock(return_value="stop")) as rebuild:
+            changes = {"provider": "openai_compatible_server"}
+            assert await controller._apply_config_changes(changes) == "stop"
+        rebuild.assert_awaited_once()
 
     async def test_successful_rebuild_swaps_in_new_config(
         self, controller: CLIController, mock_ui: MagicMock
@@ -2069,10 +2175,12 @@ class TestApplyConfigChangesExtendedFields:
         fake_agent._workspace.get_reference.return_value = "/fake/data.csv"
         fake_agent._sandbox = MagicMock()
         created: list[OpenDataSciConfig] = []
+        self.session_ids: list[str] = []
 
         @asynccontextmanager
-        async def _fake_create_agent(*args, config, **kwargs):
+        async def _fake_create_agent(*args, config, session_id, **kwargs):
             created.append(config)
+            self.session_ids.append(session_id)
             yield fake_agent
 
         with (
@@ -2089,6 +2197,11 @@ class TestApplyConfigChangesExtendedFields:
         ):
             yield created, save_settings, save_secrets
 
+    async def test_the_conversation_carries_on(self, controller: CLIController, rebuild_ok) -> None:
+        # The new agent is of the same session, so it finds the conversation on screen.
+        await controller._apply_config_changes({"desktop_code_exec_timeout": "600"})
+        assert self.session_ids == ["testsid0"]
+
     async def test_credentials_go_to_the_secrets_store(
         self, controller: CLIController, rebuild_ok
     ) -> None:
@@ -2097,7 +2210,7 @@ class TestApplyConfigChangesExtendedFields:
             {"anthropic_api_key": "sk-new", "azure_endpoint": "https://r.openai.azure.com"}
         )
         assert error is None
-        assert created[-1].anthropic_api_key == "sk-new"
+        assert created[-1].anthropic_api_key.get_secret_value() == "sk-new"
         save_secrets.assert_called_once_with(
             {"anthropic_api_key": "sk-new", "azure_endpoint": "https://r.openai.azure.com"}
         )
@@ -2153,6 +2266,25 @@ class TestApplyConfigChangesExtendedFields:
         assert error is not None
         assert "autocompaction_threshold" in error
         assert controller._service is None
+
+
+class TestUpdatedConfig:
+    def test_an_invalid_value_is_dropped_and_the_others_kept(self) -> None:
+        from opendatasci._tui.controller import updated_config
+
+        config, error = updated_config(
+            OpenDataSciConfig(), {"provider": "nope", "name": "Ada", "autocompaction_threshold": -1}
+        )
+        assert (config.provider, config.name) == ("anthropic", "Ada")
+        assert config.autocompaction_threshold == 250_000
+        assert error is not None and "provider" in error
+
+    def test_a_new_provider_brings_its_model(self) -> None:
+        from opendatasci._tui.controller import updated_config
+
+        config, error = updated_config(OpenDataSciConfig(), {"provider": "openai"})
+        assert error is None
+        assert config.model == PROVIDER_SPECS[Provider.OPENAI].default_model
 
 
 class TestCoerceConfigValues:
@@ -2336,3 +2468,160 @@ class TestMcpServersFromConfigFile:
 
         # mcp.json's entry wins for a URL in both: it is the one /config edits.
         assert create_agent.call_args.kwargs["config"].mcp_servers == [from_file, *from_json]
+
+
+# ---------------------------------------------------------------------------
+# /resume
+# ---------------------------------------------------------------------------
+
+
+def _conversation(session_id: str, first_message: str) -> DesktopConversation:
+    return DesktopConversation(
+        session_id=session_id,
+        database=Path(f"/tmp/opendatasci-x/state/checkpoints/{session_id}.sqlite"),
+        updated_at=datetime(2026, 12, 18, 9, 30),
+        first_message=first_message,
+    )
+
+
+class TestResume:
+    @pytest.fixture
+    def resumable(self, loaded_controller: CLIController, mock_service: MagicMock):
+        from opendatasci.agents.agents import ConversationTurn, Transcript
+
+        loaded_controller._workspace_root = Path("/data")
+        conversations = [
+            _conversation("newer", "Which model\nis best?"),
+            _conversation("older", "Plot sales"),
+        ]
+        mock_service.get_transcript = AsyncMock(
+            return_value=Transcript(
+                turns=[ConversationTurn(user_message="Plot sales", agent_response="Done.")]
+            )
+        )
+        with (
+            patch(
+                "opendatasci._tui.controller.list_desktop_conversations",
+                AsyncMock(return_value=conversations),
+            ) as listing,
+            patch("opendatasci._tui.controller.import_desktop_conversation", AsyncMock()) as copy,
+            patch.object(
+                loaded_controller, "_rebuild_agent", AsyncMock(return_value=None)
+            ) as rebuild,
+        ):
+            yield listing, copy, rebuild
+
+    @staticmethod
+    def _shown(mock_ui: MagicMock) -> list[tuple[str, str]]:
+        return [call.args for call in mock_ui.add_message.call_args_list]
+
+    async def test_lists_the_workspaces_other_conversations(
+        self, loaded_controller: CLIController, mock_ui: MagicMock, resumable
+    ) -> None:
+        listing, _, rebuild = resumable
+        await loaded_controller.on_submit("/resume")
+        listing.assert_awaited_once_with(Path("/data"), current_session_id="testsid0")
+        [(role, text)] = self._shown(mock_ui)
+        assert role == "agent"
+        assert "1. Which model is best?" in text
+        assert "2. Plot sales" in text
+        assert "2026-12-18 09:30" in text
+        assert "/resume 1" in text
+        rebuild.assert_not_awaited()
+
+    async def test_says_when_there_is_none(
+        self, loaded_controller: CLIController, mock_ui: MagicMock, resumable
+    ) -> None:
+        listing, _, _ = resumable
+        listing.return_value = []
+        await loaded_controller.on_submit("/resume")
+        [(_, text)] = self._shown(mock_ui)
+        assert "No earlier conversations" in text
+
+    async def test_carries_on_the_chosen_one(
+        self, loaded_controller: CLIController, mock_ui: MagicMock, resumable
+    ) -> None:
+        _, copy, rebuild = resumable
+        await loaded_controller.on_submit("/resume 2")
+        copy.assert_awaited_once_with(_conversation("older", "Plot sales"))
+        assert rebuild.await_args.kwargs["session_id"] == "older"
+        mock_ui.clear_messages.assert_called_once()
+        assert self._shown(mock_ui) == [("user", "Plot sales"), ("agent", "Done.")]
+
+    async def test_shows_that_earlier_turns_were_compacted(
+        self,
+        loaded_controller: CLIController,
+        mock_service: MagicMock,
+        mock_ui: MagicMock,
+        resumable,
+    ) -> None:
+        from opendatasci.agents.agents import Transcript
+
+        mock_service.get_transcript.return_value = Transcript(compacted=True)
+        await loaded_controller.on_submit("/resume 1")
+        [(role, text)] = self._shown(mock_ui)
+        assert role == "agent" and "compacted" in text
+
+    async def test_asks_a_pending_question_again(
+        self,
+        loaded_controller: CLIController,
+        mock_service: MagicMock,
+        mock_ui: MagicMock,
+        resumable,
+    ) -> None:
+        from opendatasci.agents.agents import Transcript
+        from opendatasci.streaming import InputRequiredEvent
+
+        mock_service.get_transcript.return_value = Transcript(
+            pending=InputRequiredEvent(content="Which column?", choices=["a", "b"])
+        )
+        await loaded_controller.on_submit("/resume 1")
+        assert loaded_controller.awaiting_choice is True
+        assert "Which column?" in self._shown(mock_ui)[-1][1]
+
+    async def test_asks_a_pending_approval_again(
+        self,
+        loaded_controller: CLIController,
+        mock_service: MagicMock,
+        mock_ui: MagicMock,
+        resumable,
+    ) -> None:
+        from opendatasci.agents.agents import Transcript
+
+        mock_service.get_transcript.return_value = Transcript(
+            pending=ApprovalRequiredEvent(command="rm x", description="Deletes x.")
+        )
+        await loaded_controller.on_submit("/resume 1")
+        assert loaded_controller.awaiting_approval is True
+        mock_ui.show_approval_prompt.assert_called_once_with("Deletes x.", "")
+
+    @pytest.mark.parametrize("choice", ["3", "0", "x"])
+    async def test_refuses_a_number_not_listed(
+        self, loaded_controller: CLIController, mock_ui: MagicMock, resumable, choice: str
+    ) -> None:
+        _, copy, rebuild = resumable
+        await loaded_controller.on_submit(f"/resume {choice}")
+        copy.assert_not_awaited()
+        rebuild.assert_not_awaited()
+        [(_, text)] = self._shown(mock_ui)
+        assert "/resume" in text
+
+    async def test_reports_a_failed_switch(
+        self, loaded_controller: CLIController, mock_ui: MagicMock, resumable
+    ) -> None:
+        _, _, rebuild = resumable
+        rebuild.return_value = "boom"
+        await loaded_controller.on_submit("/resume 1")
+        mock_ui.clear_messages.assert_not_called()
+        [(_, text)] = self._shown(mock_ui)
+        assert "boom" in text
+
+    async def test_not_while_the_agent_runs(
+        self, loaded_controller: CLIController, mock_ui: MagicMock, resumable
+    ) -> None:
+        listing, _, _ = resumable
+        loaded_controller._agent_running = True
+        await loaded_controller.resume("1")
+        listing.assert_not_awaited()
+        [(_, text)] = self._shown(mock_ui)
+        assert "stop it first" in text

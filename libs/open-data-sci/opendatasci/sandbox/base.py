@@ -5,7 +5,7 @@ import json
 from abc import ABC, abstractmethod
 from contextlib import AbstractAsyncContextManager
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Sequence
 
 from opendatasci._utils.pydantic_utils import MutableStrictBaseModel
 
@@ -61,13 +61,18 @@ def parse_runner_payload(raw_stdout: str, raw_stderr: str = "") -> dict[str, Any
 
 
 class SandboxExecResult(MutableStrictBaseModel):
-    """Result of a single Python or TUI execution in the sandbox."""
+    """Result of a single Python or shell execution in the sandbox.
+
+    ``blocked_domains`` lists the hosts the code tried to reach but may not
+    (see :meth:`BaseStatelessSandbox.allow_domains`), in the order first tried.
+    """
 
     success: bool
     output: Any = None
     stdout: str = ""
     error: str | None = None
     code: str = ""
+    blocked_domains: list[str] = []
 
     @classmethod
     def from_runner_payload(cls, payload: dict[str, Any], code: str) -> "SandboxExecResult":
@@ -134,13 +139,45 @@ class BaseStatelessSandbox(ABC):
         self,
         command: str,
         on_stdout_line: Callable[[str], Awaitable[None]] | None = None,
+        expose_port: int | None = None,
     ) -> SandboxExecResult:
         """Run shell *command* in the workspace directory and return the result.
 
         Any command may run: the sandbox itself limits what it can reach.
         ``python3`` must run this sandbox's Python (the one :meth:`execute_python`
         uses). *on_stdout_line* works as for :meth:`execute_python`.
+
+        With *expose_port*, a server the command starts on that port inside the
+        sandbox is reachable at ``http://127.0.0.1:<expose_port>`` on the host
+        while the command runs. Only for a sandbox that :attr:`can_expose_ports`;
+        others return a failed result.
         """
+
+    @property
+    def can_expose_ports(self) -> bool:
+        """Whether :meth:`execute_command` can expose a server's port to the host."""
+        return False
+
+    @property
+    def controls_network(self) -> bool:
+        """Whether code reaches only the domains this sandbox allows, which
+        :meth:`allow_domains` extends. ``False``: the sandbox's network is fixed
+        by its deployment, and the two methods below don't apply."""
+        return False
+
+    def disallowed_domains(self, domains: Sequence[str]) -> list[str]:
+        """Those of *domains* (host names, or ``*.example.com`` patterns) code
+        may not reach yet. Always empty when the sandbox doesn't
+        :attr:`controls_network`."""
+        return []
+
+    async def allow_domains(self, domains: Sequence[str]) -> None:
+        """Let code reach *domains* from now on.
+
+        Raises:
+            NotImplementedError: The sandbox doesn't :attr:`controls_network`.
+        """
+        raise NotImplementedError(f"{type(self).__name__} doesn't control network per domain.")
 
     @property
     @abstractmethod
@@ -182,7 +219,7 @@ class BaseStatelessSandboxFactory(ABC):
 
     @abstractmethod
     def create(
-        self, workspace: str | None = None
+        self, workspace: str | None = None, *, session_temp_dir: Path | None = None
     ) -> AbstractAsyncContextManager["BaseStatelessSandbox"]:
         """Return an async context manager that yields a fresh :class:`BaseStatelessSandbox`.
 
@@ -194,6 +231,9 @@ class BaseStatelessSandboxFactory(ABC):
                 as its working directory (:meth:`BaseWorkspace.get_reference`:
                 a local directory, or a URI such as ``s3://bucket/prefix/``
                 for remote sandboxes). ``None`` gives a scratch directory.
+            session_temp_dir: The session's temp folder on this machine, where
+                its tools save results. A sandbox on this machine lets code
+                read it, and no other session's; a remote one ignores it.
         """
 
 

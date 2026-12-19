@@ -12,7 +12,6 @@ from opendatasci.configs import OpenDataSciConfig
 from opendatasci.models.anthropic import (
     cached_system_prompt,
     create_anthropic_model,
-    create_anthropic_secondary_model,
 )
 
 _NO_DISPLAY_THINKING = {"type": "adaptive", "display": "omitted"}
@@ -57,13 +56,13 @@ class TestCreateAnthropicPrimaryModel:
         monkeypatch.setenv("ANTHROPIC_API_KEY", "env-key")
         config = OpenDataSciConfig(provider="anthropic", anthropic_api_key="config-key")  # type: ignore[arg-type]
         create_anthropic_model(config)
-        assert fake_chat_anthropic["api_key"] == "config-key"
+        assert fake_chat_anthropic["api_key"].get_secret_value() == "config-key"
 
     def test_api_key_falls_back_to_env_var(self, fake_chat_anthropic, monkeypatch) -> None:
         monkeypatch.setenv("ANTHROPIC_API_KEY", "env-fallback")
         config = OpenDataSciConfig(provider="anthropic")  # type: ignore[arg-type]
         create_anthropic_model(config)
-        assert fake_chat_anthropic["api_key"] == "env-fallback"
+        assert fake_chat_anthropic["api_key"].get_secret_value() == "env-fallback"
 
     def test_medium_effort_like_every_other_model(self, fake_chat_anthropic) -> None:
         create_anthropic_model(OpenDataSciConfig(provider="anthropic"))  # type: ignore[arg-type]
@@ -83,26 +82,26 @@ class TestCreateAnthropicPrimaryModel:
 class TestCreateAnthropicSecondaryModel:
     def test_uses_resolved_secondary_model(self, fake_chat_anthropic) -> None:
         config = OpenDataSciConfig(provider="anthropic", secondary_model="haiku-test")  # type: ignore[arg-type]
-        create_anthropic_secondary_model(config)
+        create_anthropic_model(config, secondary=True)
         assert fake_chat_anthropic["model"] == "haiku-test"
 
     def test_no_sampling_params(self, fake_chat_anthropic) -> None:
-        create_anthropic_secondary_model(OpenDataSciConfig(provider="anthropic"))  # type: ignore[arg-type]
+        create_anthropic_model(OpenDataSciConfig(provider="anthropic"), secondary=True)  # type: ignore[arg-type]
         assert "temperature" not in fake_chat_anthropic
 
     def test_adaptive_thinking_at_medium_effort(self, fake_chat_anthropic) -> None:
-        create_anthropic_secondary_model(OpenDataSciConfig(provider="anthropic"))  # type: ignore[arg-type]
+        create_anthropic_model(OpenDataSciConfig(provider="anthropic"), secondary=True)  # type: ignore[arg-type]
         assert fake_chat_anthropic["thinking"] == _NO_DISPLAY_THINKING
         assert fake_chat_anthropic["effort"] == "medium"
 
     def test_max_tokens_leaves_room_for_thinking(self, fake_chat_anthropic) -> None:
-        create_anthropic_secondary_model(OpenDataSciConfig(provider="anthropic"))  # type: ignore[arg-type]
+        create_anthropic_model(OpenDataSciConfig(provider="anthropic"), secondary=True)  # type: ignore[arg-type]
         assert fake_chat_anthropic["max_tokens"] == 4000
 
     def test_missing_package_raises_llm_provider_error(self, monkeypatch) -> None:
         with patch.dict(sys.modules, {"langchain_anthropic": None}):
             with pytest.raises(ValueError, match="langchain-anthropic"):
-                create_anthropic_secondary_model(OpenDataSciConfig(provider="anthropic"))  # type: ignore[arg-type]
+                create_anthropic_model(OpenDataSciConfig(provider="anthropic"), secondary=True)  # type: ignore[arg-type]
 
 
 class TestCachedSystemPrompt:

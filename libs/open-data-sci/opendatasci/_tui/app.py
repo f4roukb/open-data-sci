@@ -25,6 +25,7 @@ from opendatasci._tui.chat.widgets import (
     CompletionPopup,
     MessageBubble,
     PendingMessageBubble,
+    ProgressIndicator,
     SmartInput,
     ThinkingBlock,
     TipsBar,
@@ -32,6 +33,7 @@ from opendatasci._tui.chat.widgets import (
     TurnStatusBar,
 )
 from opendatasci._tui.config.config_tree import (
+    PROVIDER_FIELDS,
     ConfigLeaf,
     ConfigNode,
     ConfigOption,
@@ -43,22 +45,20 @@ from opendatasci._tui.config.config_tree import (
     initial_values as build_initial_values,
 )
 from opendatasci._tui.config.onboarding import (
-    PROVIDER_REQUIRED_FIELDS,
     SELECTION_FIELDS,
-    RequiredField,
     compute_missing_fields,
     compute_missing_selection_fields,
 )
 from opendatasci._tui.config.secrets import SECRETS_PATH, load_secrets, save_secret_values
 from opendatasci._tui.config.settings import SETTINGS_PATH, load_settings, save_settings_values
-from opendatasci._tui.controller import CLIController, _coerce_config_values
+from opendatasci._tui.controller import CLIController, updated_config
 from opendatasci._tui.screens.config_screen import ConfigScreen
 from opendatasci._tui.screens.setup_screen import SetupScreen
 from opendatasci._tui.screens.startup_wizard_screen import StartupWizardScreen
 from opendatasci._tui.style import theme as _theme
 from opendatasci._utils.version import package_version
 from opendatasci.configs import OpenDataSciConfig
-from opendatasci.models.providers import Provider
+from opendatasci.models.providers import Provider, RequiredField
 from opendatasci.python_env.base import BasePythonEnv
 from opendatasci.python_env.desktop import create_desktop_python_env
 from opendatasci.sandbox.desktop import (
@@ -99,10 +99,9 @@ def _apply_global_config_fallback(kwargs: dict[str, object], global_cfg: dict[st
     for field_name, value in global_cfg.items():
         if field_name in kwargs:
             continue
-        model_field = OpenDataSciConfig.model_fields.get(field_name)
-        if model_field is None:
+        if field_name not in OpenDataSciConfig.model_fields:
             continue
-        if model_field.alias and os.environ.get(model_field.alias):
+        if os.environ.get(OpenDataSciConfig.env_name(field_name)):
             continue
         kwargs[field_name] = value
 
@@ -197,10 +196,9 @@ class OpenDataSciApp(App[None]):
         )
         staged = build_initial_values(config, _theme.active_name)
         staged["deep_learning"] = "true" if config.deep_learning else "false"
-        for required in PROVIDER_REQUIRED_FIELDS.values():
-            for field in required:
-                if field.default is not None:
-                    staged.setdefault(field.field, field.default)
+        for field in PROVIDER_FIELDS:
+            if field.default is not None:
+                staged.setdefault(field.field, field.default)
         self._initial_staged = staged
 
     def _open_wizard(self, staged: dict[str, str], *, at_summary: bool = False) -> None:
@@ -355,6 +353,9 @@ class OpenDataSciApp(App[None]):
 
     def add_thinking_block(self) -> ThinkingBlock:
         return self.query_one(ChatPane).add_thinking_block()
+
+    def add_progress_indicator(self, label: str) -> ProgressIndicator:
+        return self.query_one(ChatPane).add_progress_indicator(label)
 
     def clear_messages(self) -> None:
         self.query_one(ChatPane).clear_messages()
@@ -640,10 +641,9 @@ Examples:
     saved = {k: v for k, v in {**secrets, **settings}.items() if k not in yaml_data}
     overrides: dict[str, object] = {}
     _apply_global_config_fallback(overrides, saved)
-    overrides, coerce_error = _coerce_config_values(overrides)
-    if coerce_error is not None:
-        logger.warning("Dropping invalid persisted config value: %s", coerce_error)
-    datasci_config = datasci_config.model_copy(update=overrides)
+    datasci_config, error = updated_config(datasci_config, overrides)
+    if error is not None:
+        logger.warning("Dropping invalid persisted config value: %s", error)
 
     missing_selection = compute_missing_selection_fields(yaml_data, settings)
     if "theme" not in settings:

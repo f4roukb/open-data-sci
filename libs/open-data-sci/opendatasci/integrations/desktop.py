@@ -5,7 +5,12 @@ import sys
 from pathlib import Path
 
 from opendatasci._utils.fs_utils import opendatasci_home_dir
-from opendatasci.tools.mcp import AGENTIC_MODE_TOGGLES, MCPServerSpec, parse_mcp_servers
+from opendatasci.modes import AgentMode
+from opendatasci.tools.mcp import (
+    MCPAudience,
+    MCPServerSpec,
+    parse_mcp_servers,
+)
 
 _MCP_GLOBAL_CONFIG_PATH = opendatasci_home_dir() / "integrations" / "mcp.json"
 
@@ -25,15 +30,17 @@ def load_global_mcp_servers() -> list[MCPServerSpec]:
                 "another": {
                     "url": "http://localhost:9000",
                     "type": "sse",
-                    "enable_in_execution_mode": false
+                    "available_to": "all",
+                    "modes": ["plan", "notebook"]
                 }
             }
         }
 
     ``type`` defaults to ``"http"`` and ``headers`` defaults to ``{}`` when
-    omitted. A server is enabled in every agentic mode unless an
-    ``enable_in_<mode>_mode`` key (see :data:`~opendatasci.tools.mcp.AGENTIC_MODE_TOGGLES`)
-    turns it off there. Returns an empty list when the file is absent, empty, or
+    omitted. ``available_to`` (``"agent"``, ``"workers"`` or ``"all"``) says who
+    gets the server's tools, by default the main agent only. ``modes`` lists the
+    main agent's modes (:class:`~opendatasci.modes.AgentMode`) they are offered in,
+    by default every one. Returns an empty list when the file is absent, empty, or
     malformed (a warning is printed to stderr in the latter case).
     """
     config_path = _MCP_GLOBAL_CONFIG_PATH
@@ -65,7 +72,16 @@ def save_global_mcp_servers(servers: list[MCPServerSpec]) -> None:
                 "url": server.url,
                 "type": server.transport.value,
                 **({"headers": server.headers} if server.headers else {}),
-                **{toggle: False for toggle in AGENTIC_MODE_TOGGLES if not getattr(server, toggle)},
+                **(
+                    {"available_to": server.available_to.value}
+                    if server.available_to is not MCPAudience.AGENT
+                    else {}
+                ),
+                **(
+                    {"modes": [mode.value for mode in AgentMode if mode in server.modes]}
+                    if server.modes != set(AgentMode)
+                    else {}
+                ),
             }
             for server in servers
         }

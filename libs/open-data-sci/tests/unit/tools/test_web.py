@@ -1,9 +1,13 @@
 """Unit tests for opendatasci.tools.web."""
 
-from unittest.mock import AsyncMock, MagicMock, patch
+import re
+from collections.abc import Callable
+from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
+from langchain_core.tools import BaseTool
 
 from opendatasci.tools.web import (
     _clean_html,
@@ -58,126 +62,121 @@ class TestCleanHtml:
 
 
 class TestGetWebTools:
-    def test_returns_two_tools(self) -> None:
-        tools = create_web_tools()
+    def test_returns_two_tools(self, tmp_path: Path) -> None:
+        tools = create_web_tools(tmp_path)
         assert len(tools) == 2
 
-    def test_tool_names(self) -> None:
-        names = {t.name for t in create_web_tools()}
+    def test_tool_names(self, tmp_path: Path) -> None:
+        names = {t.name for t in create_web_tools(tmp_path)}
         assert "web_search" in names
         assert "fetch_url" in names
 
 
 # ---------------------------------------------------------------------------
-# fetch_url tool (via create_web_tools)
+# fetch_url tool: saves what it fetches under <results dir>/fetch_url/
 # ---------------------------------------------------------------------------
 
 
-class TestFetchUrlTool:
-    def _get_fetch_tool(self):
-        tools = create_web_tools()
-        return next(t for t in tools if t.name == "fetch_url")
+def _fetch_tool(results_dir: Path, credentials: dict[str, str] | None = None) -> BaseTool:
+    tools = create_web_tools(results_dir, credentials=credentials or {})
+    return next(t for t in tools if t.name == "fetch_url")
 
-    @pytest.mark.asyncio
-    async def test_malformed_url_returns_error(self) -> None:
-        tool = self._get_fetch_tool()
-        result = await tool.ainvoke(
-            {
-                "url": "not-a-url",
-                "summary": "Fetching page",
-                "communication": "fetching",
-            }
+
+async def _fetch(
+    tool: BaseTool, url: str, handler: Callable[[httpx.Request], httpx.Response]
+) -> str:
+    """Call *tool* on *url*, answering its requests with *handler*."""
+    real_client = httpx.AsyncClient
+
+    def client(**kwargs: object) -> httpx.AsyncClient:
+        return real_client(transport=httpx.MockTransport(handler), **kwargs)  # type: ignore[arg-type]
+
+    with patch("httpx.AsyncClient", client):
+        return await tool.ainvoke({"url": url, "summary": "Fetching", "communication": "c"})
+
+
+def _respond(content: bytes, content_type: str) -> Callable[[httpx.Request], httpx.Response]:
+    return lambda request: httpx.Response(
+        200, content=content, headers={"content-type": content_type}
+    )
+
+
+def _saved(result: str) -> Path:
+    """The file a successful fetch_url result names."""
+    match = re.fullmatch(r"Saved to (\S+) \(.*\)\.", result)
+    assert match, result
+    return Path(match.group(1))
+
+
+class TestFetchUrlTool:
+    async def test_returns_the_full_path_of_the_saved_file(self, tmp_path: Path) -> None:
+        result = await _fetch(
+            _fetch_tool(tmp_path), "https://example.com/a.txt", _respond(b"hi", "text/plain")
         )
+        path = _saved(result)
+        assert path.is_absolute()
+        assert path.parent == tmp_path / "fetch_url"
+        assert re.fullmatch(r"[0-9a-f]{16}", path.stem)
+        assert "text/plain" in result and "2 bytes" in result
+
+    async def test_html_pages_are_saved_as_their_plain_text(self, tmp_path: Path) -> None:
+        html = b"<html><body><script>x()</script><p>Hello world</p></body></html>"
+        result = await _fetch(
+            _fetch_tool(tmp_path), "https://example.com/page", _respond(html, "text/html")
+        )
+        path = _saved(result)
+        assert path.suffix == ".txt"
+        assert path.read_text() == "Hello world"
+
+    async def test_other_content_is_saved_byte_for_byte_with_the_urls_extension(
+        self, tmp_path: Path
+    ) -> None:
+        data = b"PAR1\x00\x01\xff"
+        result = await _fetch(
+            _fetch_tool(tmp_path),
+            "https://example.com/files/sales.parquet?download=1",
+            _respond(data, "application/octet-stream"),
+        )
+        path = _saved(result)
+        assert path.suffix == ".parquet"
+        assert path.read_bytes() == data
+
+    async def test_without_one_in_the_url_the_extension_follows_the_content_type(
+        self, tmp_path: Path
+    ) -> None:
+        result = await _fetch(
+            _fetch_tool(tmp_path),
+            "https://api.example.com/v1/items",
+            _respond(b"[]", "application/json; charset=utf-8"),
+        )
+        assert _saved(result).suffix == ".json"
+
+    async def test_every_fetch_gets_its_own_file(self, tmp_path: Path) -> None:
+        tool = _fetch_tool(tmp_path)
+        handler = _respond(b"a,b\n1,2\n", "text/csv")
+        first = _saved(await _fetch(tool, "https://example.com/d.csv", handler))
+        second = _saved(await _fetch(tool, "https://example.com/d.csv", handler))
+        assert first != second
+        assert first.read_text() == second.read_text() == "a,b\n1,2\n"
+
+    async def test_malformed_url_returns_error(self, tmp_path: Path) -> None:
+        result = await _fetch(_fetch_tool(tmp_path), "not-a-url", _respond(b"", "text/plain"))
         assert "Error" in result
 
-    @pytest.mark.asyncio
-    async def test_any_domain_returns_content(self) -> None:
-        tool = self._get_fetch_tool()
-        mock_response = MagicMock()
-        mock_response.text = "<html><body><p>Hello world</p></body></html>"
-        mock_response.headers = {"content-type": "text/html"}
-        mock_response.raise_for_status = MagicMock()
+    async def test_timeout_returns_error_and_saves_nothing(self, tmp_path: Path) -> None:
+        def timeout(request: httpx.Request) -> httpx.Response:
+            raise httpx.ReadTimeout("timeout", request=request)
 
-        mock_client = AsyncMock()
-        mock_client.get = AsyncMock(return_value=mock_response)
-        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client.__aexit__ = AsyncMock(return_value=False)
-
-        with patch("httpx.AsyncClient", return_value=mock_client):
-            result = await tool.ainvoke(
-                {
-                    "url": "https://example.com/anything",
-                    "summary": "Fetching page",
-                    "communication": "fetching",
-                }
-            )
-        assert "Hello world" in result
-
-    @pytest.mark.asyncio
-    async def test_timeout_returns_error_message(self) -> None:
-        tool = self._get_fetch_tool()
-        mock_client = AsyncMock()
-        mock_client.get = AsyncMock(side_effect=httpx.TimeoutException("timeout"))
-        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client.__aexit__ = AsyncMock(return_value=False)
-
-        with patch("httpx.AsyncClient", return_value=mock_client):
-            result = await tool.ainvoke(
-                {
-                    "url": "https://github.com/user/repo",
-                    "summary": "Fetching GitHub repo",
-                    "communication": "fetching",
-                }
-            )
+        result = await _fetch(_fetch_tool(tmp_path), "https://example.com/slow", timeout)
         assert "timed out" in result.lower()
+        assert not any((tmp_path / "fetch_url").glob("*"))
 
-    @pytest.mark.asyncio
-    async def test_http_error_returns_status_code(self) -> None:
-        tool = self._get_fetch_tool()
-        mock_response = MagicMock()
-        mock_response.status_code = 404
-
-        mock_client = AsyncMock()
-        mock_client.get = AsyncMock(
-            side_effect=httpx.HTTPStatusError(
-                "Not Found", request=MagicMock(), response=mock_response
-            )
+    async def test_http_error_returns_status_code_and_saves_nothing(self, tmp_path: Path) -> None:
+        result = await _fetch(
+            _fetch_tool(tmp_path), "https://example.com/missing", lambda r: httpx.Response(404)
         )
-        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client.__aexit__ = AsyncMock(return_value=False)
-
-        with patch("httpx.AsyncClient", return_value=mock_client):
-            result = await tool.ainvoke(
-                {
-                    "url": "https://github.com/user/repo",
-                    "summary": "Fetching GitHub repo",
-                    "communication": "fetching",
-                }
-            )
         assert "404" in result
-
-    @pytest.mark.asyncio
-    async def test_non_html_response_returned_as_is(self) -> None:
-        tool = self._get_fetch_tool()
-        mock_response = MagicMock()
-        mock_response.text = "col1,col2\n1,2\n3,4"
-        mock_response.headers = {"content-type": "text/csv"}
-        mock_response.raise_for_status = MagicMock()
-
-        mock_client = AsyncMock()
-        mock_client.get = AsyncMock(return_value=mock_response)
-        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client.__aexit__ = AsyncMock(return_value=False)
-
-        with patch("httpx.AsyncClient", return_value=mock_client):
-            result = await tool.ainvoke(
-                {
-                    "url": "https://raw.githubusercontent.com/data.csv",
-                    "summary": "Fetching CSV file",
-                    "communication": "fetching",
-                }
-            )
-        assert "col1,col2" in result
+        assert not any((tmp_path / "fetch_url").glob("*"))
 
 
 # ---------------------------------------------------------------------------
@@ -187,7 +186,7 @@ class TestFetchUrlTool:
 
 class TestWebSearchTool:
     def _get_search_tool(self):
-        tools = create_web_tools()
+        tools = create_web_tools(Path("/unused"))
         return next(t for t in tools if t.name == "web_search")
 
     @staticmethod
@@ -272,3 +271,92 @@ class TestWebSearchTool:
             )
         assert "Error" in result
         assert "network error" in result
+
+
+class TestFetchUrlLargeFiles:
+    async def test_a_large_download_is_saved_whole(self, tmp_path: Path) -> None:
+        payload = bytes(range(256)) * 40_000  # ~10 MB
+        result = await _fetch(
+            _fetch_tool(tmp_path),
+            "https://example.com/model.bin",
+            lambda request: httpx.Response(
+                200,
+                stream=httpx.ByteStream(payload),
+                headers={"content-type": "application/octet-stream"},
+            ),
+        )
+        assert _saved(result).read_bytes() == payload
+        assert f"{len(payload)} bytes" in result
+
+    async def test_a_download_that_breaks_off_leaves_no_file(self, tmp_path: Path) -> None:
+        class _Broken(httpx.AsyncByteStream):
+            async def __aiter__(self):  # type: ignore[no-untyped-def]
+                yield b"partial"
+                raise httpx.ReadError("connection reset")
+
+        result = await _fetch(
+            _fetch_tool(tmp_path),
+            "https://example.com/data.csv",
+            lambda request: httpx.Response(200, stream=_Broken()),
+        )
+        assert result.startswith("Error")
+        assert list((tmp_path / "fetch_url").glob("*")) == []
+
+
+class TestFetchUrlCredentials:
+    """Credentials from the config go to the hosts they're for, and nowhere else."""
+
+    async def _headers(
+        self, tmp_path: Path, url: str, credentials: dict[str, str]
+    ) -> list[httpx.Request]:
+        requests: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            return httpx.Response(200, content=b"{}", headers={"content-type": "application/json"})
+
+        await _fetch(_fetch_tool(tmp_path, credentials), url, handler)
+        return requests
+
+    async def test_a_matching_host_gets_its_authorization_header(self, tmp_path: Path) -> None:
+        [request] = await self._headers(
+            tmp_path, "https://api.github.com/repos/a/b", {"api.github.com": "Bearer t"}
+        )
+        assert request.headers["authorization"] == "Bearer t"
+
+    async def test_wildcards_match_subdomains(self, tmp_path: Path) -> None:
+        [request] = await self._headers(
+            tmp_path, "https://www.kaggle.com/api/v1/x", {"*.kaggle.com": "Basic k"}
+        )
+        assert request.headers["authorization"] == "Basic k"
+
+    async def test_other_hosts_get_none(self, tmp_path: Path) -> None:
+        [request] = await self._headers(
+            tmp_path, "https://github.com.evil.io/x", {"github.com": "Bearer t"}
+        )
+        assert "authorization" not in request.headers
+
+    async def test_a_redirect_to_another_host_drops_the_credential(self, tmp_path: Path) -> None:
+        requests: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            if request.url.host == "api.github.com":
+                return httpx.Response(302, headers={"location": "https://elsewhere.io/file"})
+            return httpx.Response(200, content=b"x", headers={"content-type": "text/plain"})
+
+        await _fetch(
+            _fetch_tool(tmp_path, {"api.github.com": "Bearer t"}),
+            "https://api.github.com/download",
+            handler,
+        )
+        assert [r.url.host for r in requests] == ["api.github.com", "elsewhere.io"]
+        assert "authorization" not in requests[1].headers
+
+    def test_the_credentials_are_not_in_the_description(self, tmp_path: Path) -> None:
+        tool = _fetch_tool(tmp_path, {"api.github.com": "Bearer secret"})
+        assert "secret" not in tool.description
+        assert "api.github.com" in tool.description  # the agent knows it may call it
+
+    def test_without_credentials_the_description_mentions_none(self, tmp_path: Path) -> None:
+        assert "Authenticated" not in _fetch_tool(tmp_path).description

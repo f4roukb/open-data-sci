@@ -1,7 +1,7 @@
 """Component tests: DesktopIPythonSandbox running the real IPython kernel.
 
 The sandbox wrapping is replaced by the bare command, so the kernel runs with
-the host's interpreter; ``tests/integration`` runs it in the real sandbox.
+the host's interpreter; ``test_sandbox_desktop_real.py`` runs it in the real sandbox.
 """
 
 import asyncio
@@ -121,9 +121,11 @@ class TestEnvironment:
         result = await kernel.execute_python("import os; os.environ.get('OPENAI_API_KEY')")
         assert result.outputs == []  # None has no execute_result
 
-    async def test_the_kernel_is_wrapped_offline(self, kernel: DesktopIPythonSandbox) -> None:
+    async def test_the_kernel_is_wrapped_in_the_sandbox_policy(
+        self, kernel: DesktopIPythonSandbox
+    ) -> None:
         await kernel.execute_python("1")
-        assert kernel._policy.wrap.await_args.kwargs == {"cli": False}  # type: ignore[attr-defined]
+        kernel._policy.wrap.assert_awaited_once()  # type: ignore[attr-defined]
 
 
 class TestLifecycle:

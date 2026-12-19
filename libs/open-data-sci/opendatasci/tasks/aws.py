@@ -31,6 +31,8 @@ from opendatasci.tasks.base import (
     BackgroundTaskUpdate,
 )
 
+__all__ = ["DynamoDBBackgroundTaskManager", "create_table"]
+
 logger = logging.getLogger(__name__)
 
 _TASK_PREFIX = "task#"

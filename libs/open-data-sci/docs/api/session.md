@@ -13,22 +13,35 @@ from opendatasci import SandboxExecResult
 
 result: SandboxExecResult = await sandbox.execute_python("print(1 + 1)")
 
-result.success    # bool — True if no exception was raised
-result.stdout     # str  — captured stdout
-result.output     # Any  — the return value of the last expression (if any)
-result.error      # str | None — exception traceback on failure
-result.code       # str  — the code that was executed
+result.success  # bool — True if no exception was raised
+result.stdout  # str  — captured stdout
+result.output  # Any  — the return value of the last expression (if any)
+result.error  # str | None — exception traceback on failure
+result.code  # str  — the code that was executed
 ```
 
 ## Shell commands
 
-The agent's `execute` tool runs any shell command through `sandbox.execute_command()`, Python included (`python3 -c "..."`, `python3 script.py`): `python3` is the sandbox's own interpreter. No command allowlist applies, because the sandbox itself limits what a command can reach. On the desktop, commands may read and write the workspace (except `.opendatasci/`, which is read-only), can't read credentials and other sensitive files, and reach the network only on GitHub's own hosts (`github.com`, `api.github.com`, `codeload.github.com`, `objects.githubusercontent.com`, `raw.githubusercontent.com`), so `gh` works. `gh` runs unauthenticated: the sandbox denies read access to `~/.config/gh`, so it can't pick up a host `gh auth login` session.
+The agent's `execute` tool runs any shell command through `sandbox.execute_command()`, Python included (`python3 -c "..."`, `python3 script.py`): `python3` is the sandbox's own interpreter. No command allowlist applies, because the sandbox itself limits what a command can reach. On the desktop, commands may read and write the workspace (except `.opendatasci/`, which is read-only), can't read credentials and other sensitive files, and reach only the allowed domains (see [What the sandbox allows](../getting-started.md#what-the-sandbox-allows)).
+
+A sandbox may control its network per domain (`controls_network`): `disallowed_domains(domains)` says which of them code can't reach yet, and `allow_domains(domains)` opens them; the agent's `execute` calls it once the user approves. Each `SandboxExecResult` lists in `blocked_domains` the hosts the run tried but wasn't allowed. A sandbox that `can_expose_ports` runs `execute_command(command, expose_port=8501)` with a server the command starts reachable at `http://127.0.0.1:8501` on the user's machine while it runs.
+
+```python
+from opendatasci.sandbox.desktop import DesktopSandboxFactory
+
+async with DesktopSandboxFactory(allowed_domains=["github.com", "*.hf.co"]).create(
+    workspace="/data/project"
+) as sandbox:
+    result = await sandbox.execute_command("curl -sI https://data.gov")
+    print(result.blocked_domains)  # ['data.gov']
+    await sandbox.allow_domains(["data.gov"])  # every desktop sandbox in the process
+```
 
 ## Stateful sandbox
 
 A `BaseStatefulSandbox` keeps its interpreter between calls, as a notebook's kernel does: variables, imports and loaded data stay until it is restarted. `interrupt()` stops the code running, as Jupyter's interrupt does, and keeps the state; `restart()` starts a new interpreter. `execute_python()` returns a `StatefulExecResult` with the execution count and the outputs as [nbformat v4](https://nbformat.readthedocs.io/en/latest/format_description.html#code-cell-outputs) dicts (`stream`, `display_data`, `execute_result`, `error`), so they can be saved into a `.ipynb` file as they are.
 
-On the desktop, `DesktopIPythonSandbox` runs an IPython shell in the same OS sandbox as `DesktopSandbox`, with the same filesystem rules and no network. Figures appear inline as PNG `display_data`. A cell that runs past its timeout is interrupted and the variables are kept; if it can't be interrupted, the kernel is restarted and the outputs say so.
+On the desktop, `DesktopIPythonSandbox` runs an IPython shell in the same OS sandbox as `DesktopSandbox`, with the same filesystem rules and allowed domains. Figures appear inline as PNG `display_data`. A cell that runs past its timeout is interrupted and the variables are kept; if it can't be interrupted, the kernel is restarted and the outputs say so.
 
 ```python
 from opendatasci.sandbox.desktop import DesktopIPythonSandbox
@@ -77,8 +90,9 @@ Subclass `BaseNotebookManager` to keep notebooks elsewhere. It implements the ce
 ```python
 from nbformat import NotebookNode
 
-from opendatasci.notebooks.base import BaseNotebookManager, NotebookChangedError
-from opendatasci.sandbox.base import BaseStatefulSandbox
+from opendatasci.notebooks import BaseNotebookManager, NotebookChangedError
+from opendatasci.sandbox import BaseStatefulSandbox
+
 
 class MyNotebookManager(BaseNotebookManager):
     async def list_notebooks(self) -> list[str]: ...
@@ -101,10 +115,15 @@ class MyNotebookManager(BaseNotebookManager):
 Subclass `BaseStatelessSandbox` and `BaseStatelessSandboxFactory` to implement a remote or containerised sandbox:
 
 ```python
-from opendatasci.sandbox.base import BaseStatelessSandbox, BaseStatelessSandboxFactory, SandboxExecResult
+from opendatasci.sandbox import (
+    BaseStatelessSandbox,
+    BaseStatelessSandboxFactory,
+    SandboxExecResult,
+)
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncIterator, Awaitable, Callable
+
 
 class MyRemoteSandbox(BaseStatelessSandbox):
     async def execute_python(
@@ -115,16 +134,25 @@ class MyRemoteSandbox(BaseStatelessSandbox):
         ...
 
     async def execute_command(
-        self, command: str, on_stdout_line: Callable[[str], Awaitable[None]] | None = None
+        self,
+        command: str,
+        on_stdout_line: Callable[[str], Awaitable[None]] | None = None,
+        expose_port: int | None = None,
     ) -> SandboxExecResult:
         # run any shell command in the workspace, with ``python3`` on the PATH …
+        # A sandbox that can't expose ports returns a failed result for expose_port.
         ...
 
     @property
     def platform(self) -> str:
         return "Linux"  # named in the execute tool's description
+
     # close() is optional — override it to release external resources
     # (e.g. a remote connection); the default implementation is a no-op.
+    # Optional too: controls_network, disallowed_domains() and allow_domains(),
+    # for per-domain network approval, and can_expose_ports. By default the
+    # sandbox's network is its deployment's, and the agent isn't offered either.
+
 
 class MyRemoteSandboxFactory(BaseStatelessSandboxFactory):
     @asynccontextmanager
@@ -183,6 +211,13 @@ async with Agent(
 ---
 
 ::: opendatasci.sandbox.desktop.DesktopSandboxFactory
+    options:
+      show_root_heading: true
+      show_source: false
+
+---
+
+::: opendatasci.sandbox.desktop.DesktopSandboxPolicy
     options:
       show_root_heading: true
       show_source: false

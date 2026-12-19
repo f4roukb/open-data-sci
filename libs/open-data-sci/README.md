@@ -50,7 +50,7 @@ pip install open-data-sci
 
 ### System dependencies
 
-The sandbox that runs model-generated code shells out to native binaries that `pip` cannot install: `ripgrep` everywhere, plus `bubblewrap` and `socat` on Linux. **The TUI detects a missing dependency on first launch and offers to install it for you** — you only need to install them by hand if you're setting things up ahead of time (scripted installs, containers, CI). See the documentation for the exact command per platform, including the optional GitHub CLI (`gh`) install needed for the built-in **`github-com`** skill.
+The sandbox that runs model-generated code shells out to native binaries that `pip` cannot install: `ripgrep` everywhere, plus `bubblewrap` and `socat` on Linux. **The TUI detects a missing dependency on first launch and offers to install it for you** — you only need to install them by hand if you're setting things up ahead of time (scripted installs, containers, CI). See the documentation for the exact command per platform.
 
 ### Provider extras
 
@@ -65,11 +65,11 @@ Anthropic, OpenAI, Google Gemini (AI Studio), Azure OpenAI, Ollama and any OpenA
 
 ### Python environment
 
-On your own machine, the agent's code runs in a Python environment of its own, created once at `~/.opendatasci/pyenvs/default` with the core data science libraries (pandas, polars, DuckDB, scikit-learn, statsmodels, matplotlib, ...). The first launch sets it up behind a progress bar, so nothing needs installing by hand. The environment lives outside your workspace, so executed code can use it but not alter it. The agent runs it as `python3` in its shell commands, which reach no network except GitHub's own hosts (for the `gh` CLI).
+On your own machine, the agent's code runs in a Python environment of its own, created once at `~/.opendatasci/pyenvs/default` with the core data science libraries (pandas, polars, DuckDB, scikit-learn, statsmodels, matplotlib, ...). The first launch sets it up behind a progress bar, so nothing needs installing by hand. The environment lives outside your workspace, so executed code can use it but not alter it. The agent runs it as `python3` in its shell commands, which reach only the domains you allow — GitHub, Hugging Face, arXiv and Yahoo Finance by default; the agent asks you before reaching any other, and you can allow more for good with `sandbox_allowed_domains`. Caches (downloaded models included) are kept in `~/.opendatasci/cache` between sessions, git commits as you, and a server the agent starts for you (Streamlit, Dash, ...) opens at `http://127.0.0.1:<port>`. Your credentials never enter the sandbox: tools outside it use them for the agent (`query_database`, and `fetch_url` with `fetch_url_credentials`).
 
 The agent can add more from an allowlist of trusted packages (MLflow, LightGBM, XGBoost, Optuna, SHAP, ...) with its `install_from_pypi` tool. Only plain PyPI requirements are accepted, as prebuilt wheels, with your API keys withheld from the installer; anything else is refused. The **`python-environment`** skill documents the environment and the installable libraries, including MLflow experiment tracking.
 
-**Deep learning** (PyTorch, JAX, Flax, Transformers, Sentence-Transformers) is off by default because it adds several gigabytes. The first launch asks whether to include it, or set `DEEP_LEARNING=true` (or `deep_learning: true` in a config file) before launching. It is required for the **`deep-learning`** skill.
+**Deep learning** (PyTorch, JAX, Flax, Transformers, Sentence-Transformers) is off by default because it adds several gigabytes. The first launch asks whether to include it, or set `OPENDATASCI_DEEP_LEARNING=true` (or `deep_learning: true` in a config file) before launching. It is required for the **`deep-learning`** skill.
 
 > **GPU access inside the sandbox is opt-in, and it's a real host-kernel exposure.** When the environment contains a deep-learning framework, the sandbox bind-mounts the host's accelerator device nodes so those frameworks can actually use the hardware — a materially different risk than the sandbox's filesystem/network isolation, since it hands sandboxed code direct access to the host kernel's GPU driver. A warning is logged whenever this activates; leave deep learning off to disable it entirely. See the documentation for the full breakdown (device nodes, per-platform coverage, and the underlying risk).
 
@@ -124,7 +124,9 @@ An annotated config file ships for every supported provider.
 from opendatasci import create_desktop_agent, Invocation
 
 async with create_desktop_agent("data.csv") as agent:
-    invocation = Invocation.from_text("Summarise this dataset and train a model on the target column.")
+    invocation = Invocation.from_text(
+        "Summarise this dataset and train a model on the target column."
+    )
     async for event in agent.astream(invocation):
         print(event)
 ```
@@ -182,7 +184,7 @@ opendatasci data.xlsx
 opendatasci data.csv --config datasci.yaml
 
 # Bedrock, credentials from the environment, model/provider from the file
-REGION=us-west-2 opendatasci ./project/ --config examples/configs/config_bedrock.yaml
+OPENDATASCI_AWS_REGION=us-west-2 opendatasci ./project/ --config examples/configs/config_bedrock.yaml
 ```
 
 ---
@@ -201,10 +203,13 @@ Type `/` in the input box to trigger autocomplete. All commands are available at
 | `/help` | Show all available commands |
 | `/ls-workspace` | List all files currently in the workspace |
 | `/models` | Jump straight into `/config`'s Models section (primary/secondary provider and model) |
+| `/resume` | List the earlier conversations in this workspace; `/resume 2` carries on the second one |
 | `/when-done` | Send the text after it only once the agent has given its final answer (`/when-done now write the report`) |
 | `/exit` | Quit OpenDataSci |
 
-Switching provider or model from `/config` rebuilds the agent in the background; if the new provider/model fails to start (e.g. a missing API key), the error is reported and your current session keeps running untouched.
+Switching provider or model from `/config` rebuilds the agent in the background, and the conversation carries on; if the new provider/model fails to start (e.g. a missing API key), the error is reported and your current session keeps running untouched.
+
+Each conversation is saved in the session's temporary folder whenever the agent answers or asks you something, so `/resume` can pick it up after you quit, even if the agent was waiting on your answer. The list covers the workspace's conversations since the machine last restarted; resuming one copies it, and the original stays as it was.
 
 Sending a message while the agent is still working doesn't reject it — it's pinned above the input box as a queued message and run automatically, in order, once the agent finishes (unless the agent is waiting on your answer to a question). Use `/cancel-message` or `/cancel-all-messages` to discard queued messages instead of waiting for them to run.
 
@@ -250,7 +255,7 @@ While typing, matching files are discovered relative to your current working dir
 
 ## Notebooks
 
-Ask the agent to work in a notebook ("explore this dataset in a notebook") and it switches to notebook mode: it writes cells and runs them one by one in a kernel that keeps its variables, like Jupyter, instead of running commands. Notebooks are saved as `.ipynb` files in `opendatasci/notebooks/` in the workspace, with their outputs and figures, so you can open them in Jupyter or VS Code. Each notebook has its own kernel, which runs in the same sandbox as the agent's commands, offline. The agent asks for your approval before running a cell that could disrupt your machine, as it does for commands, and before deleting a cell you didn't ask it to delete. If you edit a notebook while the agent works on it, your changes are kept: the agent changes or runs a cell only as it last read it. Notebook mode is desktop-only.
+Ask the agent to work in a notebook ("explore this dataset in a notebook") and it switches to notebook mode: it writes cells and runs them one by one in a kernel that keeps its variables, like Jupyter, instead of running commands. Notebooks are saved as `.ipynb` files in `opendatasci/notebooks/` in the workspace, with their outputs and figures, so you can open them in Jupyter or VS Code. Each notebook has its own kernel, which runs in the same sandbox as the agent's commands, reaching the same allowed domains. The agent asks for your approval before running a cell that could disrupt your machine, as it does for commands, and before deleting a cell you didn't ask it to delete. If you edit a notebook while the agent works on it, your changes are kept: the agent changes or runs a cell only as it last read it. Notebook mode is desktop-only.
 
 ---
 
@@ -270,7 +275,9 @@ The async-first Python API gives full programmatic control over the agent, indep
 from opendatasci import Invocation, create_desktop_agent
 
 async with create_desktop_agent("sales.xlsx") as agent:
-    async for event in agent.astream(Invocation.from_text("What is the average revenue by region?")):
+    async for event in agent.astream(
+        Invocation.from_text("What is the average revenue by region?")
+    ):
         print(event)
 ```
 
@@ -286,7 +293,9 @@ config = OpenDataSciConfig(
 )
 
 async with create_desktop_agent("data.parquet", config=config) as agent:
-    async for event in agent.astream(Invocation.from_text("Train a gradient boosting model on the target column.")):
+    async for event in agent.astream(
+        Invocation.from_text("Train a gradient boosting model on the target column.")
+    ):
         print(event)
 ```
 
@@ -311,8 +320,11 @@ from fastapi import FastAPI
 from opendatasci import Agent
 from opendatasci.api.a2a import agent_card, create_a2a_routes
 
-def build_agent(tenant: str, context_id: str) -> Agent:
-    ...  # an Agent for this tenant's data and this conversation
+
+def build_agent(
+    tenant: str, context_id: str
+) -> Agent: ...  # an Agent for this tenant's data and this conversation
+
 
 app = FastAPI()
 card = agent_card(url="https://agents.example.com/a2a")
@@ -348,23 +360,35 @@ Connect the agent to external [Model Context Protocol](https://modelcontextproto
 
 ### From the TUI
 
-The easiest path: `/config` → Integrations → MCP Servers. Load candidate servers from an existing `mcp.json` file (pick which to add — these are added as-is, with no connectivity check), or add one manually (name, URL, transport, headers) — a manually-added server is tested and must connect successfully before it's kept. Select a server to choose the agentic modes it is enabled in (execution, plan, self-review, notebook, computer use; all by default), or to remove it.
+The easiest path: `/config` → Integrations → MCP Servers. Load candidate servers from an existing `mcp.json` file (pick which to add — these are added as-is, with no connectivity check), or add one manually (name, URL, transport, headers) — a manually-added server is tested and must connect successfully before it's kept. Select a server to choose who gets its tools (the agent, its workers, or both) and the agentic modes it is enabled in (execution, plan, self-review, notebook, computer use; all by default), or to remove it.
 
 Tools are (re)discovered from every configured server at the start of each turn, not just once at startup, so enabling/disabling tools on the server side takes effect without restarting OpenDataSci.
 
+### For the agent, its workers, or both
+
+A server's tools go to the main agent only, unless you set `available_to`: `agent` (the default), `workers` (only the workers the agent starts for subtasks) or `all` (both). In the TUI, select the server and press Enter on **Available to**.
+
+```json
+{
+  "mcpServers": {
+    "company-docs": {
+      "url": "http://localhost:8080/mcp",
+      "available_to": "all"
+    }
+  }
+}
+```
+
 ### Per agentic mode
 
-A server is enabled in every agentic mode unless one of its `enable_in_execution_mode`, `enable_in_plan_mode`, `enable_in_self_review_mode`, `enable_in_notebook_mode` or `enable_in_computer_use_mode` settings is off; its tools are offered only in the modes it is enabled in. For example, a server for driving desktop apps can be kept to computer use mode:
+These settings are for the main agent: workers have no modes. A server's tools are offered in every agentic mode unless its `modes` setting lists the ones to offer them in, among `execution`, `plan`, `self_review`, `notebook` and `computer_use`. For example, a server for driving desktop apps can be kept to computer use mode:
 
 ```json
 {
   "mcpServers": {
     "desktop-apps": {
       "url": "http://localhost:8080/mcp",
-      "enable_in_execution_mode": false,
-      "enable_in_plan_mode": false,
-      "enable_in_self_review_mode": false,
-      "enable_in_notebook_mode": false
+      "modes": ["computer_use"]
     }
   }
 }
@@ -376,7 +400,7 @@ A `--config` file's `mcp_servers` are used as well; a server in both, by URL, is
 
 ```python
 from opendatasci import OpenDataSciConfig, create_desktop_agent
-from opendatasci.tools.mcp import MCPServerSpec, MCPTransport
+from opendatasci.tools import MCPServerSpec, MCPTransport
 
 config = OpenDataSciConfig(
     mcp_servers=[
@@ -392,7 +416,7 @@ async with create_desktop_agent("data.csv", config=config) as agent:
 
 ## Databases
 
-On the desktop, the agent can query your databases with its `query_database` tool. Give each connection a name and a [SQLAlchemy URL](https://docs.sqlalchemy.org/en/latest/core/engines.html#database-urls), in `~/.opendatasci/secrets/api.yaml` (owner-only), a `--config` file, or the `DATABASE_CONNECTIONS` environment variable (JSON):
+On the desktop, the agent can query your databases with its `query_database` tool. Give each connection a name and a [SQLAlchemy URL](https://docs.sqlalchemy.org/en/latest/core/engines.html#database-urls), in `~/.opendatasci/secrets/api.yaml` (owner-only), a `--config` file, or the `OPENDATASCI_DATABASE_CONNECTIONS` environment variable (JSON):
 
 ```yaml
 # ~/.opendatasci/secrets/api.yaml
@@ -441,13 +465,13 @@ When forecasting, always... For seasonal data, load `references/seasonality.md`.
 
 ### Global skills directory
 
-To share skills across workspaces, set `SKILLS_DIRECTORY` in your environment or `.env` file — or point `/config` → Integrations → Custom skills at it live from inside the TUI:
+To share skills across workspaces, set `OPENDATASCI_SKILLS_DIRECTORY` in your environment or `.env` file — or point `/config` → Integrations → Custom skills at it live from inside the TUI:
 
 ```bash
-SKILLS_DIRECTORY=/home/user/my-skills
+OPENDATASCI_SKILLS_DIRECTORY=/home/user/my-skills
 ```
 
-This directory is scanned *in addition to* the workspace `.opendatasci/skills/` directory and the built-in skills. When two sources define a skill with the same name, the later source wins (built-ins → workspace → `SKILLS_DIRECTORY`).
+This directory is scanned *in addition to* the workspace `.opendatasci/skills/` directory and the built-in skills. When two sources define a skill with the same name, the later source wins (built-ins → workspace → `OPENDATASCI_SKILLS_DIRECTORY`).
 
 You can also pass `skills_directory` directly when using the Python SDK:
 
@@ -468,30 +492,30 @@ Each variable below is also settable as a field on `OpenDataSciConfig` directly 
 
 | Variable | Description |
 |----------|-------------|
-| `PROVIDER` | LLM provider for the primary model (default: `anthropic`) |
-| `MODEL` | Primary model identifier (default: provider default) |
-| `SECONDARY_PROVIDER` | Provider for the secondary model (default: `anthropic`, independent of `PROVIDER`) |
-| `SECONDARY_MODEL` | Secondary model for lightweight tasks (default: provider default) |
-| `NAME` | Agent display name, injected into all system prompts (default: `Sai`) |
+| `OPENDATASCI_PROVIDER` | LLM provider for the primary model (default: `anthropic`) |
+| `OPENDATASCI_MODEL` | Primary model identifier (default: provider default) |
+| `OPENDATASCI_SECONDARY_PROVIDER` | Provider for the secondary model (default: same as `OPENDATASCI_PROVIDER`) |
+| `OPENDATASCI_SECONDARY_MODEL` | Secondary model for lightweight tasks (default: provider default) |
+| `OPENDATASCI_NAME` | Agent display name, injected into all system prompts (default: `Sai`) |
 | `ANTHROPIC_API_KEY` | API key for the Anthropic provider |
 | `OPENAI_API_KEY` | API key for the OpenAI / OpenAI-compatible server provider |
 | `GOOGLE_API_KEY` | API key for the Google Gemini provider |
 | `AZURE_OPENAI_API_KEY` | API key for the Azure OpenAI provider. If unset, a service principal is used (`AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`) |
-| `REGION` | AWS region for Bedrock |
+| `OPENDATASCI_AWS_REGION` | AWS region for Bedrock |
 | `GOOGLE_CLOUD_PROJECT` | GCP project ID for Vertex AI |
 | `GOOGLE_CLOUD_LOCATION` | Vertex AI region / location |
 | `AZURE_OPENAI_ENDPOINT` | Azure OpenAI resource endpoint URL (requests use the v1 GA API, `{endpoint}/openai/v1/`) |
-| `LLM_SERVER_BASE_URL` | Custom API base URL — used by `ollama` and `openai_compatible_server` providers |
-| `MCP_SERVERS` | MCP server definitions — see [MCP Servers](#mcp-servers) |
-| `DATABASE_CONNECTIONS` | Databases the agent may query, as JSON `{"name": "sqlalchemy-url"}` — see [Databases](#databases) |
-| `DISABLED_TOOLS` | Built-in tools the agent is not given, as a JSON list of names (also `/config` > Tools) — see [Built-in tools](https://github.com/f4roukb/open-data-sci/blob/main/libs/open-data-sci/docs/api/agent.md#built-in-tools) |
-| `ENABLED_TOOLS` | Built-in tools kept on even if a release ships them off, as a JSON list of names |
-| `SKILLS_DIRECTORY` | Path to a directory of user-defined skill folders |
-| `BUILTIN_SKILLS_DIRECTORY` | Path to the built-in skills directory (defaults to the bundled skills) |
-| `WORKER_TIMEOUT_SECONDS` | Max seconds to wait for spawned workers (default: `300`) |
-| `AUTOCOMPACTION_THRESHOLD` | Token count at which context is compacted mid-turn (default: `250000`) |
-| `CODE_EXEC_TIMEOUT` | Max seconds for a single sandboxed command (default: `1800`) |
-| `NOTEBOOK_CELL_TIMEOUT` | Max seconds a notebook cell runs before it is interrupted (default: `1800`) |
-| `DEEP_LEARNING` | Include the deep-learning frameworks in the desktop Python environment (default: `false`) |
+| `OPENDATASCI_LLM_SERVER_BASE_URL` | Custom API base URL — used by `ollama` and `openai_compatible_server` providers |
+| `OPENDATASCI_MCP_SERVERS` | MCP server definitions — see [MCP Servers](#mcp-servers) |
+| `OPENDATASCI_DATABASE_CONNECTIONS` | Databases the agent may query, as JSON `{"name": "sqlalchemy-url"}` — see [Databases](#databases) |
+| `OPENDATASCI_DISABLED_TOOLS` | Built-in tools the agent is not given, as a JSON list of names (also `/config` > Tools) — see [Built-in tools](https://github.com/f4roukb/open-data-sci/blob/main/libs/open-data-sci/docs/api/agent.md#built-in-tools) |
+| `OPENDATASCI_ENABLED_TOOLS` | Built-in tools kept on even if a release ships them off, as a JSON list of names |
+| `OPENDATASCI_SKILLS_DIRECTORY` | Path to a directory of user-defined skill folders |
+| `OPENDATASCI_BUILTIN_SKILLS_DIRECTORY` | Path to the built-in skills directory (defaults to the bundled skills) |
+| `OPENDATASCI_WORKER_TIMEOUT_SECONDS` | Max seconds to wait for spawned workers (default: `300`) |
+| `OPENDATASCI_AUTOCOMPACTION_THRESHOLD` | Token count at which context is compacted mid-turn (default: `250000`) |
+| `OPENDATASCI_DESKTOP_CODE_EXEC_TIMEOUT` | Max seconds for a single sandboxed command (default: `1800`) |
+| `OPENDATASCI_DESKTOP_NOTEBOOK_CELL_TIMEOUT` | Max seconds a notebook cell runs before it is interrupted (default: `1800`) |
+| `OPENDATASCI_DEEP_LEARNING` | Include the deep-learning frameworks in the desktop Python environment (default: `false`) |
 
 A `.env` file in the working directory is loaded automatically at startup. A `--config` YAML file's fields take precedence over environment variables and `.env`, which in turn take precedence over whatever the setup wizard has saved to `~/.opendatasci/settings/global.yaml` and `~/.opendatasci/secrets/api.yaml`.

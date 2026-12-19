@@ -10,7 +10,9 @@ kaggle-com/
     └── datasets.md
 ```
 
-The agent sees every skill's name and description (`list_skills`), loads a skill's instructions into its system prompt when relevant (`load_skill(skill_name=...)`), and loads a bundled file when the instructions point to it (`load_skill(file="references/competitions.md")`). One skill and one of its files are active at a time.
+The agent sees every skill's name and description (`list_skills`), loads a skill's instructions when relevant (`load_skill(skill_name=...)`), and loads a bundled file when the instructions point to it (`load_skill(file="references/competitions.md")`). One skill and one of its files are active at a time, for the current turn.
+
+A loaded skill or file reaches the model as a `SkillMessage` in the conversation, right after the step that loaded it, not in the system prompt. The conversation only grows, so loading a skill mid-turn leaves the prompt before it, and the provider's cache of it, unchanged. `load_skill` leaves the message in the agent's `ToolOutputQueue`, and the agent's synchronization step delivers it, as it does images ([Computer Use](computer_use.md)). If you build the agent's tools yourself (`Agent(tools=...)`), pass `create_agent_tools(...)` or `create_skill_tools(...)` a `ToolOutputQueue`, and give the agent the same one: `Agent(tools=..., tool_outputs=queue)`.
 
 The agent resolves skills at runtime via a `BaseSkillStore`. The default implementation, `DesktopSkillStore`, loads skill folders from directories on the desktop's filesystem.
 
@@ -35,7 +37,7 @@ The library ships with built-in skills covering data science, machine learning, 
 
 `create_desktop_agent()` scans skills in three layers, in increasing order of precedence: the
 bundled built-ins, then the current workspace's own `.opendatasci/skills/` directory, then an
-explicit `OpenDataSciConfig.skills_directory` (or the `SKILLS_DIRECTORY` env var) override if
+explicit `OpenDataSciConfig.skills_directory` (or the `OPENDATASCI_SKILLS_DIRECTORY` env var) override if
 set. A name that exists at more than one layer resolves to the highest-precedence one.
 
 The simplest way to add a skill to a single workspace is to drop its folder into the
@@ -78,13 +80,15 @@ in its own sandbox.
 Subclass `BaseSkillStore` to load skills from any source (a database, remote store, etc.) and pass the instance to `Agent`. Implement the three storage methods below; the public `list_skills`, `load` and `load_file` call them and leave out the skills not available in the store's `mode`.
 
 ```python
-from opendatasci.skills.base import BaseSkillStore, Skill, SkillFile
+from opendatasci.skills import BaseSkillStore, Skill, SkillFile
 from opendatasci import Agent
+
 
 class RemoteSkillStore(BaseSkillStore):
     async def _list_skills(self) -> dict[str, Skill]: ...
     async def _load(self, name: str) -> Skill | None: ...
     async def _load_file(self, skill: str, path: str) -> SkillFile | None: ...
+
 
 async with Agent(
     workspace=workspace,

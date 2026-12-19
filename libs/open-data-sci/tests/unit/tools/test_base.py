@@ -78,6 +78,7 @@ class TestToolName:
             "fetch_url",
             "ask_user_mcq",
             "read_file",
+            "view_image",
             "edit_file",
             "write_file",
             "list_agents",

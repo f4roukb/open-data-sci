@@ -5,19 +5,21 @@ import logging
 from pathlib import Path
 from uuid import UUID
 
-from opendatasci._utils.fs_utils import WORKER_OUTPUTS_DIR, desktop_session_temp_dir
+from opendatasci._utils.fs_utils import WORKER_OUTPUTS_DIR, session_temp_dir
 from opendatasci.tasks.base import BackgroundTaskManagerBase, BackgroundTaskRecord
+
+__all__ = ["DesktopBackgroundTaskManager", "worker_outputs_dir"]
 
 logger = logging.getLogger(__name__)
 
 _MAX_RECORDS = 128
 
 
-def worker_outputs_dir() -> Path:
-    """Where desktop agents publish finished tasks' results. They are only a record
-    of this run, so they live in the desktop session's temp directory, not the
-    workspace."""
-    return desktop_session_temp_dir() / WORKER_OUTPUTS_DIR
+def worker_outputs_dir(tenant_id: str, session_id: str) -> Path:
+    """Where the desktop agent of a session publishes finished tasks' results.
+    They are only a record of this run, so they live in the session's temp
+    folder, not the workspace."""
+    return session_temp_dir(tenant_id, session_id) / WORKER_OUTPUTS_DIR
 
 
 class DesktopBackgroundTaskManager(BackgroundTaskManagerBase):

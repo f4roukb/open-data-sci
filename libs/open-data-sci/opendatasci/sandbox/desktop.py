@@ -13,9 +13,9 @@ learning there runs on CPU only.
 
 The module also holds :class:`DesktopIPythonSandbox`, the stateful sandbox:
 one long-lived IPython interpreter (``_ipython_kernel.py``) wrapped by the same
-:class:`DesktopSandboxPolicy` as :class:`DesktopSandbox`'s Python code. It may
-write only the workspace (``.opendatasci/`` excepted), has no network, and gets
-the GPU when deep learning is on. Cells and their outputs travel as JSON lines
+:class:`DesktopSandboxPolicy` as :class:`DesktopSandbox`. It may write only the
+workspace (``.opendatasci/`` excepted), reaches only the allowed domains, and
+gets the GPU when deep learning is on. Cells and their outputs travel as JSON lines
 over its stdin/stdout, which work through the sandbox on Linux and macOS,
 unlike Jupyter's ZMQ sockets.
 """
@@ -28,24 +28,29 @@ import os
 import shlex
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
 import traceback
 import warnings
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO, Any, AsyncIterator, Awaitable, Callable
+from typing import IO, Any, AsyncIterator, Awaitable, Callable, Iterator, Sequence
 
 from sandbox_runtime import SandboxManager, SandboxRuntimeConfig
 from sandbox_runtime.utils.platform import get_platform
 
 from opendatasci._utils.accelerator_utils import discover_accelerator_devices
+from opendatasci._utils.domain_utils import matches_domain
 from opendatasci._utils.fs_utils import (
     SANDBOXES_DIR,
-    desktop_session_temp_dir,
     find_maybe_sensitive_paths,
+    new_session_temp_dir,
+    opendatasci_temp_dir,
+    sandbox_cache_dir,
+    sessions_temp_dir,
 )
 from opendatasci._utils.package_extras_utils import host_has_deep_learning_framework
 from opendatasci._utils.system_dependency_utils import (
@@ -67,6 +72,13 @@ from opendatasci.sandbox.base import (
     runner_env,
 )
 from opendatasci.workspace.base import OPENDATASCI_DIRNAME
+
+__all__ = [
+    "DesktopIPythonSandbox",
+    "DesktopSandbox",
+    "DesktopSandboxFactory",
+    "DesktopSandboxPolicy",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -172,17 +184,6 @@ def build_auto_install_command(platform: str) -> list[str] | None:
     return None
 
 
-# The only hosts commands (see the ``execute`` tool) may reach, for ``gh``.
-# Scoped narrowly to GitHub's own hosts rather than opening network access
-# generally; Python code run by DesktopSandbox.execute_python stays fully offline.
-_CLI_ALLOWED_NETWORK_DOMAINS: tuple[str, ...] = (
-    "github.com",
-    "api.github.com",
-    "codeload.github.com",
-    "objects.githubusercontent.com",
-    "raw.githubusercontent.com",
-)
-
 # Allowlist of host environment variables propagated into the sandboxed
 # subprocess. The host env carries secrets (API keys, DB URLs, cloud creds);
 # model-generated code runs via ``exec`` inside the runner and could otherwise
@@ -239,6 +240,15 @@ _ENV_PASSTHROUGH: tuple[str, ...] = (
 
 _ACCELERATOR_WARNING_EMITTED: bool = False
 
+# The argument ``sandbox_runtime`` always gives bwrap on Linux after its own
+# filesystem mounts: bwrap mounts in order, so what is added after it wins.
+_MOUNTS_MARKER = "--dev /dev"
+
+
+def _add_mounts(wrapped_command: str, bwrap_args: str) -> str:
+    """*wrapped_command* with *bwrap_args* mounted over the runtime's own mounts."""
+    return wrapped_command.replace(_MOUNTS_MARKER, f"{_MOUNTS_MARKER} {bwrap_args}", 1)
+
 
 def _inject_accelerator_devices(wrapped_command: str) -> str:
     """Append ``--dev-bind`` for discovered accelerator devices to a wrapped bwrap command.
@@ -257,8 +267,7 @@ def _inject_accelerator_devices(wrapped_command: str) -> str:
     if not devices:
         return wrapped_command
 
-    marker = "--dev /dev"
-    if marker not in wrapped_command:
+    if _MOUNTS_MARKER not in wrapped_command:
         return wrapped_command
 
     global _ACCELERATOR_WARNING_EMITTED
@@ -268,14 +277,14 @@ def _inject_accelerator_devices(wrapped_command: str) -> str:
             "opendatasci: the sandbox now has access to this machine's accelerator "
             f"device(s) ({', '.join(devices)}), needed for deep-learning frameworks to run "
             "deep learning on your GPU/NPU. This expands what sandboxed code can "
-            "reach on your machine. Set DEEP_LEARNING=false (and recreate the environment) to disable it.",
+            "reach on your machine. Set OPENDATASCI_DEEP_LEARNING=false (and recreate the environment) to disable it.",
             RuntimeWarning,
             stacklevel=2,
         )
         logger.warning("Accelerator passthrough active: bind-mounting %s into the sandbox", devices)
 
     bind_args = " ".join(f"--dev-bind {shlex.quote(d)} {shlex.quote(d)}" for d in devices)
-    return wrapped_command.replace(marker, f"{marker} {bind_args}", 1)
+    return _add_mounts(wrapped_command, bind_args)
 
 
 # ---------------------------------------------------------------------------
@@ -301,8 +310,105 @@ async def _ensure_manager_initialized(config: SandboxRuntimeConfig) -> None:
     async with _manager_lock:
         if _manager_initialized:
             return
-        await SandboxManager.initialize(config)
+        await SandboxManager.initialize(config, sandbox_ask_callback=_record_blocked_host)
         _manager_initialized = True
+
+
+# ---------------------------------------------------------------------------
+# Network: the domains sandboxed code may reach
+# ---------------------------------------------------------------------------
+#
+# The runtime's proxies are process-global and check every request against
+# the config the manager holds, so the allowlist is too: every sandbox in the
+# process reaches the same domains. It starts as the domains the sandboxes are
+# created with and grows as the user approves more (allow_domains); the
+# manager is kept in step with update_config. A request to any other host is
+# denied, and its host recorded for the runs in progress, so that each run can
+# say what was blocked.
+
+_allowed_domains: list[str] = []
+# Stands in for an empty allowlist: the runtime routes code's requests through
+# its filtering proxy only when some domain is allowed, and without the proxy a
+# run can't report what was blocked. Reserved (RFC 2606): it never resolves.
+_NO_DOMAIN = "nothing.invalid"
+_blocked_hosts_by_run: dict[int, list[str]] = {}
+_run_ids = itertools.count()
+
+
+def _disallowed_domains(domains: Sequence[str]) -> list[str]:
+    return [d for d in domains if not any(matches_domain(d, p) for p in _allowed_domains)]
+
+
+async def _record_blocked_host(request: Any) -> bool:
+    """The runtime's callback for a host no rule allows (a ``NetworkHostPattern``):
+    note it for every run in progress, and deny it."""
+    for hosts in _blocked_hosts_by_run.values():
+        if request.host not in hosts:
+            hosts.append(request.host)
+    return False
+
+
+@contextmanager
+def _recording_blocked_hosts() -> Iterator[list[str]]:
+    """The hosts denied while the block runs, in the order first tried. Runs
+    overlapping in time each see the others' hosts too: the proxies can't tell
+    which sandbox a request came from."""
+    run = next(_run_ids)
+    hosts: list[str] = []
+    _blocked_hosts_by_run[run] = hosts
+    try:
+        yield hosts
+    finally:
+        del _blocked_hosts_by_run[run]
+
+
+# ---------------------------------------------------------------------------
+# Git: the user's identity, without the rest of their global config
+# ---------------------------------------------------------------------------
+
+
+async def _host_git_identity() -> dict[str, str]:
+    """The ``name`` and ``email`` of the host's global git config, those that
+    are set; empty without git. Read outside the sandbox, where it is hidden."""
+    identity: dict[str, str] = {}
+    for key in ("name", "email"):
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                "git", "config", "--global", "--get", f"user.{key}",
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+            )  # fmt: skip
+            stdout, _ = await proc.communicate()
+        except OSError:
+            return {}
+        if proc.returncode == 0 and (value := stdout.decode(errors="replace").strip()):
+            identity[key] = value
+    return identity
+
+
+def _git_config_value(value: str) -> str:
+    """*value* as git config syntax: quoted when it has characters git would
+    read otherwise."""
+    if value == value.strip() and not any(c in value for c in '"\\;#\n'):
+        return value
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+    return f'"{escaped}"'
+
+
+def _listen_on_localhost(port: int) -> socket.socket:
+    """A socket listening on the host's ``127.0.0.1:<port>``, inheritable by a
+    subprocess. Raises ``OSError`` if the port is taken."""
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind(("127.0.0.1", port))
+        listener.listen()
+        listener.set_inheritable(True)
+    except OSError:
+        listener.close()
+        raise
+    return listener
 
 
 def _base_sandbox_env() -> dict[str, str]:
@@ -340,16 +446,33 @@ class DesktopSandboxPolicy:
     """What code in a desktop sandbox may reach, and how a command is put in it.
 
     Shared by every desktop sandbox, stateless or stateful, so they all apply
-    the same rules: the workspace and a private session folder are writable
-    (``.opendatasci/`` excepted), sensitive files and agent messaging are not
-    readable, Python code is offline, and commands reach only GitHub's hosts.
+    the same rules. Its aim is to keep out only what the agent doesn't need:
+
+    - Writes: the workspace (``.opendatasci/`` excepted), the sandbox's own
+      folder, which is also the temp folder, and the persistent cache folder
+      (:func:`~opendatasci._utils.fs_utils.sandbox_cache_dir`).
+    - Reads: everything but likely secrets (top-level dotfiles in the home
+      folder, see :func:`~opendatasci._utils.fs_utils.find_maybe_sensitive_paths`)
+      and OpenDataSci's temp folder, which holds the other sessions' data and
+      agent messaging; of it, only this session's folder is readable. Tools whose configuration lives in those dotfiles
+      are pointed elsewhere instead: caches to the cache folder, git to a
+      config holding only the user's identity.
+    - Network: only the allowed domains, which the user grows by approving
+      more (:meth:`allow_domains`), the same for every sandbox in the process.
+    - Servers may listen on localhost, for the user to open (see
+      :meth:`DesktopSandbox.execute_command`'s ``expose_port``).
 
     Args:
-        workspace_path: The workspace; ``None`` works in the session folder.
+        workspace_path: The workspace; ``None`` works in the sandbox's folder.
+        session_temp_dir: The temp folder of the session the sandbox is for,
+            where the sandbox's own folder goes and which code may read. ``None``
+            makes a new one, deleted with the sandbox.
         python_executable: The interpreter code runs with; ``python3`` on the
             ``PATH`` is this one. Defaults to the host's own.
         expose_accelerators: Bind the machine's GPU/NPU devices into the
             sandbox (Linux), for deep-learning frameworks.
+        allowed_domains: Domains code may reach: host names, or
+            ``*.example.com`` for subdomains. Added to the process's allowlist.
     """
 
     def __init__(
@@ -358,74 +481,155 @@ class DesktopSandboxPolicy:
         *,
         python_executable: Path | None = None,
         expose_accelerators: bool = False,
+        allowed_domains: Sequence[str] = (),
+        session_temp_dir: Path | None = None,
     ) -> None:
         self.workspace_path = workspace_path
         self.python_executable = python_executable or Path(sys.executable)
         self.expose_accelerators = expose_accelerators
-        sessions = desktop_session_temp_dir() / SANDBOXES_DIR
-        sessions.mkdir(exist_ok=True)
-        self.session_dir = Path(tempfile.mkdtemp(dir=sessions))
+        self._owns_temp_dir = session_temp_dir is None
+        self.session_temp_dir = session_temp_dir or new_session_temp_dir()
+        sandboxes = self.session_temp_dir / SANDBOXES_DIR
+        sandboxes.mkdir(parents=True, exist_ok=True)
+        self.session_dir = Path(tempfile.mkdtemp(dir=sandboxes))
         self.working_dir = workspace_path or self.session_dir
-        # Runtime config per kind of execution (see config), built on first use.
-        self._configs: dict[bool, SandboxRuntimeConfig] = {}
+        self.gitconfig_path = self.session_dir / "gitconfig"
+        # Built on first use (see _filesystem_rules): it creates folders.
+        self._filesystem: dict[str, list[str]] | None = None
+        self.allow_domains(allowed_domains)
 
     async def prepare(self) -> None:
-        """Set up the process-wide sandbox runtime, once per process."""
+        """Set up the process-wide sandbox runtime, once per process, and the
+        files code is pointed at (see :meth:`env`)."""
         await _ensure_manager_initialized(self.config())
-
-    async def wrap(self, command: str, *, cli: bool) -> str:
-        """*command* wrapped in the sandbox, with the accelerators when exposed."""
-        wrapped = await SandboxManager.wrap_with_sandbox(
-            command, custom_config=self.config(cli=cli)
+        identity = await _host_git_identity()
+        gitconfig = "".join(
+            ["[user]\n", *(f"\t{k} = {_git_config_value(v)}\n" for k, v in identity.items())]
+            if identity
+            else []
         )
+        await asyncio.to_thread(self.gitconfig_path.write_text, gitconfig)
+
+    def allow_domains(self, domains: Sequence[str]) -> None:
+        """Let code in every sandbox of the process reach *domains* from now on."""
+        new = [d.lower() for d in domains if d.lower() not in _allowed_domains]
+        if not new:
+            return
+        _allowed_domains.extend(dict.fromkeys(new))
+        if _manager_initialized:
+            SandboxManager.update_config(self.config())
+
+    def disallowed_domains(self, domains: Sequence[str]) -> list[str]:
+        """Those of *domains* code may not reach yet."""
+        return _disallowed_domains(domains)
+
+    async def wrap(self, command: str) -> str:
+        """*command* wrapped in the sandbox, with the accelerators when exposed."""
+        wrapped = await SandboxManager.wrap_with_sandbox(command, custom_config=self.config())
+        if get_platform() == "linux":
+            wrapped = self._show_own_temp_dir(wrapped)
         return _inject_accelerator_devices(wrapped) if self.expose_accelerators else wrapped
 
     def env(self) -> dict[str, str]:
         """The allowlisted host environment, with :attr:`python_executable`
-        first on the ``PATH``, like an activated virtual environment."""
+        first on the ``PATH``, like an activated virtual environment, and tools
+        pointed at folders the sandbox owns:
+
+        - Temporary files go to the session folder: the host's temp folders
+          aren't writable, and ``tempfile`` would fall back to the workspace.
+        - Caches (Hugging Face, PyTorch, pip, Matplotlib, ...) go to the cache
+          folder, kept across sessions, rather than the hidden ``~/.cache``.
+        - Git reads a config with only the user's identity rather than the
+          hidden ``~/.gitconfig``, which it can't run without, and fails rather
+          than waiting for a password.
+        """
         env = _base_sandbox_env()
         env["PATH"] = os.pathsep.join(
             filter(None, [str(self.python_executable.parent), env.get("PATH")])
         )
+        for name in ("TMPDIR", "TEMP", "TMP"):
+            env[name] = str(self.session_dir)
+        cache = sandbox_cache_dir()
+        env["XDG_CACHE_HOME"] = str(cache)
+        env["MPLCONFIGDIR"] = str(cache / "matplotlib")
+        env["GIT_CONFIG_GLOBAL"] = str(self.gitconfig_path)
+        env["GIT_TERMINAL_PROMPT"] = "0"
         return env
 
-    def config(self, *, cli: bool = False) -> SandboxRuntimeConfig:
-        """The runtime config for Python code, or for shell commands when *cli*.
-
-        Python code runs fully network-isolated. Commands may reach GitHub's
-        hosts, for ``gh``.
-        """
-        if cli not in self._configs:
-            domains = list(_CLI_ALLOWED_NETWORK_DOMAINS) if cli else []
-            self._configs[cli] = SandboxRuntimeConfig(
-                network={"allowed_domains": domains, "denied_domains": []},
-                filesystem=self._filesystem_rules(),
-            )
-        return self._configs[cli]
+    def config(self) -> SandboxRuntimeConfig:
+        """The runtime config: the filesystem rules and the allowed domains."""
+        return SandboxRuntimeConfig(
+            network={
+                "allowed_domains": list(_allowed_domains) or [_NO_DOMAIN],
+                "denied_domains": [],
+                # macOS: lets a server bind localhost, where the user can open it.
+                # Linux gives the sandbox its own network instead (see expose_port).
+                "allow_local_binding": True,
+            },
+            filesystem=self._filesystem_rules(),
+        )
 
     def remove(self) -> None:
-        """Delete the session folder."""
-        shutil.rmtree(self.session_dir, ignore_errors=True)
+        """Delete the sandbox's folder."""
+        folder = self.session_temp_dir if self._owns_temp_dir else self.session_dir
+        shutil.rmtree(folder, ignore_errors=True)
+
+    def _show_own_temp_dir(self, wrapped_command: str) -> str:
+        """Mount the session's own folder back over OpenDataSci's hidden temp
+        folder: read-only, but for the sandbox's folder."""
+        session, own = (
+            shlex.quote(os.path.realpath(path))
+            for path in (self.session_temp_dir, self.session_dir)
+        )
+        return _add_mounts(wrapped_command, f"--ro-bind {session} {session} --bind {own} {own}")
+
+    def _hidden_temp_dirs(self) -> list[str]:
+        """What to hide of OpenDataSci's temp folder, so that code reads no other
+        session's data nor agents' messages.
+
+        On Linux, all of it, sessions yet to start included: the session's own
+        folder is mounted back (see :meth:`_show_own_temp_dir`). macOS can't show
+        a folder inside a hidden one, so there it is each of the others, as of
+        when the command starts.
+        """
+        if get_platform() == "linux":
+            return [str(opendatasci_temp_dir())]
+        others = [p for p in sessions_temp_dir().iterdir() if p != self.session_temp_dir]
+        return [str(path) for path in (agent_messaging_dir(), *others)]
 
     def _filesystem_rules(self) -> dict[str, list[str]]:
-        """Writable: the workspace and the session folder, except ``.opendatasci/``.
+        """Writable: the workspace, the sandbox's folder and the cache folder,
+        except ``.opendatasci/``.
 
         The host keeps its internal state there (sessions, plans, dataset
-        knowledge), so sandboxed code must not change it. Agent messaging, in
-        the temp directory, can be neither read nor written — e.g. to read
-        another agent's messages or fake one. Denied folders exist first
-        because the runtime ignores deny rules for paths that don't exist.
+        knowledge), so sandboxed code must not change it. Agent messaging and
+        the other sessions' temp folders can be neither read nor written — e.g.
+        to read another agent's messages or fake one. The cache folder, in
+        ``~/.opendatasci`` next to secrets, is carved out of the hidden home
+        dotfiles alone. Folders exist first because the runtime ignores rules
+        for paths that don't exist.
         """
+        hidden = self._hidden_temp_dirs()  # changes as sessions start
+        if self._filesystem is None:
+            self._filesystem = self._fixed_filesystem_rules()
+        fixed = self._filesystem
+        return {
+            **fixed,
+            "deny_read": [*fixed["deny_read"], *hidden],
+            "deny_write": [*fixed["deny_write"], *hidden],
+        }
+
+    def _fixed_filesystem_rules(self) -> dict[str, list[str]]:
         deny_write = []
         if self.workspace_path is not None:
             internal = self.workspace_path / OPENDATASCI_DIRNAME
             internal.mkdir(parents=True, exist_ok=True)
             deny_write.append(str(internal))
-        messaging = str(agent_messaging_dir())
-        deny_write.append(messaging)
+        cache = sandbox_cache_dir()
+        cache.mkdir(parents=True, exist_ok=True)
         return {
-            "deny_read": [*find_maybe_sensitive_paths(self.python_executable), messaging],
-            "allow_write": [str(self.working_dir), str(self.session_dir)],
+            "deny_read": find_maybe_sensitive_paths(self.python_executable, readable=[cache]),
+            "allow_write": [str(self.working_dir), str(self.session_dir), str(cache)],
             "deny_write": deny_write,
         }
 
@@ -443,9 +647,23 @@ class DesktopSandbox(BaseStatelessSandbox):
     genuinely in parallel rather than serializing behind each other.
     What the code may reach is the :class:`DesktopSandboxPolicy`.
 
-    The one-time bookkeeping (copying the runner script, initializing the
-    process-global ``SandboxManager``) is the only state that could otherwise
-    race; :meth:`_ensure_initialized` guards it under its own small lock.
+    The one-time bookkeeping (copying the runner and port-forwarder scripts,
+    initializing the process-global ``SandboxManager``) is the only state that
+    could otherwise race; :meth:`_ensure_initialized` guards it under its own
+    small lock.
+
+    Args:
+        workspace_path: The workspace code runs in; ``None`` runs it in the
+            sandbox's session folder.
+        command_timeout: Maximum seconds one execution may run before it is
+            killed. Defaults to 30 minutes.
+        python_executable: The interpreter code runs with, first on the
+            ``PATH`` as ``python3``. Defaults to the host's own.
+        expose_accelerators: Give code the GPU/NPU (Linux), for deep learning.
+        allowed_domains: Domains code may reach, added to the process's
+            allowlist (see :class:`DesktopSandboxPolicy`); more with
+            :meth:`allow_domains`. None by default.
+        session_temp_dir: The session's temp folder (see :class:`DesktopSandboxPolicy`).
     """
 
     def __init__(
@@ -455,16 +673,21 @@ class DesktopSandbox(BaseStatelessSandbox):
         command_timeout: int | None = None,
         python_executable: Path | None = None,
         expose_accelerators: bool = False,
+        allowed_domains: Sequence[str] = (),
+        session_temp_dir: Path | None = None,
     ) -> None:
         self._policy = DesktopSandboxPolicy(
             workspace_path,
             python_executable=python_executable,
             expose_accelerators=expose_accelerators,
+            allowed_domains=allowed_domains,
+            session_temp_dir=session_temp_dir,
         )
         self._command_timeout = (
             command_timeout if command_timeout is not None else _DEFAULT_COMMAND_TIMEOUT
         )
         self._runner_path = self._policy.session_dir / "runner.py"
+        self._forwarder_path = self._policy.session_dir / "port_forwarder.py"
         self._initialized = False
         self._init_lock = asyncio.Lock()
 
@@ -484,13 +707,16 @@ class DesktopSandbox(BaseStatelessSandbox):
             env = {**self._policy.env(), **runner_env(code, workspace)}
             python = self._policy.python_executable
             command = f"{shlex.quote(str(python))} {shlex.quote(str(self._runner_path))}"
-            wrapped = await self._policy.wrap(command, cli=False)
-            stdout_str, stderr_str, _ = await self._run_subprocess(
-                wrapped, env=env, cwd=workspace, on_stdout_line=on_stdout_line
-            )
+            wrapped = await self._policy.wrap(command)
+            with _recording_blocked_hosts() as blocked:
+                stdout_str, stderr_str, _ = await self._run_subprocess(
+                    wrapped, env=env, cwd=workspace, on_stdout_line=on_stdout_line
+                )
 
             payload = parse_runner_payload(stdout_str, stderr_str)
-            return SandboxExecResult.from_runner_payload(payload, code)
+            result = SandboxExecResult.from_runner_payload(payload, code)
+            result.blocked_domains = blocked
+            return result
         except TimeoutError:
             error = f"TimeoutError: execution timed out after {self._command_timeout}s"
         except Exception as exc:
@@ -501,29 +727,75 @@ class DesktopSandbox(BaseStatelessSandbox):
         self,
         command: str,
         on_stdout_line: Callable[[str], Awaitable[None]] | None = None,
+        expose_port: int | None = None,
     ) -> SandboxExecResult:
+        """See :meth:`BaseStatelessSandbox.execute_command`.
+
+        *expose_port*: on macOS the sandbox shares the host's network, and the
+        server binds localhost itself. On Linux, where the sandbox has a network
+        of its own, the host listens on ``127.0.0.1:<expose_port>`` and passes
+        the socket in to ``_port_forwarder.py``, which relays each connection
+        to the server: only that port crosses, and code still reaches only the
+        allowed domains.
+        """
+        listener: socket.socket | None = None
         try:
             await self._ensure_initialized()
 
-            wrapped = await self._policy.wrap(command, cli=True)
-            stdout, stderr, exit_code = await self._run_subprocess(
-                wrapped,
-                env=self._policy.env(),
-                cwd=str(self._policy.working_dir),
-                on_stdout_line=on_stdout_line,
-            )
-            return SandboxExecResult.from_cli(
+            sandboxed = command
+            pass_fds: tuple[int, ...] = ()
+            if expose_port is not None and get_platform() == "linux":
+                try:
+                    listener = _listen_on_localhost(expose_port)
+                except OSError:
+                    error = f"Port {expose_port} is already in use on this machine; use another."
+                    return SandboxExecResult(success=False, error=error, code=command)
+                fd = listener.fileno()
+                python = shlex.quote(str(self._policy.python_executable))
+                forwarder = shlex.quote(str(self._forwarder_path))
+                sandboxed = f"{python} -I {forwarder} {fd} {expose_port} & {command}"
+                pass_fds = (fd,)
+
+            wrapped = await self._policy.wrap(sandboxed)
+            with _recording_blocked_hosts() as blocked:
+                stdout, stderr, exit_code = await self._run_subprocess(
+                    wrapped,
+                    env=self._policy.env(),
+                    cwd=str(self._policy.working_dir),
+                    on_stdout_line=on_stdout_line,
+                    pass_fds=pass_fds,
+                )
+            result = SandboxExecResult.from_cli(
                 command, stdout=stdout, stderr=stderr, exit_code=exit_code
             )
+            result.blocked_domains = blocked
+            return result
         except TimeoutError:
             error = f"TimeoutError: command timed out after {self._command_timeout}s"
         except Exception as exc:
             error = f"SRTCLIError: {exc}"
+        finally:
+            if listener is not None:
+                listener.close()
         return SandboxExecResult(success=False, error=error, code=command)
 
     @property
     def platform(self) -> str:
         return "macOS" if sys.platform == "darwin" else "Linux"
+
+    @property
+    def can_expose_ports(self) -> bool:
+        return True
+
+    @property
+    def controls_network(self) -> bool:
+        return True
+
+    def disallowed_domains(self, domains: Sequence[str]) -> list[str]:
+        return self._policy.disallowed_domains(domains)
+
+    async def allow_domains(self, domains: Sequence[str]) -> None:
+        self._policy.allow_domains(domains)
 
     async def close(self) -> None:
         # The SandboxManager is a process-global singleton shared with every
@@ -547,6 +819,7 @@ class DesktopSandbox(BaseStatelessSandbox):
                 return
             await self._policy.prepare()
             shutil.copy2(RUNNER_SCRIPT, self._runner_path)
+            shutil.copy2(_PORT_FORWARDER_SCRIPT, self._forwarder_path)
             self._initialized = True
 
     async def _run_subprocess(
@@ -555,16 +828,20 @@ class DesktopSandbox(BaseStatelessSandbox):
         env: dict[str, str],
         cwd: str,
         on_stdout_line: Callable[[str], Awaitable[None]] | None = None,
+        pass_fds: tuple[int, ...] = (),
     ) -> tuple[str, str, int]:
         proc: asyncio.subprocess.Process | None = None
         try:
             proc = await asyncio.create_subprocess_shell(
                 command,
+                # Not the TUI's terminal: a prompting command would hang on it.
+                stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 env=env,
                 cwd=cwd,
                 limit=_STDOUT_STREAM_LIMIT,
+                pass_fds=pass_fds,
                 **spawn_kwargs(),
             )
             # Never None: both stdout and stderr are always requested as PIPE
@@ -707,6 +984,9 @@ class DesktopSandboxFactory(BaseStatelessSandboxFactory):
         python_env: Desktop Python environment to run code in. It must already
             be set up (:meth:`BasePythonEnv.ensure`): :meth:`create` never
             builds it. ``None`` runs code with the host's own interpreter.
+        allowed_domains: Domains sandboxed code may reach (see
+            :class:`DesktopSandboxPolicy`), e.g. the config's
+            ``sandbox_allowed_domains``. None by default.
 
     Raises:
         RuntimeError: From :meth:`create`, if the host is missing a required
@@ -720,12 +1000,16 @@ class DesktopSandboxFactory(BaseStatelessSandboxFactory):
         *,
         command_timeout: int | None = None,
         python_env: BasePythonEnv | None = None,
+        allowed_domains: Sequence[str] = (),
     ) -> None:
         self._command_timeout = command_timeout
         self._python_env = python_env
+        self._allowed_domains = list(allowed_domains)
 
     @asynccontextmanager
-    async def create(self, workspace: str | None = None) -> AsyncIterator[DesktopSandbox]:
+    async def create(
+        self, workspace: str | None = None, *, session_temp_dir: Path | None = None
+    ) -> AsyncIterator[DesktopSandbox]:
         check_sandbox_dependencies()
         python_executable, expose_accelerators = await sandbox_python(self._python_env)
         sandbox = DesktopSandbox(
@@ -733,6 +1017,8 @@ class DesktopSandboxFactory(BaseStatelessSandboxFactory):
             command_timeout=self._command_timeout,
             python_executable=python_executable,
             expose_accelerators=expose_accelerators,
+            allowed_domains=self._allowed_domains,
+            session_temp_dir=session_temp_dir,
         )
         try:
             yield sandbox
@@ -743,6 +1029,7 @@ class DesktopSandboxFactory(BaseStatelessSandboxFactory):
 # --- Stateful sandbox: one long-lived IPython interpreter ---
 
 _KERNEL_SCRIPT = Path(__file__).parent / "_ipython_kernel.py"
+_PORT_FORWARDER_SCRIPT = Path(__file__).parent / "_port_forwarder.py"
 
 # How long an interrupted cell may take to stop before the kernel is killed.
 _INTERRUPT_GRACE_SECONDS = 5
@@ -772,6 +1059,8 @@ class DesktopIPythonSandbox(BaseStatefulSandbox):
         python_executable: The agent environment's interpreter, which needs
             ``ipython``. Defaults to the host's own.
         expose_accelerators: Give cells the GPU/NPU (Linux), for deep learning.
+        allowed_domains: Domains cells may reach (see :class:`DesktopSandboxPolicy`).
+        session_temp_dir: The session's temp folder (see :class:`DesktopSandboxPolicy`).
     """
 
     def __init__(
@@ -781,11 +1070,15 @@ class DesktopIPythonSandbox(BaseStatefulSandbox):
         timeout: float | None = None,
         python_executable: Path | None = None,
         expose_accelerators: bool = False,
+        allowed_domains: Sequence[str] = (),
+        session_temp_dir: Path | None = None,
     ) -> None:
         self._policy = DesktopSandboxPolicy(
             workspace_path,
             python_executable=python_executable,
             expose_accelerators=expose_accelerators,
+            allowed_domains=allowed_domains,
+            session_temp_dir=session_temp_dir,
         )
         self._timeout = timeout if timeout is not None else _DEFAULT_COMMAND_TIMEOUT
         self._kernel_path = self._policy.session_dir / "ipython_kernel.py"
@@ -845,7 +1138,7 @@ class DesktopIPythonSandbox(BaseStatefulSandbox):
         log_path = self._policy.session_dir / "kernel.log"
         self._log = await asyncio.to_thread(open, log_path, "ab")  # closed in _stop
         self._process = await asyncio.create_subprocess_shell(
-            await self._policy.wrap(command, cli=False),
+            await self._policy.wrap(command),
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=self._log,

@@ -905,6 +905,41 @@ class ThinkingBlock(Static):
             self._spin_timer = None
 
 
+class ProgressIndicator(Static):
+    """Muted "<label>." line whose dots cycle (., .., ...) until ``dismiss()``,
+    for a wait with nothing else to show (e.g. "Compacting...")."""
+
+    DEFAULT_CSS = """
+    ProgressIndicator {
+        height: auto;
+        padding: 0 0 0 3;
+        margin: 1 0;
+    }
+    """
+
+    _INTERVAL = 0.4
+
+    def __init__(self, label: str) -> None:
+        self._label = label
+        self._dots = 1
+        self._timer: Timer | None = None
+        super().__init__(self._markup())
+
+    def on_mount(self) -> None:
+        self._timer = self.set_interval(self._INTERVAL, self._tick)
+
+    def _markup(self) -> Text:
+        muted = theme["text_muted"]
+        return Text.from_markup(f"[{muted}]{self._label}{'.' * self._dots}[/{muted}]")
+
+    def _tick(self) -> None:
+        self._dots = self._dots % 3 + 1
+        self.update(self._markup())
+
+    def dismiss(self) -> None:
+        self.remove()
+
+
 class PendingMessageBubble(Static):
     """Pinned indicator for a user message queued while the agent is busy.
 
@@ -917,8 +952,8 @@ class PendingMessageBubble(Static):
         height: auto;
         padding: 0 2;
         margin-bottom: 1;
-        background: $ods-warning-bg;
-        border-left: thick $ods-warning;
+        background: $ods-surface-alt;
+        border-left: thick $ods-text-muted;
     }
     """
 
@@ -1026,6 +1061,11 @@ class ChatPane(Widget):
 
     def add_pending_message(self, text: str) -> "PendingMessageBubble":
         return self.query_one("#pending-panel", PendingMessagePanel).add_pending(text)
+
+    def add_progress_indicator(self, label: str) -> "ProgressIndicator":
+        indicator = ProgressIndicator(label)
+        self._mount_in_messages(indicator)
+        return indicator
 
     def add_thinking_block(self) -> "ThinkingBlock":
         block = ThinkingBlock()

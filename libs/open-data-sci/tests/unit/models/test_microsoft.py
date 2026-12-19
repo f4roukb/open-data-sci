@@ -9,10 +9,9 @@ from opendatasci.configs import OpenDataSciConfig
 from opendatasci.models.microsoft import (
     _ENTRA_TOKEN_SCOPE,
     _PROMPT_CACHE_KEY,
-    cached_system_prompt,
     create_azure_model,
-    create_azure_secondary_model,
 )
+from opendatasci.models.providers import SECONDARY_MAX_TOKENS
 
 _ENDPOINT = "https://my-resource.openai.azure.com"
 _V1_BASE_URL = "https://my-resource.openai.azure.com/openai/v1/"
@@ -86,13 +85,13 @@ class TestCreateAzurePrimaryModel:
             provider="azure", azure_endpoint=_ENDPOINT, azure_api_key="config-key"
         )  # type: ignore[arg-type]
         create_azure_model(config)
-        assert fake_chat_openai["api_key"] == "config-key"
+        assert fake_chat_openai["api_key"].get_secret_value() == "config-key"
 
     def test_api_key_falls_back_to_env_var(self, fake_chat_openai, monkeypatch) -> None:
         monkeypatch.setenv("AZURE_OPENAI_API_KEY", "env-fallback")
         config = OpenDataSciConfig(provider="azure", azure_endpoint=_ENDPOINT)  # type: ignore[arg-type]
         create_azure_model(config)
-        assert fake_chat_openai["api_key"] == "env-fallback"
+        assert fake_chat_openai["api_key"].get_secret_value() == "env-fallback"
 
     def test_temperature_not_sent(self, fake_chat_openai) -> None:
         config = OpenDataSciConfig(provider="azure", azure_endpoint=_ENDPOINT)  # type: ignore[arg-type]
@@ -137,7 +136,7 @@ class TestCreateAzureSecondaryModel:
         config = OpenDataSciConfig(
             provider="azure", secondary_model="gpt-6-luna-test", azure_endpoint=_ENDPOINT
         )  # type: ignore[arg-type]
-        create_azure_secondary_model(config)
+        create_azure_model(config, secondary=True)
         assert fake_chat_openai["model"] == "gpt-6-luna-test"
         assert fake_chat_openai["base_url"] == _V1_BASE_URL
 
@@ -147,27 +146,19 @@ class TestCreateAzureSecondaryModel:
         monkeypatch.delenv("AZURE_OPENAI_ENDPOINT", raising=False)
         config = OpenDataSciConfig(provider="azure")  # type: ignore[arg-type]
         with pytest.raises(ValueError, match="AZURE_OPENAI_ENDPOINT"):
-            create_azure_secondary_model(config)
+            create_azure_model(config, secondary=True)
 
     def test_temperature_not_sent(self, fake_chat_openai) -> None:
         config = OpenDataSciConfig(provider="azure", azure_endpoint=_ENDPOINT)  # type: ignore[arg-type]
-        create_azure_secondary_model(config)
+        create_azure_model(config, secondary=True)
         assert "temperature" not in fake_chat_openai
 
     def test_max_tokens_capped(self, fake_chat_openai) -> None:
         config = OpenDataSciConfig(provider="azure", azure_endpoint=_ENDPOINT)  # type: ignore[arg-type]
-        create_azure_secondary_model(config)
-        assert fake_chat_openai["max_tokens"] == 1000
+        create_azure_model(config, secondary=True)
+        assert fake_chat_openai["max_tokens"] == SECONDARY_MAX_TOKENS
 
     def test_prompt_cache_key_also_set(self, fake_chat_openai) -> None:
         config = OpenDataSciConfig(provider="azure", azure_endpoint=_ENDPOINT)  # type: ignore[arg-type]
-        create_azure_secondary_model(config)
+        create_azure_model(config, secondary=True)
         assert fake_chat_openai["model_kwargs"] == {"prompt_cache_key": _PROMPT_CACHE_KEY}
-
-
-class TestCachedSystemPrompt:
-    def test_returns_prompt_unchanged(self) -> None:
-        assert cached_system_prompt("hello world") == "hello world"
-
-    def test_empty_string_returned_as_is(self) -> None:
-        assert cached_system_prompt("") == ""

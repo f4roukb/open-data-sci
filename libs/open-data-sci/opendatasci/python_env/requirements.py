@@ -39,7 +39,7 @@ _ON_DEMAND_PACKAGES: tuple[str, ...] = (
     "interpret",
     "pyarrow",
     # Database and cloud clients. On the desktop, query_database runs the SQLAlchemy
-    # ones outside the sandbox; sandboxed code has no network to use them.
+    # ones outside the sandbox; sandboxed code can't reach database servers.
     "sqlalchemy",
     "sqlalchemy-bigquery",
     "snowflake-sqlalchemy",

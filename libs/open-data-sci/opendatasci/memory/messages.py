@@ -2,7 +2,7 @@
 
 from datetime import datetime
 from enum import StrEnum, auto
-from typing import Any, final
+from typing import TYPE_CHECKING, Any, final
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from pydantic import Field, field_validator
@@ -10,6 +10,21 @@ from pydantic import Field, field_validator
 from opendatasci._utils.datetime_utils import datetime_now, to_local_timezone
 from opendatasci._utils.message_utils import get_final_ai_message
 from opendatasci._utils.mixins import RenderableMessageMixin
+
+if TYPE_CHECKING:
+    from opendatasci.skills.base import Skill, SkillFile
+
+__all__ = [
+    "AgentMessage",
+    "AgentToAgentMessage",
+    "CompactionMessage",
+    "PlanMessage",
+    "SkillMessage",
+    "SummaryMessage",
+    "TaskMessage",
+    "ToolOutputMessage",
+    "UserMessage",
+]
 
 # ---------------------------------------------------------------------------
 # HumanMessage subtypes
@@ -184,6 +199,51 @@ class ToolOutputMessage(HumanMessage, RenderableMessageMixin["ToolOutputMessage"
 
 
 @final
+class SkillMessage(HumanMessage, RenderableMessageMixin["SkillMessage"]):
+    """A skill, or a file of one, the agent loaded: given to the model after the
+    step that loaded it, as the next message in the conversation.
+
+    It is not part of the system prompt: the conversation only grows, so a skill
+    loaded mid-turn leaves the prompt before it, and the provider's cache of it,
+    unchanged.
+    """
+
+    content: list[dict[str, Any]]  # type: ignore[assignment]
+    origin: MessageOrigin = MessageOrigin.HARNESS
+    created_at: datetime = Field(default_factory=datetime_now)
+    skill: str
+    path: str | None = None
+
+    @classmethod
+    def of(cls, loaded: "Skill | SkillFile") -> "SkillMessage":
+        """The message giving the model *loaded*."""
+        # Imported here: skills import the config, which imports the tools,
+        # which import these messages.
+        from opendatasci.skills.base import Skill
+
+        if isinstance(loaded, Skill):
+            text = f'<skill name="{loaded.name}">\n{loaded.content}\n</skill>'
+            return cls(content=[{"type": "text", "text": text}], skill=loaded.name)
+        text = (
+            f'<skill_file skill="{loaded.skill}" path="{loaded.path}">\n'
+            f"{loaded.content}\n</skill_file>"
+        )
+        return cls(content=[{"type": "text", "text": text}], skill=loaded.skill, path=loaded.path)
+
+    def _get_content(self) -> list[dict[str, Any]]:
+        tag = (
+            f"<message_metadata>"
+            f"<origin>{self.origin}</origin>"
+            f"<timestamp>{to_local_timezone(self.created_at).isoformat()}</timestamp>"
+            f"</message_metadata>"
+        )
+        return _with_metadata_tag(self.content, tag)
+
+    def render(self) -> "SkillMessage":
+        return self.model_copy(update={"content": self._get_content()}, deep=True)
+
+
+@final
 class SummaryMessage(HumanMessage, RenderableMessageMixin["SummaryMessage"]):
     """Harness-constructed message carrying a turn-summary recall."""
 
@@ -289,10 +349,14 @@ def is_ongoing_turn(turn: list[BaseMessage]) -> bool:
     return isinstance(last, AIMessage) and bool(last.tool_calls)
 
 
+TurnStartMessage = UserMessage | TaskMessage | AgentToAgentMessage
+"""What can start a turn: the user, a finished background task or another agent."""
+
+
 def get_turn_start_timestamp(turn_messages: list[BaseMessage]) -> datetime:
     first = turn_messages[0]
-    if not isinstance(first, (UserMessage, TaskMessage)):
-        raise ValueError("First message in turn is not a UserMessage or TaskMessage")
+    if not isinstance(first, TurnStartMessage):
+        raise ValueError(f"A {type(first).__name__} can't start a turn")
     return first.created_at
 
 

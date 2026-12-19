@@ -13,6 +13,8 @@ from opendatasci._utils.frontmatter import join_frontmatter, split_frontmatter
 from opendatasci.context.base import BaseContextStore, Concept, ConceptKind
 from opendatasci.workspace.base import BaseWorkspace
 
+__all__ = ["DynamoDBContextStore", "create_table"]
+
 
 class DynamoDBContextStore(BaseContextStore):
     """Context store that keeps dataset knowledge in a DynamoDB table.

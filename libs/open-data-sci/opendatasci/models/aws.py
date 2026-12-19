@@ -6,6 +6,7 @@ from langchain_core.outputs import ChatGenerationChunk
 
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.models.anthropic import ADAPTIVE_THINKING_NO_DISPLAY
+from opendatasci.models.providers import SECONDARY_MAX_TOKENS
 
 _BedrockBase: type[BaseChatModel] | None
 try:
@@ -49,14 +50,14 @@ else:
     _CustomBedrockConverse = None  # type: ignore[assignment,misc]
 
 
-def create_bedrock_model(config: OpenDataSciConfig) -> BaseChatModel:
+def create_bedrock_model(config: OpenDataSciConfig, *, secondary: bool = False) -> BaseChatModel:
     """Instantiate a Bedrock Converse model with adaptive thinking and streaming enabled."""
     if _CustomBedrockConverse is None:
         raise ValueError("langchain-aws is not installed.")
     return _CustomBedrockConverse(
-        model=config.model,
+        model=config.secondary_model if secondary else config.model,
         region_name=config.aws_region,
-        max_tokens=16000,
+        max_tokens=SECONDARY_MAX_TOKENS if secondary else 16000,
         additional_model_request_fields={
             "thinking": ADAPTIVE_THINKING_NO_DISPLAY,
             "output_config": {"effort": "medium"},
@@ -73,27 +74,6 @@ def create_bedrock_model(config: OpenDataSciConfig) -> BaseChatModel:
 def is_bedrock_model(llm: Any) -> bool:
     """Return True if *llm* is a Bedrock Converse chat model instance."""
     return _BedrockBase is not None and isinstance(llm, _BedrockBase)
-
-
-def create_bedrock_secondary_model(config: OpenDataSciConfig) -> BaseChatModel:
-    """Instantiate a cheap Bedrock model for auxiliary tasks.
-
-    Thinking cannot be turned off on current Claude models, so the secondary
-    model runs adaptive thinking at ``medium`` effort, like every model, with
-    ``max_tokens`` leaving headroom for it on top of the short auxiliary answer.
-    """
-    if _CustomBedrockConverse is None:
-        raise ValueError("langchain-aws is not installed.")
-    return _CustomBedrockConverse(
-        model=config.secondary_model,
-        region_name=config.aws_region,
-        max_tokens=4000,
-        disable_streaming=False,  # see create_bedrock_model
-        additional_model_request_fields={
-            "thinking": ADAPTIVE_THINKING_NO_DISPLAY,
-            "output_config": {"effort": "medium"},
-        },
-    )
 
 
 def cached_system_prompt(prompt: str) -> list[dict[str, Any]]:

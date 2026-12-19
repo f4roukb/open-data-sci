@@ -65,6 +65,7 @@ dependencies = [
     "packaging>=26.4,<27.0",
     # D-Bus, for screenshots on Linux (xdg-desktop-portal); pure Python
     "jeepney>=0.9.0,<1.0.0",
+    "langgraph-checkpoint-sqlite>=3.0.0,<4.0.0",
 ]
 
 [project.optional-dependencies]
@@ -121,7 +122,6 @@ select = ["E", "F", "I", "N", "W"]
 ignore = ["E501"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/component/conftest.py" = ["E402"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

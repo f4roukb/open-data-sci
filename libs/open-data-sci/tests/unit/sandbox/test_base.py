@@ -118,3 +118,22 @@ async def test_failure_raises_with_the_sandbox_error() -> None:
 
     with pytest.raises(RuntimeError, match="session expired"):
         await sandbox.list_packages()
+
+
+class TestOptionalCapabilities:
+    """A sandbox that doesn't control the network per domain or expose ports says so."""
+
+    def test_blocked_domains_default_to_none(self) -> None:
+        assert SandboxExecResult(success=True).blocked_domains == []
+
+    def test_network_is_not_controlled_per_domain_by_default(self) -> None:
+        sandbox = _Sandbox(SandboxExecResult(success=True))
+        assert not sandbox.controls_network
+        assert sandbox.disallowed_domains(["data.gov"]) == []
+
+    async def test_allowing_domains_is_refused_by_default(self) -> None:
+        with pytest.raises(NotImplementedError):
+            await _Sandbox(SandboxExecResult(success=True)).allow_domains(["data.gov"])
+
+    def test_ports_are_not_exposed_by_default(self) -> None:
+        assert not _Sandbox(SandboxExecResult(success=True)).can_expose_ports

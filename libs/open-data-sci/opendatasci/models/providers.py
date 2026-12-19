@@ -1,4 +1,20 @@
+"""The LLM providers: everything that tells one from another.
+
+Adding one takes a :class:`Provider` member, its entry in :data:`PROVIDER_SPECS`,
+the constructor that entry names and, when it needs credentials of its own, their
+fields in ``OpenDataSciConfig``. The config, the model factory and the TUI read
+the rest from the entry.
+"""
+
+from dataclasses import dataclass
 from enum import StrEnum, auto
+from importlib import import_module
+from types import MappingProxyType
+from typing import Any
+
+SECONDARY_MAX_TOKENS = 4000
+"""Caps a secondary model's output: its answers are short, but reasoning models
+count their thinking too."""
 
 
 class Provider(StrEnum):
@@ -10,3 +26,140 @@ class Provider(StrEnum):
     AZURE = auto()
     OLLAMA = auto()
     OPENAI_COMPATIBLE_SERVER = auto()
+
+
+@dataclass(frozen=True)
+class RequiredField:
+    """A setting a provider needs: an ``OpenDataSciConfig`` field the user fills in."""
+
+    field: str
+    label: str
+    # Its name where the provider's is already shown.
+    short_label: str
+    secret: bool = False
+    is_url: bool = False
+    default: str | None = None
+    # An example value, shown while it is empty.
+    placeholder: str = ""
+    # If every one of these env vars is set, the provider authenticates another
+    # way (e.g. Azure service principal) and doesn't need this field.
+    skip_if_env: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class ProviderSpec:
+    """One provider."""
+
+    label: str
+    default_model: str
+    default_secondary_model: str
+    # "module:function" called with the config and ``secondary``. Imported when the
+    # provider is used, as its package may not be installed.
+    constructor: str
+    # "module:function" marking the system prompt for caching, for providers that
+    # don't cache prompt prefixes by themselves.
+    prompt_cacher: str | None = None
+    required_fields: tuple[RequiredField, ...] = ()
+    # Whether users pick from known models, rather than type what their server has.
+    has_catalog: bool = True
+
+
+_ANTHROPIC_KEY = RequiredField("anthropic_api_key", "Anthropic API key", "API key", secret=True)
+_OPENAI_KEY = RequiredField("openai_api_key", "OpenAI API key", "API key", secret=True)
+_GOOGLE_KEY = RequiredField("google_api_key", "Google API key", "API key", secret=True)
+_AZURE_KEY = RequiredField(
+    "azure_api_key",
+    "Azure OpenAI API key",
+    "API key",
+    secret=True,
+    skip_if_env=("AZURE_TENANT_ID", "AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET"),
+)
+_AZURE_ENDPOINT = RequiredField(
+    "azure_endpoint",
+    "Azure OpenAI endpoint URL",
+    "Endpoint",
+    is_url=True,
+    placeholder="https://my-resource.openai.azure.com",
+)
+_AWS_REGION = RequiredField(
+    "aws_region", "AWS region", "Region", default="us-east-1", placeholder="e.g. us-east-1"
+)
+_GCP_PROJECT = RequiredField(
+    "google_cloud_project", "GCP project ID", "Project", placeholder="GCP project ID"
+)
+_GCP_LOCATION = RequiredField(
+    "google_cloud_location",
+    "Vertex AI location",
+    "Location",
+    default="us-central1",
+    placeholder="e.g. us-central1",
+)
+
+PROVIDER_SPECS: MappingProxyType[Provider, ProviderSpec] = MappingProxyType(
+    {
+        Provider.ANTHROPIC: ProviderSpec(
+            label="Anthropic",
+            default_model="claude-sonnet-5-5",
+            default_secondary_model="claude-haiku-5-5",
+            constructor="opendatasci.models.anthropic:create_anthropic_model",
+            prompt_cacher="opendatasci.models.anthropic:cached_system_prompt",
+            required_fields=(_ANTHROPIC_KEY,),
+        ),
+        Provider.OPENAI: ProviderSpec(
+            label="OpenAI",
+            default_model="gpt-6.2-sol",
+            default_secondary_model="gpt-6-luna",
+            constructor="opendatasci.models.openai:create_openai_model",
+            required_fields=(_OPENAI_KEY,),
+        ),
+        Provider.BEDROCK: ProviderSpec(
+            label="AWS Bedrock",
+            default_model="us.anthropic.claude-sonnet-5-5",
+            default_secondary_model="us.anthropic.claude-haiku-5-5",
+            constructor="opendatasci.models.aws:create_bedrock_model",
+            prompt_cacher="opendatasci.models.aws:cached_system_prompt",
+            required_fields=(_AWS_REGION,),
+        ),
+        Provider.GEMINI: ProviderSpec(
+            label="Google",
+            default_model="gemini-4-hydrogen",
+            default_secondary_model="gemini-3.5-flash-lite",
+            constructor="opendatasci.models.google:create_gemini_model",
+            required_fields=(_GOOGLE_KEY,),
+        ),
+        Provider.VERTEXAI: ProviderSpec(
+            label="Google Vertex AI",
+            default_model="gemini-4-hydrogen",
+            default_secondary_model="gemini-3.5-flash-lite",
+            constructor="opendatasci.models.google:create_vertexai_model",
+            required_fields=(_GCP_PROJECT, _GCP_LOCATION),
+        ),
+        Provider.AZURE: ProviderSpec(
+            label="Azure OpenAI",
+            default_model="gpt-6.2-sol",
+            default_secondary_model="gpt-6-luna",
+            constructor="opendatasci.models.microsoft:create_azure_model",
+            required_fields=(_AZURE_KEY, _AZURE_ENDPOINT),
+        ),
+        Provider.OLLAMA: ProviderSpec(
+            label="Ollama",
+            default_model="qwen3.5:9b",
+            default_secondary_model="qwen3.5:9b",
+            constructor="opendatasci.models.local:create_ollama_model",
+            has_catalog=False,
+        ),
+        Provider.OPENAI_COMPATIBLE_SERVER: ProviderSpec(
+            label="OpenAI-compatible server",
+            default_model="Qwen/Qwen3.5-4B",
+            default_secondary_model="Qwen/Qwen3.5-4B",
+            constructor="opendatasci.models.local:create_openai_compatible_model",
+            has_catalog=False,
+        ),
+    }
+)
+
+
+def import_function(path: str) -> Any:
+    """The function a :class:`ProviderSpec` names as ``"module:function"``."""
+    module, name = path.split(":")
+    return getattr(import_module(module), name)

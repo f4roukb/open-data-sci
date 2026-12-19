@@ -1,10 +1,13 @@
 import fcntl
 import glob
+import hashlib
+import json
 import os
+import stat
 import sys
 import tempfile
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from functools import cache
 from pathlib import Path
@@ -54,7 +57,9 @@ def _corridor_deny_paths(root: str, keep_paths: list[str]) -> list[str]:
     return deny_paths
 
 
-def find_maybe_sensitive_paths(python_executable: Path | None = None) -> list[str]:
+def find_maybe_sensitive_paths(
+    python_executable: Path | None = None, readable: Sequence[Path] = ()
+) -> list[str]:
     """Host locations that might be sensitive, identified heuristically by
     naming convention — not a confirmed or exhaustive list of credential
     stores.
@@ -73,7 +78,8 @@ def find_maybe_sensitive_paths(python_executable: Path | None = None) -> list[st
     under e.g. ``~/.local`` or ``~/.pyenv``), nor the virtual environment of
     *python_executable* (``<env>/bin/python``), the interpreter the sandbox
     runs instead of the host's, such as the desktop Python environment in
-    ``~/.opendatasci``.
+    ``~/.opendatasci``, nor the existing folders in *readable*, such as the
+    sandbox's own caches (:func:`sandbox_cache_dir`).
     """
     home = os.path.realpath(os.path.expanduser("~"))
     candidate_paths: list[str] = []
@@ -91,6 +97,7 @@ def find_maybe_sensitive_paths(python_executable: Path | None = None) -> list[st
     startup_paths = _interpreter_startup_paths()
     if python_executable is not None:
         startup_paths.append(str(Path(python_executable).parent.parent))
+    startup_paths.extend(str(path) for path in readable)
     interpreter_paths = [os.path.realpath(path) for path in startup_paths]
 
     maybe_sensitive_paths: list[str] = []
@@ -144,33 +151,72 @@ def opendatasci_home_dir() -> Path:
     return Path.home() / ".opendatasci"
 
 
+def sandbox_cache_dir() -> Path:
+    """Where sandboxed code keeps its caches across sessions (downloaded models,
+    Matplotlib's font cache, ...): the only folder outside the workspace it may
+    write that outlives the session. Not created here."""
+    return opendatasci_home_dir() / "cache"
+
+
 # Where each kind of temporary data goes, relative to its temp folder.
 # Shared by every process (opendatasci_temp_dir):
 AGENT_MESSAGING_DIR = Path("agent_messaging")
-# Per desktop session (desktop_session_temp_dir), or shared in cloud mode:
+SESSIONS_DIR = Path("sessions")
+# Per session (session_temp_dir):
 SANDBOXES_DIR = Path("sandboxes")
 WORKER_OUTPUTS_DIR = Path("outputs") / "workers"
 SCREENSHOTS_DIR = Path("screenshots")
+TOOL_RESULTS_DIR = Path("tool_results")  # what tools save, one folder per tool
 
 
 def opendatasci_temp_dir() -> Path:
-    """The folder for temporary data shared by every OpenDataSci process on this
-    machine (agent messaging), under the system temp directory. Created if missing."""
-    path = Path(tempfile.gettempdir()) / "opendatasci"
-    path.mkdir(exist_ok=True)
+    """The folder of all this user's temporary data on this machine, under the
+    system temp directory, readable only by them. Created if missing.
+
+    Sandboxed code can't read it, but for its own session's folder (see
+    :class:`~opendatasci.sandbox.desktop.DesktopSandboxPolicy`).
+
+    Raises:
+        PermissionError: If another user took the name.
+    """
+    path = Path(tempfile.gettempdir()) / f"opendatasci-{os.getuid()}"
+    path.mkdir(mode=0o700, exist_ok=True)
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+        raise PermissionError(f"{path} is not a folder of this user's: remove it")
+    if stat.S_IMODE(info.st_mode) != 0o700:
+        path.chmod(0o700)
+    return path
+
+
+def sessions_temp_dir() -> Path:
+    """The folder holding every session's own (:func:`session_temp_dir`). Created if missing."""
+    path = opendatasci_temp_dir() / SESSIONS_DIR
+    path.mkdir(mode=0o700, exist_ok=True)
     return path
 
 
 @cache
-def desktop_session_id() -> str:
-    """A short random ID for this desktop session (this process), created on first use."""
+def _process_id() -> str:
+    """A short random ID for this process, unlike its PID never used again."""
     return uuid.uuid4().hex[:8]
 
 
-def desktop_session_temp_dir() -> Path:
-    """The folder for this desktop session's own temporary data (sandbox session
-    folders, worker outputs, screenshots), so that sessions don't mix theirs:
-    ``<tmp>/opendatasci-<desktop_session_id>``. Created if missing."""
-    path = Path(tempfile.gettempdir()) / f"opendatasci-{desktop_session_id()}"
-    path.mkdir(exist_ok=True)
+def session_temp_dir(tenant_id: str, session_id: str) -> Path:
+    """The folder for the temporary data (tool results, worker outputs, sandbox
+    folders, ...) of one tenant's session in this process. Created if missing.
+
+    The agent and the workers of the session share it; no other session may read
+    it. The IDs are hashed, as a caller may take them from a request: whatever
+    they hold, two sessions never share a folder and none is outside
+    :func:`sessions_temp_dir`.
+    """
+    key = hashlib.sha256(json.dumps([tenant_id, session_id]).encode()).hexdigest()[:32]
+    path = sessions_temp_dir() / f"{_process_id()}-{key}"
+    path.mkdir(mode=0o700, exist_ok=True)
     return path
+
+
+def new_session_temp_dir() -> Path:
+    """A new folder like :func:`session_temp_dir`'s, for what runs outside any session."""
+    return Path(tempfile.mkdtemp(dir=sessions_temp_dir()))
