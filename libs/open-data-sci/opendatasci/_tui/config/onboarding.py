@@ -11,7 +11,7 @@ import os
 from typing import Iterable
 
 from opendatasci.configs import OpenDataSciConfig
-from opendatasci.models.providers import PROVIDER_SPECS, Provider, RequiredField
+from opendatasci.entities.providers import PROVIDER_SPECS, Provider, RequiredField
 
 # The four OpenDataSciConfig fields the startup wizard may need to prompt
 # for — anything not already resolved via a --config YAML file or env/.env.

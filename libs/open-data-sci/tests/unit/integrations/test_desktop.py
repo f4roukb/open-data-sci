@@ -1,19 +1,17 @@
 """Unit tests for opendatasci.integrations.desktop (the desktop's mcp.json)."""
 
 import json
-from io import StringIO
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
 import opendatasci.integrations.desktop as desktop
+from opendatasci.entities.mcp import MCPServerSpec, MCPTransport
 from opendatasci.integrations.desktop import (
     load_global_mcp_servers,
     load_named_mcp_servers,
     save_global_mcp_servers,
 )
-from opendatasci.tools.mcp import MCPServerSpec, MCPTransport
 
 # ---------------------------------------------------------------------------
 # load_global_mcp_servers / save_global_mcp_servers
@@ -53,13 +51,13 @@ class TestLoadGlobalMcpServers:
         _global_mcp_path.write_text("not valid json {{{")
         assert load_global_mcp_servers() == []
 
-    def test_prints_warning_for_malformed_json(self, _global_mcp_path: Path) -> None:
+    def test_warns_about_malformed_json(
+        self, _global_mcp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
         _global_mcp_path.parent.mkdir(parents=True)
         _global_mcp_path.write_text("not valid json")
-        captured = StringIO()
-        with patch("sys.stderr", captured):
-            load_global_mcp_servers()
-        assert "Warning" in captured.getvalue()
+        load_global_mcp_servers()
+        assert "Failed to parse" in caplog.text
 
 
 class TestSaveGlobalMcpServers:
@@ -112,6 +110,16 @@ class TestSaveGlobalMcpServers:
         assert "available_to" not in saved["a"]
         assert saved["b"]["available_to"] == "all"
         assert load_global_mcp_servers() == servers
+
+    def test_keeps_the_entries_left_out_on_load(self, _global_mcp_path: Path) -> None:
+        left_out = {"typo": {"url": "http://t", "type": "htpp"}, "stdio": {"command": "npx"}}
+        _global_mcp_path.parent.mkdir(parents=True)
+        _global_mcp_path.write_text(
+            json.dumps({"mcpServers": {**left_out, "old": {"url": "http://old"}}})
+        )
+        save_global_mcp_servers([MCPServerSpec(name="a", url="http://a")])
+        saved = json.loads(_global_mcp_path.read_text())["mcpServers"]
+        assert saved == {**left_out, "a": {"url": "http://a", "type": "http"}}
 
 
 class TestLoadNamedMcpServers:

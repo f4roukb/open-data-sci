@@ -44,7 +44,7 @@ secondary_model: gemini-3.5-flash-lite
 name: Sai
 
 # ── Workers ───────────────────────────────────────────────────────────────────
-# Maximum seconds for all spawned worker agents to finish; null disables the
+# Maximum seconds each worker the agent waits for may run; null disables the
 # timeout (workers may then hang indefinitely).
 worker_timeout_seconds: 300
 

@@ -6,7 +6,6 @@ from uuid import UUID
 from langchain_core.messages import SystemMessage
 from langchain_core.runnables import RunnableConfig
 
-from opendatasci._utils.background_tasks_utils import merge_task_updates
 from opendatasci._utils.mixins import RenderableMessageMixin
 from opendatasci.agents.chat_history import ChatHistoryBuilder
 from opendatasci.agents.states import AgentState
@@ -15,8 +14,12 @@ from opendatasci.communication.base import (
     to_agent_to_agent_message,
 )
 from opendatasci.memory.messages import AgentMessage
-from opendatasci.models.factory import _RetryRunnable
-from opendatasci.tasks.base import BackgroundTaskManagerBase, BackgroundTaskUpdate
+from opendatasci.models.factory import RetryRunnable
+from opendatasci.tasks.base import (
+    BackgroundTaskManagerBase,
+    BackgroundTaskUpdate,
+    merge_task_updates,
+)
 from opendatasci.tools.base import ToolOutputQueue
 
 BuildSystemContext = Callable[[AgentState], list[SystemMessage]]
@@ -54,7 +57,7 @@ class AgentNode(BaseNode):
 
     def __init__(
         self,
-        get_llm_with_tools: Callable[[AgentState], _RetryRunnable],
+        get_llm_with_tools: Callable[[AgentState], RetryRunnable],
         build_system_context: BuildSystemContext,
         chat_history_builder: ChatHistoryBuilder | None,
     ) -> None:

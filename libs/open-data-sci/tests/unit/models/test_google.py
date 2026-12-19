@@ -6,11 +6,11 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from opendatasci.configs import OpenDataSciConfig
+from opendatasci.entities.providers import SECONDARY_MAX_TOKENS
 from opendatasci.models.google import (
     create_gemini_model,
     create_vertexai_model,
 )
-from opendatasci.models.providers import SECONDARY_MAX_TOKENS
 
 
 @pytest.fixture

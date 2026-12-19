@@ -58,14 +58,14 @@ from opendatasci._tui.screens.startup_wizard_screen import StartupWizardScreen
 from opendatasci._tui.style import theme as _theme
 from opendatasci._utils.version import package_version
 from opendatasci.configs import OpenDataSciConfig
-from opendatasci.models.providers import Provider, RequiredField
+from opendatasci.entities.mcp import MCPServerSpec
+from opendatasci.entities.providers import Provider, RequiredField
 from opendatasci.python_env.base import BasePythonEnv
 from opendatasci.python_env.desktop import create_desktop_python_env
 from opendatasci.sandbox.desktop import (
     build_auto_install_command,
     get_system_dependency_status,
 )
-from opendatasci.tools.mcp import MCPServerSpec
 
 logger = logging.getLogger(__name__)
 

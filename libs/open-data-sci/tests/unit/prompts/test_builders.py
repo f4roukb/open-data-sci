@@ -10,7 +10,7 @@ import pytest
 from langchain_core.messages import SystemMessage
 
 from opendatasci.configs import OpenDataSciConfig
-from opendatasci.modes import AgentMode
+from opendatasci.entities.modes import AgentMode
 from opendatasci.prompts.builders import SystemContextBuilder, modes_prompt
 from opendatasci.prompts.prompt_templates import MAIN_SYSTEM_PROMPT, PLAN_MODE_SYSTEM_PROMPT
 from opendatasci.tools.modes import DEFAULT_MODES, MODE_SPECS, ModeSpec

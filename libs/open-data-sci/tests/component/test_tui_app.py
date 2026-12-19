@@ -39,7 +39,7 @@ from opendatasci._tui.chat.widgets import (
 from opendatasci._tui.screens.setup_screen import SetupScreen
 from opendatasci._tui.screens.startup_wizard_screen import StartupWizardScreen
 from opendatasci.configs import OpenDataSciConfig
-from opendatasci.models.providers import PROVIDER_SPECS, Provider
+from opendatasci.entities.providers import PROVIDER_SPECS, Provider
 from opendatasci.sandbox.desktop import SystemDependencyStatus
 
 # ---------------------------------------------------------------------------

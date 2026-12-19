@@ -12,7 +12,6 @@ from opendatasci._utils.message_utils import (
     get_final_ai_message,
     get_message_text_content,
     get_thoughts,
-    render_turn,
 )
 from opendatasci._utils.mixins import LLMDigestibleMixin
 from opendatasci._utils.pydantic_utils import (
@@ -20,7 +19,11 @@ from opendatasci._utils.pydantic_utils import (
     FrozenStrictBaseModel,
     MutableStrictBaseModel,
 )
-from opendatasci.memory.messages import get_turn_end_timestamp, get_turn_start_timestamp
+from opendatasci.memory.messages import (
+    get_turn_end_timestamp,
+    get_turn_start_timestamp,
+    render_turn,
+)
 from opendatasci.models.factory import bind_structured_output
 from opendatasci.prompts.prompt_templates import (
     CHAT_COMPACTOR_SYSTEM_PROMPT,

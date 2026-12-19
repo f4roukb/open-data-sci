@@ -19,10 +19,13 @@ from opendatasci._utils.message_utils import to_text_content_blocks
 from opendatasci.agents.agents import Agent, Invocation
 from opendatasci.agents.chat_history import ChatHistoryBuilder
 from opendatasci.agents.states import AgentState
-from opendatasci.agents.workers import SUBAGENT_TAG, WorkerAgent
+from opendatasci.agents.workers import WorkerAgent
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.context.base import BaseContextStore
 from opendatasci.context.desktop import DesktopContextStore
+from opendatasci.entities.mcp import MCPServerSpec
+from opendatasci.entities.modes import AgentMode
+from opendatasci.entities.subagents import SUBAGENT_TAG
 from opendatasci.integrations.base import BaseMCPServerStore
 from opendatasci.memory.chat_memory import ChatTurnSummary
 from opendatasci.memory.messages import (
@@ -34,13 +37,12 @@ from opendatasci.memory.messages import (
     UserMessage,
 )
 from opendatasci.memory.plans import Plan
-from opendatasci.modes import AgentMode
 from opendatasci.sandbox.base import BaseStatelessSandboxFactory
 from opendatasci.skills import BaseSkillStore
 from opendatasci.skills.base import Skill
 from opendatasci.tasks.desktop import DesktopBackgroundTaskManager
 from opendatasci.tools.factory import mode_tools
-from opendatasci.tools.mcp import MCPServerSpec, MCPTool
+from opendatasci.tools.mcp import MCPTool
 from opendatasci.tools.modes import ExitComputerUseModeTool
 from tests.unit.notebooks.test_desktop import FakeKernels
 

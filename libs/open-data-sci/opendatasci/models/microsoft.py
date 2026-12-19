@@ -4,7 +4,7 @@ from langchain_core.language_models import BaseChatModel
 from pydantic import SecretStr
 
 from opendatasci.configs import OpenDataSciConfig
-from opendatasci.models.providers import SECONDARY_MAX_TOKENS
+from opendatasci.entities.providers import SECONDARY_MAX_TOKENS
 
 # Stable routing hint for Azure OpenAI's prompt cache.  Prefix caching is
 # automatic; this key keeps repeated requests from the same session routed

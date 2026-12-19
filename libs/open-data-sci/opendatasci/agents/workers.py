@@ -23,17 +23,17 @@ from opendatasci.communication.base import (
     new_agent_id,
 )
 from opendatasci.configs import OpenDataSciConfig
+from opendatasci.entities.skills import Skill
+from opendatasci.entities.subagents import SUBAGENT_TAG
 from opendatasci.memory.messages import AgentToAgentMessage, SkillMessage
 from opendatasci.models.factory import create_model, with_retry
 from opendatasci.prompts.caching import cached_system_prompt
 from opendatasci.prompts.prompt_templates import WORKER_MESSAGING_PROMPT
-from opendatasci.skills.base import Skill
 from opendatasci.tools.base import ToolOutputQueue
 from opendatasci.tools.messaging import create_messaging_tools
 
 logger = logging.getLogger(__name__)
 
-SUBAGENT_TAG: str = "opendatasci:subagent"
 WORKER_MAX_STEPS: int = 50
 
 # Signature: (event_type, content, metadata | None) -> None

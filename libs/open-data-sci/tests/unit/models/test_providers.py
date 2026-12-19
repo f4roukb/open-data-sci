@@ -1,9 +1,10 @@
-"""Unit tests for opendatasci.models.providers: the provider table."""
+"""Unit tests for opendatasci.entities.providers: the provider table."""
 
 import pytest
 
+from opendatasci._utils.import_utils import import_function
 from opendatasci.configs import OpenDataSciConfig
-from opendatasci.models.providers import PROVIDER_SPECS, Provider, import_function
+from opendatasci.entities.providers import PROVIDER_SPECS, Provider
 
 
 def test_every_provider_has_a_spec() -> None:

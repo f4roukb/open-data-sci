@@ -2,8 +2,10 @@ import asyncio
 from pathlib import Path
 from typing import override
 
-from opendatasci.configs import BUILTIN_SKILLS_DIRECTORY, OpenDataSciMode
-from opendatasci.skills.base import SKILL_FILE, BaseSkillStore, Skill, SkillFile
+from opendatasci.configs import BUILTIN_SKILLS_DIRECTORY
+from opendatasci.entities.modes import OpenDataSciMode
+from opendatasci.entities.skills import Skill, SkillFile
+from opendatasci.skills.base import SKILL_FILE, BaseSkillStore
 
 __all__ = ["DesktopSkillStore"]
 

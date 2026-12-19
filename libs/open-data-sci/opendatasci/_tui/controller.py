@@ -68,7 +68,6 @@ from opendatasci._tui.service import OpenDataSciTuiService
 from opendatasci._tui.session import CLISessionInfo
 from opendatasci._tui.style import theme as _theme
 from opendatasci._tui.style.theme import active as theme
-from opendatasci._utils.background_tasks_utils import merge_task_updates
 from opendatasci.agents.agents import Invocation
 from opendatasci.agents.agents_factory import create_desktop_agent
 from opendatasci.agents.desktop_sessions import (
@@ -77,9 +76,10 @@ from opendatasci.agents.desktop_sessions import (
     list_desktop_conversations,
 )
 from opendatasci.configs import OpenDataSciConfig
+from opendatasci.entities.mcp import MCPServerSpec
+from opendatasci.entities.providers import PROVIDER_SPECS
 from opendatasci.integrations.desktop import load_global_mcp_servers, save_global_mcp_servers
 from opendatasci.memory.messages import MessageOrigin
-from opendatasci.models.providers import PROVIDER_SPECS
 from opendatasci.streaming import AgentStreamEvent, BaseAgentStreamEvent
 from opendatasci.streaming.events import (
     ApprovalRequiredEvent,
@@ -95,8 +95,7 @@ from opendatasci.streaming.events import (
     ToolResultEvent,
     UsageEvent,
 )
-from opendatasci.tasks.base import BackgroundTaskStatus, BackgroundTaskUpdate
-from opendatasci.tools.mcp import MCPServerSpec
+from opendatasci.tasks.base import BackgroundTaskStatus, BackgroundTaskUpdate, merge_task_updates
 
 logger = logging.getLogger(__name__)
 

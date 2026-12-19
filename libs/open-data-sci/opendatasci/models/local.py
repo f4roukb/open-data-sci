@@ -2,7 +2,7 @@ from langchain_core.language_models import BaseChatModel
 from pydantic import SecretStr
 
 from opendatasci.configs import OpenDataSciConfig
-from opendatasci.models.providers import SECONDARY_MAX_TOKENS
+from opendatasci.entities.providers import SECONDARY_MAX_TOKENS
 
 # Where each server listens by default, used when ``llm_server_base_url`` is not set.
 _OLLAMA_DEFAULT_BASE_URL = "http://localhost:11434"

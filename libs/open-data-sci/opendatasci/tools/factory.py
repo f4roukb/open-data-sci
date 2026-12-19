@@ -11,8 +11,8 @@ from opendatasci.communication.base import BaseCrossSessionCommunicationManager
 from opendatasci.computer_use import BaseComputerUseManager
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.context.base import BaseContextStore
+from opendatasci.entities.modes import AgentMode
 from opendatasci.human_inputs.human_approval import HumanApprovalManager
-from opendatasci.modes import AgentMode
 from opendatasci.notebooks.base import BaseNotebookManager
 from opendatasci.python_env.base import BasePythonEnv
 from opendatasci.sandbox.base import BaseStatelessSandbox, BaseStatelessSandboxFactory

@@ -48,7 +48,7 @@ secondary_model: gpt-6-luna
 name: Sai
 
 # ── Workers ───────────────────────────────────────────────────────────────────
-# Maximum seconds for all spawned worker agents to finish; null disables the
+# Maximum seconds each worker the agent waits for may run; null disables the
 # timeout (workers may then hang indefinitely).
 worker_timeout_seconds: 300
 

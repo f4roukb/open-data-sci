@@ -9,8 +9,8 @@ from langchain_core.messages import AIMessage, SystemMessage
 from opendatasci._utils.message_utils import get_message_text_content, to_text_content_blocks
 from opendatasci.agents.nodes import AgentNode, SynchronizationNode
 from opendatasci.agents.states import AgentState
+from opendatasci.entities.modes import AgentMode
 from opendatasci.memory.messages import AgentMessage, TaskMessage, UserMessage
-from opendatasci.modes import AgentMode
 from opendatasci.tasks.desktop import DesktopBackgroundTaskManager
 
 

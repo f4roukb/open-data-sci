@@ -17,7 +17,7 @@ from opendatasci._tui.style import theme as _theme
 from opendatasci.configs import (
     OpenDataSciConfig,
 )
-from opendatasci.models.providers import PROVIDER_SPECS, Provider, ProviderSpec, RequiredField
+from opendatasci.entities.providers import PROVIDER_SPECS, Provider, ProviderSpec, RequiredField
 
 # Staged-value key of a tool's Enabled row: TOOL_FIELD_PREFIX + tool name.
 TOOL_FIELD_PREFIX = "tool:"

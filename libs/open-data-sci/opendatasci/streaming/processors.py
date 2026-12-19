@@ -6,6 +6,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.errors import GraphBubbleUp
 
 from opendatasci._utils.message_utils import get_message_text_content
+from opendatasci.entities.subagents import SUBAGENT_TAG, TASK_TOOL_NAME
 from opendatasci.streaming.events import (
     AgentStreamEvent,
     ReasoningEvent,
@@ -19,9 +20,6 @@ from opendatasci.streaming.events import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-SUBAGENT_TAG: str = "opendatasci:subagent"
 
 
 # Regex to extract the `communication` value from a partial tool-call JSON string.
@@ -251,8 +249,6 @@ class AgentTurnStreamProcessor:
         return out
 
     def _handle_tool_call(self, tc: Any) -> list[AgentStreamEvent]:
-        from opendatasci.tools.tasks import TaskTool  # local import breaks circular dependency
-
         name = tc["name"]
         args = tc["args"] if isinstance(tc["args"], dict) else {}
         events: list[AgentStreamEvent] = []
@@ -277,7 +273,7 @@ class AgentTurnStreamProcessor:
             )
 
         # task carries task_summaries instead of a plain summary.
-        if name == TaskTool.TOOL_NAME:
+        if name == TASK_TOOL_NAME:
             tasks_arg = args.get("subtasks", [])
             task_summaries = [
                 t.get("summary", f"WorkerAgent {i + 1}")

@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, BaseMessage, SystemMessage
 
 
 def to_text_content_blocks(text: str | list[str]) -> list[dict[str, Any]]:
@@ -27,48 +27,6 @@ def get_message_text_content(msg: BaseMessage) -> str:
             if stripped := block.strip():
                 parts.append(stripped)
     return "\n".join(parts)
-
-
-def render_turn(messages: list[BaseMessage]) -> str:
-    """Render a sequence of messages (a full turn or an ongoing slice) as a readable string.
-
-    Each message type is formatted as follows:
-
-    - ``HumanMessage`` → ``User: <content>``
-    - A loaded skill → ``[SKILL LOADED: <skill>]`` or ``[SKILL FILE LOADED: <skill>/<path>]``,
-      without its content
-    - ``AIMessage`` with tool calls → ``[TOOL CALL: <name>]\\n<args>`` (one entry per call)
-    - ``AIMessage`` without tool calls → ``Agent: <text>``
-    - ``ToolMessage`` → ``[TOOL OUTPUT]\\n<content>``
-
-    Other message types are silently skipped.
-    """
-    # Imported here: the messages module imports this one.
-    from opendatasci.memory.messages import SkillMessage
-
-    parts: list[str] = []
-    for msg in messages:
-        if isinstance(msg, SkillMessage):
-            if msg.path is None:
-                parts.append(f"[SKILL LOADED: {msg.skill}]")
-            else:
-                parts.append(f"[SKILL FILE LOADED: {msg.skill}/{msg.path}]")
-        elif isinstance(msg, HumanMessage):
-            content = get_message_text_content(msg)
-            if content:
-                parts.append(f"User: {content}")
-        elif isinstance(msg, AIMessage) and msg.tool_calls:
-            for tc in msg.tool_calls:
-                args_str = str(tc.get("args", {}))
-                parts.append(f"[TOOL CALL: {tc['name']}]\n{args_str}")
-        elif isinstance(msg, AIMessage):
-            text = get_message_text_content(msg).strip()
-            if text:
-                parts.append(f"Agent: {text}")
-        elif isinstance(msg, ToolMessage):
-            content = msg.content if isinstance(msg.content, str) else str(msg.content)
-            parts.append(f"[TOOL OUTPUT]\n{content}")
-    return "\n\n".join(parts) if parts else "(no messages)"
 
 
 def prepend_messages(

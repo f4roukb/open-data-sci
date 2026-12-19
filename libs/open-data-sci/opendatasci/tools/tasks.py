@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 from opendatasci.agents.workers import WorkerAgent
 from opendatasci.communication.base import BaseCrossSessionCommunicationManager
 from opendatasci.configs import OpenDataSciConfig
+from opendatasci.entities.subagents import TASK_TOOL_NAME
 from opendatasci.prompts.prompt_templates import WORKER_SYSTEM_PROMPT
 from opendatasci.sandbox.base import BaseStatelessSandboxFactory
 from opendatasci.skills import BaseSkillStore
@@ -56,7 +57,7 @@ class TaskTool(OpenDataSciBaseTool):
         communication: str | None = None
         run_mode: RunMode = RunMode.FOREGROUND
 
-    TOOL_NAME: ClassVar[str] = "task"
+    TOOL_NAME: ClassVar[str] = TASK_TOOL_NAME
     name: str = TOOL_NAME
     description: str = """
 Spawn 1-3 independent workers to execute narrow, concrete subtasks.
@@ -138,8 +139,10 @@ Args:
         """Run a single worker subtask inside its own sandbox.
 
         *task_id* is the background task ID this worker is running under, or
-        ``None`` when running in the foreground.
+        ``None`` when running in the foreground, where ``worker_timeout_seconds``
+        limits it.
         """
+        timeout = self.datasci_config.worker_timeout_seconds if task_id is None else None
         initial_skill = None
         if subtask.skill is not None:
             initial_skill = await self.skill_store.load(subtask.skill)
@@ -212,12 +215,18 @@ Args:
             emit("task_started", subtask.summary)
 
             try:
-                return await agent.ainvoke(
-                    subtask.subtask,
-                    WORKER_SYSTEM_PROMPT,
-                    on_event=emit,
-                    initial_active_skills=[initial_skill] if initial_skill is not None else [],
-                )
+                async with asyncio.timeout(timeout) as time_limit:
+                    return await agent.ainvoke(
+                        subtask.subtask,
+                        WORKER_SYSTEM_PROMPT,
+                        on_event=emit,
+                        initial_active_skills=[initial_skill] if initial_skill is not None else [],
+                    )
+            except TimeoutError as exc:
+                exc_info = exc
+                if not time_limit.expired():
+                    raise
+                return f"Error: worker stopped after {timeout:g} seconds, before it finished."
             except asyncio.CancelledError:
                 cancelled = True
                 raise
@@ -236,13 +245,9 @@ Args:
         subtasks: list[TaskDetails],
         outer_config: RunnableConfig,
     ) -> str:
-        timeout = self.datasci_config.worker_timeout_seconds
-        results = await asyncio.wait_for(
-            asyncio.gather(
-                *[self._arun_one(i, t, None, outer_config) for i, t in enumerate(subtasks)],
-                return_exceptions=True,
-            ),
-            timeout=timeout,
+        results = await asyncio.gather(
+            *[self._arun_one(i, t, None, outer_config) for i, t in enumerate(subtasks)],
+            return_exceptions=True,
         )
 
         sections: list[str] = []

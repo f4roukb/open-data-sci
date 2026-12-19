@@ -797,24 +797,50 @@ class TestTaskTool:
         mock_store.load.assert_awaited_once_with("data-science")
 
     @pytest.mark.asyncio
-    async def test_timeout_uses_agent_config_value(self) -> None:
-        config = OpenDataSciConfig(worker_timeout_seconds=0.01)
-        tool = self._get_tool(datasci_config=config)
-        with patch(_AGENT_PATCH) as mock_agent_cls:
+    async def test_a_slow_worker_keeps_the_results_of_the_others(self) -> None:
+        tool = self._get_tool(datasci_config=OpenDataSciConfig(worker_timeout_seconds=0.05))
 
-            async def _slow_run(*args, **kwargs):
+        async def _run(task: str, *args: object, **kwargs: object) -> str:
+            if task == "Slow.":
                 await asyncio.sleep(10)
-                return "never"
+            return "finished in time"
 
-            mock_agent_cls.return_value.ainvoke = _slow_run
-            with pytest.raises(asyncio.TimeoutError):
-                await tool.ainvoke(
-                    {
-                        "subtasks": [TaskTool.TaskDetails(subtask="Slow.", summary="slow")],
-                        "summary": "s",
-                        "communication": "go",
-                    }
-                )
+        with patch(_AGENT_PATCH) as mock_agent_cls:
+            mock_agent_cls.return_value.ainvoke = _run
+            result = await tool.ainvoke(
+                {
+                    "subtasks": [
+                        TaskTool.TaskDetails(subtask="Slow.", summary="slow"),
+                        TaskTool.TaskDetails(subtask="Fast.", summary="fast"),
+                    ],
+                    "summary": "s",
+                }
+            )
+
+        slow, fast = result.split("\n\n---\n\n")
+        assert "Error: worker stopped after 0.05 seconds" in slow
+        assert "finished in time" in fast
+
+    async def test_a_worker_past_the_timeout_is_reported_as_failed(self) -> None:
+        tool = self._get_tool(datasci_config=OpenDataSciConfig(worker_timeout_seconds=0.01))
+
+        async def _slow(*args: object, **kwargs: object) -> None:
+            await asyncio.sleep(10)
+
+        with (
+            patch(_AGENT_PATCH) as mock_agent_cls,
+            patch("opendatasci.tools.tasks.adispatch_custom_event", AsyncMock()) as dispatch,
+        ):
+            mock_agent_cls.return_value.ainvoke = _slow
+            await tool.ainvoke(
+                {"subtasks": [TaskTool.TaskDetails(subtask="S.", summary="s")], "summary": "s"}
+            )
+            await asyncio.sleep(0)
+
+        done = [
+            c.args[1] for c in dispatch.call_args_list if c.args[1]["event_type"] == "task_done"
+        ]
+        assert [event["success"] for event in done] == [False]
 
 
 class TestRunMode:

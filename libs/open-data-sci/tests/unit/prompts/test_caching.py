@@ -5,7 +5,7 @@ The Anthropic and Bedrock formats are tested in test_anthropic and test_aws.
 
 import pytest
 
-from opendatasci.models.providers import Provider
+from opendatasci.entities.providers import Provider
 from opendatasci.prompts.caching import cached_system_prompt
 
 _PROMPT = "system prompt body"

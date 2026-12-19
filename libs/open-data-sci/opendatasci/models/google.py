@@ -3,7 +3,7 @@ from typing import cast
 from langchain_core.language_models import BaseChatModel
 
 from opendatasci.configs import OpenDataSciConfig
-from opendatasci.models.providers import SECONDARY_MAX_TOKENS
+from opendatasci.entities.providers import SECONDARY_MAX_TOKENS
 
 
 def create_gemini_model(config: OpenDataSciConfig, *, secondary: bool = False) -> BaseChatModel:

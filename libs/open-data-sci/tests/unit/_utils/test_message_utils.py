@@ -6,10 +6,15 @@ from opendatasci._utils.message_utils import (
     get_message_text_content,
     get_thoughts,
     prepend_messages,
-    render_turn,
     to_text_content_blocks,
 )
-from opendatasci.memory.messages import AgentMessage, SkillMessage, UserMessage, is_ongoing_turn
+from opendatasci.memory.messages import (
+    AgentMessage,
+    SkillMessage,
+    UserMessage,
+    is_ongoing_turn,
+    render_turn,
+)
 from opendatasci.skills.base import Skill, SkillFile
 
 # ---------------------------------------------------------------------------

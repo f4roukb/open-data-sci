@@ -14,7 +14,7 @@ from opendatasci._tui.config.config_tree import (
     initial_values,
 )
 from opendatasci.configs import OpenDataSciConfig
-from opendatasci.models.providers import PROVIDER_SPECS, Provider
+from opendatasci.entities.providers import PROVIDER_SPECS, Provider
 
 
 def _options(provider: Provider) -> list[str]:

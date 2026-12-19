@@ -24,9 +24,9 @@ from langchain_core.outputs import ChatGenerationChunk
 from pydantic import SecretStr
 
 from opendatasci.configs import OpenDataSciConfig
+from opendatasci.entities.providers import SECONDARY_MAX_TOKENS
 from opendatasci.models import aws, google, microsoft, openai
 from opendatasci.models import local as local_models
-from opendatasci.models.providers import SECONDARY_MAX_TOKENS
 
 
 @pytest.fixture

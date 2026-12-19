@@ -8,8 +8,9 @@ from opendatasci.agents.agents import Agent
 from opendatasci.agents.desktop_sessions import desktop_tenant_id, open_desktop_checkpointer
 from opendatasci.communication.desktop import DesktopCrossSessionCommunicationManager
 from opendatasci.computer_use import create_computer_use_manager
-from opendatasci.configs import OpenDataSciConfig, OpenDataSciMode
+from opendatasci.configs import OpenDataSciConfig
 from opendatasci.context.desktop import DesktopContextStore
+from opendatasci.entities.modes import OpenDataSciMode
 from opendatasci.integrations.base import StaticMCPServerStore
 from opendatasci.notebooks.desktop import DesktopIPythonNotebookManager
 from opendatasci.python_env.desktop import create_desktop_python_env

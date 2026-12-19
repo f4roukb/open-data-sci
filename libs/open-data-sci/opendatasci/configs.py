@@ -1,15 +1,15 @@
 """Configuration for OpenDataSci."""
 
 import logging
-from enum import StrEnum
 from pathlib import Path
 from typing import List, Mapping
 
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from opendatasci.models.providers import PROVIDER_SPECS, Provider
-from opendatasci.tools.mcp import MCPServerSpec
+from opendatasci.entities.mcp import MCPServerSpec
+from opendatasci.entities.modes import OpenDataSciMode
+from opendatasci.entities.providers import PROVIDER_SPECS, Provider
 
 __all__ = ["OpenDataSciConfig", "OpenDataSciMode"]
 
@@ -18,17 +18,6 @@ logger = logging.getLogger(__name__)
 ENV_PREFIX = "OPENDATASCI_"
 """Starts the environment variables of the settings that have no vendor name of
 their own, so they don't clash with the host app's."""
-
-
-class OpenDataSciMode(StrEnum):
-    """Where an agent runs. A skill can be restricted to some modes
-    (``metadata.opendatasci-modes``), and a skill store built for a mode offers
-    only the skills available in it."""
-
-    # On the user's own machine (the TUI, a script, a notebook): see create_desktop_agent.
-    DESKTOP = "desktop"
-    # Served to others from a hosted deployment.
-    CLOUD = "cloud"
 
 
 BUILTIN_SKILLS_DIRECTORY = Path(__file__).resolve().parent / "resources" / "skills"
@@ -110,9 +99,10 @@ class OpenDataSciConfig(BaseSettings):
         builtin_skills_directory: Path to the built-in skills bundled with
                          the package.  Override only if you need to replace
                          the defaults entirely.
-        worker_timeout_seconds: Maximum seconds to wait for all spawned
-                         workers to finish.  ``None`` disables the timeout.
-                         Defaults to ``300.0`` (5 minutes).
+        worker_timeout_seconds: Maximum seconds each worker the agent waits
+                         for may run; the results of the others are kept.
+                         ``None`` disables the timeout.  Defaults to ``300.0``
+                         (5 minutes).
         autocompaction_threshold: Token count after which the agent's
                          context is compacted mid-turn (during a single turn's
                          reasoning/acting loop).  Must be strictly positive.

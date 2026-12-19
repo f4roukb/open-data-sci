@@ -6,8 +6,8 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from opendatasci._utils.streaming_utils import format_stream_error
+from opendatasci.entities.subagents import SUBAGENT_TAG
 from opendatasci.streaming import AgentTurnStreamProcessor
-from opendatasci.streaming.processors import SUBAGENT_TAG
 
 # ---------------------------------------------------------------------------
 # format_stream_error

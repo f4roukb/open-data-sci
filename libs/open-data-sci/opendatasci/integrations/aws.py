@@ -9,8 +9,8 @@ from botocore.exceptions import ClientError
 
 from opendatasci._utils.aws_utils import aws_call, aws_client
 from opendatasci._utils.s3_utils import is_missing_key
-from opendatasci.integrations.base import BaseMCPServerStore
-from opendatasci.tools.mcp import MCPServerSpec, parse_mcp_servers
+from opendatasci.entities.mcp import MCPServerSpec
+from opendatasci.integrations.base import BaseMCPServerStore, parse_mcp_servers
 
 __all__ = ["S3MCPServerStore"]
 

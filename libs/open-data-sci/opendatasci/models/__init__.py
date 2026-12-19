@@ -1,3 +1,3 @@
-from opendatasci.models.providers import Provider
+from opendatasci.entities.providers import Provider
 
 __all__ = ["Provider"]

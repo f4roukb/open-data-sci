@@ -16,7 +16,7 @@ from langchain_core.messages import AIMessage
 
 from opendatasci.agents.agents import Invocation
 from opendatasci.agents.states import AgentState
-from opendatasci.modes import AgentMode
+from opendatasci.entities.modes import AgentMode
 
 
 def _ai_with_tool_call(name: str, args: dict, call_id: str = "call_1") -> AIMessage:

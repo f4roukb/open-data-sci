@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Awaitable, Callable, Protocol
 
 if TYPE_CHECKING:
     from opendatasci._tui.config.config_tree import ConfigNode
-    from opendatasci.tools.mcp import MCPServerSpec
+    from opendatasci.entities.mcp import MCPServerSpec
 
 
 class SubmitAction(str, Enum):

@@ -1,13 +1,9 @@
 """The agent's tools: what adding your own takes."""
 
-from opendatasci.modes import AgentMode
+from opendatasci.entities.mcp import MCPAudience, MCPServerSpec, MCPTransport
+from opendatasci.entities.modes import AgentMode
 from opendatasci.tools.base import (
     ToolOutputQueue,
-)
-from opendatasci.tools.mcp import (
-    MCPAudience,
-    MCPServerSpec,
-    MCPTransport,
 )
 
 __all__ = [

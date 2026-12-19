@@ -6,9 +6,9 @@ from langchain_core.utils.function_calling import convert_to_openai_tool
 from langgraph.types import Command
 
 from opendatasci.agents.states import AgentState
+from opendatasci.entities.modes import AgentMode
 from opendatasci.memory.messages import SkillMessage
 from opendatasci.memory.plans import Plan
-from opendatasci.modes import AgentMode
 from opendatasci.skills.desktop import DesktopSkillStore
 from opendatasci.tools.base import ToolOutputQueue
 from opendatasci.tools.modes import (

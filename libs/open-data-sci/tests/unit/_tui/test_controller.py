@@ -25,8 +25,8 @@ from opendatasci._tui.style import theme as _theme
 from opendatasci.agents.agents import Invocation
 from opendatasci.agents.desktop_sessions import DesktopConversation
 from opendatasci.configs import OpenDataSciConfig
+from opendatasci.entities.providers import PROVIDER_SPECS, Provider
 from opendatasci.memory.messages import MessageOrigin
-from opendatasci.models.providers import PROVIDER_SPECS, Provider
 from opendatasci.streaming import (
     AgentStreamEvent,
     ApprovalRequiredEvent,

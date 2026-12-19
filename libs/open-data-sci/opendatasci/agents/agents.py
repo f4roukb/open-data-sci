@@ -35,6 +35,8 @@ from opendatasci.communication.base import BaseCrossSessionCommunicationManager,
 from opendatasci.computer_use import BaseComputerUseManager
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.context.base import BaseContextStore
+from opendatasci.entities.mcp import MCPServerSpec
+from opendatasci.entities.modes import AgentMode
 from opendatasci.integrations.base import BaseMCPServerStore
 from opendatasci.memory.chat_memory import ChatHistoryCompactor, ChatTurnSummary
 from opendatasci.memory.messages import (
@@ -45,12 +47,11 @@ from opendatasci.memory.messages import (
 )
 from opendatasci.memory.turn_memory import TurnRewinder
 from opendatasci.models.factory import (
-    _RetryRunnable,
+    RetryRunnable,
     create_model,
     create_secondary_model,
     with_retry,
 )
-from opendatasci.modes import AgentMode
 from opendatasci.notebooks.base import BaseNotebookManager
 from opendatasci.prompts.builders import SystemContextBuilder
 from opendatasci.python_env.base import BasePythonEnv
@@ -72,7 +73,7 @@ from opendatasci.tools.factory import (
     toggleable_tools,
     without_disabled_tools,
 )
-from opendatasci.tools.mcp import MCPServerSpec, MCPTool, discover_mcp_tools
+from opendatasci.tools.mcp import MCPTool, discover_mcp_tools
 from opendatasci.tools.modes import MODE_SPECS, available_modes
 from opendatasci.workspace.base import BaseWorkspace
 
@@ -430,7 +431,7 @@ class Agent(BaseOpenDataSciAgent):
         """The compiled LangGraph graph that runs the agent's turns."""
         return self._graph
 
-    def _get_active_llm_with_tools(self, state: AgentState) -> _RetryRunnable:
+    def _get_active_llm_with_tools(self, state: AgentState) -> RetryRunnable:
         return self._llms_by_mode[state.mode]
 
     def _build_system_context(self, state: AgentState) -> list[SystemMessage]:

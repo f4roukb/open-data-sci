@@ -70,7 +70,7 @@ config = OpenDataSciConfig.from_yaml("opendatasci_config.yaml")
 |-------|---------|---------|-------------|
 | `name` | `OPENDATASCI_NAME` | `"Sai"` | Agent display name, injected into all system prompts |
 | `autocompaction_threshold` | `OPENDATASCI_AUTOCOMPACTION_THRESHOLD` | `250000` | Token count after which the agent's context is compacted mid-turn |
-| `worker_timeout_seconds` | `OPENDATASCI_WORKER_TIMEOUT_SECONDS` | `300.0` | Max seconds for all spawned workers to finish (`null` = no timeout) |
+| `worker_timeout_seconds` | `OPENDATASCI_WORKER_TIMEOUT_SECONDS` | `300.0` | Max seconds each worker the agent waits for may run (`null` = no timeout) |
 
 ### Skills
 

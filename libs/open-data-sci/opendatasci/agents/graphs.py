@@ -10,7 +10,7 @@ from opendatasci._utils.message_utils import is_final_ai_message
 from opendatasci.agents.chat_history import ChatHistoryBuilder
 from opendatasci.agents.nodes import AgentNode, BaseNode, BuildSystemContext
 from opendatasci.agents.states import AgentState
-from opendatasci.models.factory import _RetryRunnable
+from opendatasci.models.factory import RetryRunnable
 
 AgentCompiledGraph = CompiledStateGraph[AgentState, Any, AgentState, AgentState]
 
@@ -50,7 +50,7 @@ class AgentGraphFactory:
     def __init__(
         self,
         *,
-        get_llm_with_tools: Callable[[AgentState], _RetryRunnable],
+        get_llm_with_tools: Callable[[AgentState], RetryRunnable],
         tools: list[BaseTool],
         synchronization_node: BaseNode | None,
         build_system_context: BuildSystemContext,
@@ -83,7 +83,7 @@ class WorkerGraphFactory:
     def __init__(
         self,
         *,
-        llm_with_tools: _RetryRunnable,
+        llm_with_tools: RetryRunnable,
         tools: list[BaseTool],
         build_system_context: BuildSystemContext,
         synchronization_node: BaseNode | None = None,

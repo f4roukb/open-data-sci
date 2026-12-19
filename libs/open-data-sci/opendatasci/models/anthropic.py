@@ -3,7 +3,7 @@ from typing import Any
 from langchain_core.language_models import BaseChatModel
 
 from opendatasci.configs import OpenDataSciConfig
-from opendatasci.models.providers import SECONDARY_MAX_TOKENS
+from opendatasci.entities.providers import SECONDARY_MAX_TOKENS
 
 # Only Claude 5.5-generation models (Opus / Sonnet / Haiku 5.5, Fable 5.2) are
 # supported.  All of them share the same request surface:

@@ -1,7 +1,7 @@
 """Slash command registry and display-text formatters for the OpenDataSci TUI."""
 
 from opendatasci.configs import OpenDataSciConfig
-from opendatasci.models.providers import PROVIDER_SPECS, Provider
+from opendatasci.entities.providers import PROVIDER_SPECS, Provider
 
 SLASH_COMMANDS: list[str] = [
     "/cancel-all-messages",

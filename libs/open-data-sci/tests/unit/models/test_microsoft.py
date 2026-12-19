@@ -6,12 +6,12 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from opendatasci.configs import OpenDataSciConfig
+from opendatasci.entities.providers import SECONDARY_MAX_TOKENS
 from opendatasci.models.microsoft import (
     _ENTRA_TOKEN_SCOPE,
     _PROMPT_CACHE_KEY,
     create_azure_model,
 )
-from opendatasci.models.providers import SECONDARY_MAX_TOKENS
 
 _ENDPOINT = "https://my-resource.openai.azure.com"
 _V1_BASE_URL = "https://my-resource.openai.azure.com/openai/v1/"

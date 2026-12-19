@@ -12,8 +12,8 @@ from textual.widgets import Input, ListItem, OptionList, Static
 from opendatasci._tui.config.config_tree import ConfigLeaf, ConfigNode, ConfigOption
 from opendatasci._tui.screens.config_screen import ConfigScreen
 from opendatasci._tui.style import theme
-from opendatasci.modes import AgentMode
-from opendatasci.tools.mcp import MCPServerSpec
+from opendatasci.entities.mcp import MCPServerSpec
+from opendatasci.entities.modes import AgentMode
 
 
 class Host(App[None]):

@@ -5,8 +5,8 @@ from langchain_core.messages import AIMessageChunk
 from langchain_core.outputs import ChatGenerationChunk
 
 from opendatasci.configs import OpenDataSciConfig
+from opendatasci.entities.providers import SECONDARY_MAX_TOKENS
 from opendatasci.models.anthropic import ADAPTIVE_THINKING_NO_DISPLAY
-from opendatasci.models.providers import SECONDARY_MAX_TOKENS
 
 _BedrockBase: type[BaseChatModel] | None
 try:

@@ -1,7 +1,7 @@
 from langchain_core.language_models import BaseChatModel
 
 from opendatasci.configs import OpenDataSciConfig
-from opendatasci.models.providers import SECONDARY_MAX_TOKENS
+from opendatasci.entities.providers import SECONDARY_MAX_TOKENS
 
 # Stable routing hint passed via OpenAI's `prompt_cache_key`. Caching itself is
 # automatic for prompts >= 1024 tokens; this key just ensures repeated requests

@@ -8,13 +8,13 @@ from langgraph.types import Interrupt
 
 from opendatasci._utils.message_utils import is_final_ai_message
 from opendatasci.agents.chat_history import CHAT_MAX_TURN_SUMMARIES as MAX_TURN_SUMMARIES
+from opendatasci.entities.modes import AgentMode
+from opendatasci.entities.skills import Skill, SkillFile
 from opendatasci.memory.chat_memory import (
     ChatHistoryCompaction,
     ChatTurnSummary,
 )
 from opendatasci.memory.plans import Plan
-from opendatasci.modes import AgentMode
-from opendatasci.skills.base import Skill, SkillFile
 
 
 def _reduce_turn_summaries(

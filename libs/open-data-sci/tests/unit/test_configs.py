@@ -13,8 +13,8 @@ from opendatasci.configs import (
     OpenDataSciConfig,
     OpenDataSciMode,
 )
-from opendatasci.models.providers import PROVIDER_SPECS, Provider
-from opendatasci.tools.mcp import MCPServerSpec
+from opendatasci.entities.mcp import MCPServerSpec
+from opendatasci.entities.providers import PROVIDER_SPECS, Provider
 
 # ---------------------------------------------------------------------------
 # Basic construction and defaults

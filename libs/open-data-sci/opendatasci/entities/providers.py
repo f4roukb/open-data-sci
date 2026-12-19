@@ -8,9 +8,7 @@ the rest from the entry.
 
 from dataclasses import dataclass
 from enum import StrEnum, auto
-from importlib import import_module
 from types import MappingProxyType
-from typing import Any
 
 SECONDARY_MAX_TOKENS = 4000
 """Caps a secondary model's output: its answers are short, but reasoning models
@@ -157,9 +155,3 @@ PROVIDER_SPECS: MappingProxyType[Provider, ProviderSpec] = MappingProxyType(
         ),
     }
 )
-
-
-def import_function(path: str) -> Any:
-    """The function a :class:`ProviderSpec` names as ``"module:function"``."""
-    module, name = path.split(":")
-    return getattr(import_module(module), name)

@@ -1,6 +1,6 @@
 """The agent's modes: what each one has, and the tools to enter and leave them.
 
-Adding a mode takes an :class:`~opendatasci.modes.AgentMode` member, its exit tool
+Adding a mode takes an :class:`~opendatasci.entities.modes.AgentMode` member, its exit tool
 (each returns different data: the plan, the review) and its entry in
 :data:`MODE_SPECS`. The tools it offers, its prompt and the MCP servers' settings
 follow from the entry.
@@ -19,9 +19,9 @@ from langgraph.types import Command
 from pydantic import BaseModel, ConfigDict, WithJsonSchema, model_validator
 
 from opendatasci.agents.states import AgentState
+from opendatasci.entities.modes import AgentMode
 from opendatasci.memory.messages import SkillMessage
 from opendatasci.memory.plans import Plan
-from opendatasci.modes import AgentMode
 from opendatasci.prompts.prompt_templates import (
     COMPUTER_USE_MODE_PROMPT,
     COMPUTER_USE_MODE_SUMMARY,

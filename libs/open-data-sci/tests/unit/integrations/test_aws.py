@@ -8,8 +8,8 @@ import boto3
 import pytest
 from moto import mock_aws
 
+from opendatasci.entities.mcp import MCPServerSpec, MCPTransport
 from opendatasci.integrations.aws import S3MCPServerStore
-from opendatasci.tools.mcp import MCPServerSpec, MCPTransport
 
 _BUCKET = "test-bucket"
 

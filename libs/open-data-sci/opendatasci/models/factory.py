@@ -9,9 +9,10 @@ from typing import Any
 
 from langchain_core.language_models import BaseChatModel
 
+from opendatasci._utils.import_utils import import_function
 from opendatasci.configs import OpenDataSciConfig
+from opendatasci.entities.providers import PROVIDER_SPECS
 from opendatasci.models._rejections import API_REJECTION_LOGGER, is_transient_error
-from opendatasci.models.providers import PROVIDER_SPECS, import_function
 
 _LOG = logging.getLogger(__name__)
 
@@ -19,7 +20,7 @@ _MAX_RETRY_WAIT = 60.0
 _DEFAULT_MAX_ATTEMPTS = 5
 
 
-class _RetryRunnable:
+class RetryRunnable:
     """Wraps a LangChain Runnable, retrying transient errors with exponential backoff."""
 
     def __init__(self, runnable: Any, max_attempts: int = _DEFAULT_MAX_ATTEMPTS) -> None:
@@ -45,9 +46,9 @@ class _RetryRunnable:
                     raise
 
 
-def with_retry(runnable: Any, max_attempts: int = _DEFAULT_MAX_ATTEMPTS) -> _RetryRunnable:
+def with_retry(runnable: Any, max_attempts: int = _DEFAULT_MAX_ATTEMPTS) -> RetryRunnable:
     """Wrap *runnable* so that transient LLM errors are retried with exponential backoff."""
-    return _RetryRunnable(runnable, max_attempts=max_attempts)
+    return RetryRunnable(runnable, max_attempts=max_attempts)
 
 
 def bind_structured_output(llm: BaseChatModel, schema: type[Any], **kwargs: Any) -> Any:

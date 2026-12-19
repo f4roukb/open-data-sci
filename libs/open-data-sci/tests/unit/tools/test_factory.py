@@ -10,8 +10,9 @@ from langchain_core.tools import BaseTool
 from opendatasci.communication import BaseCrossSessionCommunicationManager
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.context.base import BaseContextStore
+from opendatasci.entities.mcp import MCPServerSpec
+from opendatasci.entities.modes import AgentMode
 from opendatasci.human_inputs.human_approval import HumanApprovalBaseManager
-from opendatasci.modes import AgentMode
 from opendatasci.python_env.base import BasePythonEnv
 from opendatasci.sandbox.base import BaseStatelessSandbox, BaseStatelessSandboxFactory
 from opendatasci.skills.base import BaseSkillStore
@@ -25,7 +26,7 @@ from opendatasci.tools.factory import (
     toggleable_tools,
     without_disabled_tools,
 )
-from opendatasci.tools.mcp import MCPServerSpec, MCPTool, _build_args_model
+from opendatasci.tools.mcp import MCPTool, _build_args_model
 from opendatasci.tools.notebooks import NOTEBOOK_TOOL_NAMES
 from opendatasci.workspace.base import BaseWorkspace
 from tests.unit.computer_use.test_base import FakeComputer

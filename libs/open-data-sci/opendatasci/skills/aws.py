@@ -6,8 +6,9 @@ from botocore.exceptions import ClientError
 
 from opendatasci._utils.aws_utils import aws_call, aws_client
 from opendatasci._utils.s3_utils import is_missing_key, normalize_key
-from opendatasci.configs import OpenDataSciMode
-from opendatasci.skills.base import SKILL_FILE, BaseSkillStore, Skill, SkillFile
+from opendatasci.entities.modes import OpenDataSciMode
+from opendatasci.entities.skills import Skill, SkillFile
+from opendatasci.skills.base import SKILL_FILE, BaseSkillStore
 
 __all__ = ["S3SkillStore"]
 

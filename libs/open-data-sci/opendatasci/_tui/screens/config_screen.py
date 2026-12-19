@@ -30,14 +30,10 @@ from textual.widgets.option_list import Option
 
 from opendatasci._tui.config.config_tree import ConfigLeaf, ConfigNode, ConfigOption, diff_values
 from opendatasci._tui.style.theme import active as theme
+from opendatasci.entities.mcp import MCPAudience, MCPServerSpec, MCPTransport
+from opendatasci.entities.modes import AgentMode
 from opendatasci.integrations.desktop import load_named_mcp_servers
-from opendatasci.modes import AgentMode
-from opendatasci.tools.mcp import (
-    MCPAudience,
-    MCPServerSpec,
-    MCPTransport,
-    check_mcp_server,
-)
+from opendatasci.tools.mcp import check_mcp_server
 from opendatasci.tools.modes import MODE_SPECS
 
 _SAVE = "Save changes"

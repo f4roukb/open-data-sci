@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from opendatasci.modes import AgentMode
+from opendatasci.entities.modes import AgentMode
 from opendatasci.tools.modes import MODE_SPECS
 
 

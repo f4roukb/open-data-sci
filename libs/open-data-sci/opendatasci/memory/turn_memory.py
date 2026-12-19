@@ -7,12 +7,12 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 from langchain_core.messages.utils import count_tokens_approximately
 from pydantic import BaseModel
 
-from opendatasci._utils.message_utils import render_turn
 from opendatasci.memory.messages import (
     SkillMessage,
     TaskMessage,
     ToolOutputMessage,
     is_ongoing_turn,
+    render_turn,
 )
 from opendatasci.models.factory import bind_structured_output
 from opendatasci.prompts.prompt_templates import MIDTURN_COMPACTOR_SYSTEM_PROMPT

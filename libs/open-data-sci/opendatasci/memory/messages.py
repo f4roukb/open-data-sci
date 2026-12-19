@@ -2,17 +2,15 @@
 
 from datetime import datetime
 from enum import StrEnum, auto
-from typing import TYPE_CHECKING, Any, final
+from typing import Any, final
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from pydantic import Field, field_validator
 
 from opendatasci._utils.datetime_utils import datetime_now, to_local_timezone
-from opendatasci._utils.message_utils import get_final_ai_message
+from opendatasci._utils.message_utils import get_final_ai_message, get_message_text_content
 from opendatasci._utils.mixins import RenderableMessageMixin
-
-if TYPE_CHECKING:
-    from opendatasci.skills.base import Skill, SkillFile
+from opendatasci.entities.skills import Skill, SkillFile
 
 __all__ = [
     "AgentMessage",
@@ -217,10 +215,6 @@ class SkillMessage(HumanMessage, RenderableMessageMixin["SkillMessage"]):
     @classmethod
     def of(cls, loaded: "Skill | SkillFile") -> "SkillMessage":
         """The message giving the model *loaded*."""
-        # Imported here: skills import the config, which imports the tools,
-        # which import these messages.
-        from opendatasci.skills.base import Skill
-
         if isinstance(loaded, Skill):
             text = f'<skill name="{loaded.name}">\n{loaded.content}\n</skill>'
             return cls(content=[{"type": "text", "text": text}], skill=loaded.name)
@@ -363,3 +357,42 @@ def get_turn_start_timestamp(turn_messages: list[BaseMessage]) -> datetime:
 def get_turn_end_timestamp(turn_messages: list[BaseMessage]) -> datetime | None:
     final_ai = get_final_ai_message(turn_messages)
     return final_ai.created_at if isinstance(final_ai, AgentMessage) else None
+
+
+def render_turn(messages: list[BaseMessage]) -> str:
+    """Render a sequence of messages (a full turn or an ongoing slice) as a readable string.
+
+    Each message type is formatted as follows:
+
+    - ``HumanMessage`` → ``User: <content>``
+    - A loaded skill → ``[SKILL LOADED: <skill>]`` or ``[SKILL FILE LOADED: <skill>/<path>]``,
+      without its content
+    - ``AIMessage`` with tool calls → ``[TOOL CALL: <name>]\\n<args>`` (one entry per call)
+    - ``AIMessage`` without tool calls → ``Agent: <text>``
+    - ``ToolMessage`` → ``[TOOL OUTPUT]\\n<content>``
+
+    Other message types are silently skipped.
+    """
+    parts: list[str] = []
+    for msg in messages:
+        if isinstance(msg, SkillMessage):
+            if msg.path is None:
+                parts.append(f"[SKILL LOADED: {msg.skill}]")
+            else:
+                parts.append(f"[SKILL FILE LOADED: {msg.skill}/{msg.path}]")
+        elif isinstance(msg, HumanMessage):
+            content = get_message_text_content(msg)
+            if content:
+                parts.append(f"User: {content}")
+        elif isinstance(msg, AIMessage) and msg.tool_calls:
+            for tc in msg.tool_calls:
+                args_str = str(tc.get("args", {}))
+                parts.append(f"[TOOL CALL: {tc['name']}]\n{args_str}")
+        elif isinstance(msg, AIMessage):
+            text = get_message_text_content(msg).strip()
+            if text:
+                parts.append(f"Agent: {text}")
+        elif isinstance(msg, ToolMessage):
+            content = msg.content if isinstance(msg.content, str) else str(msg.content)
+            parts.append(f"[TOOL OUTPUT]\n{content}")
+    return "\n\n".join(parts) if parts else "(no messages)"

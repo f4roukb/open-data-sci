@@ -1,6 +1,7 @@
 from typing import Any
 
-from opendatasci.models.providers import PROVIDER_SPECS, Provider, import_function
+from opendatasci._utils.import_utils import import_function
+from opendatasci.entities.providers import PROVIDER_SPECS, Provider
 
 
 def cached_system_prompt(prompt: str, provider: Provider) -> str | list[dict[str, Any]]:

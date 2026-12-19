@@ -6,11 +6,11 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from opendatasci.configs import OpenDataSciConfig
+from opendatasci.entities.providers import SECONDARY_MAX_TOKENS
 from opendatasci.models.openai import (
     _PROMPT_CACHE_KEY,
     create_openai_model,
 )
-from opendatasci.models.providers import SECONDARY_MAX_TOKENS
 
 
 @pytest.fixture
