@@ -27,7 +27,8 @@ from opendatasci.sandbox.base import (
     SandboxExecResult,
 )
 from opendatasci.skills.desktop import DesktopSkillStore
-from opendatasci.tasks.desktop import DesktopBackgroundTaskManager
+from opendatasci.tasks.desktop import DesktopBackgroundTaskDetailsStore
+from opendatasci.tasks.manager import BackgroundTaskManager
 from opendatasci.tools.base import ToolOutputQueue
 from opendatasci.tools.factory import create_agent_tools
 from opendatasci.workspace.desktop import DesktopWorkspace
@@ -201,7 +202,7 @@ async def _build_entered_service(
     factory = _StubSandboxFactory(sandbox)
     context_store = DesktopContextStore(workspace_path)
     skill_store = DesktopSkillStore()
-    task_manager = DesktopBackgroundTaskManager()
+    task_manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
     session_id = "testsess"
 
     coding_llm = MagicMock()

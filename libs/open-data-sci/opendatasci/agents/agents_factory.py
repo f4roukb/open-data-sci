@@ -24,7 +24,8 @@ from opendatasci.python_env.desktop import create_desktop_python_env
 from opendatasci.sandbox.desktop import DesktopSandboxFactory
 from opendatasci.skills.desktop import DesktopSkillStore
 from opendatasci.tasks.base import BackgroundTaskUpdate
-from opendatasci.tasks.desktop import DesktopBackgroundTaskManager, worker_outputs_dir
+from opendatasci.tasks.desktop import DesktopBackgroundTaskDetailsStore, worker_outputs_dir
+from opendatasci.tasks.manager import BackgroundTaskManager
 from opendatasci.workspace.base import OPENDATASCI_DIRNAME
 from opendatasci.workspace.desktop import WORKSPACE_SKILLS_DIRNAME, DesktopWorkspace
 
@@ -87,8 +88,8 @@ def create_desktop_agent(
         tenant_id=tenant_id,
         context_store=DesktopContextStore(workspace_path=directory),
         skill_store=DesktopSkillStore(skill_directories, mode=OpenDataSciMode.DESKTOP),
-        background_task_manager=DesktopBackgroundTaskManager(
-            output_root=worker_outputs_dir(session_id),
+        background_task_manager=BackgroundTaskManager(
+            DesktopBackgroundTaskDetailsStore(output_root=worker_outputs_dir(session_id)),
             updates_inbox=DesktopInbox(
                 temp_dir / TASK_UPDATES_INBOX_DIR, TypeAdapter(BackgroundTaskUpdate)
             ),

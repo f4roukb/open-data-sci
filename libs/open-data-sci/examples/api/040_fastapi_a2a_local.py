@@ -31,7 +31,8 @@ from opendatasci.configs import OpenDataSciMode
 from opendatasci.context.desktop import DesktopContextStore
 from opendatasci.sandbox.desktop import DesktopSandboxFactory
 from opendatasci.skills.desktop import DesktopSkillStore
-from opendatasci.tasks.desktop import DesktopBackgroundTaskManager
+from opendatasci.tasks.desktop import DesktopBackgroundTaskDetailsStore
+from opendatasci.tasks import BackgroundTaskManager
 from opendatasci.workspace.desktop import DesktopWorkspace
 
 RPC_URL = "/a2a"
@@ -62,7 +63,7 @@ def build_agent(tenant: str, context_id: str) -> Agent:
         tenant_id=tenant,
         context_store=DesktopContextStore(workspace_dir),
         skill_store=skill_store,
-        background_task_manager=DesktopBackgroundTaskManager(),
+        background_task_manager=BackgroundTaskManager(DesktopBackgroundTaskDetailsStore()),
         sandbox_factory=sandbox_factory,
         checkpointer=checkpointer,
         config=config,

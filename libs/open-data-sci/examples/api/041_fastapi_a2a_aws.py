@@ -7,7 +7,7 @@ request and nothing is written to local disk:
     workspace        S3             S3Workspace
     skills           S3             S3SkillStore (+ the built-in skills)
     dataset context  DynamoDB       DynamoDBContextStore
-    background tasks DynamoDB (+S3) DynamoDBBackgroundTaskManager
+    background tasks DynamoDB (+S3) DynamoDBBackgroundTaskDetailsStore
     conversations    DynamoDB       DynamoDBSaver (keyed by tenant and contextId)
     code execution   AgentCore      AgentCoreSandboxFactory
     MCP servers      S3 (+secrets)  S3MCPServerStore
@@ -49,7 +49,8 @@ from opendatasci.integrations.aws import S3MCPServerStore
 from opendatasci.sandbox.aws import AgentCoreSandboxFactory
 from opendatasci.skills.aws import S3SkillStore
 from opendatasci.skills.desktop import DesktopSkillStore
-from opendatasci.tasks.aws import DynamoDBBackgroundTaskManager
+from opendatasci.tasks import BackgroundTaskManager
+from opendatasci.tasks.aws import DynamoDBBackgroundTaskDetailsStore
 from opendatasci.workspace.aws import S3Workspace
 
 RPC_URL = "/a2a"
@@ -111,13 +112,15 @@ def build_agent(tenant: str, context_id: str) -> Agent:
             fallback=DesktopSkillStore(),  # the built-in skills
             mode=OpenDataSciMode.CLOUD,  # hides desktop-only skills
         ),
-        background_task_manager=DynamoDBBackgroundTaskManager(
-            table_name=os.environ["ODS_TASKS_TABLE"],
-            tenant_id=tenant,
-            session_id=context_id,
-            client=ddb,
-            outputs_bucket=os.environ["ODS_OUTPUTS_BUCKET"],
-            s3_client=aws.s3,
+        background_task_manager=BackgroundTaskManager(
+            DynamoDBBackgroundTaskDetailsStore(
+                table_name=os.environ["ODS_TASKS_TABLE"],
+                tenant_id=tenant,
+                session_id=context_id,
+                client=ddb,
+                outputs_bucket=os.environ["ODS_OUTPUTS_BUCKET"],
+                s3_client=aws.s3,
+            )
         ),
         sandbox_factory=aws.sandbox_factory,
         # The tenant's MCP servers; credentials come from its Secrets Manager secrets.

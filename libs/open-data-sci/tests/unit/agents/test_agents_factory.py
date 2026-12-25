@@ -56,20 +56,23 @@ class TestCreateDesktopAgent:
         from opendatasci.agents.agents_factory import create_desktop_agent
         from opendatasci.context.desktop import DesktopContextStore
         from opendatasci.tasks.desktop import (
-            DesktopBackgroundTaskManager,
+            DesktopBackgroundTaskDetailsStore,
             worker_outputs_dir,
         )
+        from opendatasci.tasks.manager import BackgroundTaskManager
 
         agent = create_desktop_agent(str(tmp_path), session_id="s1")
 
         assert agent._session_id == "s1"
         assert isinstance(agent._context_store, DesktopContextStore)
-        assert isinstance(agent._background_task_manager, DesktopBackgroundTaskManager)
-        assert agent._background_task_manager._output_root == worker_outputs_dir("s1")
+        manager = agent._background_task_manager
+        assert isinstance(manager, BackgroundTaskManager)
+        assert isinstance(manager._store, DesktopBackgroundTaskDetailsStore)
+        assert manager._store._output_root == worker_outputs_dir("s1")
         from opendatasci._utils.fs_utils import session_temp_dir
         from opendatasci.inboxes.desktop import DesktopInbox
 
-        inbox = agent._background_task_manager._updates_inbox
+        inbox = manager._updates_inbox
         assert isinstance(inbox, DesktopInbox)
         assert inbox._folder == session_temp_dir("s1") / "inbox" / "task_updates"
         assert agent.tenant_id == getpass.getuser()

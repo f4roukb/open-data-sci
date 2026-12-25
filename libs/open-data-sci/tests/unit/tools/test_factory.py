@@ -16,7 +16,8 @@ from opendatasci.human_inputs.human_approval import BaseHumanApprovalManager
 from opendatasci.python_env.base import BasePythonEnv
 from opendatasci.sandbox.base import BaseStatelessSandbox, BaseStatelessSandboxFactory
 from opendatasci.skills.base import BaseSkillStore
-from opendatasci.tasks.desktop import DesktopBackgroundTaskManager
+from opendatasci.tasks.desktop import DesktopBackgroundTaskDetailsStore
+from opendatasci.tasks.manager import BackgroundTaskManager
 from opendatasci.tools.base import ToolOutputQueue
 from opendatasci.tools.coding import ExecuteTool
 from opendatasci.tools.computer_use import COMPUTER_USE_TOOL_NAMES
@@ -63,7 +64,9 @@ def _tools(
 ) -> list[BaseTool]:
     """``create_agent_tools`` with stub dependencies, overridable by keyword."""
     kwargs.setdefault("skill_store", MagicMock(spec=BaseSkillStore))
-    kwargs.setdefault("background_task_manager", DesktopBackgroundTaskManager())
+    kwargs.setdefault(
+        "background_task_manager", BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
+    )
     kwargs.setdefault("tool_outputs", ToolOutputQueue())
     kwargs.setdefault("session_temp_dir", Path("/session"))
     return create_agent_tools(

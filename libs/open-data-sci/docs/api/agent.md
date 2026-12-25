@@ -26,7 +26,8 @@ from opendatasci.configs import OpenDataSciMode
 from opendatasci.context.desktop import DesktopContextStore
 from opendatasci.sandbox.desktop import DesktopSandboxFactory
 from opendatasci.skills.desktop import DesktopSkillStore
-from opendatasci.tasks.desktop import DesktopBackgroundTaskManager, worker_outputs_dir
+from opendatasci.tasks.desktop import DesktopBackgroundTaskDetailsStore, worker_outputs_dir
+from opendatasci.tasks import BackgroundTaskManager
 from opendatasci.workspace.desktop import DesktopWorkspace
 
 path = Path("./data").resolve()
@@ -36,7 +37,9 @@ async with Agent(
     tenant_id="me",  # who the agent works for: create_desktop_agent uses the OS user
     context_store=DesktopContextStore(path),
     skill_store=DesktopSkillStore(mode=OpenDataSciMode.DESKTOP),  # the built-in skills
-    background_task_manager=DesktopBackgroundTaskManager(output_root=worker_outputs_dir("me", "s1")),
+    background_task_manager=BackgroundTaskManager(
+        DesktopBackgroundTaskDetailsStore(output_root=worker_outputs_dir("s1"))
+    ),
     sandbox_factory=DesktopSandboxFactory(),
     checkpointer=MemorySaver(),  # in memory: use a shared one with several replicas
     config=OpenDataSciConfig(provider="anthropic"),

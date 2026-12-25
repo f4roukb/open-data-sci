@@ -11,7 +11,8 @@ from opendatasci.agents.nodes import AgentNode, SynchronizationNode
 from opendatasci.agents.states import AgentState
 from opendatasci.entities.modes import AgentMode
 from opendatasci.memory.messages import AgentMessage, TaskMessage, UserMessage
-from opendatasci.tasks.desktop import DesktopBackgroundTaskManager
+from opendatasci.tasks.desktop import DesktopBackgroundTaskDetailsStore
+from opendatasci.tasks.manager import BackgroundTaskManager
 
 
 def _make_state(messages: list | None = None) -> AgentState:
@@ -342,13 +343,15 @@ class TestSynchronizationNode:
         assert "stop after the plot" in message.content[0]["text"]
 
     async def test_returns_empty_dict_when_nothing_to_drain(self) -> None:
-        node = SynchronizationNode(background_task_manager=DesktopBackgroundTaskManager())
+        node = SynchronizationNode(
+            background_task_manager=BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
+        )
         assert await node.ainvoke(_make_state()) == {}
 
     async def test_drains_and_wraps_records_as_task_messages(self) -> None:
         from opendatasci.tasks.base import BackgroundTaskStatus, BackgroundTaskUpdateKind
 
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         await manager.record_task_update(
             uuid.uuid4(),
             BackgroundTaskUpdateKind.COMPLETED,
@@ -369,7 +372,7 @@ class TestSynchronizationNode:
     async def test_multiple_records_from_different_tasks_all_wrapped(self) -> None:
         from opendatasci.tasks.base import BackgroundTaskStatus, BackgroundTaskUpdateKind
 
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         await manager.record_task_update(
             uuid.uuid4(),
             BackgroundTaskUpdateKind.COMPLETED,
@@ -394,7 +397,7 @@ class TestSynchronizationNode:
     async def test_multiple_updates_for_the_same_task_are_merged(self) -> None:
         from opendatasci.tasks.base import BackgroundTaskStatus, BackgroundTaskUpdateKind
 
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         task_id = uuid.uuid4()
         await manager.record_task_update(
             task_id,
@@ -431,7 +434,8 @@ class TestSynchronizationNodeAgentMessages:
         async with manager("me") as me, manager("other") as other:
             await other.send("done with notes.md", agent_id="me")
             node = SynchronizationNode(
-                background_task_manager=DesktopBackgroundTaskManager(), cross_session_manager=me
+                background_task_manager=BackgroundTaskManager(DesktopBackgroundTaskDetailsStore()),
+                cross_session_manager=me,
             )
             result = await node.ainvoke(_make_state())
 
@@ -449,7 +453,7 @@ class TestSynchronizationNodeToolOutputs:
         from opendatasci.tasks.base import BackgroundTaskStatus, BackgroundTaskUpdateKind
         from opendatasci.tools.base import ToolOutputQueue
 
-        tasks = DesktopBackgroundTaskManager()
+        tasks = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         await tasks.record_task_update(
             uuid.uuid4(),
             BackgroundTaskUpdateKind.COMPLETED,

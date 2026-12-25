@@ -32,7 +32,7 @@ While a turn is already in progress, the agent drains its own task manager autom
 
 **Where updates wait.** Every manager takes an `updates_inbox`, a `BaseInbox[BackgroundTaskUpdate]` where updates wait until pulled; the default, `MemoryInbox`, is lost with the process. `create_desktop_agent()` passes a `DesktopInbox` in the session's temp folder (`<tmp>/opendatasci-<session_id>/inbox/task_updates/`), so the agent rebuilt after `/config` or `/resume` still gets them. A `DesktopInbox` drains a message by deleting its file.
 
-**Bringing your own task tracking.** `BaseBackgroundTaskManager` is an abstract interface, not a hardwired implementation. The bundled **`DesktopBackgroundTaskManager`** runs tasks in-process via `asyncio` (pass `output_root` to its constructor to also persist each result to `<output_root>/<task_id>.md`), and **`DynamoDBBackgroundTaskManager`** keeps task state in DynamoDB (see [Deploying on AWS](cloud.md)), but a deployment that already tracks work elsewhere — a database, a job queue, a message broker — can back `agent.task_manager` with its own implementation instead, as long as it satisfies the same interface. Driving a turn's start is always the caller's job regardless of implementation: build an `Invocation` tagged `origin=MessageOrigin.TASK` for a finished task's result and pass it to `astream()` alongside (or instead of) user text — see [Agent](agent.md).
+**Where task details are kept.** `BaseBackgroundTaskManager` is only the interface. The bundled **`BackgroundTaskManager`** implements it, the same on the desktop and in the cloud: it runs tasks in-process via `asyncio`, and keeps their records, monitors and updates in the `BaseBackgroundTaskDetailsStore` it is given. **`DesktopBackgroundTaskDetailsStore`** keeps them in memory (pass `output_root` to also persist each result to `<output_root>/<task_id>.md`), and **`DynamoDBBackgroundTaskDetailsStore`** in DynamoDB (see [Deploying on AWS](cloud.md)). To keep them elsewhere — a database, a message broker — implement a store; to run tasks some other way, such as on a job queue, implement `BaseBackgroundTaskManager` itself. Driving a turn's start is always the caller's job regardless of implementation: build an `Invocation` tagged `origin=MessageOrigin.TASK` for a finished task's result and pass it to `astream()` alongside (or instead of) user text — see [Agent](agent.md).
 
 ## Activity log
 
@@ -89,7 +89,21 @@ This is exposed to the agent as the `monitor_task` tool, alongside `check_task`/
 
 ---
 
-::: opendatasci.tasks.desktop.DesktopBackgroundTaskManager
+::: opendatasci.tasks.manager.BackgroundTaskManager
+    options:
+      show_root_heading: true
+      show_source: false
+
+---
+
+::: opendatasci.tasks.base.BaseBackgroundTaskDetailsStore
+    options:
+      show_root_heading: true
+      show_source: false
+
+---
+
+::: opendatasci.tasks.desktop.DesktopBackgroundTaskDetailsStore
     options:
       show_root_heading: true
       show_source: false

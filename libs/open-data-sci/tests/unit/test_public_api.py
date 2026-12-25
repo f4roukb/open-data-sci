@@ -49,6 +49,7 @@ PUBLIC_MODULES = [
     "opendatasci.tasks",
     "opendatasci.tasks.aws",
     "opendatasci.tasks.desktop",
+    "opendatasci.tasks.manager",
     "opendatasci.tools",
     "opendatasci.workspace",
     "opendatasci.workspace.aws",

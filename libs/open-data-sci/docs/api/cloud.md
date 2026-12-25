@@ -15,7 +15,7 @@ Each implementation is independent — use one, several, or mix them with deskto
 | `BaseWorkspace` | `opendatasci.workspace.aws.S3Workspace` | `s3://<bucket>/<tenant_id>/<workspace_id>/` |
 | `BaseSkillStore` | `opendatasci.skills.aws.S3SkillStore` | `s3://<bucket>/<tenant_id>/skills/<name>/SKILL.md` |
 | `BaseContextStore` | `opendatasci.context.aws.DynamoDBContextStore` | DynamoDB table |
-| `BaseBackgroundTaskManager` | `opendatasci.tasks.aws.DynamoDBBackgroundTaskManager` | DynamoDB table |
+| `BaseBackgroundTaskDetailsStore` | `opendatasci.tasks.aws.DynamoDBBackgroundTaskDetailsStore`, given to `BackgroundTaskManager` | DynamoDB table |
 | `BaseMCPServerStore` | `opendatasci.integrations.aws.S3MCPServerStore` | `s3://<bucket>/<tenant_id>/integrations/mcp.json` + Secrets Manager |
 | `BaseStatelessSandboxFactory` | `opendatasci.sandbox.aws.AgentCoreSandboxFactory` | Bedrock AgentCore Code Interpreter |
 | `BaseCheckpointSaver` | `langgraph_checkpoint_aws.DynamoDBSaver` (third-party) | DynamoDB table (+ optional S3) |
@@ -34,7 +34,8 @@ from opendatasci.integrations.aws import S3MCPServerStore
 from opendatasci.sandbox.aws import AgentCoreSandboxFactory
 from opendatasci.skills.desktop import DesktopSkillStore
 from opendatasci.skills.aws import S3SkillStore
-from opendatasci.tasks.aws import DynamoDBBackgroundTaskManager
+from opendatasci.tasks import BackgroundTaskManager
+from opendatasci.tasks.aws import DynamoDBBackgroundTaskDetailsStore
 from opendatasci.workspace.aws import S3Workspace
 
 ddb = boto3.client("dynamodb")  # the service's own tables
@@ -68,13 +69,15 @@ def build_agent(tenant_id: str, session_id: str) -> Agent:
             code_interpreter_identifier="ods_interpreter-abc123",  # custom interpreter, see below
             session=tenant,
         ),
-        background_task_manager=DynamoDBBackgroundTaskManager(
-            table_name="ods-tasks",
-            tenant_id=tenant_id,
-            session_id=session_id,
-            client=ddb,
-            outputs_bucket="ods-outputs",
-            s3_client=s3,  # optional
+        background_task_manager=BackgroundTaskManager(
+            DynamoDBBackgroundTaskDetailsStore(
+                table_name="ods-tasks",
+                tenant_id=tenant_id,
+                session_id=session_id,
+                client=ddb,
+                outputs_bucket="ods-outputs",
+                s3_client=s3,  # optional
+            )
         ),
         checkpointer=checkpointer,
         mcp_server_store=S3MCPServerStore(
@@ -130,9 +133,9 @@ Reads Agent Skills folders (`<name>/SKILL.md` plus any files) from S3. Pass `fal
 
 Stores the same [OKF](https://github.com/open-knowledge-format/open-knowledge-format) documents `DesktopContextStore` writes — dataset notes and profile cards. Datasets are keyed by `workspace.get_version(path)`, so knowledge follows a dataset's content. Items: `pk = "<tenant_id>#dataset#<hash>"` with `sk = "notes" | "profile"`. A DynamoDB item is limited to 400 KB, which bounds one dataset's notes or profile.
 
-### Background tasks — `DynamoDBBackgroundTaskManager`
+### Background tasks — `DynamoDBBackgroundTaskDetailsStore`
 
-Background work (workers, long-running tools) still runs as asyncio tasks in the agent's process, and the agent is notified of updates in-process as before; updates wait to be pulled in the `updates_inbox` given to the manager, in memory by default (there's no DynamoDB inbox yet). What moves to DynamoDB is the durable state — task records with their activity log, updates, and monitors — so another process, such as an API endpoint reporting progress, can read it with `get_task` / `list_tasks`. Items share `pk = "<tenant_id>#<session_id>"`, with `sk = "task#…"`, `"update#<time>#…"` and `"monitor#…"`. With `outputs_bucket`, each finished task's output is written to `s3://<bucket>/tenant=<tenant_id>/year=…/month=…/day=…/<task_id>.md`.
+Background work (workers, long-running tools) still runs as asyncio tasks in the agent's process, and the agent is notified of updates in-process as before; updates wait to be pulled in the `updates_inbox` given to the `BackgroundTaskManager`, in memory by default (there's no DynamoDB inbox yet). What its `DynamoDBBackgroundTaskDetailsStore` moves to DynamoDB is the durable state — task records with their activity log, updates, and monitors — so another process, such as an API endpoint reporting progress, can read it with `get_task` / `list_tasks`. Items share `pk = "<tenant_id>#<session_id>"`, with `sk = "task#…"`, `"update#<time>#…"` and `"monitor#…"`. With `outputs_bucket`, each finished task's output is written to `s3://<bucket>/tenant=<tenant_id>/year=…/month=…/day=…/<task_id>.md`.
 
 Limits: `cancel_task` only stops tasks running in the calling process; activity is trimmed to keep a record under DynamoDB's 400 KB item limit, but a very large task result (over about 140 KB) fails to save; old items are not expired.
 

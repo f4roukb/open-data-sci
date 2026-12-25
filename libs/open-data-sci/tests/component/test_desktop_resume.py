@@ -17,7 +17,8 @@ from opendatasci.agents.desktop_sessions import (
 from opendatasci.context.desktop import DesktopContextStore
 from opendatasci.skills.desktop import DesktopSkillStore
 from opendatasci.streaming import InputRequiredEvent, ResponseEvent
-from opendatasci.tasks.desktop import DesktopBackgroundTaskManager
+from opendatasci.tasks.desktop import DesktopBackgroundTaskDetailsStore
+from opendatasci.tasks.manager import BackgroundTaskManager
 from opendatasci.tools.user_interaction import AskUserMcqTool
 from opendatasci.workspace.desktop import DesktopWorkspace
 from tests.component.conftest import _ScriptedChatModel, _StubSandboxFactory
@@ -57,7 +58,7 @@ async def _desktop_agent(
             tenant_id="me",
             context_store=DesktopContextStore(workspace),
             skill_store=DesktopSkillStore(),
-            background_task_manager=DesktopBackgroundTaskManager(),
+            background_task_manager=BackgroundTaskManager(DesktopBackgroundTaskDetailsStore()),
             sandbox_factory=_StubSandboxFactory(sandbox),  # type: ignore[arg-type]
             checkpointer=open_desktop_checkpointer(workspace, "s"),
             tools=[AskUserMcqTool()],

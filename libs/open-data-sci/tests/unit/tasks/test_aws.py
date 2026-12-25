@@ -1,4 +1,4 @@
-"""Unit tests for opendatasci.tasks.aws.DynamoDBBackgroundTaskManager (moto-backed)."""
+"""Unit tests for BackgroundTaskManager over a DynamoDBBackgroundTaskDetailsStore (moto-backed)."""
 
 import asyncio
 import json
@@ -13,7 +13,7 @@ import pytest
 from moto import mock_aws
 
 from opendatasci.tasks.aws import (
-    DynamoDBBackgroundTaskManager,
+    DynamoDBBackgroundTaskDetailsStore,
     create_table,
 )
 from opendatasci.tasks.base import (
@@ -23,12 +23,13 @@ from opendatasci.tasks.base import (
     BackgroundTaskStatus,
     BackgroundTaskUpdateKind,
 )
+from opendatasci.tasks.manager import BackgroundTaskManager
 
 _TABLE = "tasks"
 _BUCKET = "outputs"
 _REGION = "us-east-1"
 
-ManagerFactory = Callable[..., DynamoDBBackgroundTaskManager]
+ManagerFactory = Callable[..., BackgroundTaskManager]
 
 
 @pytest.fixture
@@ -43,25 +44,28 @@ def aws() -> Iterator[dict[str, Any]]:
 
 @pytest.fixture
 def make_manager(aws: dict[str, Any]) -> ManagerFactory:
-    def _make(**overrides: Any) -> DynamoDBBackgroundTaskManager:
+    def _make(**overrides: Any) -> BackgroundTaskManager:
         kwargs: dict[str, Any] = {
             "table_name": _TABLE,
             "tenant_id": "t1",
             "session_id": "s1",
             "client": aws["dynamodb"],
         }
+        updates_inbox = overrides.pop("updates_inbox", None)
         kwargs.update(overrides)
-        return DynamoDBBackgroundTaskManager(**kwargs)
+        return BackgroundTaskManager(
+            DynamoDBBackgroundTaskDetailsStore(**kwargs), updates_inbox=updates_inbox
+        )
 
     return _make
 
 
 @pytest.fixture
-def manager(make_manager: ManagerFactory) -> DynamoDBBackgroundTaskManager:
+def manager(make_manager: ManagerFactory) -> BackgroundTaskManager:
     return make_manager()
 
 
-async def _settle(manager: DynamoDBBackgroundTaskManager) -> None:
+async def _settle(manager: BackgroundTaskManager) -> None:
     """Wait until every submitted task has fully finished (incl. its bookkeeping)."""
     for _ in range(500):
         if not manager._tasks:
@@ -78,7 +82,7 @@ async def _fails(task_id: UUID) -> str:
     raise RuntimeError("boom")
 
 
-async def _running(manager: DynamoDBBackgroundTaskManager) -> UUID:
+async def _running(manager: BackgroundTaskManager) -> UUID:
     """Submit a task that hangs until cancelled; return its ID once started."""
     started = asyncio.Event()
 
@@ -102,9 +106,7 @@ def _record(task_id: UUID | None = None, **kwargs: Any) -> BackgroundTaskRecord:
 
 
 class TestSubmitAndStatus:
-    async def test_completed_task_reports_result(
-        self, manager: DynamoDBBackgroundTaskManager
-    ) -> None:
+    async def test_completed_task_reports_result(self, manager: BackgroundTaskManager) -> None:
         task_id = await manager.submit_task(_done, summary="s")
         await _settle(manager)
 
@@ -116,7 +118,7 @@ class TestSubmitAndStatus:
         assert record.finished_at is not None
 
     async def test_failed_task_reports_error_not_raised(
-        self, manager: DynamoDBBackgroundTaskManager
+        self, manager: BackgroundTaskManager
     ) -> None:
         task_id = await manager.submit_task(_fails, summary="s")
         await _settle(manager)
@@ -127,7 +129,7 @@ class TestSubmitAndStatus:
         assert record.error == "boom"
 
     async def test_running_task_reports_running_status(
-        self, manager: DynamoDBBackgroundTaskManager
+        self, manager: BackgroundTaskManager
     ) -> None:
         task_id = await _running(manager)
 
@@ -137,14 +139,10 @@ class TestSubmitAndStatus:
         await manager.cancel_task(task_id)
         await _settle(manager)
 
-    async def test_unknown_task_id_returns_none(
-        self, manager: DynamoDBBackgroundTaskManager
-    ) -> None:
+    async def test_unknown_task_id_returns_none(self, manager: BackgroundTaskManager) -> None:
         assert await manager.get_task(uuid4()) is None
 
-    async def test_list_includes_all_submitted_tasks(
-        self, manager: DynamoDBBackgroundTaskManager
-    ) -> None:
+    async def test_list_includes_all_submitted_tasks(self, manager: BackgroundTaskManager) -> None:
         assert await manager.list_tasks() == []
         id1 = await manager.submit_task(_done, summary="one")
         id2 = await manager.submit_task(_done, summary="two")
@@ -152,9 +150,7 @@ class TestSubmitAndStatus:
 
         assert {r.task_id for r in await manager.list_tasks()} == {id1, id2}
 
-    async def test_non_json_result_is_stored_as_text(
-        self, manager: DynamoDBBackgroundTaskManager
-    ) -> None:
+    async def test_non_json_result_is_stored_as_text(self, manager: BackgroundTaskManager) -> None:
         class _Opaque:
             def __str__(self) -> str:
                 return "opaque"
@@ -173,7 +169,7 @@ class TestSubmitAndStatus:
 
 class TestCancel:
     async def test_cancel_running_task_marks_cancelled(
-        self, manager: DynamoDBBackgroundTaskManager
+        self, manager: BackgroundTaskManager
     ) -> None:
         task_id = await _running(manager)
 
@@ -185,12 +181,12 @@ class TestCancel:
         assert record.status == BackgroundTaskStatus.CANCELLED
 
     async def test_cancel_unknown_task_id_returns_false(
-        self, manager: DynamoDBBackgroundTaskManager
+        self, manager: BackgroundTaskManager
     ) -> None:
         assert await manager.cancel_task(uuid4()) is False
 
     async def test_cancel_already_completed_task_still_returns_true(
-        self, manager: DynamoDBBackgroundTaskManager
+        self, manager: BackgroundTaskManager
     ) -> None:
         task_id = await manager.submit_task(_done, summary="s")
         await _settle(manager)
@@ -230,7 +226,7 @@ class TestPublishResult:
         assert aws["s3"].list_objects_v2(Bucket=_BUCKET).get("KeyCount") == 0
 
     async def test_no_bucket_skips_publish(
-        self, manager: DynamoDBBackgroundTaskManager, aws: dict[str, Any]
+        self, manager: BackgroundTaskManager, aws: dict[str, Any]
     ) -> None:
         await manager.submit_task(_done, summary="s")
         await _settle(manager)
@@ -239,9 +235,7 @@ class TestPublishResult:
 
 
 class TestUpsertRecord:
-    async def test_upsert_inserts_then_overwrites(
-        self, manager: DynamoDBBackgroundTaskManager
-    ) -> None:
+    async def test_upsert_inserts_then_overwrites(self, manager: BackgroundTaskManager) -> None:
         task_id = uuid4()
         await manager.upsert_record(_record(task_id))
         await manager.upsert_record(_record(task_id, status=BackgroundTaskStatus.COMPLETED))
@@ -280,7 +274,7 @@ class TestUpsertRecord:
 
 
 class TestPushActivity:
-    async def test_appends_activity_entry(self, manager: DynamoDBBackgroundTaskManager) -> None:
+    async def test_appends_activity_entry(self, manager: BackgroundTaskManager) -> None:
         task_id = await _running(manager)
 
         await manager.push_activity(task_id, "tool: execute\nresult: ok")
@@ -291,9 +285,7 @@ class TestPushActivity:
         await manager.cancel_task(task_id)
         await _settle(manager)
 
-    async def test_activity_survives_task_completion(
-        self, manager: DynamoDBBackgroundTaskManager
-    ) -> None:
+    async def test_activity_survives_task_completion(self, manager: BackgroundTaskManager) -> None:
         async def _work(task_id: UUID) -> str:
             await manager.push_activity(task_id, "working")
             return "done"
@@ -306,13 +298,11 @@ class TestPushActivity:
         assert record.activity == ["working"]
         assert record.status == BackgroundTaskStatus.COMPLETED
 
-    async def test_unknown_task_id_is_a_noop(self, manager: DynamoDBBackgroundTaskManager) -> None:
+    async def test_unknown_task_id_is_a_noop(self, manager: BackgroundTaskManager) -> None:
         await manager.push_activity(uuid4(), "entry")
         assert await manager.list_tasks() == []
 
-    async def test_caps_at_max_activity_entries(
-        self, manager: DynamoDBBackgroundTaskManager
-    ) -> None:
+    async def test_caps_at_max_activity_entries(self, manager: BackgroundTaskManager) -> None:
         task_id = uuid4()
         await manager.upsert_record(_record(task_id))
 
@@ -326,7 +316,7 @@ class TestPushActivity:
         assert record.activity[-1] == f"entry {MAX_ACTIVITY_ENTRIES + 4}"
 
     async def test_drops_oldest_entries_to_fit_the_item_size_budget(
-        self, manager: DynamoDBBackgroundTaskManager
+        self, manager: BackgroundTaskManager
     ) -> None:
         task_id = uuid4()
         await manager.upsert_record(_record(task_id))
@@ -344,7 +334,7 @@ class TestPushActivity:
 
 class TestMonitorTask:
     async def test_matching_activity_produces_one_progress_update(
-        self, manager: DynamoDBBackgroundTaskManager
+        self, manager: BackgroundTaskManager
     ) -> None:
         task_id = await _running(manager)
 
@@ -362,9 +352,7 @@ class TestMonitorTask:
         await manager.cancel_task(task_id)
         await _settle(manager)
 
-    async def test_does_not_rematch_earlier_activity(
-        self, manager: DynamoDBBackgroundTaskManager
-    ) -> None:
+    async def test_does_not_rematch_earlier_activity(self, manager: BackgroundTaskManager) -> None:
         task_id = await _running(manager)
 
         await manager.push_activity(task_id, "boom")
@@ -376,7 +364,7 @@ class TestMonitorTask:
         await _settle(manager)
 
     async def test_does_not_match_past_the_truncation_cutoff(
-        self, manager: DynamoDBBackgroundTaskManager
+        self, manager: BackgroundTaskManager
     ) -> None:
         task_id = uuid4()
         await manager.upsert_record(_record(task_id))
@@ -387,7 +375,7 @@ class TestMonitorTask:
         assert await manager.has_task_updates() is False
 
     async def test_ids_are_distinct_and_dedup_is_per_task(
-        self, manager: DynamoDBBackgroundTaskManager
+        self, manager: BackgroundTaskManager
     ) -> None:
         id1, id2 = uuid4(), uuid4()
         await manager.upsert_record(_record(id1))
@@ -410,12 +398,12 @@ class TestMonitorTask:
 
         assert await second.list_task_monitors(task_id) == {monitor_id: "a"}
 
-    async def test_unknown_task_id_is_a_noop(self, manager: DynamoDBBackgroundTaskManager) -> None:
+    async def test_unknown_task_id_is_a_noop(self, manager: BackgroundTaskManager) -> None:
         assert await manager.monitor_task(uuid4(), ["pattern"]) == []
         assert await manager.list_task_monitors(uuid4()) == {}
 
     async def test_invalid_pattern_raises_and_registers_nothing(
-        self, manager: DynamoDBBackgroundTaskManager
+        self, manager: BackgroundTaskManager
     ) -> None:
         task_id = uuid4()
         await manager.upsert_record(_record(task_id))
@@ -427,7 +415,7 @@ class TestMonitorTask:
 
     @pytest.mark.parametrize("finish", ["complete", "fail", "cancel"])
     async def test_monitors_dropped_on_terminal_status(
-        self, manager: DynamoDBBackgroundTaskManager, finish: str
+        self, manager: BackgroundTaskManager, finish: str
     ) -> None:
         release = asyncio.Event()
 
@@ -450,7 +438,7 @@ class TestMonitorTask:
 
 class TestTaskUpdates:
     async def test_completion_is_pulled_listened_and_persisted(
-        self, manager: DynamoDBBackgroundTaskManager, aws: dict[str, Any]
+        self, manager: BackgroundTaskManager, aws: dict[str, Any]
     ) -> None:
         assert await manager.has_task_updates() is False
         task_id = await manager.submit_task(_done, summary="s")
@@ -478,7 +466,7 @@ class TestTaskUpdates:
         assert json.loads(items[0]["data"]["S"])["result"] == "done"
 
     async def test_failed_and_cancelled_tasks_are_also_updates(
-        self, manager: DynamoDBBackgroundTaskManager
+        self, manager: BackgroundTaskManager
     ) -> None:
         await manager.submit_task(_fails, summary="s")
         hang_id = await _running(manager)

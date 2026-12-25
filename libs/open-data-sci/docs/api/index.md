@@ -71,8 +71,9 @@ Some need an [extra](../getting-started.md#extras): `create_desktop_agent` and t
 | `opendatasci.skills.desktop` | `DesktopSkillStore` |
 | `opendatasci.streaming` | `AgentStreamEvent`, `ApprovalRequiredEvent`, `BaseAgentStreamEvent`, `ErrorEvent`, `InputRequiredEvent`, `ReasoningEvent`, `ResponseEvent`, `SubagentEvent`, `TaskDoneEvent`, `TokenEvent`, `ToolCallEvent`, `ToolCommunicationEvent`, `ToolResultEvent`, `UsageEvent`, `AgentTurnStreamProcessor` |
 | `opendatasci.tasks` | `BaseBackgroundTaskManager`, `BackgroundTaskRecord`, `BackgroundTaskStatus`, `BackgroundTaskUpdate`, `BackgroundTaskUpdateEvent`, `BackgroundTaskUpdateKind`, `RunMode` |
-| `opendatasci.tasks.aws` | `DynamoDBBackgroundTaskManager`, `create_table` |
-| `opendatasci.tasks.desktop` | `DesktopBackgroundTaskManager`, `worker_outputs_dir` |
+| `opendatasci.tasks.aws` | `DynamoDBBackgroundTaskDetailsStore`, `create_table` |
+| `opendatasci.tasks.desktop` | `DesktopBackgroundTaskDetailsStore`, `worker_outputs_dir` |
+| `opendatasci.tasks.manager` | `BackgroundTaskManager` |
 | `opendatasci.tools` | `AgentMode`, `MCPAudience`, `MCPServerSpec`, `MCPTransport`, `ToolOutput`, `ToolOutputQueue`, `desktop_tool_outputs_inbox` |
 | `opendatasci.workspace` | `BaseWorkspace`, `WorkspaceConflictError`, `WorkspaceFile` |
 | `opendatasci.workspace.aws` | `S3Workspace` |
@@ -89,7 +90,7 @@ Some need an [extra](../getting-started.md#extras): `create_desktop_agent` and t
 | [Workspace](workbench.md) | `BaseWorkspace`, `DesktopWorkspace` |
 | [Skills](skills.md) | `Skill`, `SkillFile`, `BaseSkillStore`, `DesktopSkillStore` |
 | [Sandbox & Execution](session.md) | `BaseStatelessSandbox`, `SandboxExecResult`, shell commands, `BaseStatefulSandbox`, `BaseNotebookManager` and the notebook tools |
-| [Background Tasks](tasks.md) | `BaseBackgroundTaskManager`, `DesktopBackgroundTaskManager`, `BackgroundTaskRecord`, `BackgroundTaskStatus` — the data model behind background-scheduled worker subtasks |
+| [Background Tasks](tasks.md) | `BaseBackgroundTaskManager`, `BackgroundTaskManager`, `BaseBackgroundTaskDetailsStore`, `DesktopBackgroundTaskDetailsStore`, `BackgroundTaskRecord`, `BackgroundTaskStatus` — the data model behind background-scheduled worker subtasks |
 | [Agent Messaging](communication.md) | `BaseCrossSessionCommunicationManager`, `DesktopCrossSessionCommunicationManager`, `AgentInfo`, `AgentType`, `InterAgentMessage`, `new_agent_id` — how agents and workers in a workspace find and message each other |
 | [Computer Use](computer_use.md) | `BaseComputerUseManager`, `LinuxComputerUseManager`, `MacOSComputerUseManager`, `create_computer_use_manager`, the computer-use tools and `ToolOutputQueue`: opening the workspace's files in the user's apps and taking screenshots |
 | [Python Environment](python_env.md) | `BasePythonEnv`, `DesktopPythonEnv`, `create_desktop_python_env`, `trusted_packages` — the desktop environment the agent's code runs in and installs into |
@@ -109,7 +110,8 @@ OpenDataSci runs both on the desktop and in the AWS cloud. Every stateful depend
 | Python environment | The interpreter and packages the agent's code runs with | `BasePythonEnv` | `uv` virtual environment | Provided by the sandbox | Conda | Container image |
 | Project memory | Dataset profiles and notes | `BaseContextStore` | The workspace's `.opendatasci/` directory | `DynamoDBContextStore` (DynamoDB) | MongoDB | MongoDB Atlas |
 | Conversation checkpoints | Conversation state, keyed by tenant and session, the plan and pending questions and approvals included | `BaseCheckpointSaver` (LangGraph) | In-memory saver | `DynamoDBSaver` (third-party, DynamoDB) | MongoDB | MongoDB Atlas |
-| Background tasks | Running and tracking background tasks | `BaseBackgroundTaskManager` | In-process async tasks | `DynamoDBBackgroundTaskManager` (DynamoDB) | Celery + Valkey | Celery + SQS |
+| Background tasks | Running and tracking background tasks | `BaseBackgroundTaskManager` | `BackgroundTaskManager` (in-process async tasks) | `BackgroundTaskManager` (in-process async tasks) | Celery + Valkey | Celery + SQS |
+| Background task details | The tasks' records, activity, monitors and updates | `BaseBackgroundTaskDetailsStore` | `DesktopBackgroundTaskDetailsStore` (in memory) | `DynamoDBBackgroundTaskDetailsStore` (DynamoDB) | | |
 | Skill store | Skill folders shared across an agent fleet | `BaseSkillStore` | Skill folders on disk | `S3SkillStore` (S3) | Object store (e.g., Ceph, MinIO) | GCS or Azure Blob Storage |
 | MCP servers | The MCP servers whose tools the agent discovers every turn | `BaseMCPServerStore` | `StaticMCPServerStore` (config, or the TUI's `mcp.json`) | `S3MCPServerStore` (S3) | | |
 | Computer use | Opening the workspace's files in the user's apps and taking screenshots | `BaseComputerUseManager` | `LinuxComputerUseManager` (freedesktop, xdg-desktop-portal), `MacOSComputerUseManager` | | | |

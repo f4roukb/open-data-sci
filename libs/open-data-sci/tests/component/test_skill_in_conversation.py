@@ -12,7 +12,8 @@ from opendatasci.agents.agents import Agent, Invocation
 from opendatasci.context.desktop import DesktopContextStore
 from opendatasci.memory.messages import SkillMessage
 from opendatasci.skills.desktop import DesktopSkillStore
-from opendatasci.tasks.desktop import DesktopBackgroundTaskManager
+from opendatasci.tasks.desktop import DesktopBackgroundTaskDetailsStore
+from opendatasci.tasks.manager import BackgroundTaskManager
 from opendatasci.tools.base import ToolOutputQueue
 from opendatasci.tools.skills import create_skill_tools
 from opendatasci.workspace.desktop import DesktopWorkspace
@@ -63,7 +64,7 @@ async def test_a_skill_loaded_mid_turn_follows_its_step_and_keeps_the_system_pro
             tenant_id="me",
             context_store=DesktopContextStore(workspace),
             skill_store=store,
-            background_task_manager=DesktopBackgroundTaskManager(),
+            background_task_manager=BackgroundTaskManager(DesktopBackgroundTaskDetailsStore()),
             sandbox_factory=_StubSandboxFactory(mock_sandbox),  # type: ignore[arg-type]
             checkpointer=MemorySaver(),
             tools=create_skill_tools(store, outputs),

@@ -41,7 +41,8 @@ from opendatasci.memory.plans import Plan
 from opendatasci.sandbox.base import BaseStatelessSandboxFactory
 from opendatasci.skills import BaseSkillStore
 from opendatasci.skills.base import Skill
-from opendatasci.tasks.desktop import DesktopBackgroundTaskManager
+from opendatasci.tasks.desktop import DesktopBackgroundTaskDetailsStore
+from opendatasci.tasks.manager import BackgroundTaskManager
 from opendatasci.tools.factory import mode_tools
 from opendatasci.tools.mcp import MCPTool
 from opendatasci.tools.modes import ExitComputerUseModeTool
@@ -129,7 +130,7 @@ async def _make_agent_ctx(
             sandbox_factory=factory,
             context_store=context_store or DesktopContextStore(Path("/tmp/fake_workspace")),
             skill_store=skill_store or MagicMock(spec=BaseSkillStore),
-            background_task_manager=DesktopBackgroundTaskManager(),
+            background_task_manager=BackgroundTaskManager(DesktopBackgroundTaskDetailsStore()),
             session_id="test-session",
             tenant_id="test-tenant",
             config=OpenDataSciConfig(),
@@ -166,7 +167,8 @@ async def _agent_with_overrides_ctx(**kwargs: object) -> AsyncIterator[Agent]:
             ),
             skill_store=kwargs.pop("skill_store", MagicMock(spec=BaseSkillStore)),
             background_task_manager=kwargs.pop(  # type: ignore[arg-type]
-                "background_task_manager", DesktopBackgroundTaskManager()
+                "background_task_manager",
+                BackgroundTaskManager(DesktopBackgroundTaskDetailsStore()),
             ),
             session_id=kwargs.pop("session_id", "test-session"),  # type: ignore[arg-type]
             tenant_id=kwargs.pop("tenant_id", "test-tenant"),  # type: ignore[arg-type]
@@ -359,9 +361,10 @@ class TestAgentInit:
             assert agent.task_manager is agent._background_task_manager
 
     async def test_task_manager_property_returns_explicit_override(self) -> None:
-        from opendatasci.tasks.desktop import DesktopBackgroundTaskManager
+        from opendatasci.tasks.desktop import DesktopBackgroundTaskDetailsStore
+        from opendatasci.tasks.manager import BackgroundTaskManager
 
-        explicit_manager = DesktopBackgroundTaskManager()
+        explicit_manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         async with _agent_with_overrides_ctx(background_task_manager=explicit_manager) as agent:
             assert agent.task_manager is explicit_manager
 
@@ -1149,9 +1152,10 @@ class TestAstreamDoesNotAutoDrainTaskManagerAtTurnStart:
     async def test_pending_task_updates_are_left_untouched(self) -> None:
         from opendatasci.streaming.events import TokenEvent
         from opendatasci.tasks.base import BackgroundTaskStatus, BackgroundTaskUpdateKind
-        from opendatasci.tasks.desktop import DesktopBackgroundTaskManager
+        from opendatasci.tasks.desktop import DesktopBackgroundTaskDetailsStore
+        from opendatasci.tasks.manager import BackgroundTaskManager
 
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         await manager.record_task_update(
             uuid.uuid4(),
             BackgroundTaskUpdateKind.COMPLETED,

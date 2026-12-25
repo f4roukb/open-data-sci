@@ -50,6 +50,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **BREAKING:** `BaseBackgroundTaskManager` is now only the interface. The one implementation, `BackgroundTaskManager` (`opendatasci.tasks`), is the same on the desktop and in the cloud: it runs tasks in-process and keeps their records, monitors and updates in the `BaseBackgroundTaskDetailsStore` it is given, beside its `updates_inbox`. `DesktopBackgroundTaskManager(output_root=...)` becomes `BackgroundTaskManager(DesktopBackgroundTaskDetailsStore(output_root=...))`, and `DynamoDBBackgroundTaskManager(...)` becomes `BackgroundTaskManager(DynamoDBBackgroundTaskDetailsStore(...))`, with the same arguments but `updates_inbox`, which goes to the manager.
 - **BREAKING:** `BaseBackgroundTaskManager.has_task_updates()` is async.
 - Each desktop session keeps its temporary data in its own folder, `<tmp>/opendatasci-<session_id>/`, which any process carrying the session on uses too, so `/resume` no longer copies the conversation (`import_desktop_conversation()` is gone, **BREAKING**). Session IDs of a local workspace must be plain names (letters, digits, `_`, `-`). What sessions share, agent messaging, moved to `<tmp>/opendatasci-<uid>/cross_session/messaging/`. Sandboxed code can't read the other sessions' folders that exist when a command starts.
 - `disabled_tools` now applies to workers too.

@@ -1,20 +1,17 @@
-"""Abstract interface for managing background tasks."""
+"""Background tasks: their data model, the manager's interface and its details store's."""
 
-import asyncio
 import logging
-import re
 import time
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
 from enum import StrEnum, auto
 from typing import Any, AsyncIterator, Awaitable, Callable, ClassVar
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from pydantic import Field
 
 from opendatasci._utils.message_utils import to_text_content_blocks
 from opendatasci._utils.pydantic_utils import MutableStrictBaseModel
-from opendatasci.inboxes.base import BaseInbox, MemoryInbox
 from opendatasci.memory.messages import TaskMessage
 
 logger = logging.getLogger(__name__)
@@ -152,28 +149,12 @@ class BackgroundTaskUpdateEvent(MutableStrictBaseModel):
 class BaseBackgroundTaskManager(ABC):
     """Registers and tracks background tasks: submit, check on, cancel.
 
-    Submitted work runs as asyncio tasks in this process. Updates wait for
-    :meth:`pull_task_updates` in *updates_inbox*; its listeners
-    (:meth:`listen_task_updates`) hear of them in-process. Subclasses decide
-    where task records and monitors are stored, by implementing the abstract
-    methods.
-
-    Args:
-        updates_inbox: Where updates wait to be pulled; by default in this
-            process's memory, lost with it.
+    The interface the agent, its tools and frontends use.
+    :class:`~opendatasci.tasks.manager.BackgroundTaskManager` implements it
+    over a :class:`BaseBackgroundTaskDetailsStore` and an inbox of updates.
     """
 
-    _max_activity_bytes: ClassVar[int | None] = None
-    """Total size the activity entries of one record may take, if bounded."""
-
-    def __init__(self, updates_inbox: BaseInbox[BackgroundTaskUpdate] | None = None) -> None:
-        self._tasks: dict[UUID, asyncio.Task[Any]] = {}
-        self._updates_inbox: BaseInbox[BackgroundTaskUpdate] = updates_inbox or MemoryInbox()
-        self._update_event_queue: asyncio.Queue[BackgroundTaskUpdateEvent] = asyncio.Queue()
-        # Serialises this process's read-modify-write of task records so a
-        # completion never overwrites activity pushed concurrently.
-        self._record_lock = asyncio.Lock()
-
+    @abstractmethod
     async def submit_task(self, work: Callable[[UUID], Awaitable[Any]], summary: str) -> UUID:
         """Create a :class:`BackgroundTaskRecord`, schedule *work* to run against it, and return its ID.
 
@@ -182,96 +163,39 @@ class BaseBackgroundTaskManager(ABC):
         here for mutating a task's state from outside: a task manager
         exposes reading tasks, not writing to them.
         """
-        task_id = uuid4()
-        initial = BackgroundTaskRecord(
-            task_id=task_id, summary=summary, status=BackgroundTaskStatus.RUNNING
-        )
-        await self.upsert_record(initial)
 
-        async def complete(**fields: Any) -> None:
-            async with self._record_lock:
-                current = await self.get_task(task_id) or initial
-                record = current.model_copy(update={**fields, "finished_at": time.time()})
-                await self.upsert_record(record)
-            if record.status is BackgroundTaskStatus.COMPLETED:
-                await self._publish_task_result(record)
-            await self.record_task_update(
-                task_id,
-                BackgroundTaskUpdateKind.COMPLETED,
-                summary=record.summary,
-                status=record.status,
-                result=record.result,
-                error=record.error,
-            )
-
-        async def run() -> None:
-            try:
-                result = await work(task_id)
-            except asyncio.CancelledError:
-                await complete(status=BackgroundTaskStatus.CANCELLED)
-                raise
-            except Exception as exc:
-                logger.exception("Background task %s (%s) failed", task_id, summary)
-                await complete(status=BackgroundTaskStatus.FAILED, error=str(exc))
-            else:
-                await complete(status=BackgroundTaskStatus.COMPLETED, result=result)
-            finally:
-                for monitor_id in await self.list_task_monitors(task_id):
-                    await self._remove_monitor(task_id, monitor_id)
-                self._tasks.pop(task_id, None)
-
-        self._tasks[task_id] = asyncio.create_task(run())
-        return task_id
-
+    @abstractmethod
     async def cancel_task(self, task_id: UUID) -> bool:
         """Request cancellation of *task_id*. Returns ``False`` if unknown.
 
         Best-effort: only tasks running in this process can be cancelled.
         """
-        if await self.get_task(task_id) is None:
-            return False
-        task = self._tasks.get(task_id)
-        if task is not None:
-            task.cancel()
-        return True
 
+    @abstractmethod
+    async def get_task(self, task_id: UUID) -> BackgroundTaskRecord | None:
+        """Return the current record for *task_id*, or ``None`` if unknown."""
+
+    @abstractmethod
+    async def list_tasks(self) -> list[BackgroundTaskRecord]:
+        """Return records for all tasks currently tracked, oldest first."""
+
+    @abstractmethod
+    async def upsert_record(self, record: BackgroundTaskRecord) -> None:
+        """Insert or overwrite *record* wholesale, keyed by ``record.task_id``.
+
+        Exposed publicly so a worker running independently of the manager
+        (e.g. in a different process) can report its own state back by
+        constructing a record and calling this directly.
+        """
+
+    @abstractmethod
     async def push_activity(self, task_id: UUID, entry: str) -> None:
         """Append one plain-text activity entry to *task_id*'s record.
 
         No-op (aside from logging) if *task_id* is unknown.
         """
-        entry = truncate_activity(entry)
-        async with self._record_lock:
-            record = await self.get_task(task_id)
-            if record is None:
-                logger.warning("push_activity called with unknown task_id=%s", task_id)
-                return
 
-            # Monitors scan the truncated entry, bounding regex time.
-            for monitor_id, pattern in (await self.list_task_monitors(task_id)).items():
-                matches = [m.group(0) for m in re.finditer(pattern, entry)]
-                # Fire-once: only whoever removes the monitor records the update,
-                # carrying every match within this one entry.
-                if not matches or not await self._remove_monitor(task_id, monitor_id):
-                    continue
-                await self.record_task_update(
-                    task_id,
-                    BackgroundTaskUpdateKind.PROGRESS,
-                    summary=record.summary,
-                    monitor_id=monitor_id,
-                    pattern=pattern,
-                    matched_texts=matches,
-                )
-
-            record.activity.append(entry)
-            del record.activity[:-MAX_ACTIVITY_ENTRIES]
-            if self._max_activity_bytes is not None:
-                while sum(len(e.encode("utf-8")) for e in record.activity) > (
-                    self._max_activity_bytes
-                ):
-                    record.activity.pop(0)
-            await self.upsert_record(record)
-
+    @abstractmethod
     async def record_task_update(
         self,
         task_id: UUID,
@@ -291,25 +215,8 @@ class BaseBackgroundTaskManager(ABC):
         :meth:`pull_task_updates` (the content buffer) are fed from — a
         completion is one *kind* of update, not a separate mechanism.
         """
-        update = BackgroundTaskUpdate(
-            update_id=uuid4(),
-            task_id=task_id,
-            kind=kind,
-            summary=summary,
-            status=status,
-            result=result,
-            error=error,
-            monitor_id=monitor_id,
-            pattern=pattern,
-            matched_texts=matched_texts,
-        )
-        await self._store_update(update)
-        await self._updates_inbox.write(update)
-        self._update_event_queue.put_nowait(
-            BackgroundTaskUpdateEvent(task_id=task_id, update_id=update.update_id)
-        )
-        return update.update_id
 
+    @abstractmethod
     async def monitor_task(self, task_id: UUID, regex_patterns: list[str]) -> list[UUID]:
         """Register one fire-once monitor per pattern in *regex_patterns* against *task_id*.
 
@@ -333,27 +240,16 @@ class BaseBackgroundTaskManager(ABC):
         Raises ``re.error`` before registering anything if any pattern in
         *regex_patterns* fails to compile.
         """
-        if await self.get_task(task_id) is None:
-            logger.warning("monitor_task called with unknown task_id=%s", task_id)
-            return []
-        for regex_pattern in regex_patterns:
-            re.compile(regex_pattern)
 
-        existing = {
-            pattern: monitor_id
-            for monitor_id, pattern in (await self.list_task_monitors(task_id)).items()
-        }
-        monitor_ids: list[UUID] = []
-        for regex_pattern in regex_patterns:
-            monitor_id = existing.get(regex_pattern)
-            if monitor_id is None:
-                monitor_id = uuid4()
-                await self._add_monitor(task_id, monitor_id, regex_pattern)
-                existing[regex_pattern] = monitor_id
-            monitor_ids.append(monitor_id)
-        return monitor_ids
+    @abstractmethod
+    async def list_task_monitors(self, task_id: UUID) -> dict[UUID, str]:
+        """Return ``{monitor_id: pattern}`` for every monitor currently active on *task_id*.
 
-    async def listen_task_updates(self) -> AsyncIterator[BackgroundTaskUpdateEvent]:
+        Empty if *task_id* is unknown or has no active monitors.
+        """
+
+    @abstractmethod
+    def listen_task_updates(self) -> AsyncIterator[BackgroundTaskUpdateEvent]:
         """Yield a :class:`BackgroundTaskUpdateEvent` exactly once per recorded update.
 
         Blocks between updates — this is a push source, not a poll.
@@ -361,9 +257,8 @@ class BaseBackgroundTaskManager(ABC):
         session): each update is delivered exactly once, so two concurrent
         consumers would race for updates rather than both seeing them.
         """
-        while True:
-            yield await self._update_event_queue.get()
 
+    @abstractmethod
     async def pull_task_updates(self) -> list[BackgroundTaskUpdate]:
         """Return and clear every update collected since the last call.
 
@@ -375,57 +270,51 @@ class BaseBackgroundTaskManager(ABC):
         Assumes at most one caller pulls at a time; concurrent pullers
         would race for the same updates.
         """
-        return await self._updates_inbox.read()
 
+    @abstractmethod
     async def has_task_updates(self) -> bool:
         """Non-blocking peek: ``True`` iff :meth:`pull_task_updates` would return non-empty."""
-        return bool(await self._updates_inbox.read(drain=False))
 
-    # ── Storage, implemented by each manager ────────────────────────────────
+
+class BaseBackgroundTaskDetailsStore(ABC):
+    """Where a :class:`~opendatasci.tasks.manager.BackgroundTaskManager` keeps
+    the details of its tasks: their records, monitors and updates, and the
+    results of those that finished."""
+
+    max_activity_bytes: ClassVar[int | None] = None
+    """Total size the activity entries of one record may take, if bounded."""
 
     @abstractmethod
     async def get_task(self, task_id: UUID) -> BackgroundTaskRecord | None:
-        """Return the current record for *task_id*, or ``None`` if unknown."""
-        ...
+        """The record of *task_id*, or ``None`` if unknown."""
 
     @abstractmethod
     async def list_tasks(self) -> list[BackgroundTaskRecord]:
-        """Return records for all tasks currently tracked."""
-        ...
+        """Every record kept, oldest first."""
 
     @abstractmethod
     async def upsert_record(self, record: BackgroundTaskRecord) -> None:
-        """Insert or overwrite *record* wholesale, keyed by ``record.task_id``.
-
-        Exposed publicly so a worker running independently of the manager
-        (e.g. in a different process) can report its own state back by
-        constructing a record and calling this directly.
-        """
-        ...
+        """Insert or overwrite *record*, keyed by ``record.task_id``."""
 
     @abstractmethod
-    async def list_task_monitors(self, task_id: UUID) -> dict[UUID, str]:
-        """Return ``{monitor_id: pattern}`` for every monitor currently active on *task_id*.
-
-        Empty if *task_id* is unknown or has no active monitors.
-        """
-        ...
+    async def list_monitors(self, task_id: UUID) -> dict[UUID, str]:
+        """``{monitor_id: pattern}`` for each monitor of *task_id*; empty if none."""
 
     @abstractmethod
-    async def _add_monitor(self, task_id: UUID, monitor_id: UUID, pattern: str) -> None:
-        """Store a monitor for *pattern* on *task_id*."""
-        ...
+    async def add_monitor(self, task_id: UUID, monitor_id: UUID, pattern: str) -> None:
+        """Keep a monitor for *pattern* on *task_id*."""
 
     @abstractmethod
-    async def _remove_monitor(self, task_id: UUID, monitor_id: UUID) -> bool:
+    async def remove_monitor(self, task_id: UUID, monitor_id: UUID) -> bool:
         """Remove a monitor; ``False`` if it was already gone (someone else fired it)."""
-        ...
 
-    async def _publish_task_result(self, record: BackgroundTaskRecord) -> None:
-        """Publish a completed task's result somewhere durable; by default nowhere."""
+    @abstractmethod
+    async def store_update(self, update: BackgroundTaskUpdate) -> None:
+        """Keep *update* for other readers, if this store keeps updates."""
 
-    async def _store_update(self, update: BackgroundTaskUpdate) -> None:
-        """Persist *update* for other readers; by default it is only delivered in-process."""
+    @abstractmethod
+    async def publish_result(self, record: BackgroundTaskRecord) -> None:
+        """Publish a completed task's result somewhere durable, if this store publishes them."""
 
 
 def merge_task_updates(updates: list[BackgroundTaskUpdate]) -> TaskMessage:
