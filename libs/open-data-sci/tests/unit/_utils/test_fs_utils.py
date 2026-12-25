@@ -12,9 +12,10 @@ from opendatasci._utils.fs_utils import (
     _corridor_deny_paths,
     _is_within,
     find_maybe_sensitive_paths,
+    new_session_temp_dir,
     opendatasci_temp_dir,
     session_temp_dir,
-    sessions_temp_dir,
+    sessions_temp_dirs,
 )
 
 
@@ -242,23 +243,15 @@ class TestOpendatasciTempDir:
 
 
 class TestSessionTempDir:
-    def test_is_private_and_the_same_for_the_same_session(self, system_tmp: Path) -> None:
-        path = session_temp_dir("acme", "s1")
-        assert path.parent == sessions_temp_dir()
+    def test_is_named_after_the_session_and_private(self, system_tmp: Path) -> None:
+        path = session_temp_dir("s1")
+        assert path == system_tmp / "opendatasci-s1"
         assert _mode(path) == 0o700
-        assert session_temp_dir("acme", "s1") == path
+        assert session_temp_dir("s1") == path
 
-    def test_no_two_sessions_share_one(self, system_tmp: Path) -> None:
-        # The last two would be alike if the IDs were just joined.
-        sessions = [("acme", "s1"), ("acme", "s2"), ("globex", "s1"), ("a", "b-c"), ("a-b", "c")]
-        assert len({session_temp_dir(*session) for session in sessions}) == len(sessions)
-
-    @pytest.mark.parametrize("session_id", ["../../etc", "/etc", "..", "", "a/b", "x" * 5000])
-    def test_no_id_escapes_the_sessions_folder(self, system_tmp: Path, session_id: str) -> None:
-        assert session_temp_dir("acme", session_id).resolve().parent == sessions_temp_dir()
-
-    def test_another_process_gets_another_folder(self, system_tmp: Path) -> None:
-        code = "from opendatasci._utils.fs_utils import session_temp_dir as d; print(d('t', 's'))"
+    def test_another_process_gets_the_same_folder(self, system_tmp: Path) -> None:
+        # So a later process resumes the session where it was saved.
+        code = "from opendatasci._utils.fs_utils import session_temp_dir as d; print(d('s'))"
         other = subprocess.run(
             [sys.executable, "-c", code],
             capture_output=True,
@@ -266,8 +259,32 @@ class TestSessionTempDir:
             check=True,
             env={**os.environ, "TMPDIR": str(system_tmp)},
         ).stdout.strip()
-        assert Path(other).parent == sessions_temp_dir()
-        assert Path(other) != session_temp_dir("t", "s")
+        assert Path(other) == session_temp_dir("s")
+
+    @pytest.mark.parametrize(
+        "session_id", ["../../etc", "/etc", "..", ".", "", "a/b", "a b", str(os.getuid())]
+    )
+    def test_refuses_an_id_that_is_not_a_plain_name(
+        self, system_tmp: Path, session_id: str
+    ) -> None:
+        # The uid's folder is the user's own, shared by every session.
+        with pytest.raises(ValueError):
+            session_temp_dir(session_id)
+
+    def test_refuses_a_link_planted_by_another_user(self, system_tmp: Path) -> None:
+        (system_tmp / "elsewhere").mkdir()
+        (system_tmp / "opendatasci-s1").symlink_to(system_tmp / "elsewhere")
+        with pytest.raises(PermissionError):
+            session_temp_dir("s1")
+
+
+class TestSessionsTempDirs:
+    def test_every_sessions_folder_but_the_users_own(self, system_tmp: Path) -> None:
+        opendatasci_temp_dir()
+        (system_tmp / "opendatasci-not-a-folder").write_text("")
+        (system_tmp / "unrelated").mkdir()
+        sessions = {session_temp_dir("a"), session_temp_dir("b"), new_session_temp_dir()}
+        assert set(sessions_temp_dirs()) == sessions
 
 
 class TestAtomicWrite:

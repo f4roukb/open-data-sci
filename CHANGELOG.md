@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- Inboxes (`opendatasci.inboxes`): `BaseInbox[T]`, where messages for one reader wait until read, `MemoryInbox` and `DesktopInbox` (one file per message, deleted when read). Background task managers take an `updates_inbox`, and `ToolOutputQueue` an inbox; on the desktop both are kept in the session's temp folder (`inbox/task_updates/`, `inbox/tool_outputs/<agent_id>/`), so they outlive the agent and the process.
 - `query_database` tool: on the desktop, the agent queries your databases (`desktop.database_connections`, name → SQLAlchemy URL) outside the sandbox and gets results as Parquet in the workspace; it never sees the credentials.
 - Managed `uv` Python environment for desktop runs, built on first launch with the core data science stack and optional deep-learning frameworks (`desktop.deep_learning` config, off by default).
 - `install_from_pypi` tool to add packages from a trusted allowlist, and a `python-environment` skill (desktop only) describing the environment.
@@ -49,6 +50,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **BREAKING:** `BaseBackgroundTaskManager.has_task_updates()` is async.
+- Each desktop session keeps its temporary data in its own folder, `<tmp>/opendatasci-<session_id>/`, which any process carrying the session on uses too, so `/resume` no longer copies the conversation (`import_desktop_conversation()` is gone, **BREAKING**). Session IDs of a local workspace must be plain names (letters, digits, `_`, `-`). What sessions share, agent messaging, moved to `<tmp>/opendatasci-<uid>/cross_session/messaging/`. Sandboxed code can't read the other sessions' folders that exist when a command starts.
 - `disabled_tools` now applies to workers too.
 - A skill the agent loads is a `SkillMessage` in the conversation, after the step that loaded it, rather than part of the system prompt, so loading one mid-turn keeps the prompt cache. Turn summaries past 10 are dropped 5 at a time rather than one a turn, for the same reason. **BREAKING:** `create_agent_tools`, `create_skill_tools` and `create_mode_tools` take a `ToolOutputQueue`; with `Agent(tools=...)`, pass the agent the same one (`Agent(tool_outputs=...)`). `SystemContextBuilder.build` no longer takes skills, and `skill_system_messages` is gone.
 - Every API that can wait on storage, a process or the network is now async, and the implementations no longer block the event loop: the agent reads and writes its checkpoints only asynchronously, which an async checkpointer such as DynamoDB needs, and desktop file access runs off the loop. **BREAKING:** await `Agent.is_user_input_required()` and `Agent.is_approval_required()` (and `OpenDataSciTuiService.is_user_input_required()`); implementations of `BaseCrossSessionCommunicationManager.has_messages`, `BasePythonEnv.is_ready` and `BasePythonEnv.installed_packages`, and `BaseNotebookManager._new_kernel`, are now `async def`. `ToolOutputQueue.put` and `pull` are async.
@@ -98,6 +101,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- An agent whose workspace isn't on this machine (the cloud) no longer leaves an empty temp folder on it for each session.
 - Switching provider in `/config` asks for an API key only where one is needed: not for an OpenAI-compatible server, nor for Azure with a service principal.
 - The agent only sees, and only hears of, the modes it can use: a mode's exit tool shows only in that mode, and a resumed conversation leaves a mode the agent no longer has.
 - Turns started by another agent's message are summarised in the chat history instead of being lost from it.

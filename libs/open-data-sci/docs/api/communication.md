@@ -49,8 +49,8 @@ Done with sales.csv, it's yours.
 `DesktopCrossSessionCommunicationManager` keeps its files in the system temp directory, since they only live as long as the agents do — never in the workspace:
 
 ```
-<tmp>/opendatasci/agent_messaging/<agent_id>/presence.json
-<tmp>/opendatasci/agent_messaging/<agent_id>/inbox/<timestamp_ns>-<message_id>.json
+<tmp>/opendatasci-<uid>/cross_session/messaging/<agent_id>/presence.json
+<tmp>/opendatasci-<uid>/cross_session/messaging/<agent_id>/inbox/<timestamp_ns>-<message_id>.json
 ```
 
 `presence.json` holds the agent's process ID, workspace, type and start time; only agents working in the same workspace see each other. Each message file holds `message_id`, `sender_id`, `content` and `sent_at`, written atomically and removed by the recipient when read. An agent whose process is gone is not listed, and its folder is removed when found. Code the agent runs in the SRT sandbox can neither read nor write this folder, so it cannot read other agents' messages or fake one.

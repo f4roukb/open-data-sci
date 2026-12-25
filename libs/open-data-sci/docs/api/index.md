@@ -41,7 +41,7 @@ Some need an [extra](../getting-started.md#extras): `create_desktop_agent` and t
 |--------|-------|
 | `opendatasci` | `Agent`, `Invocation`, `create_desktop_agent`, `ChatTurnContext`, `OpenDataSciConfig`, `SandboxExecResult`, `AgentStreamEvent`, `DesktopWorkspace` |
 | `opendatasci.agents` | `Agent`, `ApprovalRequest`, `ConversationTurn`, `InputRequest`, `Invocation`, `Transcript`, `WorkerAgent`, `ask_user`, `pending_request` |
-| `opendatasci.agents.desktop_sessions` | `DesktopConversation`, `import_desktop_conversation`, `list_desktop_conversations`, `open_desktop_checkpointer` |
+| `opendatasci.agents.desktop_sessions` | `DesktopConversation`, `list_desktop_conversations`, `open_desktop_checkpointer` |
 | `opendatasci.api.a2a` | `agent_card`, `create_a2a_routes` |
 | `opendatasci.aws_credentials` | `assume_role_session` |
 | `opendatasci.communication` | `AgentInfo`, `AgentType`, `BaseCrossSessionCommunicationManager`, `InterAgentMessage`, `new_agent_id` |
@@ -52,6 +52,8 @@ Some need an [extra](../getting-started.md#extras): `create_desktop_agent` and t
 | `opendatasci.context.aws` | `DynamoDBContextStore`, `create_table` |
 | `opendatasci.context.desktop` | `DesktopContextStore` |
 | `opendatasci.human_inputs` | `CommandImpactAssessment`, `BaseHumanApprovalManager`, `HumanApprovalManager` |
+| `opendatasci.inboxes` | `BaseInbox`, `MemoryInbox` |
+| `opendatasci.inboxes.desktop` | `DesktopInbox` |
 | `opendatasci.integrations` | `BaseMCPServerStore`, `StaticMCPServerStore` |
 | `opendatasci.integrations.aws` | `S3MCPServerStore` |
 | `opendatasci.memory.chat_memory` | `ChatHistoryCompaction`, `ChatTurnContext`, `ChatTurnSummary` |
@@ -71,7 +73,7 @@ Some need an [extra](../getting-started.md#extras): `create_desktop_agent` and t
 | `opendatasci.tasks` | `BaseBackgroundTaskManager`, `BackgroundTaskRecord`, `BackgroundTaskStatus`, `BackgroundTaskUpdate`, `BackgroundTaskUpdateEvent`, `BackgroundTaskUpdateKind`, `RunMode` |
 | `opendatasci.tasks.aws` | `DynamoDBBackgroundTaskManager`, `create_table` |
 | `opendatasci.tasks.desktop` | `DesktopBackgroundTaskManager`, `worker_outputs_dir` |
-| `opendatasci.tools` | `AgentMode`, `MCPAudience`, `MCPServerSpec`, `MCPTransport`, `ToolOutputQueue` |
+| `opendatasci.tools` | `AgentMode`, `MCPAudience`, `MCPServerSpec`, `MCPTransport`, `ToolOutput`, `ToolOutputQueue`, `desktop_tool_outputs_inbox` |
 | `opendatasci.workspace` | `BaseWorkspace`, `WorkspaceConflictError`, `WorkspaceFile` |
 | `opendatasci.workspace.aws` | `S3Workspace` |
 | `opendatasci.workspace.desktop` | `DesktopWorkspace` |

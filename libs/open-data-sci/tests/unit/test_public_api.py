@@ -28,6 +28,8 @@ PUBLIC_MODULES = [
     "opendatasci.context.aws",
     "opendatasci.context.desktop",
     "opendatasci.human_inputs",
+    "opendatasci.inboxes",
+    "opendatasci.inboxes.desktop",
     "opendatasci.integrations",
     "opendatasci.integrations.aws",
     "opendatasci.memory.chat_memory",

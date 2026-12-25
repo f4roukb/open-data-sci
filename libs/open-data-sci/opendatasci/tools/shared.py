@@ -25,7 +25,7 @@ def create_shared_tools(
     sandbox: BaseStatelessSandbox,
     skill_store: BaseSkillStore,
     tool_outputs: ToolOutputQueue,
-    session_temp_dir: Path,
+    session_temp_dir: Path | None,
     datasci_config: OpenDataSciConfig,
     *,
     agent_messaging: bool,
@@ -42,10 +42,15 @@ def create_shared_tools(
 
     The web tools are offered only for a workspace with a
     :attr:`~opendatasci.workspace.base.BaseWorkspace.local_directory`, not in
-    the cloud: what ``fetch_url`` saves stays on this machine.
+    the cloud: what ``fetch_url`` saves stays on this machine, in
+    *session_temp_dir*. Without one, no tool saves results.
     """
     directory = workspace.local_directory
-    results_dir = session_temp_dir / TOOL_RESULTS_DIR
+    results_dir = (
+        session_temp_dir / TOOL_RESULTS_DIR
+        if directory is not None and session_temp_dir is not None
+        else None
+    )
     tools: list[BaseTool] = [
         *create_coding_tools(
             sandbox,
@@ -57,12 +62,13 @@ def create_shared_tools(
         *create_file_tools(
             workspace,
             agent_messaging=agent_messaging,
-            readable_dirs=(results_dir,) if directory is not None else (),
+            readable_dirs=(results_dir,) if results_dir is not None else (),
         ),
     ]
     if directory is not None:
         tools.extend(create_workspace_tools(directory))
         tools.append(GrepTool(workspace_path=directory))
+    if results_dir is not None:
         tools.extend(
             create_web_tools(results_dir, credentials=reveal(datasci_config.fetch_url_credentials))
         )

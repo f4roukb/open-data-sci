@@ -234,6 +234,7 @@ class BaseStatelessSandboxFactory(ABC):
             session_temp_dir: The session's temp folder on this machine, where
                 its tools save results. A sandbox on this machine lets code
                 read it, and no other session's; a remote one ignores it.
+                ``None`` when the session keeps nothing on this machine.
         """
 
 

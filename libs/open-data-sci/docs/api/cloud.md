@@ -132,7 +132,7 @@ Stores the same [OKF](https://github.com/open-knowledge-format/open-knowledge-fo
 
 ### Background tasks — `DynamoDBBackgroundTaskManager`
 
-Background work (workers, long-running tools) still runs as asyncio tasks in the agent's process, and the agent is notified of updates in-process as before. What moves to DynamoDB is the durable state — task records with their activity log, updates, and monitors — so another process, such as an API endpoint reporting progress, can read it with `get_task` / `list_tasks`. Items share `pk = "<tenant_id>#<session_id>"`, with `sk = "task#…"`, `"update#<time>#…"` and `"monitor#…"`. With `outputs_bucket`, each finished task's output is written to `s3://<bucket>/tenant=<tenant_id>/year=…/month=…/day=…/<task_id>.md`.
+Background work (workers, long-running tools) still runs as asyncio tasks in the agent's process, and the agent is notified of updates in-process as before; updates wait to be pulled in the `updates_inbox` given to the manager, in memory by default (there's no DynamoDB inbox yet). What moves to DynamoDB is the durable state — task records with their activity log, updates, and monitors — so another process, such as an API endpoint reporting progress, can read it with `get_task` / `list_tasks`. Items share `pk = "<tenant_id>#<session_id>"`, with `sk = "task#…"`, `"update#<time>#…"` and `"monitor#…"`. With `outputs_bucket`, each finished task's output is written to `s3://<bucket>/tenant=<tenant_id>/year=…/month=…/day=…/<task_id>.md`.
 
 Limits: `cancel_task` only stops tasks running in the calling process; activity is trimmed to keep a record under DynamoDB's 400 KB item limit, but a very large task result (over about 140 KB) fails to save; old items are not expired.
 

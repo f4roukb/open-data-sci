@@ -1,15 +1,12 @@
 import fcntl
 import glob
-import hashlib
-import json
 import os
+import re
 import stat
 import sys
 import tempfile
-import uuid
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from functools import cache
 from pathlib import Path
 
 
@@ -159,27 +156,26 @@ def sandbox_cache_dir() -> Path:
 
 
 # Where each kind of temporary data goes, relative to its temp folder.
-# Shared by every process (opendatasci_temp_dir):
-AGENT_MESSAGING_DIR = Path("agent_messaging")
-SESSIONS_DIR = Path("sessions")
+# Shared by every session (opendatasci_temp_dir):
+AGENT_MESSAGING_DIR = Path("cross_session") / "messaging"
 # Per session (session_temp_dir):
 SANDBOXES_DIR = Path("sandboxes")
 WORKER_OUTPUTS_DIR = Path("outputs") / "workers"
 SCREENSHOTS_DIR = Path("screenshots")
 TOOL_RESULTS_DIR = Path("tool_results")  # what tools save, one folder per tool
+TASK_UPDATES_INBOX_DIR = Path("inbox") / "task_updates"
+TOOL_OUTPUTS_INBOX_DIR = Path("inbox") / "tool_outputs"  # one folder per agent
+
+_TEMP_DIR_PREFIX = "opendatasci-"
+_SESSION_ID = re.compile(r"[A-Za-z0-9_-]+")
 
 
-def opendatasci_temp_dir() -> Path:
-    """The folder of all this user's temporary data on this machine, under the
-    system temp directory, readable only by them. Created if missing.
-
-    Sandboxed code can't read it, but for its own session's folder (see
-    :class:`~opendatasci.sandbox.desktop.DesktopSandboxPolicy`).
+def _private_dir(path: Path) -> Path:
+    """*path*, a folder readable only by this user. Created if missing.
 
     Raises:
         PermissionError: If another user took the name.
     """
-    path = Path(tempfile.gettempdir()) / f"opendatasci-{os.getuid()}"
     path.mkdir(mode=0o700, exist_ok=True)
     info = path.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
@@ -189,34 +185,56 @@ def opendatasci_temp_dir() -> Path:
     return path
 
 
-def sessions_temp_dir() -> Path:
-    """The folder holding every session's own (:func:`session_temp_dir`). Created if missing."""
-    path = opendatasci_temp_dir() / SESSIONS_DIR
-    path.mkdir(mode=0o700, exist_ok=True)
-    return path
+def opendatasci_temp_dir() -> Path:
+    """The folder of this user's temporary data shared by every session on
+    this machine (agent messaging), under the system temp directory, readable
+    only by them. Created if missing.
 
+    Sandboxed code can't read it (see
+    :class:`~opendatasci.sandbox.desktop.DesktopSandboxPolicy`).
 
-@cache
-def _process_id() -> str:
-    """A short random ID for this process, unlike its PID never used again."""
-    return uuid.uuid4().hex[:8]
-
-
-def session_temp_dir(tenant_id: str, session_id: str) -> Path:
-    """The folder for the temporary data (tool results, worker outputs, sandbox
-    folders, ...) of one tenant's session in this process. Created if missing.
-
-    The agent and the workers of the session share it; no other session may read
-    it. The IDs are hashed, as a caller may take them from a request: whatever
-    they hold, two sessions never share a folder and none is outside
-    :func:`sessions_temp_dir`.
+    Raises:
+        PermissionError: If another user took the name.
     """
-    key = hashlib.sha256(json.dumps([tenant_id, session_id]).encode()).hexdigest()[:32]
-    path = sessions_temp_dir() / f"{_process_id()}-{key}"
-    path.mkdir(mode=0o700, exist_ok=True)
-    return path
+    return _private_dir(Path(tempfile.gettempdir()) / f"{_TEMP_DIR_PREFIX}{os.getuid()}")
+
+
+def session_temp_dir(session_id: str) -> Path:
+    """The folder for the temporary data (tool results, worker outputs, sandbox
+    folders, inboxes, ...) of session *session_id*, under the system temp
+    directory, readable only by this user. Created if missing.
+
+    The agent and the workers of the session share it, and so does any process
+    carrying the session on.
+
+    Raises:
+        ValueError: If *session_id* isn't a plain name (letters, digits, ``_``
+            and ``-``), or is the user's ID, whose folder all sessions share.
+        PermissionError: If another user took the name.
+    """
+    if not _SESSION_ID.fullmatch(session_id) or session_id == str(os.getuid()):
+        raise ValueError(f"invalid session ID {session_id!r}")
+    return _private_dir(Path(tempfile.gettempdir()) / f"{_TEMP_DIR_PREFIX}{session_id}")
 
 
 def new_session_temp_dir() -> Path:
     """A new folder like :func:`session_temp_dir`'s, for what runs outside any session."""
-    return Path(tempfile.mkdtemp(dir=sessions_temp_dir()))
+    return Path(tempfile.mkdtemp(prefix=_TEMP_DIR_PREFIX))
+
+
+def sessions_temp_dirs() -> list[Path]:
+    """Every session's folder of this user's (see :func:`session_temp_dir`)."""
+    shared = opendatasci_temp_dir()
+    return [
+        path
+        for path in Path(tempfile.gettempdir()).glob(f"{_TEMP_DIR_PREFIX}*")
+        if path != shared and _is_own_dir(path)
+    ]
+
+
+def _is_own_dir(path: Path) -> bool:
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    return stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid()

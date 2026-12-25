@@ -65,9 +65,13 @@ class TestCreateDesktopAgent:
         assert agent._session_id == "s1"
         assert isinstance(agent._context_store, DesktopContextStore)
         assert isinstance(agent._background_task_manager, DesktopBackgroundTaskManager)
-        assert agent._background_task_manager._output_root == worker_outputs_dir(
-            getpass.getuser(), "s1"
-        )
+        assert agent._background_task_manager._output_root == worker_outputs_dir("s1")
+        from opendatasci._utils.fs_utils import session_temp_dir
+        from opendatasci.inboxes.desktop import DesktopInbox
+
+        inbox = agent._background_task_manager._updates_inbox
+        assert isinstance(inbox, DesktopInbox)
+        assert inbox._folder == session_temp_dir("s1") / "inbox" / "task_updates"
         assert agent.tenant_id == getpass.getuser()
 
     async def test_saves_the_conversation_in_the_sessions_temp_folder_when_a_run_ends(
@@ -94,7 +98,7 @@ class TestCreateDesktopAgent:
         ):
             async with agent:
                 assert isinstance(agent._checkpointer, AsyncSqliteSaver)
-        database = session_temp_dir(getpass.getuser(), "s1") / "state" / "checkpoints" / "s1.sqlite"
+        database = session_temp_dir("s1") / "state" / "checkpoints" / "s1.sqlite"
         assert database.is_file()
 
     async def test_mcp_servers_come_from_the_config(self, tmp_path: Path) -> None:
@@ -199,7 +203,7 @@ class TestCreateDesktopAgentComputerUse:
             "opendatasci.agents.agents_factory.create_computer_use_manager", return_value=computer
         ) as create:
             agent = create_desktop_agent(str(tmp_path), session_id="s1")
-        own = session_temp_dir(getpass.getuser(), "s1")
+        own = session_temp_dir("s1")
         create.assert_called_once_with(own / SCREENSHOTS_DIR)
         assert agent._notebook_manager._session_temp_dir == own
         assert agent._computer_use_manager is computer

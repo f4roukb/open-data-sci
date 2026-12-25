@@ -1,11 +1,16 @@
 """Base class for OpenDataSci tools."""
 
 from abc import abstractmethod
-from typing import Any, override
+from pathlib import Path
+from typing import Annotated, Any, override
 
 from langchain_core.tools import BaseTool
+from pydantic import Discriminator, Tag, TypeAdapter
 
 from opendatasci._utils.casing_utils import camel_to_snake_keys
+from opendatasci._utils.fs_utils import TOOL_OUTPUTS_INBOX_DIR
+from opendatasci.inboxes.base import BaseInbox, MemoryInbox
+from opendatasci.inboxes.desktop import DesktopInbox
 from opendatasci.memory.messages import SkillMessage, ToolOutputMessage
 
 
@@ -52,6 +57,30 @@ class OpenDataSciBaseTool(BaseTool):
         return super()._parse_input(tool_input, tool_call_id)
 
 
+ToolOutput = ToolOutputMessage | SkillMessage
+"""What a tool leaves for the model."""
+
+
+def _tool_output_kind(value: Any) -> str:
+    if isinstance(value, dict):
+        return "skill" if "skill" in value else "tool"
+    return "skill" if isinstance(value, SkillMessage) else "tool"
+
+
+# Both are human messages, alike but for a skill's fields: told apart by those.
+_TOOL_OUTPUT: TypeAdapter[ToolOutput] = TypeAdapter(
+    Annotated[
+        Annotated[SkillMessage, Tag("skill")] | Annotated[ToolOutputMessage, Tag("tool")],
+        Discriminator(_tool_output_kind),
+    ]
+)
+
+
+def desktop_tool_outputs_inbox(session_temp_dir: Path, agent_id: str) -> DesktopInbox[ToolOutput]:
+    """The inbox of agent *agent_id*'s tool outputs, in its session's temp folder."""
+    return DesktopInbox(session_temp_dir / TOOL_OUTPUTS_INBOX_DIR / agent_id, _TOOL_OUTPUT)
+
+
 class ToolOutputQueue:
     """Messages tools leave for the model, delivered after their step.
 
@@ -61,16 +90,20 @@ class ToolOutputQueue:
     synchronization step delivers them, with the other updates that arrive
     mid-turn (finished background tasks, messages from other agents). A skill
     the agent loads reaches it the same way, so the system prompt never changes.
+
+    Args:
+        inbox: Where they wait for the next step (e.g.
+            :func:`desktop_tool_outputs_inbox`); by default in this process's
+            memory, lost with it.
     """
 
-    def __init__(self) -> None:
-        self._messages: list[ToolOutputMessage | SkillMessage] = []
+    def __init__(self, inbox: BaseInbox[ToolOutput] | None = None) -> None:
+        self._inbox: BaseInbox[ToolOutput] = inbox or MemoryInbox()
 
-    async def put(self, message: ToolOutputMessage | SkillMessage) -> None:
+    async def put(self, message: ToolOutput) -> None:
         """Leave *message* for the model."""
-        self._messages.append(message)
+        await self._inbox.write(message)
 
-    async def pull(self) -> list[ToolOutputMessage | SkillMessage]:
+    async def pull(self) -> list[ToolOutput]:
         """The messages left since the last pull, oldest first."""
-        messages, self._messages = self._messages, []
-        return messages
+        return await self._inbox.read()

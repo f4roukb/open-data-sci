@@ -6,7 +6,10 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
+from pydantic import TypeAdapter
 
+from opendatasci.inboxes import MemoryInbox
+from opendatasci.inboxes.desktop import DesktopInbox
 from opendatasci.tasks.base import (
     MAX_ACTIVITY_ENTRIES,
     MAX_ACTIVITY_ENTRY_LEN,
@@ -419,7 +422,7 @@ class TestMonitorTask:
         await manager.monitor_task(task_id, ["boom"])
         await manager.push_activity(task_id, "quiet")
 
-        assert manager.has_task_updates() is False
+        assert await manager.has_task_updates() is False
 
         await manager.cancel_task(task_id)
 
@@ -495,7 +498,7 @@ class TestMonitorTask:
         entry = ("x" * (MAX_ACTIVITY_ENTRY_LEN + 10)) + "needle"
         await manager.push_activity(task_id, entry)
 
-        assert manager.has_task_updates() is False
+        assert await manager.has_task_updates() is False
 
         record = await manager.get_task(task_id)
         assert record is not None
@@ -746,11 +749,35 @@ class TestListenTaskUpdates:
         assert (await _pulled(manager, event.update_id)).status == BackgroundTaskStatus.COMPLETED
 
 
+class TestUpdatesInbox:
+    async def test_recorded_updates_wait_in_its_inbox_until_pulled(self) -> None:
+        inbox: MemoryInbox[BackgroundTaskUpdate] = MemoryInbox()
+        manager = DesktopBackgroundTaskManager(updates_inbox=inbox)
+        task_id = uuid4()
+        await manager.record_task_update(task_id, BackgroundTaskUpdateKind.PROGRESS, "s")
+        assert [u.task_id for u in await inbox.read(drain=False)] == [task_id]
+        assert [u.task_id for u in await manager.pull_task_updates()] == [task_id]
+        assert await inbox.read() == []
+
+    async def test_another_manager_of_the_session_pulls_them(self, tmp_path: Path) -> None:
+        # E.g. the agent rebuilt after /config, or a later process.
+        def inbox() -> DesktopInbox[BackgroundTaskUpdate]:
+            return DesktopInbox(tmp_path, TypeAdapter(BackgroundTaskUpdate))
+
+        task_id = uuid4()
+        await DesktopBackgroundTaskManager(updates_inbox=inbox()).record_task_update(
+            task_id, BackgroundTaskUpdateKind.PROGRESS, "s"
+        )
+        later = DesktopBackgroundTaskManager(updates_inbox=inbox())
+        assert await later.has_task_updates() is True
+        assert [u.task_id for u in await later.pull_task_updates()] == [task_id]
+
+
 class TestTaskUpdates:
     @pytest.mark.asyncio
     async def test_has_task_updates_false_by_default(self) -> None:
         manager = DesktopBackgroundTaskManager()
-        assert manager.has_task_updates() is False
+        assert await manager.has_task_updates() is False
 
     @pytest.mark.asyncio
     async def test_completed_task_becomes_a_task_update(self) -> None:
@@ -762,7 +789,7 @@ class TestTaskUpdates:
         task_id = await manager.submit_task(_work, summary="s")
         await asyncio.sleep(0)
 
-        assert manager.has_task_updates() is True
+        assert await manager.has_task_updates() is True
         updates = await manager.pull_task_updates()
         assert [u.task_id for u in updates] == [task_id]
         assert updates[0].kind == BackgroundTaskUpdateKind.COMPLETED
@@ -795,7 +822,7 @@ class TestTaskUpdates:
 
         await manager.pull_task_updates()
 
-        assert manager.has_task_updates() is False
+        assert await manager.has_task_updates() is False
         assert await manager.pull_task_updates() == []
 
     @pytest.mark.asyncio
@@ -840,7 +867,7 @@ class TestTaskUpdates:
         listened_event = await asyncio.wait_for(listener.__anext__(), timeout=1)
         assert listened_event.task_id == task_id
 
-        assert manager.has_task_updates() is True
+        assert await manager.has_task_updates() is True
         pulled = await manager.pull_task_updates()
         assert [u.task_id for u in pulled] == [task_id]
 
@@ -850,4 +877,4 @@ class TestWorkerOutputsDir:
         from opendatasci._utils.fs_utils import session_temp_dir
         from opendatasci.tasks.desktop import worker_outputs_dir
 
-        assert worker_outputs_dir("t", "s") == session_temp_dir("t", "s") / "outputs" / "workers"
+        assert worker_outputs_dir("s") == session_temp_dir("s") / "outputs" / "workers"

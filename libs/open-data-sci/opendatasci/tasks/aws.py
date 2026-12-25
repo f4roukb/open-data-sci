@@ -25,6 +25,7 @@ from uuid import UUID
 
 from opendatasci._utils.aws_utils import aws_call, aws_client
 from opendatasci._utils.dynamodb_utils import create_table as create_table
+from opendatasci.inboxes.base import BaseInbox
 from opendatasci.tasks.base import (
     BackgroundTaskRecord,
     BackgroundTaskUpdate,
@@ -73,8 +74,9 @@ class DynamoDBBackgroundTaskManager(BaseBackgroundTaskManager):
         client: Any | None = None,
         outputs_bucket: str | None = None,
         s3_client: Any | None = None,
+        updates_inbox: BaseInbox[BackgroundTaskUpdate] | None = None,
     ) -> None:
-        super().__init__()
+        super().__init__(updates_inbox)
         self._table_name = table_name
         self._tenant_id = tenant_id
         self._pk = f"{tenant_id}#{session_id}"

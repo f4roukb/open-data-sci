@@ -371,7 +371,7 @@ class TestMonitorTask:
         await manager.monitor_task(task_id, ["boom"])
         await manager.push_activity(task_id, "quiet")
 
-        assert manager.has_task_updates() is False
+        assert await manager.has_task_updates() is False
         await manager.cancel_task(task_id)
         await _settle(manager)
 
@@ -384,7 +384,7 @@ class TestMonitorTask:
 
         await manager.push_activity(task_id, "x" * (MAX_ACTIVITY_ENTRY_LEN + 10) + "needle")
 
-        assert manager.has_task_updates() is False
+        assert await manager.has_task_updates() is False
 
     async def test_ids_are_distinct_and_dedup_is_per_task(
         self, manager: DynamoDBBackgroundTaskManager
@@ -452,20 +452,20 @@ class TestTaskUpdates:
     async def test_completion_is_pulled_listened_and_persisted(
         self, manager: DynamoDBBackgroundTaskManager, aws: dict[str, Any]
     ) -> None:
-        assert manager.has_task_updates() is False
+        assert await manager.has_task_updates() is False
         task_id = await manager.submit_task(_done, summary="s")
 
         event = await asyncio.wait_for(manager.listen_task_updates().__anext__(), timeout=1)
         assert event.task_id == task_id
         await _settle(manager)
 
-        assert manager.has_task_updates() is True
+        assert await manager.has_task_updates() is True
         updates = await manager.pull_task_updates()
         assert [u.update_id for u in updates] == [event.update_id]
         assert updates[0].kind == BackgroundTaskUpdateKind.COMPLETED
         assert updates[0].status == BackgroundTaskStatus.COMPLETED
         assert updates[0].result == "done"
-        assert manager.has_task_updates() is False
+        assert await manager.has_task_updates() is False
         assert await manager.pull_task_updates() == []
 
         items = aws["dynamodb"].query(
@@ -490,3 +490,14 @@ class TestTaskUpdates:
             BackgroundTaskStatus.FAILED,
             BackgroundTaskStatus.CANCELLED,
         }
+
+
+async def test_its_updates_wait_in_the_given_inbox(make_manager: ManagerFactory) -> None:
+    from opendatasci.inboxes import MemoryInbox
+    from opendatasci.tasks.base import BackgroundTaskUpdate, BackgroundTaskUpdateKind
+
+    inbox: MemoryInbox[BackgroundTaskUpdate] = MemoryInbox()
+    manager = make_manager(updates_inbox=inbox)
+    task_id = uuid4()
+    await manager.record_task_update(task_id, BackgroundTaskUpdateKind.PROGRESS, "s")
+    assert [u.task_id for u in await inbox.read()] == [task_id]

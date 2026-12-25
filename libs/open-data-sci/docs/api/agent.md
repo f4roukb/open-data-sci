@@ -161,17 +161,13 @@ The conversation lives in the graph checkpointer, keyed by `tenant_id` and `sess
 
 `durability` sets when a turn saves its state: `"async"` (the default) after every step, `"exit"` only when the turn ends, pauses for the user, fails or is stopped. `"exit"` writes far less, but a turn the process dies in is lost.
 
-`create_desktop_agent()` saves each conversation to SQLite in the session's temporary folder, `state/checkpoints/<session_id>.sqlite`, with `durability="exit"`. A later desktop session of the same workspace finds it with `list_desktop_conversations()`, copies it into its own folder with `import_desktop_conversation()`, and carries it on with an agent of its `session_id`; this is what the TUI's `/resume` does. The original stays as it was. The temporary folder is cleared when the machine restarts, and so are the conversations.
+`create_desktop_agent()` saves each conversation to SQLite in the session's temporary folder, `<tmp>/opendatasci-<session_id>/state/checkpoints/<session_id>.sqlite`, with `durability="exit"`. A later desktop session of the same workspace finds it with `list_desktop_conversations()` and carries it on with an agent of its `session_id`, in the same folder; this is what the TUI's `/resume` does. The temporary folder is cleared when the machine restarts, and so are the conversations.
 
 ```python
 from opendatasci import create_desktop_agent
-from opendatasci.agents.desktop_sessions import (
-    import_desktop_conversation,
-    list_desktop_conversations,
-)
+from opendatasci.agents.desktop_sessions import list_desktop_conversations
 
 [latest, *_] = await list_desktop_conversations(workspace_dir)  # newest first
-await import_desktop_conversation(latest)
 async with create_desktop_agent(workspace_dir, session_id=latest.session_id) as agent:
     transcript = await agent.get_transcript()
 ```
@@ -183,7 +179,6 @@ async with create_desktop_agent(workspace_dir, session_id=latest.session_id) as 
       members:
         - DesktopConversation
         - list_desktop_conversations
-        - import_desktop_conversation
         - open_desktop_checkpointer
 
 ---

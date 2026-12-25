@@ -19,7 +19,7 @@ from opendatasci._utils.fs_utils import (
     find_maybe_sensitive_paths,
     opendatasci_temp_dir,
     session_temp_dir,
-    sessions_temp_dir,
+    sessions_temp_dirs,
 )
 from opendatasci.python_env.base import BasePythonEnv, PythonEnvSetupError
 from opendatasci.sandbox import desktop as desktop_module
@@ -689,7 +689,7 @@ class TestSessionsAreIsolated:
         return TestInternalStateIsReadOnly._filesystem(sandbox)
 
     def test_its_folder_is_in_the_sessions(self) -> None:
-        session = session_temp_dir("t", "s")
+        session = session_temp_dir("s")
         sandbox = DesktopSandbox(session_temp_dir=session)
         assert sandbox._policy.session_dir.parent == session / "sandboxes"
         sandbox._policy.remove()
@@ -699,39 +699,31 @@ class TestSessionsAreIsolated:
     def test_without_a_session_it_gets_a_folder_removed_with_it(self) -> None:
         sandbox = DesktopSandbox()
         own = sandbox._policy.session_temp_dir
-        assert own.parent == sessions_temp_dir()
+        assert own in sessions_temp_dirs()
         sandbox._policy.remove()
         assert not own.exists()
 
-    async def test_linux_hides_everything_and_mounts_its_own_back(self) -> None:
-        sandbox = DesktopSandbox(session_temp_dir=session_temp_dir("t", "s"))
-        policy = sandbox._policy
+    @pytest.mark.parametrize("platform", ["linux", "macos"])
+    def test_hides_what_sessions_share_and_each_other_session(self, platform: str) -> None:
+        sandbox = DesktopSandbox(session_temp_dir=session_temp_dir("s"))
+        with patch("opendatasci.sandbox.desktop.get_platform", return_value=platform):
+            self._filesystem(sandbox)
+            later = session_temp_dir("later")  # seen although the rules were built before
+            filesystem = self._filesystem(sandbox)
+        for rule in ("deny_read", "deny_write"):
+            assert {str(later), str(opendatasci_temp_dir())} <= set(filesystem[rule])
+            assert str(sandbox._policy.session_temp_dir) not in filesystem[rule]
+
+    async def test_linux_mounts_nothing_more(self) -> None:
+        # Its own session's folder isn't in a hidden one: nothing to show again.
+        sandbox = DesktopSandbox(session_temp_dir=session_temp_dir("s"))
         wrap = AsyncMock(return_value="bwrap --tmpfs /x --dev /dev -- bash -c true")
         with (
             patch("opendatasci.sandbox.desktop.get_platform", return_value="linux"),
             patch.object(desktop_module.SandboxManager, "wrap_with_sandbox", wrap),
         ):
-            assert str(opendatasci_temp_dir()) in self._filesystem(sandbox)["deny_read"]
-            wrapped = await policy.wrap("true")
-        session, own = policy.session_temp_dir.resolve(), policy.session_dir.resolve()
-        assert wrapped == (
-            f"bwrap --tmpfs /x --dev /dev --ro-bind {session} {session} --bind {own} {own} "
-            "-- bash -c true"
-        )
-
-    def test_macos_hides_each_other_session_and_agent_messaging(self) -> None:
-        sandbox = DesktopSandbox(session_temp_dir=session_temp_dir("t", "s"))
-        with patch("opendatasci.sandbox.desktop.get_platform", return_value="macos"):
-            self._filesystem(sandbox)
-            later = session_temp_dir("t", "later")  # seen although the rules were built before
-            filesystem = self._filesystem(sandbox)
-        for rule in ("deny_read", "deny_write"):
-            assert {str(later), str(_agent_messaging_dir())} <= set(filesystem[rule])
-            assert str(sandbox._policy.session_temp_dir) not in filesystem[rule]
-
-
-def _agent_messaging_dir() -> Path:
-    return opendatasci_temp_dir() / "agent_messaging"
+            wrapped = await sandbox._policy.wrap("true")
+        assert wrapped == "bwrap --tmpfs /x --dev /dev -- bash -c true"
 
 
 # ---------------------------------------------------------------------------

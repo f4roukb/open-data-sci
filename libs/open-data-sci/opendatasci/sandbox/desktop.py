@@ -50,14 +50,13 @@ from opendatasci._utils.fs_utils import (
     new_session_temp_dir,
     opendatasci_temp_dir,
     sandbox_cache_dir,
-    sessions_temp_dir,
+    sessions_temp_dirs,
 )
 from opendatasci._utils.package_extras_utils import host_has_deep_learning_framework
 from opendatasci._utils.system_dependency_utils import (
     build_linux_install_command,
     build_macos_brew_install_command,
 )
-from opendatasci.communication.desktop import agent_messaging_dir
 from opendatasci.python_env.base import NOT_SET_UP_MESSAGE, BasePythonEnv, PythonEnvSetupError
 from opendatasci.python_env.requirements import DEEP_LEARNING_PACKAGES
 from opendatasci.sandbox.base import (
@@ -453,8 +452,9 @@ class DesktopSandboxPolicy:
       (:func:`~opendatasci._utils.fs_utils.sandbox_cache_dir`).
     - Reads: everything but likely secrets (top-level dotfiles in the home
       folder, see :func:`~opendatasci._utils.fs_utils.find_maybe_sensitive_paths`)
-      and OpenDataSci's temp folder, which holds the other sessions' data and
-      agent messaging; of it, only this session's folder is readable. Tools whose configuration lives in those dotfiles
+      and OpenDataSci's temp folders: the one sessions share (agent
+      messaging), and the other sessions' own, those there when a command
+      starts. Tools whose configuration lives in those dotfiles
       are pointed elsewhere instead: caches to the cache folder, git to a
       config holding only the user's identity.
     - Network: only the allowed domains, which the user grows by approving
@@ -526,8 +526,6 @@ class DesktopSandboxPolicy:
     async def wrap(self, command: str) -> str:
         """*command* wrapped in the sandbox, with the accelerators when exposed."""
         wrapped = await SandboxManager.wrap_with_sandbox(command, custom_config=self.config())
-        if get_platform() == "linux":
-            wrapped = self._show_own_temp_dir(wrapped)
         return _inject_accelerator_devices(wrapped) if self.expose_accelerators else wrapped
 
     def env(self) -> dict[str, str]:
@@ -574,28 +572,12 @@ class DesktopSandboxPolicy:
         folder = self.session_temp_dir if self._owns_temp_dir else self.session_dir
         shutil.rmtree(folder, ignore_errors=True)
 
-    def _show_own_temp_dir(self, wrapped_command: str) -> str:
-        """Mount the session's own folder back over OpenDataSci's hidden temp
-        folder: read-only, but for the sandbox's folder."""
-        session, own = (
-            shlex.quote(os.path.realpath(path))
-            for path in (self.session_temp_dir, self.session_dir)
-        )
-        return _add_mounts(wrapped_command, f"--ro-bind {session} {session} --bind {own} {own}")
-
     def _hidden_temp_dirs(self) -> list[str]:
-        """What to hide of OpenDataSci's temp folder, so that code reads no other
-        session's data nor agents' messages.
-
-        On Linux, all of it, sessions yet to start included: the session's own
-        folder is mounted back (see :meth:`_show_own_temp_dir`). macOS can't show
-        a folder inside a hidden one, so there it is each of the others, as of
-        when the command starts.
-        """
-        if get_platform() == "linux":
-            return [str(opendatasci_temp_dir())]
-        others = [p for p in sessions_temp_dir().iterdir() if p != self.session_temp_dir]
-        return [str(path) for path in (agent_messaging_dir(), *others)]
+        """What to hide of OpenDataSci's temp folders, so that code reads no
+        other session's data nor agents' messages: the folder sessions share,
+        and each other session's, as of when the command starts."""
+        others = [p for p in sessions_temp_dirs() if p != self.session_temp_dir]
+        return [str(path) for path in (opendatasci_temp_dir(), *others)]
 
     def _filesystem_rules(self) -> dict[str, list[str]]:
         """Writable: the workspace, the sandbox's folder and the cache folder,

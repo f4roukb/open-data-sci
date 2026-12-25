@@ -292,7 +292,7 @@ def _make_service_stub(
     svc.resume_with_approval = _resume
     svc.is_user_input_required = AsyncMock(side_effect=lambda: state["input_required"])
     svc.task_manager = MagicMock()
-    svc.task_manager.has_task_updates = MagicMock(return_value=False)
+    svc.task_manager.has_task_updates = AsyncMock(return_value=False)
     svc.cross_session_manager = None
     return svc
 

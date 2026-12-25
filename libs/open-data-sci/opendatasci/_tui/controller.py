@@ -72,7 +72,6 @@ from opendatasci.agents.agents import Invocation
 from opendatasci.agents.agents_factory import create_desktop_agent
 from opendatasci.agents.desktop_sessions import (
     DesktopConversation,
-    import_desktop_conversation,
     list_desktop_conversations,
 )
 from opendatasci.configs import DESKTOP_SETTINGS, OpenDataSciConfig
@@ -597,7 +596,7 @@ class CLIController:
         assert self._service is not None
         if self._pending_queue.has_ready():
             return self._take_pending(self._pending_queue.drain_ready())
-        if self._service.task_manager.has_task_updates():
+        if await self._service.task_manager.has_task_updates():
             batch = await self._drain_task_updates_batch()
             if batch:
                 return batch
@@ -978,7 +977,6 @@ class CLIController:
             ).finish()
             return
         conversation = conversations[index]
-        await import_desktop_conversation(conversation)
         error = await self._rebuild_agent(self._base_config, session_id=conversation.session_id)
         if error is not None:
             await self._ui.add_message(

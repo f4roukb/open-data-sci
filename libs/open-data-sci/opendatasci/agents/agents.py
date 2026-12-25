@@ -66,7 +66,7 @@ from opendatasci.streaming import (
     ResponseEvent,
 )
 from opendatasci.tasks.base import BaseBackgroundTaskManager
-from opendatasci.tools.base import ToolOutputQueue
+from opendatasci.tools.base import ToolOutputQueue, desktop_tool_outputs_inbox
 from opendatasci.tools.factory import (
     create_agent_tools,
     mode_tools,
@@ -239,7 +239,8 @@ class Agent(BaseOpenDataSciAgent):
             Override to restrict capabilities or inject custom tools.
         tool_outputs: Where tools leave what the model gets after their step
             (a loaded skill, an image).  Pass the queue the given *tools* were
-            made with; when omitted, the agent makes its own.
+            made with; when omitted, the agent makes its own, kept in the
+            session's temp folder for a workspace on this machine.
         cross_session_manager: The workspace's agent messaging; the agent binds
             it to its *agent_id*.  ``None`` disables messaging.
         mcp_server_store: Where the agent finds the MCP servers it may use,
@@ -314,8 +315,9 @@ class Agent(BaseOpenDataSciAgent):
         self._python_env = python_env
         self._notebook_manager = notebook_manager
         self._computer_use_manager = computer_use_manager
-        # What the tools leave for the model after their step (e.g. screenshots).
-        self._tool_outputs = tool_outputs or ToolOutputQueue()
+        # What the tools leave for the model after their step (e.g. screenshots);
+        # made on entry when not given, in the session's folder if there is one.
+        self._given_tool_outputs = tool_outputs
         # Counts clear_chat_history() calls, so a running turn can tell it was cleared.
         self._clears = 0
 
@@ -335,7 +337,15 @@ class Agent(BaseOpenDataSciAgent):
         self._summarizer_llm: BaseChatModel = create_secondary_model(self._config)
 
         # What tools save for the model goes here, where only this session reads it.
-        temp_dir = session_temp_dir(self.tenant_id, self._session_id)
+        # Only for a workspace on this machine: elsewhere the session keeps nothing here.
+        temp_dir = (
+            session_temp_dir(self._session_id)
+            if self._workspace.local_directory is not None
+            else None
+        )
+        self._tool_outputs = self._given_tool_outputs or ToolOutputQueue(
+            desktop_tool_outputs_inbox(temp_dir, self.agent_id) if temp_dir is not None else None
+        )
         self._sandbox: BaseStatelessSandbox = await self._exit_stack.enter_async_context(
             self._sandbox_factory.create(
                 workspace=self._workspace.get_reference(), session_temp_dir=temp_dir

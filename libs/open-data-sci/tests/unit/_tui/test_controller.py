@@ -1287,7 +1287,7 @@ class TestResumeMethods:
         """A task result missed by the mid-turn node still gets surfaced right after the turn."""
         update = _make_task_update()
         mock_service.astream.return_value = _aiter()
-        mock_service.task_manager.has_task_updates = MagicMock(side_effect=[True, False])
+        mock_service.task_manager.has_task_updates = AsyncMock(side_effect=[True, False])
         mock_service.task_manager.pull_task_updates = AsyncMock(return_value=[update])
 
         await loaded_controller.run_agent("query")
@@ -1302,7 +1302,7 @@ class TestResumeMethods:
     ) -> None:
         mock_service.astream.return_value = _aiter()
         mock_service.is_user_input_required = AsyncMock(return_value=True)
-        mock_service.task_manager.has_task_updates = MagicMock(return_value=True)
+        mock_service.task_manager.has_task_updates = AsyncMock(return_value=True)
 
         await loaded_controller.run_agent("query")
 
@@ -2514,12 +2514,11 @@ class TestResume:
                 "opendatasci._tui.controller.list_desktop_conversations",
                 AsyncMock(return_value=conversations),
             ) as listing,
-            patch("opendatasci._tui.controller.import_desktop_conversation", AsyncMock()) as copy,
             patch.object(
                 loaded_controller, "_rebuild_agent", AsyncMock(return_value=None)
             ) as rebuild,
         ):
-            yield listing, copy, rebuild
+            yield listing, rebuild
 
     @staticmethod
     def _shown(mock_ui: MagicMock) -> list[tuple[str, str]]:
@@ -2528,7 +2527,7 @@ class TestResume:
     async def test_lists_the_workspaces_other_conversations(
         self, loaded_controller: CLIController, mock_ui: MagicMock, resumable
     ) -> None:
-        listing, _, rebuild = resumable
+        listing, rebuild = resumable
         await loaded_controller.on_submit("/resume")
         listing.assert_awaited_once_with(Path("/data"), current_session_id="testsid0")
         [(role, text)] = self._shown(mock_ui)
@@ -2542,7 +2541,7 @@ class TestResume:
     async def test_says_when_there_is_none(
         self, loaded_controller: CLIController, mock_ui: MagicMock, resumable
     ) -> None:
-        listing, _, _ = resumable
+        listing, _ = resumable
         listing.return_value = []
         await loaded_controller.on_submit("/resume")
         [(_, text)] = self._shown(mock_ui)
@@ -2551,9 +2550,8 @@ class TestResume:
     async def test_carries_on_the_chosen_one(
         self, loaded_controller: CLIController, mock_ui: MagicMock, resumable
     ) -> None:
-        _, copy, rebuild = resumable
+        _, rebuild = resumable
         await loaded_controller.on_submit("/resume 2")
-        copy.assert_awaited_once_with(_conversation("older", "Plot sales"))
         assert rebuild.await_args.kwargs["session_id"] == "older"
         mock_ui.clear_messages.assert_called_once()
         assert self._shown(mock_ui) == [("user", "Plot sales"), ("agent", "Done.")]
@@ -2609,9 +2607,8 @@ class TestResume:
     async def test_refuses_a_number_not_listed(
         self, loaded_controller: CLIController, mock_ui: MagicMock, resumable, choice: str
     ) -> None:
-        _, copy, rebuild = resumable
+        _, rebuild = resumable
         await loaded_controller.on_submit(f"/resume {choice}")
-        copy.assert_not_awaited()
         rebuild.assert_not_awaited()
         [(_, text)] = self._shown(mock_ui)
         assert "/resume" in text
@@ -2619,7 +2616,7 @@ class TestResume:
     async def test_reports_a_failed_switch(
         self, loaded_controller: CLIController, mock_ui: MagicMock, resumable
     ) -> None:
-        _, _, rebuild = resumable
+        _, rebuild = resumable
         rebuild.return_value = "boom"
         await loaded_controller.on_submit("/resume 1")
         mock_ui.clear_messages.assert_not_called()
@@ -2629,7 +2626,7 @@ class TestResume:
     async def test_not_while_the_agent_runs(
         self, loaded_controller: CLIController, mock_ui: MagicMock, resumable
     ) -> None:
-        listing, _, _ = resumable
+        listing, _ = resumable
         loaded_controller._agent_running = True
         await loaded_controller.resume("1")
         listing.assert_not_awaited()

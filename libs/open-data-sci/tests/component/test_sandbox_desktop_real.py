@@ -126,7 +126,7 @@ async def test_sessions_cannot_read_each_others_temp_folder(tmp_path: Path) -> N
     from opendatasci._utils.fs_utils import session_temp_dir
 
     def download(session_id: str) -> Path:
-        file = session_temp_dir("tenant", f"{tmp_path}-{session_id}") / "tool_results" / "page.md"
+        file = session_temp_dir(f"{tmp_path.name}-{session_id}") / "tool_results" / "page.md"
         file.parent.mkdir(parents=True)
         file.write_text(session_id)
         return file
@@ -141,7 +141,9 @@ async def test_sessions_cannot_read_each_others_temp_folder(tmp_path: Path) -> N
         scratch = await sandbox.execute_python(
             "import tempfile; f = tempfile.NamedTemporaryFile(); f.write(b'x'); print('ok')"
         )
-        listed = await sandbox.execute_command(f"ls {own.parent.parent.parent}")
+        listed = [
+            await sandbox.execute_command(f"ls {file.parent.parent}") for file in (own, other)
+        ]
         reads = [
             await sandbox.execute_python(f"print(open({str(file)!r}).read())")
             for file in (other, later)
@@ -151,7 +153,9 @@ async def test_sessions_cannot_read_each_others_temp_folder(tmp_path: Path) -> N
     assert not write_own.success
     assert own.read_text() == "own"
     assert scratch.success, scratch.stdout
-    assert listed.stdout.split() == [own.parent.parent.name]
+    # In the system temp folder every session's folder is seen, but only its own is open.
+    assert listed[0].stdout.split() == ["sandboxes", "tool_results"]
+    assert not listed[1].stdout.split()
     assert not any(result.success for result in [*reads, *commands])
 
 

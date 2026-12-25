@@ -222,7 +222,7 @@ async def _build_entered_service(
             skill_store=skill_store,
             background_task_manager=task_manager,
             tool_outputs=tool_outputs,
-            session_temp_dir=session_temp_dir("test-tenant", session_id),
+            session_temp_dir=session_temp_dir(session_id),
             datasci_config=config,
         )
 

@@ -14,6 +14,7 @@ from pydantic import Field
 
 from opendatasci._utils.message_utils import to_text_content_blocks
 from opendatasci._utils.pydantic_utils import MutableStrictBaseModel
+from opendatasci.inboxes.base import BaseInbox, MemoryInbox
 from opendatasci.memory.messages import TaskMessage
 
 logger = logging.getLogger(__name__)
@@ -151,17 +152,23 @@ class BackgroundTaskUpdateEvent(MutableStrictBaseModel):
 class BaseBackgroundTaskManager(ABC):
     """Registers and tracks background tasks: submit, check on, cancel.
 
-    Submitted work runs as asyncio tasks in this process, and updates are
-    delivered in-process. Subclasses decide where task records and monitors
-    are stored, by implementing the abstract methods.
+    Submitted work runs as asyncio tasks in this process. Updates wait for
+    :meth:`pull_task_updates` in *updates_inbox*; its listeners
+    (:meth:`listen_task_updates`) hear of them in-process. Subclasses decide
+    where task records and monitors are stored, by implementing the abstract
+    methods.
+
+    Args:
+        updates_inbox: Where updates wait to be pulled; by default in this
+            process's memory, lost with it.
     """
 
     _max_activity_bytes: ClassVar[int | None] = None
     """Total size the activity entries of one record may take, if bounded."""
 
-    def __init__(self) -> None:
+    def __init__(self, updates_inbox: BaseInbox[BackgroundTaskUpdate] | None = None) -> None:
         self._tasks: dict[UUID, asyncio.Task[Any]] = {}
-        self._unpulled_updates: list[BackgroundTaskUpdate] = []
+        self._updates_inbox: BaseInbox[BackgroundTaskUpdate] = updates_inbox or MemoryInbox()
         self._update_event_queue: asyncio.Queue[BackgroundTaskUpdateEvent] = asyncio.Queue()
         # Serialises this process's read-modify-write of task records so a
         # completion never overwrites activity pushed concurrently.
@@ -297,7 +304,7 @@ class BaseBackgroundTaskManager(ABC):
             matched_texts=matched_texts,
         )
         await self._store_update(update)
-        self._unpulled_updates.append(update)
+        await self._updates_inbox.write(update)
         self._update_event_queue.put_nowait(
             BackgroundTaskUpdateEvent(task_id=task_id, update_id=update.update_id)
         )
@@ -368,12 +375,11 @@ class BaseBackgroundTaskManager(ABC):
         Assumes at most one caller pulls at a time; concurrent pullers
         would race for the same updates.
         """
-        updates, self._unpulled_updates = self._unpulled_updates, []
-        return updates
+        return await self._updates_inbox.read()
 
-    def has_task_updates(self) -> bool:
-        """Cheap, non-blocking peek: ``True`` iff :meth:`pull_task_updates` would return non-empty."""
-        return bool(self._unpulled_updates)
+    async def has_task_updates(self) -> bool:
+        """Non-blocking peek: ``True`` iff :meth:`pull_task_updates` would return non-empty."""
+        return bool(await self._updates_inbox.read(drain=False))
 
     # ── Storage, implemented by each manager ────────────────────────────────
 

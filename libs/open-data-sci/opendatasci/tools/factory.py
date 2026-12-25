@@ -52,7 +52,7 @@ def create_agent_tools(
     skill_store: BaseSkillStore,
     background_task_manager: BaseBackgroundTaskManager,
     tool_outputs: ToolOutputQueue,
-    session_temp_dir: Path,
+    session_temp_dir: Path | None,
     datasci_config: OpenDataSciConfig | None = None,
     cross_session_manager: BaseCrossSessionCommunicationManager | None = None,
     python_env: BasePythonEnv | None = None,
@@ -78,7 +78,8 @@ def create_agent_tools(
 
     Tools save their results (``fetch_url``'s downloads) in *session_temp_dir*,
     a folder no other session may read, and the file tools can read them there.
-    Create *sandbox* with the same folder, so that code can too.
+    Create *sandbox* with the same folder, so that code can too. With ``None``
+    (the session keeps nothing on this machine), no tool saves results.
 
     *worker_mcp_tools* returns the MCP tools each worker gets, asked when it starts.
 
@@ -86,7 +87,7 @@ def create_agent_tools(
     :attr:`~opendatasci.workspace.base.BaseWorkspace.local_directory`.
     """
     datasci_config = datasci_config or OpenDataSciConfig()
-    results_dir = session_temp_dir / TOOL_RESULTS_DIR
+    results_dir = session_temp_dir / TOOL_RESULTS_DIR if session_temp_dir is not None else None
     approval_manager = HumanApprovalManager(datasci_config)
     tools: list[BaseTool] = [
         *create_shared_tools(
@@ -110,7 +111,7 @@ def create_agent_tools(
             ViewImageTool(
                 workspace=workspace,
                 tool_outputs=tool_outputs,
-                readable_dirs=(results_dir,),
+                readable_dirs=(results_dir,) if results_dir is not None else (),
             )
         )
     if cross_session_manager is not None:

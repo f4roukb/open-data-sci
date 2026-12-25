@@ -33,7 +33,7 @@ _INBOX_DIRNAME = "inbox"
 def agent_messaging_dir() -> Path:
     """Where running agents announce themselves and receive messages. Created if missing."""
     path = opendatasci_temp_dir() / AGENT_MESSAGING_DIR
-    path.mkdir(exist_ok=True)
+    path.mkdir(parents=True, exist_ok=True)
     return path
 
 
@@ -64,7 +64,7 @@ class DesktopCrossSessionCommunicationManager(BaseCrossSessionCommunicationManag
 
     The files are temporary, so they live in the system temp directory
     (:func:`agent_messaging_dir`), not in the workspace: each running agent has
-    ``<tmp>/opendatasci/agent_messaging/<agent_id>/`` with a ``presence.json``
+    ``<tmp>/opendatasci-<uid>/cross_session/messaging/<agent_id>/`` with a ``presence.json``
     (process ID, workspace, type and start time) and an ``inbox/``. Senders
     write each message atomically into the recipient's inbox as
     ``<timestamp_ns>-<message_id>.json``; only the recipient reads and removes

@@ -1,4 +1,4 @@
-"""Resuming a desktop conversation in another desktop session: a real agent,
+"""Resuming a desktop conversation in a later desktop session: a real agent,
 its SQLite checkpoints on disk, and a scripted LLM."""
 
 from collections.abc import AsyncIterator
@@ -9,10 +9,8 @@ from unittest.mock import patch
 import pytest
 from langchain_core.messages import AIMessage
 
-from opendatasci._utils.fs_utils import sessions_temp_dir
 from opendatasci.agents.agents import Agent, Invocation
 from opendatasci.agents.desktop_sessions import (
-    import_desktop_conversation,
     list_desktop_conversations,
     open_desktop_checkpointer,
 )
@@ -44,15 +42,11 @@ _QUESTION = AIMessage(
 
 @asynccontextmanager
 async def _desktop_agent(
-    temp_folder: Path, workspace: Path, sandbox: object, replies: list[AIMessage]
+    workspace: Path, sandbox: object, replies: list[AIMessage]
 ) -> AsyncIterator[Agent]:
-    """An agent of session "s" saving to *temp_folder*, as the desktop's does."""
+    """An agent of session "s" saving its conversation as the desktop's does."""
     llm = _ScriptedChatModel(messages=iter(replies))
     with (
-        patch(
-            "opendatasci.agents.desktop_sessions.session_temp_dir",
-            return_value=temp_folder,
-        ),
         patch("opendatasci.agents.agents.create_model", return_value=llm),
         patch("opendatasci.agents.agents.create_secondary_model", return_value=None),
         patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x),
@@ -78,34 +72,28 @@ async def _events(stream: AsyncIterator[object]) -> list[object]:
 
 
 @pytest.fixture
-def folders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, Path]:
+def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
     workspace = tmp_path / "data"
     workspace.mkdir()
-    first, second = sessions_temp_dir() / "first", sessions_temp_dir() / "second"
-    first.mkdir()
-    second.mkdir()
-    return workspace, first, second
+    return workspace
 
 
-async def test_a_conversation_paused_on_a_question_is_carried_on_elsewhere(
-    folders: tuple[Path, Path, Path], mock_sandbox: object
+async def test_a_conversation_paused_on_a_question_is_carried_on_later(
+    workspace: Path, mock_sandbox: object
 ) -> None:
-    workspace, first, second = folders
     async with _desktop_agent(
-        first, workspace, mock_sandbox, [AIMessage(content="one"), _QUESTION]
+        workspace, mock_sandbox, [AIMessage(content="one"), _QUESTION]
     ) as agent:
         await _events(agent.astream(Invocation.from_text("first?")))
         events = await _events(agent.astream(Invocation.from_text("second?")))
         assert isinstance(events[-1], InputRequiredEvent)
 
-    with patch("opendatasci.agents.desktop_sessions.session_temp_dir", return_value=second):
-        [conversation] = await list_desktop_conversations(workspace)
-        assert conversation.first_message == "first?"
-        await import_desktop_conversation(conversation)
+    [conversation] = await list_desktop_conversations(workspace)
+    assert (conversation.session_id, conversation.first_message) == ("s", "first?")
 
     async with _desktop_agent(
-        second, workspace, mock_sandbox, [AIMessage(content="profit it is")]
+        workspace, mock_sandbox, [AIMessage(content="profit it is")]
     ) as resumed:
         transcript = await resumed.get_transcript()
         assert [(t.user_message, t.agent_response) for t in transcript.turns] == [
@@ -118,10 +106,3 @@ async def test_a_conversation_paused_on_a_question_is_carried_on_elsewhere(
         events = await _events(resumed.resume_with_input("profit"))
         assert isinstance(events[-1], ResponseEvent)
         assert events[-1].content == "profit it is"
-
-    # The first session's copy is as it left it.
-    with patch("opendatasci.agents.desktop_sessions.session_temp_dir", return_value=second):
-        conversations = await list_desktop_conversations(workspace, current_session_id="s")
-    assert [c.database.parent.parent.parent for c in conversations] == [first]
-    async with _desktop_agent(first, workspace, mock_sandbox, []) as original:
-        assert (await original.get_transcript()).pending is not None

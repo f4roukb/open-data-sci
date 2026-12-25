@@ -1,6 +1,7 @@
 """Unit tests for opendatasci.tools.base."""
 
 import inspect
+from pathlib import Path
 from typing import Any, ClassVar, get_args
 
 import opendatasci.tools.factory  # noqa: F401  (imports every tool module)
@@ -175,3 +176,26 @@ class TestToolOutputQueue:
         await queue.put(_output("screenshot"))
         await queue.pull()
         assert await queue.pull() == []
+
+    async def test_a_desktop_queue_keeps_them_for_another_one_of_the_agent(
+        self, tmp_path: Path
+    ) -> None:
+        from opendatasci.memory.messages import SkillMessage
+        from opendatasci.tools.base import desktop_tool_outputs_inbox
+
+        skill = SkillMessage(content=[{"type": "text", "text": "how to"}], skill="s", path="p")
+        image = ToolOutputMessage(
+            content=[{"type": "image", "base64": "AA", "mime_type": "image/png"}]
+        )
+        queue = ToolOutputQueue(desktop_tool_outputs_inbox(tmp_path, "a1"))
+        await queue.put(skill)
+        await queue.put(image)
+        later = ToolOutputQueue(desktop_tool_outputs_inbox(tmp_path, "a1"))
+        assert await later.pull() == [skill, image]
+        assert (tmp_path / "inbox" / "tool_outputs" / "a1").is_dir()
+
+    async def test_each_agent_has_its_own(self, tmp_path: Path) -> None:
+        from opendatasci.tools.base import desktop_tool_outputs_inbox
+
+        await ToolOutputQueue(desktop_tool_outputs_inbox(tmp_path, "a1")).put(_output("x"))
+        assert await ToolOutputQueue(desktop_tool_outputs_inbox(tmp_path, "a2")).pull() == []

@@ -4,7 +4,7 @@ import asyncio
 import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from langchain_core.tools import BaseTool
@@ -517,11 +517,11 @@ class TestRunOne:
         assert all(t.workspace is tool.workspace for t in file_tools)  # type: ignore[attr-defined]
 
     @staticmethod
-    async def _worker_tools(tool: TaskTool) -> dict[str, BaseTool]:
+    async def _worker_tools(tool: TaskTool, task_id: UUID | None = None) -> dict[str, BaseTool]:
         with patch(_AGENT_PATCH) as mock_agent_cls:
             mock_agent_cls.return_value.ainvoke = AsyncMock(return_value="ok")
             await tool._arun_one(
-                0, TaskTool.TaskDetails(subtask="x", summary="y"), None, MagicMock()
+                0, TaskTool.TaskDetails(subtask="x", summary="y"), task_id, MagicMock()
             )
         return {t.name: t for t in mock_agent_cls.call_args.kwargs["tools"]}
 
@@ -536,10 +536,24 @@ class TestRunOne:
             "write_file",
         }
         assert set(await self._worker_tools(_make_tool())) == cloud
+        # In the cloud the agent keeps no session folder on this machine.
+        assert set(await self._worker_tools(_make_tool(session_temp_dir=None))) == cloud
         desktop = _make_workspace()
         desktop.local_directory = Path("/tmp/workspace")
         tools = await self._worker_tools(_make_tool(workspace=desktop))
         assert set(tools) == cloud | {"grep", "list_workspace_files", "web_search", "fetch_url"}
+
+    async def test_worker_tool_outputs_wait_in_the_sessions_folder(self, tmp_path: Path) -> None:
+        from opendatasci.inboxes import MemoryInbox
+        from opendatasci.inboxes.desktop import DesktopInbox
+
+        task_id = uuid4()
+        tools = await self._worker_tools(_make_tool(session_temp_dir=tmp_path), task_id)
+        queue = tools["load_skill"].tool_outputs  # type: ignore[attr-defined]
+        assert isinstance(queue._inbox, DesktopInbox)
+        assert queue._inbox._folder == tmp_path / "inbox" / "tool_outputs" / task_id.hex[:8]
+        cloud = await self._worker_tools(_make_tool(session_temp_dir=None))
+        assert isinstance(cloud["load_skill"].tool_outputs._inbox, MemoryInbox)  # type: ignore[attr-defined]
 
     async def test_worker_fetches_like_the_agent_and_can_read_the_result(self) -> None:
         config = OpenDataSciConfig(fetch_url_credentials={"api.github.com": "Bearer t"})

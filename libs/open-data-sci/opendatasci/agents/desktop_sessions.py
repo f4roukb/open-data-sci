@@ -4,15 +4,13 @@ session of the same workspace can resume one.
 Each conversation is saved in its session's temporary folder (see
 :func:`~opendatasci._utils.fs_utils.session_temp_dir`), in ``state/checkpoints/``:
 a SQLite database (``<session_id>.sqlite``), and the workspace it is about
-(``<session_id>.json``). Resuming a conversation copies it into a folder of the
-resuming process, so every process writes only to its own.
+(``<session_id>.json``). An agent of the same session, in any process, carries
+it on from there.
 """
 
-import asyncio
 import getpass
 import json
 import logging
-import sqlite3
 from contextlib import AbstractAsyncContextManager
 from datetime import datetime
 from pathlib import Path
@@ -20,13 +18,12 @@ from typing import Any
 
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
-from opendatasci._utils.fs_utils import session_temp_dir, sessions_temp_dir
+from opendatasci._utils.fs_utils import session_temp_dir, sessions_temp_dirs
 from opendatasci._utils.message_utils import get_message_text_content
 from opendatasci._utils.pydantic_utils import FrozenStrictBaseModel
 
 __all__ = [
     "DesktopConversation",
-    "import_desktop_conversation",
     "list_desktop_conversations",
     "open_desktop_checkpointer",
 ]
@@ -61,7 +58,7 @@ def desktop_tenant_id() -> str:
 
 
 def _checkpoints_dir(session_id: str) -> Path:
-    return session_temp_dir(desktop_tenant_id(), session_id) / CHECKPOINTS_DIR
+    return session_temp_dir(session_id) / CHECKPOINTS_DIR
 
 
 def open_desktop_checkpointer(
@@ -120,9 +117,11 @@ async def list_desktop_conversations(
         if current_session_id
         else None
     )
-    pattern = f"*/{CHECKPOINTS_DIR.as_posix()}/*.json"
     conversations = []
-    for info_path in sessions_temp_dir().glob(pattern):
+    info_paths = (
+        p for folder in sessions_temp_dirs() for p in (folder / CHECKPOINTS_DIR).glob("*.json")
+    )
+    for info_path in info_paths:
         if current is not None and info_path == current:
             continue
         try:
@@ -136,24 +135,3 @@ async def list_desktop_conversations(
         if conversation is not None:
             conversations.append(conversation)
     return sorted(conversations, key=lambda c: c.updated_at, reverse=True)
-
-
-def _copy_database(source: Path, target: Path) -> None:
-    # SQLite's backup, not a file copy: consistent while another session writes.
-    with sqlite3.connect(source) as src, sqlite3.connect(target) as dst:
-        src.backup(dst)
-    src.close()
-    dst.close()
-
-
-async def import_desktop_conversation(conversation: DesktopConversation) -> None:
-    """Copy *conversation* into this desktop session, to carry it on with an
-    agent of its session; the original stays as it is."""
-    folder = _checkpoints_dir(conversation.session_id)
-    folder.mkdir(parents=True, exist_ok=True)
-    target = folder / f"{conversation.session_id}.sqlite"
-    if target == conversation.database:
-        return
-    await asyncio.to_thread(_copy_database, conversation.database, target)
-    info = conversation.database.with_suffix(".json").read_text(encoding="utf-8")
-    (folder / f"{conversation.session_id}.json").write_text(info, encoding="utf-8")

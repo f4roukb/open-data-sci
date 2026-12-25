@@ -6,7 +6,12 @@ from pathlib import Path
 from uuid import UUID
 
 from opendatasci._utils.fs_utils import WORKER_OUTPUTS_DIR, session_temp_dir
-from opendatasci.tasks.base import BackgroundTaskRecord, BaseBackgroundTaskManager
+from opendatasci.inboxes.base import BaseInbox
+from opendatasci.tasks.base import (
+    BackgroundTaskRecord,
+    BackgroundTaskUpdate,
+    BaseBackgroundTaskManager,
+)
 
 __all__ = ["DesktopBackgroundTaskManager", "worker_outputs_dir"]
 
@@ -15,11 +20,11 @@ logger = logging.getLogger(__name__)
 _MAX_RECORDS = 128
 
 
-def worker_outputs_dir(tenant_id: str, session_id: str) -> Path:
+def worker_outputs_dir(session_id: str) -> Path:
     """Where the desktop agent of a session publishes finished tasks' results.
     They are only a record of this run, so they live in the session's temp
     folder, not the workspace."""
-    return session_temp_dir(tenant_id, session_id) / WORKER_OUTPUTS_DIR
+    return session_temp_dir(session_id) / WORKER_OUTPUTS_DIR
 
 
 class DesktopBackgroundTaskManager(BaseBackgroundTaskManager):
@@ -31,8 +36,13 @@ class DesktopBackgroundTaskManager(BaseBackgroundTaskManager):
     recent tasks (oldest evicted first).
     """
 
-    def __init__(self, output_root: Path | None = None) -> None:
-        super().__init__()
+    def __init__(
+        self,
+        output_root: Path | None = None,
+        *,
+        updates_inbox: BaseInbox[BackgroundTaskUpdate] | None = None,
+    ) -> None:
+        super().__init__(updates_inbox)
         self._records: dict[UUID, BackgroundTaskRecord] = {}
         self._monitors: dict[UUID, dict[UUID, str]] = {}
         self._output_root = output_root

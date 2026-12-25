@@ -100,6 +100,15 @@ class TestCreateMainAgentTools:
         assert web <= _names(workspace=_make_workspace(has_workspace=True))
         assert not web & _names()
 
+    def test_without_a_session_temp_dir_tools_save_and_read_no_results(self) -> None:
+        tools = {
+            t.name: t
+            for t in _tools(workspace=_make_workspace(has_workspace=True), session_temp_dir=None)
+        }
+        assert not {"web_search", "fetch_url"} & set(tools)
+        assert tools["read_file"].readable_dirs == ()  # type: ignore[attr-defined]
+        assert tools["view_image"].readable_dirs == ()  # type: ignore[attr-defined]
+
     def test_notebooks_with_a_notebook_manager(self, tmp_path: Path) -> None:
         notebook_tools = NOTEBOOK_TOOL_NAMES | {"exit_notebook_mode"}
         assert notebook_tools <= _names(notebook_manager=FakeKernels(tmp_path))

@@ -26,6 +26,7 @@ from opendatasci.context.desktop import DesktopContextStore
 from opendatasci.entities.mcp import MCPServerSpec
 from opendatasci.entities.modes import AgentMode
 from opendatasci.entities.subagents import SUBAGENT_TAG
+from opendatasci.inboxes import MemoryInbox
 from opendatasci.integrations.base import BaseMCPServerStore
 from opendatasci.memory.chat_memory import ChatTurnSummary
 from opendatasci.memory.messages import (
@@ -141,8 +142,10 @@ async def _make_agent_ctx(
 @asynccontextmanager
 async def _agent_with_overrides_ctx(**kwargs: object) -> AsyncIterator[Agent]:
     """Build an agent passing arbitrary keyword overrides to the constructor."""
-    workspace = MagicMock()
-    workspace.get_reference.return_value = "/tmp/fake_workspace"
+    workspace = kwargs.pop("workspace", None)
+    if workspace is None:
+        workspace = MagicMock()
+        workspace.get_reference.return_value = "/tmp/fake_workspace"
 
     factory, _sandbox = _make_mock_factory()
     mock_llm = _make_mock_llm()
@@ -309,8 +312,44 @@ class TestAgentInit:
 
         factory.create = _create
         async with _agent_with_overrides_ctx(sandbox_factory=factory) as agent:
-            own = session_temp_dir(agent.tenant_id, agent._session_id)
+            own = session_temp_dir(agent._session_id)
             assert received == ["/tmp/fake_workspace", own]
+
+    async def test_no_session_temp_dir_for_a_workspace_elsewhere(self, tmp_path: Path) -> None:
+        # A cloud workspace: nothing of the session is kept on this machine.
+        received: list[object] = []
+        factory = MagicMock(spec=BaseStatelessSandboxFactory)
+
+        @asynccontextmanager
+        async def _create(
+            workspace: str | None = None, *, session_temp_dir: Path | None = None
+        ) -> AsyncIterator[MagicMock]:
+            received.extend([workspace, session_temp_dir])
+            yield _make_mock_sandbox()
+
+        factory.create = _create
+        workspace = MagicMock()
+        workspace.get_reference.return_value = "s3://bucket/tenant/ws/"
+        workspace.local_directory = None
+        create_tools = MagicMock(return_value=[])
+        with patch("opendatasci._utils.fs_utils.tempfile.gettempdir", return_value=str(tmp_path)):
+            async with _agent_with_overrides_ctx(
+                workspace=workspace, sandbox_factory=factory, create_tools=create_tools
+            ):
+                pass
+        assert received == ["s3://bucket/tenant/ws/", None]
+        assert create_tools.call_args.kwargs["session_temp_dir"] is None
+        assert isinstance(create_tools.call_args.kwargs["tool_outputs"]._inbox, MemoryInbox)
+        assert list(tmp_path.iterdir()) == []
+
+    async def test_its_tool_outputs_wait_in_the_sessions_folder(self, tmp_path: Path) -> None:
+        create_tools = MagicMock(return_value=[])
+        with patch("opendatasci._utils.fs_utils.tempfile.gettempdir", return_value=str(tmp_path)):
+            async with _agent_with_overrides_ctx(create_tools=create_tools, agent_id="a1") as agent:
+                queue = create_tools.call_args.kwargs["tool_outputs"]
+                await queue.put(SkillMessage(content=[{"type": "text", "text": "x"}], skill="s"))
+                folder = session_temp_dir(agent._session_id) / "inbox" / "tool_outputs" / "a1"
+                assert len(list(folder.iterdir())) == 1
 
     async def test_task_manager_property_exposes_shared_manager(self) -> None:
         from opendatasci.tasks.base import BaseBackgroundTaskManager
@@ -875,9 +914,15 @@ class TestAgentAstream:
         self, a: tuple[str, str], b: tuple[str, str]
     ) -> None:
         # A session id that reached another tenant (a bug, a guess) finds nothing there.
+        workspace = MagicMock()
+        workspace.local_directory = None  # in the cloud, where ids come from requests
         async with (
-            _agent_with_overrides_ctx(tenant_id=a[0], session_id=a[1]) as first,
-            _agent_with_overrides_ctx(tenant_id=b[0], session_id=b[1]) as second,
+            _agent_with_overrides_ctx(
+                workspace=workspace, tenant_id=a[0], session_id=a[1]
+            ) as first,
+            _agent_with_overrides_ctx(
+                workspace=workspace, tenant_id=b[0], session_id=b[1]
+            ) as second,
         ):
             assert (
                 first._graph_config["configurable"]["thread_id"]
@@ -1126,7 +1171,7 @@ class TestAstreamDoesNotAutoDrainTaskManagerAtTurnStart:
             assert len(messages) == 1
             assert isinstance(messages[0], UserMessage)
             # Nothing was drained — still sitting in the manager's own buffer.
-            assert manager.has_task_updates() is True
+            assert await manager.has_task_updates() is True
 
     async def test_no_finished_tasks_yields_only_user_message(self) -> None:
         from opendatasci.streaming.events import TokenEvent

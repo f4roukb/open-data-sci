@@ -18,7 +18,7 @@ from langchain_core.tools import BaseTool
 from pydantic import BaseModel, Field
 
 from opendatasci.agents.workers import WorkerAgent
-from opendatasci.communication.base import BaseCrossSessionCommunicationManager
+from opendatasci.communication.base import BaseCrossSessionCommunicationManager, new_agent_id
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.entities.subagents import TASK_TOOL_NAME
 from opendatasci.prompts.prompt_templates import WORKER_SYSTEM_PROMPT
@@ -30,7 +30,7 @@ from opendatasci.tasks.base import (
     BaseBackgroundTaskManager,
     RunMode,
 )
-from opendatasci.tools.base import OpenDataSciBaseTool, ToolOutputQueue
+from opendatasci.tools.base import OpenDataSciBaseTool, ToolOutputQueue, desktop_tool_outputs_inbox
 from opendatasci.tools.shared import create_shared_tools
 from opendatasci.workspace.base import BaseWorkspace
 
@@ -118,8 +118,9 @@ Args:
     sandbox_factory: BaseStatelessSandboxFactory
     skill_store: BaseSkillStore
     background_task_manager: BaseBackgroundTaskManager
-    # The session's folder, where workers' tools save their results too.
-    session_temp_dir: Path
+    # The session's folder, where workers' tools save their results too
+    # (``None``: the session keeps nothing on this machine).
+    session_temp_dir: Path | None
     cross_session_manager: BaseCrossSessionCommunicationManager | None = None
     # The MCP tools workers get, asked when each one starts.
     mcp_tools: Callable[[], list[BaseTool]] = lambda: []
@@ -189,7 +190,12 @@ Args:
         async with self.sandbox_factory.create(
             workspace=self.workspace.get_reference(), session_temp_dir=self.session_temp_dir
         ) as worker_sandbox:
-            tool_outputs = ToolOutputQueue()
+            worker_id = self._worker_id(task_id) if task_id is not None else new_agent_id()
+            tool_outputs = ToolOutputQueue(
+                desktop_tool_outputs_inbox(self.session_temp_dir, worker_id)
+                if self.session_temp_dir is not None
+                else None
+            )
             tools = [
                 *create_shared_tools(
                     self.workspace,
@@ -209,7 +215,7 @@ Args:
                 config=self.datasci_config,
                 # With messaging, the worker is an agent others can list and message.
                 cross_session_manager=self.cross_session_manager,
-                agent_id=self._worker_id(task_id) if task_id is not None else None,
+                agent_id=worker_id,
                 tool_outputs=tool_outputs,
             )
             emit("task_started", subtask.summary)
@@ -316,7 +322,7 @@ def create_task_tools(
     sandbox_factory: BaseStatelessSandboxFactory,
     background_task_manager: BaseBackgroundTaskManager,
     skill_store: BaseSkillStore,
-    session_temp_dir: Path,
+    session_temp_dir: Path | None,
     cross_session_manager: BaseCrossSessionCommunicationManager | None = None,
     mcp_tools: Callable[[], list[BaseTool]] = lambda: [],
 ) -> list[BaseTool]:

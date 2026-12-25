@@ -3,7 +3,13 @@
 import uuid
 from pathlib import Path
 
-from opendatasci._utils.fs_utils import SCREENSHOTS_DIR, session_temp_dir
+from pydantic import TypeAdapter
+
+from opendatasci._utils.fs_utils import (
+    SCREENSHOTS_DIR,
+    TASK_UPDATES_INBOX_DIR,
+    session_temp_dir,
+)
 from opendatasci.agents.agents import Agent
 from opendatasci.agents.desktop_sessions import desktop_tenant_id, open_desktop_checkpointer
 from opendatasci.communication.desktop import DesktopCrossSessionCommunicationManager
@@ -11,11 +17,13 @@ from opendatasci.computer_use import create_computer_use_manager
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.context.desktop import DesktopContextStore
 from opendatasci.entities.modes import OpenDataSciMode
+from opendatasci.inboxes.desktop import DesktopInbox
 from opendatasci.integrations.base import StaticMCPServerStore
 from opendatasci.notebooks.desktop import DesktopIPythonNotebookManager
 from opendatasci.python_env.desktop import create_desktop_python_env
 from opendatasci.sandbox.desktop import DesktopSandboxFactory
 from opendatasci.skills.desktop import DesktopSkillStore
+from opendatasci.tasks.base import BackgroundTaskUpdate
 from opendatasci.tasks.desktop import DesktopBackgroundTaskManager, worker_outputs_dir
 from opendatasci.workspace.base import OPENDATASCI_DIRNAME
 from opendatasci.workspace.desktop import WORKSPACE_SKILLS_DIRNAME, DesktopWorkspace
@@ -66,7 +74,7 @@ def create_desktop_agent(
     desktop = config.desktop
     session_id = session_id or uuid.uuid4().hex
     tenant_id = desktop_tenant_id()
-    temp_dir = session_temp_dir(tenant_id, session_id)
+    temp_dir = session_temp_dir(session_id)
     python_env = create_desktop_python_env(deep_learning=desktop.deep_learning)
     skill_directories = [
         config.builtin_skills_directory,
@@ -80,7 +88,10 @@ def create_desktop_agent(
         context_store=DesktopContextStore(workspace_path=directory),
         skill_store=DesktopSkillStore(skill_directories, mode=OpenDataSciMode.DESKTOP),
         background_task_manager=DesktopBackgroundTaskManager(
-            output_root=worker_outputs_dir(tenant_id, session_id)
+            output_root=worker_outputs_dir(session_id),
+            updates_inbox=DesktopInbox(
+                temp_dir / TASK_UPDATES_INBOX_DIR, TypeAdapter(BackgroundTaskUpdate)
+            ),
         ),
         sandbox_factory=DesktopSandboxFactory(
             command_timeout=desktop.code_exec_timeout,

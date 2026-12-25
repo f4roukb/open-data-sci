@@ -16,7 +16,7 @@ Manager = DesktopCrossSessionCommunicationManager
 
 
 def _messaging_dir() -> Path:
-    return opendatasci_temp_dir() / "agent_messaging"
+    return opendatasci_temp_dir() / "cross_session" / "messaging"
 
 
 def _manager(workspace: Path, agent_id: str) -> Manager:
