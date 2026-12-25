@@ -400,6 +400,11 @@ class Agent(BaseOpenDataSciAgent):
         return self._background_task_manager
 
     @property
+    def workspace(self) -> BaseWorkspace:
+        """The workspace this agent works in, e.g. for a frontend to show its files."""
+        return self._workspace
+
+    @property
     @override
     def builtin_tools(self) -> dict[str, str]:
         """The built-in tools a user may turn on or off, enabled or not: name to

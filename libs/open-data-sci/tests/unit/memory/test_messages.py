@@ -1,9 +1,13 @@
 """Unit tests for opendatasci.memory.messages typed subtypes."""
 
 from datetime import datetime, timezone
+from typing import Any
 
+import pytest
 from langchain_core.messages import AIMessage, HumanMessage
+from pydantic import ValidationError
 
+from opendatasci._utils.datetime_utils import to_local_timezone
 from opendatasci._utils.message_utils import get_message_text_content, to_text_content_blocks
 from opendatasci._utils.mixins import RenderableMessageMixin
 from opendatasci.memory.messages import (
@@ -14,6 +18,7 @@ from opendatasci.memory.messages import (
     PlanMessage,
     SkillMessage,
     SummaryMessage,
+    TaskMessage,
     ToolOutputMessage,
     UserMessage,
     is_user_message,
@@ -21,6 +26,40 @@ from opendatasci.memory.messages import (
 from opendatasci.skills.base import Skill, SkillFile
 
 _TS = datetime(2024, 6, 1, tzinfo=timezone.utc)
+
+
+# Each human message class, with what it needs beyond its content.
+_HUMAN_MESSAGES: list[tuple[type[HumanMessage], dict[str, Any]]] = [
+    (UserMessage, {}),
+    (CompactionMessage, {}),
+    (AgentToAgentMessage, {}),
+    (TaskMessage, {}),
+    (ToolOutputMessage, {}),
+    (SkillMessage, {"skill": "alpha"}),
+    (PlanMessage, {}),
+    (SummaryMessage, {"turn_start_timestamp": _TS, "turn_end_timestamp": _TS}),
+]
+
+
+@pytest.mark.parametrize(("cls", "extra"), _HUMAN_MESSAGES)
+def test_rejects_content_blocks_without_a_type(cls: type[HumanMessage], extra: dict) -> None:
+    with pytest.raises(ValidationError, match="content-block"):
+        cls(content=[{"text": "hi"}], **extra)
+
+
+@pytest.mark.parametrize(
+    ("cls", "extra"), [(c, e) for c, e in _HUMAN_MESSAGES if c is not SummaryMessage]
+)
+def test_render_puts_its_origin_and_timestamp_first(cls: type[HumanMessage], extra: dict) -> None:
+    content = [{"type": "text", "text": "hi"}]
+    msg = cls(content=content, created_at=_TS, **extra)
+    tag = (
+        f"<message_metadata><origin>{msg.origin}</origin>"
+        f"<timestamp>{to_local_timezone(_TS).isoformat()}</timestamp></message_metadata>"
+    )
+    rendered = msg.render()
+    assert type(rendered) is cls
+    assert rendered.content == [{"type": "text", "text": tag}, *content]
 
 
 class TestUserMessage:

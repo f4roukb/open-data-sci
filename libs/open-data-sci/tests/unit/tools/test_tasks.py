@@ -534,18 +534,18 @@ class TestRunOne:
             "read_file",
             "edit_file",
             "write_file",
-            "web_search",
-            "fetch_url",
         }
         assert set(await self._worker_tools(_make_tool())) == cloud
         desktop = _make_workspace()
         desktop.local_directory = Path("/tmp/workspace")
         tools = await self._worker_tools(_make_tool(workspace=desktop))
-        assert set(tools) == cloud | {"grep", "list_workspace_files"}
+        assert set(tools) == cloud | {"grep", "list_workspace_files", "web_search", "fetch_url"}
 
     async def test_worker_fetches_like_the_agent_and_can_read_the_result(self) -> None:
         config = OpenDataSciConfig(fetch_url_credentials={"api.github.com": "Bearer t"})
-        tools = await self._worker_tools(_make_tool(datasci_config=config))
+        desktop = _make_workspace()
+        desktop.local_directory = Path("/tmp/workspace")
+        tools = await self._worker_tools(_make_tool(workspace=desktop, datasci_config=config))
         fetch, read = tools["fetch_url"], tools["read_file"]
         assert fetch.credentials == {"api.github.com": "Bearer t"}  # type: ignore[attr-defined]
         assert read.readable_dirs == (fetch.results_dir,)  # type: ignore[attr-defined]

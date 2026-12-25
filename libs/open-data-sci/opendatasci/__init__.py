@@ -38,7 +38,6 @@ Package layout::
 
 from typing import TYPE_CHECKING, Any
 
-from opendatasci._utils.package_extras_utils import install_command
 from opendatasci._utils.version import package_version
 from opendatasci.agents.agents import Agent, Invocation
 from opendatasci.configs import OpenDataSciConfig
@@ -64,12 +63,7 @@ def __getattr__(name: str) -> Any:
     if name in _DESKTOP_NAMES:
         import importlib
 
-        try:
-            return getattr(importlib.import_module(_DESKTOP_NAMES[name]), name)
-        except ModuleNotFoundError as exc:
-            raise ImportError(
-                f"{name} needs {exc.name!r}. Run: {install_command('desktop')}"
-            ) from exc
+        return getattr(importlib.import_module(_DESKTOP_NAMES[name]), name)
     raise AttributeError(f"module 'opendatasci' has no attribute {name!r}")
 
 

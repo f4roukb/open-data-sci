@@ -25,7 +25,7 @@
 === "TUI"
 
     ```bash
-    pip install "open-data-sci[tui]"
+    pip install "open-data-sci[anthropic]"
     export ANTHROPIC_API_KEY=sk-ant-...
     opendatasci data.csv
     ```
@@ -33,7 +33,7 @@
 === "Python SDK"
 
     ```bash
-    pip install "open-data-sci[desktop,anthropic]"
+    pip install "open-data-sci[anthropic]"
     ```
 
     ```python

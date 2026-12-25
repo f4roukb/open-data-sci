@@ -39,7 +39,12 @@ def create_shared_tools(
     The arguments are what differs between them: workers have no
     *background_task_manager* and no *approval_manager*, and always list the
     sandbox's packages, as they can't install any.
+
+    The web tools are offered only for a workspace with a
+    :attr:`~opendatasci.workspace.base.BaseWorkspace.local_directory`, not in
+    the cloud: what ``fetch_url`` saves stays on this machine.
     """
+    directory = workspace.local_directory
     results_dir = session_temp_dir / TOOL_RESULTS_DIR
     tools: list[BaseTool] = [
         *create_coding_tools(
@@ -50,11 +55,15 @@ def create_shared_tools(
         ),
         *create_skill_tools(skill_store, tool_outputs),
         *create_file_tools(
-            workspace, agent_messaging=agent_messaging, readable_dirs=(results_dir,)
+            workspace,
+            agent_messaging=agent_messaging,
+            readable_dirs=(results_dir,) if directory is not None else (),
         ),
-        *create_web_tools(results_dir, credentials=reveal(datasci_config.fetch_url_credentials)),
     ]
-    if (directory := workspace.local_directory) is not None:
+    if directory is not None:
         tools.extend(create_workspace_tools(directory))
         tools.append(GrepTool(workspace_path=directory))
+        tools.extend(
+            create_web_tools(results_dir, credentials=reveal(datasci_config.fetch_url_credentials))
+        )
     return tools

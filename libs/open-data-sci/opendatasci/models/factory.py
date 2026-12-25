@@ -87,6 +87,8 @@ def _create(provider: Provider, config: OpenDataSciConfig, *, secondary: bool) -
     try:
         llm = import_function(spec.constructor)(config, secondary=secondary)
     except ModuleNotFoundError as exc:
+        if spec.extra is None:
+            raise
         raise ImportError(
             f"{spec.label} needs {exc.name!r}. Run: {install_command(spec.extra)}"
         ) from exc

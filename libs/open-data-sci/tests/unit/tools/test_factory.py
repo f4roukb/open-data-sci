@@ -95,6 +95,11 @@ class TestCreateMainAgentTools:
         ):
             yield
 
+    def test_web_tools_only_for_a_desktop_workspace(self) -> None:
+        web = {"web_search", "fetch_url"}
+        assert web <= _names(workspace=_make_workspace(has_workspace=True))
+        assert not web & _names()
+
     def test_notebooks_with_a_notebook_manager(self, tmp_path: Path) -> None:
         notebook_tools = NOTEBOOK_TOOL_NAMES | {"exit_notebook_mode"}
         assert notebook_tools <= _names(notebook_manager=FakeKernels(tmp_path))
@@ -127,8 +132,6 @@ class TestCreateMainAgentTools:
             "check_task",
             "list_tasks",
             "stop_task",
-            "web_search",
-            "fetch_url",
             "ask_user_mcq",
         } <= _names()
 
@@ -220,7 +223,8 @@ class TestCreateMainAgentTools:
 
     def test_fetch_url_gets_the_configured_credentials(self) -> None:
         config = OpenDataSciConfig(fetch_url_credentials={"api.github.com": "Bearer t"})
-        fetch = next(t for t in _tools(datasci_config=config) if t.name == "fetch_url")
+        tools = _tools(workspace=_make_workspace(has_workspace=True), datasci_config=config)
+        fetch = next(t for t in tools if t.name == "fetch_url")
         assert fetch.credentials == {"api.github.com": "Bearer t"}  # type: ignore[attr-defined]
 
     def test_excludes_mcp_tools_when_config_has_no_urls(self) -> None:

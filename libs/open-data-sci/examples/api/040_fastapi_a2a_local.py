@@ -7,7 +7,7 @@ into an app you own. This example adds:
 * a /healthz route next to the A2A routes.
 
 Prerequisites:
-    pip install "open-data-sci[a2a,desktop,anthropic]" fastapi uvicorn
+    pip install "open-data-sci[a2a,anthropic]" fastapi uvicorn
     export ANTHROPIC_API_KEY=sk-ant-...
 
 Run:

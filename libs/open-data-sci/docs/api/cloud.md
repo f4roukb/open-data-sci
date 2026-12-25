@@ -158,7 +158,7 @@ Requirements and limits:
 - S3 sync needs a **custom code interpreter** (not `aws.codeinterpreter.v1`) with network access to S3. The tenant's role needs `s3:ListBucket` on the bucket for its prefix and `s3:GetObject` / `s3:PutObject` on `arn:aws:s3:::<bucket>/<prefix>/*`. The service calling it needs `bedrock-agentcore:StartCodeInterpreterSession`, `InvokeCodeInterpreter` and `StopCodeInterpreterSession`.
 - The whole prefix is downloaded on first use — not suited to very large datasets. Deleted files are not removed from S3.
 - One code snippet is limited to about 96 KB, and printed output arrives when the execution ends rather than line by line.
-- The session's network is the code interpreter's own network mode: the agent can't ask the user for more domains (`execute` has no `network_domains` here), nor show the user a server (`serve_port`). `fetch_url` saves to a temp folder of the service that only the same tenant's session reads, and which the code interpreter can't see, so its downloads are for `read_file`, not for code.
+- The session's network is the code interpreter's own network mode: the agent can't ask the user for more domains (`execute` has no `network_domains` here), nor show the user a server (`serve_port`). The agent and its workers have no `web_search` or `fetch_url`: the web tools are for local workspaces only.
 
 ### Checkpoints — `DynamoDBSaver`
 

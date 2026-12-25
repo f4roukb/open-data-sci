@@ -3,10 +3,10 @@
 ## Installation
 
 ```bash
-pip install "open-data-sci[tui]"
+pip install "open-data-sci[anthropic]"
 ```
 
-This installs the terminal app and everything it needs. For the Python SDK, see [Extras](#extras).
+This installs the terminal app and the Python SDK, with Claude as the model. For another LLM provider, see [Extras](#extras).
 
 **Requirements:**
 
@@ -49,25 +49,23 @@ Sandboxed code can write only inside the active workspace, its session folder an
 
 ### Extras
 
-The package alone is the SDK core, for an `Agent` you wire yourself. The rest comes as extras, so that a service installs only what it uses. Combine them freely:
+The package includes the terminal app (`opendatasci`), the desktop agent (`create_desktop_agent`), and OpenAI, OpenAI-compatible servers (e.g. vLLM) included. Every other LLM provider is an extra, as are the AWS and Google Cloud clients and serving over A2A. Combine them freely:
 
 ```bash
-pip install "open-data-sci[tui]"                # the terminal app
-pip install "open-data-sci[tui,aws]"            # the terminal app, with AWS Bedrock
-pip install "open-data-sci[desktop,anthropic]"  # the Python SDK on your own machine
-pip install "open-data-sci[aws,a2a]"            # a service on AWS
+pip install "open-data-sci[anthropic]"  # with Claude
+pip install open-data-sci               # with OpenAI or an OpenAI-compatible server
+pip install "open-data-sci[aws]"        # with AWS Bedrock
+pip install "open-data-sci[aws,a2a]"    # a service on AWS
 ```
 
 | Extra | What it adds |
 |-------|--------------|
-| `tui` | The terminal app (`opendatasci`), with `desktop`, `anthropic`, `openai`, `gemini`, `azure` and `ollama` |
-| `desktop` | `create_desktop_agent`: the sandbox, the Python environment, saved conversations, screenshots |
-| `anthropic`, `openai`, `gemini`, `azure`, `ollama` | The LLM provider of that name; `openai` also serves OpenAI-compatible servers (e.g. vLLM) |
+| `anthropic`, `gemini`, `azure`, `ollama` | The LLM provider of that name |
 | `aws` | AWS Bedrock, and the AWS backends (S3, DynamoDB, AgentCore) |
 | `gcp` | Google Vertex AI |
 | `a2a` | [Serving over A2A](api/a2a.md) |
 
-Without the extra it needs, the terminal app, `create_desktop_agent` or an LLM provider stops with the command that installs it.
+Without the extra it needs, an LLM provider stops with the command that installs it.
 
 ### Python environment
 

@@ -1434,11 +1434,11 @@ class TestLifecycle:
     async def test_close_no_service_is_noop(self, controller: CLIController) -> None:
         await controller.close()  # should not raise
 
-    async def test_close_with_service_calls_close(
-        self, loaded_controller: CLIController, mock_service: MagicMock
-    ) -> None:
+    async def test_close_closes_the_agent(self, loaded_controller: CLIController) -> None:
+        close_agent = AsyncMock()
+        loaded_controller._exit_stack.push_async_callback(close_agent)
         await loaded_controller.close()
-        mock_service.close.assert_called_once()
+        close_agent.assert_awaited_once()
 
     def test_awaiting_choice_property(self, controller: CLIController) -> None:
         assert controller.awaiting_choice is False
@@ -1467,7 +1467,7 @@ class TestSessionId:
     ) -> None:
         # boot() now delegates agent construction (including the session context
         # store) to create_desktop_agent(), enters it as an async context manager, and
-        # wraps the agent + its sandbox in the TUI service.
+        # wraps the agent in the TUI service.
         ctrl = CLIController(
             ui=mock_ui,
             workspace_path="/fake/data.csv",
@@ -1477,13 +1477,11 @@ class TestSessionId:
 
         mock_workspace = MagicMock()
         mock_workspace.get_reference.return_value = "/tmp/fake_workspace"
-        mock_sandbox = MagicMock()
         # The agent acts as its own async context manager.
         mock_agent = MagicMock()
         mock_agent.__aenter__ = AsyncMock(return_value=mock_agent)
         mock_agent.__aexit__ = AsyncMock(return_value=None)
-        mock_agent._workspace = mock_workspace
-        mock_agent._sandbox = mock_sandbox
+        mock_agent.workspace = mock_workspace
         mock_create_agent = MagicMock(return_value=mock_agent)
         mock_service_instance = MagicMock()
         mock_service_cls = MagicMock(return_value=mock_service_instance)
@@ -1502,13 +1500,12 @@ class TestSessionId:
         ):
             await ctrl.boot()
 
-        # create_desktop_agent was invoked for the workspace, and the resulting agent +
-        # its sandbox were handed to the service.
+        # create_desktop_agent was invoked for the workspace, and the resulting agent
+        # was handed to the service.
         mock_create_agent.assert_called_once()
         assert mock_create_agent.call_args.kwargs["session_id"] == "cafebabe"
         _, svc_kwargs = mock_service_cls.call_args
         assert svc_kwargs["agent"] is mock_agent
-        assert svc_kwargs["sandbox"] is mock_sandbox
         assert ctrl._service is mock_service_instance
         # Paths in the agent's messages are resolved against the workspace.
         mock_ui.set_workspace_root.assert_called_once_with(Path("/tmp/fake_workspace"))
@@ -2110,13 +2107,12 @@ class TestApplyConfigChangesModelProvider:
         self, controller: CLIController, mock_ui: MagicMock
     ) -> None:
         controller._cfg = OpenDataSciConfig(provider="anthropic", model="claude-sonnet-5-5")
-        old_service = MagicMock()
-        old_service.close = AsyncMock()
-        controller._service = old_service
+        controller._service = MagicMock()
+        close_old_agent = AsyncMock()
+        controller._exit_stack.push_async_callback(close_old_agent)
 
         fake_agent = MagicMock()
-        fake_agent._workspace.get_reference.return_value = "/fake/data.csv"
-        fake_agent._sandbox = MagicMock()
+        fake_agent.workspace.get_reference.return_value = "/fake/data.csv"
 
         @asynccontextmanager
         async def _fake_create_agent(*args, **kwargs):
@@ -2137,7 +2133,8 @@ class TestApplyConfigChangesModelProvider:
 
         assert error is None
         assert controller._base_config.model == "claude-opus-5-5"
-        old_service.close.assert_awaited_once()
+        close_old_agent.assert_awaited_once()
+        await controller.close()
         mock_save_settings.assert_called_once_with({"model": "claude-opus-5-5"})
 
     async def test_failed_rebuild_keeps_old_service_and_reports_error(
@@ -2145,8 +2142,9 @@ class TestApplyConfigChangesModelProvider:
     ) -> None:
         controller._cfg = OpenDataSciConfig(provider="anthropic", model="claude-sonnet-5-5")
         old_service = MagicMock()
-        old_service.close = AsyncMock()
         controller._service = old_service
+        close_old_agent = AsyncMock()
+        controller._exit_stack.push_async_callback(close_old_agent)
 
         with (
             patch("pathlib.Path.is_file", return_value=True),
@@ -2163,7 +2161,7 @@ class TestApplyConfigChangesModelProvider:
         assert error is not None
         assert "boom" in error
         assert controller._service is old_service
-        old_service.close.assert_not_awaited()
+        close_old_agent.assert_not_awaited()
 
 
 class TestApplyConfigChangesExtendedFields:
@@ -2172,8 +2170,7 @@ class TestApplyConfigChangesExtendedFields:
     @pytest.fixture
     def rebuild_ok(self, controller: CLIController):
         fake_agent = MagicMock()
-        fake_agent._workspace.get_reference.return_value = "/fake/data.csv"
-        fake_agent._sandbox = MagicMock()
+        fake_agent.workspace.get_reference.return_value = "/fake/data.csv"
         created: list[OpenDataSciConfig] = []
         self.session_ids: list[str] = []
 
@@ -2638,3 +2635,42 @@ class TestResume:
         listing.assert_not_awaited()
         [(_, text)] = self._shown(mock_ui)
         assert "stop it first" in text
+
+
+class TestRebuildKeepsWatchers:
+    """After /config or /resume swaps in a new agent, the TUI still hears of
+    its background tasks."""
+
+    @staticmethod
+    def _agent(listened: list[str], name: str) -> MagicMock:
+        async def listen():
+            listened.append(name)
+            await asyncio.Event().wait()
+            yield  # pragma: no cover
+
+        agent = MagicMock()
+        agent.workspace.get_reference.return_value = "/fake"
+        agent.task_manager.listen_task_updates = listen
+        agent.task_manager.list_tasks = AsyncMock(return_value=[])
+        return agent
+
+    async def test_watches_the_new_agents_background_tasks(self, controller: CLIController) -> None:
+        listened: list[str] = []
+        agents = iter([self._agent(listened, "first"), self._agent(listened, "second")])
+
+        @asynccontextmanager
+        async def create_agent(*args, **kwargs):
+            yield next(agents)
+
+        with (
+            patch("opendatasci._tui.controller.create_desktop_agent", side_effect=create_agent),
+            patch("opendatasci._tui.controller.load_global_mcp_servers", return_value=[]),
+            patch("opendatasci._tui.session.CLISessionInfo.from_path", return_value=MagicMock()),
+        ):
+            await controller.boot()
+            await asyncio.sleep(0)
+            assert await controller._rebuild_agent(controller.base_config) is None
+            await asyncio.sleep(0)
+        await controller.close()
+
+        assert listened == ["first", "second"]

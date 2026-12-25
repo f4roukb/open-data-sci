@@ -19,7 +19,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Serve an agent over the A2A protocol (`opendatasci.api.a2a`, `a2a` extra).
 - The agent can write and improve skills under `.opendatasci/skills/`.
 - Skills can be limited to some modes with `opendatasci-modes: desktop` in their metadata.
-- Workers can search the web, fetch URLs, search and list the workspace's files, and list the Python packages they have.
+- Workers can search and list the workspace's files and list the Python packages they have, and on the desktop search the web and fetch URLs.
 - `available_to` says who gets an MCP server's tools: `agent` (the default), `workers` or `all`, in `mcp.json`, `MCPServerSpec` or `/config`.
 - MCP servers can be limited to some agentic modes with `modes`, a list of `execution`, `plan`, `self_review`, `notebook` and `computer_use` (all of them by default), in `mcp.json`, `MCPServerSpec` or the TUI's `/config` → Integrations → MCP Servers, where selecting a server now opens its modes and Remove.
 - Model API rejections and refusals are logged at ERROR level.
@@ -67,7 +67,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **BREAKING:** `ToolCallEvent.args` holds the tool's arguments as a dict, replacing the text in `content`. `SubagentEvent.event_type` is `task_started`, `task_tool_call` or `task_tool_result`: `task_finished` is gone, as `TaskDoneEvent` already tells when a worker ends.
 - The host no longer installs the data science libraries; the agent's environment provides them.
 - `list_python_packages` is cloud-only and reports what the sandbox has, and `profile_dataset` is desktop-only.
-- `fetch_url` saves what it fetches to a session temp file, streamed, and returns its path instead of the content; `read_file` reads it by that path. **BREAKING:** `create_web_tools(results_dir, credentials=...)`.
+- `fetch_url` saves what it fetches to a session temp file, streamed, and returns its path instead of the content; `read_file` reads it by that path. **BREAKING:** `create_web_tools(results_dir, credentials=...)`, and `web_search` and `fetch_url` are offered only for a workspace with a `local_directory`, not in the cloud.
 - `create_desktop_agent()` saves the conversation to disk when a turn ends or pauses, instead of keeping it in memory.
 - `/compact` shows an animated "Compacting..." while it runs, and queued messages are grey instead of the yellow used for questions and approvals.
 - Python code and shell commands in the desktop sandbox follow the same rules, and temporary files go to the sandbox's session folder. The `github-com` skill uses `git` and GitHub's API instead of the `gh` CLI, which is no longer needed. **BREAKING:** custom sandboxes' `execute_command` takes `expose_port`.
@@ -79,7 +79,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **BREAKING:** MCP servers come from `Agent(mcp_server_store=...)` instead of `config.mcp_servers`, which is now `config.desktop.mcp_servers` and for `create_desktop_agent()` only.
 - **BREAKING:** `runs_locally` / `RUNS_LOCALLY` is gone; the `[deep-learning]` extra is gone (use `desktop.deep_learning` config).
 - **BREAKING:** the `[finance]` extra is gone; the agent installs `yfinance` into its Python environment when it needs it.
-- **BREAKING:** `pip install open-data-sci` installs only the SDK core, so a service no longer gets a terminal UI or clients it doesn't use. The terminal app is now `open-data-sci[tui]`, which brings everything the default install had but A2A. New extras: `tui`, `desktop` (for `create_desktop_agent`), `a2a`, `anthropic` and `openai`, beside `gemini`, `azure`, `ollama`, `aws` and `gcp`. Without its extra, the terminal app, `create_desktop_agent` or a provider stops with the command that installs it; a missing provider is now an `ImportError`, no longer a `ValueError`. The `dev` extra is gone: use the `dev` dependency group.
+- **BREAKING:** `pip install open-data-sci` installs the terminal app, the desktop agent, and OpenAI and OpenAI-compatible servers; every other LLM provider is now an extra. New extras: `anthropic`, `gemini`, `azure`, `ollama` and `a2a`, beside `aws` and `gcp`. Without its extra, a provider stops with the command that installs it; a missing provider is now an `ImportError`, no longer a `ValueError`. The `dev` extra is gone: use the `dev` dependency group.
 - **BREAKING:** the settings of the desktop agent only are in a `desktop` section of `OpenDataSciConfig` (`DesktopConfig`) and of YAML config files: `mcp_servers`, `database_connections`, `deep_learning`, `sandbox_allowed_domains`, `code_exec_timeout` and `notebook_cell_timeout`. A name left at the top level is an error saying where it went. Environment variables and the TUI's own files keep their names.
 - **BREAKING:** `BackgroundTaskManagerBase` → `BaseBackgroundTaskManager` and `HumanApprovalBaseManager` → `BaseHumanApprovalManager`, named like the other base classes.
 - `worker_timeout_seconds` applies to each worker: one that is too slow is stopped and reported, and the results of the others are kept.
@@ -109,6 +109,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The TUI now uses a `--config` file's `mcp_servers` too, alongside `~/.opendatasci/integrations/mcp.json`, which wins for a server in both.
 - `web_search` failed with "DDGS object has no attribute atext": it now uses the `duckduckgo-search` API it depends on, and the same search can run twice.
 - Changing settings in `/config` started a new conversation while the old one stayed on screen; the agent now carries it on.
+- After a change in `/config`, a background task that finished while the agent was idle no longer started a turn; it does again, after `/resume` too.
 - Sandboxed commands could not reach GitHub, despite its hosts being allowed, and git failed outright; commands no longer wait on the TUI's input.
 - Commands the agent runs (`python3 train.py`) get the GPU too, when deep learning is on; only the host's own Python code did.
 - `create_desktop_agent()` honours the code execution timeout, and `deep_learning: false` saved by the TUI is read back correctly.

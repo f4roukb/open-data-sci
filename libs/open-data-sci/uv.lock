@@ -2132,8 +2132,11 @@ dependencies = [
     { name = "duckduckgo-search" },
     { name = "httpx" },
     { name = "httpx2" },
+    { name = "jeepney" },
     { name = "langchain-core" },
+    { name = "langchain-openai" },
     { name = "langgraph" },
+    { name = "langgraph-checkpoint-sqlite" },
     { name = "lxml" },
     { name = "mcp" },
     { name = "nbformat" },
@@ -2143,6 +2146,10 @@ dependencies = [
     { name = "pydantic-settings" },
     { name = "python-dotenv" },
     { name = "pyyaml" },
+    { name = "rich" },
+    { name = "sandbox-runtime" },
+    { name = "textual" },
+    { name = "uv" },
     { name = "xxhash" },
 ]
 
@@ -2160,13 +2167,6 @@ aws = [
 ]
 azure = [
     { name = "azure-identity" },
-    { name = "langchain-openai" },
-]
-desktop = [
-    { name = "jeepney" },
-    { name = "langgraph-checkpoint-sqlite" },
-    { name = "sandbox-runtime" },
-    { name = "uv" },
 ]
 docs = [
     { name = "mkdocs" },
@@ -2181,22 +2181,6 @@ gemini = [
 ]
 ollama = [
     { name = "langchain-ollama" },
-]
-openai = [
-    { name = "langchain-openai" },
-]
-tui = [
-    { name = "azure-identity" },
-    { name = "jeepney" },
-    { name = "langchain-anthropic" },
-    { name = "langchain-google-genai" },
-    { name = "langchain-ollama" },
-    { name = "langchain-openai" },
-    { name = "langgraph-checkpoint-sqlite" },
-    { name = "rich" },
-    { name = "sandbox-runtime" },
-    { name = "textual" },
-    { name = "uv" },
 ]
 
 [package.dev-dependencies]
@@ -2228,38 +2212,36 @@ requires-dist = [
     { name = "duckduckgo-search", specifier = ">=8.1.1,<9.0.0" },
     { name = "httpx", specifier = ">=0.29.0,<1.0.0" },
     { name = "httpx2", specifier = ">=2.18.1,<3.0.0" },
-    { name = "jeepney", marker = "extra == 'desktop'", specifier = ">=0.9.0,<1.0.0" },
+    { name = "jeepney", specifier = ">=0.9.0,<1.0.0" },
     { name = "langchain-anthropic", marker = "extra == 'anthropic'", specifier = ">=1.9.1,<2.0.0" },
     { name = "langchain-aws", marker = "extra == 'aws'", specifier = ">=1.10.3,<2.0.0" },
     { name = "langchain-core", specifier = ">=1.9.4,<2.0.0" },
     { name = "langchain-google-genai", marker = "extra == 'gemini'", specifier = ">=4.4.3,<5.0.0" },
     { name = "langchain-google-vertexai", marker = "extra == 'gcp'", specifier = ">=3.3.0,<4.0.0" },
     { name = "langchain-ollama", marker = "extra == 'ollama'", specifier = ">=1.2.0,<2.0.0" },
-    { name = "langchain-openai", marker = "extra == 'azure'", specifier = ">=1.8.9,<2.0.0" },
-    { name = "langchain-openai", marker = "extra == 'openai'", specifier = ">=1.8.9,<2.0.0" },
+    { name = "langchain-openai", specifier = ">=1.8.9,<2.0.0" },
     { name = "langgraph", specifier = ">=1.3.3,<2.0.0" },
     { name = "langgraph-checkpoint-aws", marker = "extra == 'aws'", specifier = ">=1.3.2,<2.0.0" },
-    { name = "langgraph-checkpoint-sqlite", marker = "extra == 'desktop'", specifier = ">=3.0.0,<4.0.0" },
+    { name = "langgraph-checkpoint-sqlite", specifier = ">=3.0.0,<4.0.0" },
     { name = "lxml", specifier = ">=6.2.1,<7.0.0" },
     { name = "mcp", specifier = ">=2.3.0,<3.0.0" },
     { name = "mkdocs", marker = "extra == 'docs'", specifier = ">=1.6.1,<2.0.0" },
     { name = "mkdocs-material", marker = "extra == 'docs'", specifier = ">=9.8.2,<10.0.0" },
     { name = "mkdocstrings", extras = ["python"], marker = "extra == 'docs'", specifier = ">=1.0.8,<2.0.0" },
     { name = "nbformat", specifier = ">=5.11.1,<6.0.0" },
-    { name = "open-data-sci", extras = ["desktop", "anthropic", "openai", "gemini", "azure", "ollama"], marker = "extra == 'tui'" },
     { name = "packaging", specifier = ">=26.4,<27.0" },
     { name = "pillow", specifier = ">=13.0.0,<14.0.0" },
     { name = "pydantic", specifier = ">=2.14.4,<3.0.0" },
     { name = "pydantic-settings", specifier = ">=2.16.4,<3.0.0" },
     { name = "python-dotenv", specifier = ">=1.2.4,<2.0.0" },
     { name = "pyyaml", specifier = ">=6.0.4,<7.0.0" },
-    { name = "rich", marker = "extra == 'tui'", specifier = ">=15.0.0,<16.0.0" },
-    { name = "sandbox-runtime", marker = "extra == 'desktop'", specifier = ">=0.2.0,<1.0.0" },
-    { name = "textual", marker = "extra == 'tui'", specifier = ">=8.2.8,<9.0.0" },
-    { name = "uv", marker = "extra == 'desktop'", specifier = ">=0.13.15,<1.0.0" },
+    { name = "rich", specifier = ">=15.0.0,<16.0.0" },
+    { name = "sandbox-runtime", specifier = ">=0.2.0,<1.0.0" },
+    { name = "textual", specifier = ">=8.2.8,<9.0.0" },
+    { name = "uv", specifier = ">=0.13.15,<1.0.0" },
     { name = "xxhash", specifier = ">=4.1.0,<5.0.0" },
 ]
-provides-extras = ["tui", "desktop", "a2a", "anthropic", "openai", "gemini", "azure", "ollama", "aws", "gcp", "docs"]
+provides-extras = ["a2a", "anthropic", "gemini", "azure", "ollama", "aws", "gcp", "docs"]
 
 [package.metadata.requires-dev]
 dev = [

@@ -5,7 +5,7 @@ RUFF_PATHS = $(PACKAGE) examples
 
 help:
 	@echo "Available targets:"
-	@echo "  install        Install package in production mode (EXTRAS=\"tui aws ...\")"
+	@echo "  install        Install package in production mode (EXTRAS=\"anthropic aws ...\")"
 	@echo "  install-dev    Install package with dev dependencies (EXTRAS=\"aws gcp\")"
 	@echo "  install-system-dependencies Install system-level dependencies required by sandbox-runtime (SRT)"
 	@echo "  pyenv-lock     Re-resolve the managed Python environment's lock files"
@@ -33,7 +33,7 @@ install:
 	uv sync --no-dev $(_extra_flags)
 
 install-dev:
-	uv sync --extra tui --extra a2a $(_extra_flags)
+	uv sync --extra anthropic --extra gemini --extra azure --extra ollama --extra a2a $(_extra_flags)
 
 # sandbox-runtime (SRT) relies on native OS sandboxing binaries.
 # macOS needs ripgrep; Linux also needs bubblewrap and socat.

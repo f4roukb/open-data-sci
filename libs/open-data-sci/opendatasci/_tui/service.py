@@ -5,11 +5,10 @@
 
 import logging
 from pathlib import Path
-from typing import Any, AsyncIterator
+from typing import AsyncIterator
 
 from opendatasci.agents.agents import BaseOpenDataSciAgent, Invocation, Transcript
 from opendatasci.communication.base import BaseCrossSessionCommunicationManager
-from opendatasci.sandbox.base import BaseStatelessSandbox
 from opendatasci.streaming import AgentStreamEvent
 from opendatasci.tasks.base import BaseBackgroundTaskManager
 
@@ -19,29 +18,13 @@ logger = logging.getLogger(__name__)
 class OpenDataSciTuiService:
     """Service layer for the OpenDataSci TUI.
 
-    Owns the agent and sandbox for the lifetime of a terminal session.
+    Drives the agent of a terminal session; whoever entered the agent closes it.
     Create a new instance for each file or workspace loaded by the TUI.
     """
 
-    def __init__(
-        self,
-        agent: BaseOpenDataSciAgent,
-        sandbox: BaseStatelessSandbox,
-        workspace_path: Path | None = None,
-    ) -> None:
+    def __init__(self, agent: BaseOpenDataSciAgent, workspace_path: Path | None = None) -> None:
         self._agent = agent
-        self._sandbox = sandbox
         self._workspace_path = workspace_path
-
-    async def __aenter__(self) -> "OpenDataSciTuiService":
-        return self
-
-    async def __aexit__(self, *_: Any) -> None:
-        await self.close()
-
-    async def close(self) -> None:
-        """Close the agent's sandbox."""
-        await self._sandbox.close()
 
     @property
     def task_manager(self) -> BaseBackgroundTaskManager:

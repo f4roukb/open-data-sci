@@ -13,7 +13,7 @@ EXTRAS=""
 usage() {
     echo "Usage: $0 [-v VERSION] [-e EXTRA1,EXTRA2,...]"
     echo "  -v VERSION   Specific version to install (defaults to latest on TestPyPI)"
-    echo "  -e EXTRAS    Comma-separated list of extras (e.g. tui,desktop,a2a,aws,gcp)"
+    echo "  -e EXTRAS    Comma-separated list of extras (e.g. anthropic,a2a,aws,gcp)"
     exit 1
 }
 

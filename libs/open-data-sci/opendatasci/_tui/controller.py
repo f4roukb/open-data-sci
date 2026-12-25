@@ -226,9 +226,8 @@ class CLIController:
         # messages wait for it.
         self._answered = False
         self._pending_handles: dict[int, PendingMessageHandle] = {}
-        self._background_watcher_task: asyncio.Task[None] | None = None
-        self._background_status_task: asyncio.Task[None] | None = None
-        self._agent_messages_task: asyncio.Task[None] | None = None
+        # What watches the agent while it is idle: see _start_watchers.
+        self._watchers: list[asyncio.Task[None]] = []
         self._last_background_status: str = ""
         self._cfg: OpenDataSciConfig | None = None
         self._completion = completion if completion is not None else CompletionState()
@@ -273,19 +272,24 @@ class CLIController:
     # ── Lifecycle ─────────────────────────────────────────────────────────────
 
     async def close(self) -> None:
-        """Release the agent sandbox and any other resources held by the controller."""
-        if self._background_watcher_task is not None:
-            self._background_watcher_task.cancel()
-            self._background_watcher_task = None
-        if self._background_status_task is not None:
-            self._background_status_task.cancel()
-            self._background_status_task = None
-        if self._agent_messages_task is not None:
-            self._agent_messages_task.cancel()
-            self._agent_messages_task = None
-        if self._service is not None:
-            await self._service.close()
+        """Close the agent and stop watching it."""
+        self._stop_watchers()
         await self._exit_stack.aclose()
+
+    def _start_watchers(self) -> None:
+        """Watch the current agent for what starts a turn or changes the header
+        while it is idle: its background tasks and other agents' messages."""
+        self._stop_watchers()
+        self._watchers = [
+            asyncio.create_task(self._watch_background_tasks()),
+            asyncio.create_task(self._poll_background_task_status()),
+            asyncio.create_task(self._watch_agent_messages()),
+        ]
+
+    def _stop_watchers(self) -> None:
+        for watcher in self._watchers:
+            watcher.cancel()
+        self._watchers = []
 
     def apply_config_updates(self, values: dict[str, str]) -> None:
         """Merge onboarding-collected *values* into the base config before boot."""
@@ -312,29 +316,7 @@ class CLIController:
         ui = self._ui
 
         try:
-            cfg = self._base_config.updated(
-                {"desktop": {"mcp_servers": self._agent_mcp_servers(load_global_mcp_servers())}}
-            )
-            self._cfg = cfg
-
-            agent = await self._exit_stack.enter_async_context(
-                create_desktop_agent(self._workspace_path, session_id=self._session_id, config=cfg)
-            )
-            workspace_path = Path(agent._workspace.get_reference())
-            self._workspace_root = workspace_path
-            self._service = OpenDataSciTuiService(
-                agent=agent,
-                sandbox=agent._sandbox,
-                workspace_path=workspace_path,
-            )
-
-            ui.set_workspace_root(workspace_path)
-            info = CLISessionInfo.from_path(self._workspace_path, workspace_path, cfg)
-            ui.set_file_count(self._describe_data(info))
-            ui.set_model_info(self._describe_model(cfg))
-            self._background_watcher_task = asyncio.create_task(self._watch_background_tasks())
-            self._background_status_task = asyncio.create_task(self._poll_background_task_status())
-            self._agent_messages_task = asyncio.create_task(self._watch_agent_messages())
+            await self._open_session(self._base_config, load_global_mcp_servers(), self._session_id)
         except FileNotFoundError:
             hint = self._did_you_mean(self._workspace_path)
             await self._fail_boot(
@@ -1140,10 +1122,9 @@ class CLIController:
     ) -> str | None:
         """Boot a fresh agent from *new_base_config*, swapping it in only on success.
 
-        The current session (service + exit stack) is left completely
-        untouched until the new agent has booted successfully, so a bad
-        model/provider switch never leaves the user without a working
-        session. Returns an error string on failure, or ``None`` on success.
+        A bad model/provider switch never leaves the user without a working
+        session: the current one is untouched until the new agent has booted.
+        Returns an error string on failure, or ``None`` on success.
 
         *mcp_servers*, when given, overrides the global file's MCP
         servers for this rebuild (used by the /config panel to apply staged
@@ -1152,41 +1133,49 @@ class CLIController:
         The new agent carries on the conversation of *session_id*, by default
         the current one.
         """
+        if mcp_servers is None:
+            mcp_servers = load_global_mcp_servers()
+        try:
+            await self._open_session(new_base_config, mcp_servers, session_id or self._session_id)
+        except Exception as exc:
+            return str(exc)
+        return None
+
+    async def _open_session(
+        self, base_config: OpenDataSciConfig, mcp_servers: list[MCPServerSpec], session_id: str
+    ) -> None:
+        """Boot an agent from *base_config* for the conversation *session_id*,
+        then close the current one, if any, and watch the new one in its place.
+
+        Raises what booting raised, leaving the current agent as it was.
+        """
+        cfg = base_config.updated(
+            {"desktop": {"mcp_servers": self._agent_mcp_servers(mcp_servers)}}
+        )
         exit_stack = AsyncExitStack()
         try:
-            if mcp_servers is None:
-                mcp_servers = load_global_mcp_servers()
-            cfg = new_base_config.updated(
-                {"desktop": {"mcp_servers": self._agent_mcp_servers(mcp_servers)}}
-            )
-            session_id = session_id or self._session_id
             agent = await exit_stack.enter_async_context(
                 create_desktop_agent(self._workspace_path, session_id=session_id, config=cfg)
             )
-            workspace_path = Path(agent._workspace.get_reference())
-            service = OpenDataSciTuiService(
-                agent=agent, sandbox=agent._sandbox, workspace_path=workspace_path
-            )
-        except Exception as exc:
+        except BaseException:
             await exit_stack.aclose()
-            return str(exc)
+            raise
+        workspace_path = Path(agent.workspace.get_reference())
 
-        old_service = self._service
-        old_exit_stack = self._exit_stack
-        self._service = service
+        self._stop_watchers()
+        await self._exit_stack.aclose()
         self._exit_stack = exit_stack
+        self._service = OpenDataSciTuiService(agent=agent, workspace_path=workspace_path)
         self._session_id = session_id
         self._workspace_root = workspace_path
-        self._base_config = new_base_config
+        self._base_config = base_config
         self._cfg = cfg
-        if old_service is not None:
-            await old_service.close()
-        await old_exit_stack.aclose()
+        self._start_watchers()
 
+        self._ui.set_workspace_root(workspace_path)
         info = CLISessionInfo.from_path(self._workspace_path, workspace_path, cfg)
         self._ui.set_file_count(self._describe_data(info))
-        self._ui.set_model_info(self._describe_model(new_base_config))
-        return None
+        self._ui.set_model_info(self._describe_model(base_config))
 
     async def _cancel_turn(self) -> None:
         """Cancel the running turn and wait for it to end, so it writes nothing

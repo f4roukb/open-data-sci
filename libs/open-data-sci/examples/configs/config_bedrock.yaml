@@ -4,7 +4,7 @@
 #   opendatasci data.csv --config examples/configs/config_bedrock.yaml
 #
 # Prerequisites:
-#   pip install "open-data-sci[tui,aws]"
+#   pip install "open-data-sci[aws]"
 #   Enable model access in the Bedrock console (Bedrock → Model access)
 #
 # Authentication (boto3 credential chain — pick one):

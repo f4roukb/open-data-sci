@@ -248,7 +248,6 @@ async def _build_entered_service(
 
     service = OpenDataSciTuiService(
         agent=agent,
-        sandbox=sandbox,
         workspace_path=workspace_path,
     )
     return service, agent

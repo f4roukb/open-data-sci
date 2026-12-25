@@ -2,7 +2,7 @@
 
 from datetime import datetime
 from enum import StrEnum, auto
-from typing import Any, final
+from typing import Any, Self, final
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from pydantic import Field, field_validator
@@ -39,165 +39,76 @@ class MessageOrigin(StrEnum):
     TOOL = auto()
 
 
-def _with_metadata_tag(content: list[dict[str, Any]], tag: str) -> list[dict[str, Any]]:
-    """Prepend *tag* as a text block to *content*."""
-    return [{"type": "text", "text": tag}, *content]
+class _TaggedHumanMessage(HumanMessage):
+    """What the human messages below share: content blocks, where the message
+    came from and when, and :meth:`render`, which tags the content with both."""
+
+    content: list[dict[str, Any]]  # type: ignore[assignment]
+    origin: MessageOrigin
+    created_at: datetime = Field(default_factory=datetime_now)
+
+    @field_validator("content")
+    @classmethod
+    def _validate_content_blocks(cls, blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if not all(isinstance(block, dict) and "type" in block for block in blocks):
+            raise ValueError(
+                "content must be a list of content-block dicts, each with a 'type' key"
+            )
+        return blocks
+
+    def _metadata(self) -> list[str]:
+        """The tags put before the content, one text block each."""
+        timestamp = to_local_timezone(self.created_at).isoformat()
+        return [
+            f"<message_metadata><origin>{self.origin}</origin>"
+            f"<timestamp>{timestamp}</timestamp></message_metadata>"
+        ]
+
+    def render(self) -> Self:
+        """An LLM-ready copy, its content tagged with :meth:`_metadata`."""
+        tags = [{"type": "text", "text": tag} for tag in self._metadata()]
+        return self.model_copy(update={"content": [*tags, *self.content]}, deep=True)
 
 
 @final
-class UserMessage(HumanMessage, RenderableMessageMixin["UserMessage"]):
+class UserMessage(_TaggedHumanMessage, RenderableMessageMixin["UserMessage"]):
     """A message that originated directly from the user."""
 
-    content: list[dict[str, Any]]  # type: ignore[assignment]
     origin: MessageOrigin = MessageOrigin.USER
-    created_at: datetime = Field(default_factory=datetime_now)
     is_input_on_interrupt: bool = False
 
-    @field_validator("content")
-    @classmethod
-    def _validate_content_blocks(cls, blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        if not all(isinstance(block, dict) and "type" in block for block in blocks):
-            raise ValueError(
-                "content must be a list of content-block dicts, each with a 'type' key"
-            )
-        return blocks
-
-    def _get_content(self) -> list[dict[str, Any]]:
-        tag = (
-            f"<message_metadata>"
-            f"<origin>{self.origin}</origin>"
-            f"<timestamp>{to_local_timezone(self.created_at).isoformat()}</timestamp>"
-            f"</message_metadata>"
-        )
-        return _with_metadata_tag(self.content, tag)
-
-    def render(self) -> "UserMessage":
-        return self.model_copy(update={"content": self._get_content()}, deep=True)
-
 
 @final
-class CompactionMessage(HumanMessage, RenderableMessageMixin["CompactionMessage"]):
+class CompactionMessage(_TaggedHumanMessage, RenderableMessageMixin["CompactionMessage"]):
     """A harness message carrying a compacted history recall block."""
 
-    content: list[dict[str, Any]]  # type: ignore[assignment]
     origin: MessageOrigin = MessageOrigin.HARNESS
-    created_at: datetime = Field(default_factory=datetime_now)
-
-    @field_validator("content")
-    @classmethod
-    def _validate_content_blocks(cls, blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        if not all(isinstance(block, dict) and "type" in block for block in blocks):
-            raise ValueError(
-                "content must be a list of content-block dicts, each with a 'type' key"
-            )
-        return blocks
-
-    def _get_content(self) -> list[dict[str, Any]]:
-        tag = (
-            f"<message_metadata>"
-            f"<origin>{self.origin}</origin>"
-            f"<timestamp>{to_local_timezone(self.created_at).isoformat()}</timestamp>"
-            f"</message_metadata>"
-        )
-        return _with_metadata_tag(self.content, tag)
-
-    def render(self) -> "CompactionMessage":
-        return self.model_copy(update={"content": self._get_content()}, deep=True)
 
 
 @final
-class AgentToAgentMessage(HumanMessage, RenderableMessageMixin["AgentToAgentMessage"]):
+class AgentToAgentMessage(_TaggedHumanMessage, RenderableMessageMixin["AgentToAgentMessage"]):
     """A message sent from one agent to another."""
 
-    content: list[dict[str, Any]]  # type: ignore[assignment]
     origin: MessageOrigin = MessageOrigin.AGENT
-    created_at: datetime = Field(default_factory=datetime_now)
-
-    @field_validator("content")
-    @classmethod
-    def _validate_content_blocks(cls, blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        if not all(isinstance(block, dict) and "type" in block for block in blocks):
-            raise ValueError(
-                "content must be a list of content-block dicts, each with a 'type' key"
-            )
-        return blocks
-
-    def _get_content(self) -> list[dict[str, Any]]:
-        tag = (
-            f"<message_metadata>"
-            f"<origin>{self.origin}</origin>"
-            f"<timestamp>{to_local_timezone(self.created_at).isoformat()}</timestamp>"
-            f"</message_metadata>"
-        )
-        return _with_metadata_tag(self.content, tag)
-
-    def render(self) -> "AgentToAgentMessage":
-        return self.model_copy(update={"content": self._get_content()}, deep=True)
 
 
 @final
-class TaskMessage(HumanMessage, RenderableMessageMixin["TaskMessage"]):
+class TaskMessage(_TaggedHumanMessage, RenderableMessageMixin["TaskMessage"]):
     """A worker's output delivered back to the main agent (e.g. a finished background task)."""
 
-    content: list[dict[str, Any]]  # type: ignore[assignment]
     origin: MessageOrigin = MessageOrigin.TASK
-    created_at: datetime = Field(default_factory=datetime_now)
-
-    @field_validator("content")
-    @classmethod
-    def _validate_content_blocks(cls, blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        if not all(isinstance(block, dict) and "type" in block for block in blocks):
-            raise ValueError(
-                "content must be a list of content-block dicts, each with a 'type' key"
-            )
-        return blocks
-
-    def _get_content(self) -> list[dict[str, Any]]:
-        tag = (
-            f"<message_metadata>"
-            f"<origin>{self.origin}</origin>"
-            f"<timestamp>{to_local_timezone(self.created_at).isoformat()}</timestamp>"
-            f"</message_metadata>"
-        )
-        return _with_metadata_tag(self.content, tag)
-
-    def render(self) -> "TaskMessage":
-        return self.model_copy(update={"content": self._get_content()}, deep=True)
 
 
 @final
-class ToolOutputMessage(HumanMessage, RenderableMessageMixin["ToolOutputMessage"]):
+class ToolOutputMessage(_TaggedHumanMessage, RenderableMessageMixin["ToolOutputMessage"]):
     """What a tool gives the model after its step, as a user message: what
     providers don't take in a tool result, such as a screenshot."""
 
-    content: list[dict[str, Any]]  # type: ignore[assignment]
     origin: MessageOrigin = MessageOrigin.TOOL
-    created_at: datetime = Field(default_factory=datetime_now)
-
-    @field_validator("content")
-    @classmethod
-    def _validate_content_blocks(cls, blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        if not all(isinstance(block, dict) and "type" in block for block in blocks):
-            raise ValueError(
-                "content must be a list of content-block dicts, each with a 'type' key"
-            )
-        return blocks
-
-    def _get_content(self) -> list[dict[str, Any]]:
-        tag = (
-            f"<message_metadata>"
-            f"<origin>{self.origin}</origin>"
-            f"<timestamp>{to_local_timezone(self.created_at).isoformat()}</timestamp>"
-            f"</message_metadata>"
-        )
-        return _with_metadata_tag(self.content, tag)
-
-    def render(self) -> "ToolOutputMessage":
-        return self.model_copy(update={"content": self._get_content()}, deep=True)
 
 
 @final
-class SkillMessage(HumanMessage, RenderableMessageMixin["SkillMessage"]):
+class SkillMessage(_TaggedHumanMessage, RenderableMessageMixin["SkillMessage"]):
     """A skill, or a file of one, the agent loaded: given to the model after the
     step that loaded it, as the next message in the conversation.
 
@@ -206,9 +117,7 @@ class SkillMessage(HumanMessage, RenderableMessageMixin["SkillMessage"]):
     unchanged.
     """
 
-    content: list[dict[str, Any]]  # type: ignore[assignment]
     origin: MessageOrigin = MessageOrigin.HARNESS
-    created_at: datetime = Field(default_factory=datetime_now)
     skill: str
     path: str | None = None
 
@@ -224,89 +133,32 @@ class SkillMessage(HumanMessage, RenderableMessageMixin["SkillMessage"]):
         )
         return cls(content=[{"type": "text", "text": text}], skill=loaded.skill, path=loaded.path)
 
-    def _get_content(self) -> list[dict[str, Any]]:
-        tag = (
-            f"<message_metadata>"
-            f"<origin>{self.origin}</origin>"
-            f"<timestamp>{to_local_timezone(self.created_at).isoformat()}</timestamp>"
-            f"</message_metadata>"
-        )
-        return _with_metadata_tag(self.content, tag)
-
-    def render(self) -> "SkillMessage":
-        return self.model_copy(update={"content": self._get_content()}, deep=True)
-
 
 @final
-class SummaryMessage(HumanMessage, RenderableMessageMixin["SummaryMessage"]):
+class SummaryMessage(_TaggedHumanMessage, RenderableMessageMixin["SummaryMessage"]):
     """Harness-constructed message carrying a turn-summary recall."""
 
-    content: list[dict[str, Any]]  # type: ignore[assignment]
     origin: MessageOrigin = MessageOrigin.HARNESS
-    created_at: datetime = Field(default_factory=datetime_now)
     turn_start_timestamp: datetime
     turn_end_timestamp: datetime
 
-    @field_validator("content")
-    @classmethod
-    def _validate_content_blocks(cls, blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        if not all(isinstance(block, dict) and "type" in block for block in blocks):
-            raise ValueError(
-                "content must be a list of content-block dicts, each with a 'type' key"
-            )
-        return blocks
-
-    def _get_content(self) -> list[dict[str, Any]]:
-        message_meta = (
-            f"<message_metadata>"
-            f"<origin>{self.origin}</origin>"
-            f"<timestamp>{to_local_timezone(self.created_at).isoformat()}</timestamp>"
-            f"</message_metadata>"
-        )
-        summary_meta = (
-            f"<summary_metadata>\n"
-            f"  <turn_start_timestamp>{to_local_timezone(self.turn_start_timestamp).isoformat()}</turn_start_timestamp>\n"
-            f"  <turn_end_timestamp>{to_local_timezone(self.turn_end_timestamp).isoformat()}</turn_end_timestamp>\n"
-            f"</summary_metadata>"
-        )
+    def _metadata(self) -> list[str]:
+        start = to_local_timezone(self.turn_start_timestamp).isoformat()
+        end = to_local_timezone(self.turn_end_timestamp).isoformat()
         return [
-            {"type": "text", "text": message_meta},
-            {"type": "text", "text": summary_meta},
-            *self.content,
+            *super()._metadata(),
+            f"<summary_metadata>\n"
+            f"  <turn_start_timestamp>{start}</turn_start_timestamp>\n"
+            f"  <turn_end_timestamp>{end}</turn_end_timestamp>\n"
+            f"</summary_metadata>",
         ]
-
-    def render(self) -> "SummaryMessage":
-        return self.model_copy(update={"content": self._get_content()}, deep=True)
 
 
 @final
-class PlanMessage(HumanMessage, RenderableMessageMixin["PlanMessage"]):
+class PlanMessage(_TaggedHumanMessage, RenderableMessageMixin["PlanMessage"]):
     """Harness-constructed message carrying the current session plan."""
 
-    content: list[dict[str, Any]]  # type: ignore[assignment]
     origin: MessageOrigin = MessageOrigin.HARNESS
-    created_at: datetime = Field(default_factory=datetime_now)
-
-    @field_validator("content")
-    @classmethod
-    def _validate_content_blocks(cls, blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        if not all(isinstance(block, dict) and "type" in block for block in blocks):
-            raise ValueError(
-                "content must be a list of content-block dicts, each with a 'type' key"
-            )
-        return blocks
-
-    def _get_content(self) -> list[dict[str, Any]]:
-        tag = (
-            f"<message_metadata>"
-            f"<origin>{self.origin}</origin>"
-            f"<timestamp>{to_local_timezone(self.created_at).isoformat()}</timestamp>"
-            f"</message_metadata>"
-        )
-        return _with_metadata_tag(self.content, tag)
-
-    def render(self) -> "PlanMessage":
-        return self.model_copy(update={"content": self._get_content()}, deep=True)
 
 
 @final

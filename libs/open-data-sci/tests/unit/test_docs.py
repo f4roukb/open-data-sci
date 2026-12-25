@@ -38,7 +38,8 @@ def test_the_install_pages_have_every_variable_and_extra(page: str) -> None:
 def test_the_readme_has_the_extra_of_each_provider() -> None:
     text = (_ROOT / "README.md").read_text()
     for provider, spec in PROVIDER_SPECS.items():
-        assert f"| `{provider.value}` | `{spec.extra}` | `{spec.default_model}` |" in text
+        extra = f"`{spec.extra}`" if spec.extra is not None else "none"
+        assert f"| `{provider.value}` | {extra} | `{spec.default_model}` |" in text
 
 
 def test_every_documented_install_command_names_extras_that_exist() -> None:

@@ -91,7 +91,6 @@ class TestGetWorkspaceFiles:
     def _service(self, workspace_path) -> OpenDataSciTuiService:
         return OpenDataSciTuiService(
             agent=MagicMock(),
-            sandbox=MagicMock(),
             workspace_path=workspace_path,
         )
 

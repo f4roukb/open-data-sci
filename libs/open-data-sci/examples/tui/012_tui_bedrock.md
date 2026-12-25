@@ -29,7 +29,7 @@ This step is per-account and per-region. Access is typically granted within seco
 ### 2 — Install the provider extra
 
 ```bash
-pip install "open-data-sci[tui,aws]"
+pip install "open-data-sci[aws]"
 ```
 
 ### 3 — Configure AWS credentials

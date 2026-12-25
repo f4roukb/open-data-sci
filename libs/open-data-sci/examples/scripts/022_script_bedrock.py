@@ -5,7 +5,7 @@ of the Anthropic API. Credentials are resolved through the standard boto3 chain
 (environment variables, ~/.aws/credentials, or an IAM role).
 
 Prerequisites:
-    pip install "open-data-sci[desktop,aws]"
+    pip install "open-data-sci[aws]"
 
     # Enable model access in the AWS Bedrock console, then authenticate:
     export AWS_ACCESS_KEY_ID=AKIA...

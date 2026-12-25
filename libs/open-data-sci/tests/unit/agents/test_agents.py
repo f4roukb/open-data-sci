@@ -326,6 +326,24 @@ class TestAgentInit:
         async with _agent_with_overrides_ctx(background_task_manager=explicit_manager) as agent:
             assert agent.task_manager is explicit_manager
 
+    async def test_exit_closes_its_sandbox(self) -> None:
+        closed: list[bool] = []
+        factory = MagicMock(spec=BaseStatelessSandboxFactory)
+
+        @asynccontextmanager
+        async def create(*_args: object, **_kwargs: object) -> AsyncIterator[MagicMock]:
+            yield _make_mock_sandbox()
+            closed.append(True)
+
+        factory.create = create
+        async with _agent_with_overrides_ctx(sandbox_factory=factory):
+            assert closed == []
+        assert closed == [True]
+
+    async def test_workspace_property_is_the_workspace_it_works_in(self) -> None:
+        async with _make_agent_ctx() as agent:
+            assert agent.workspace.get_reference() == "/tmp/fake_workspace"
+
 
 # ---------------------------------------------------------------------------
 # Conversation management

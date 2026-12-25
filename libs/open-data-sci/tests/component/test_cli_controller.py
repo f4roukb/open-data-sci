@@ -663,13 +663,14 @@ class TestPasteAttachment:
 
 
 class TestCloseLifecycle:
-    """close() releases service resources if any; is a no-op when no service is loaded."""
+    """close() closes the agent if any; is a no-op when no agent is loaded."""
 
-    async def test_close_awaits_service_close_when_loaded_and_is_safe_otherwise(self):
-        svc = _make_service_stub()
-        ctrl, _ = _make_controller(service=svc)
+    async def test_close_closes_the_agent_when_loaded_and_is_safe_otherwise(self):
+        ctrl, _ = _make_controller(service=_make_service_stub())
+        close_agent = AsyncMock()
+        ctrl._exit_stack.push_async_callback(close_agent)
         await ctrl.close()
-        svc.close.assert_awaited_once()
+        close_agent.assert_awaited_once()
 
         # No service -> still safe to call.
         ctrl_no_svc, _ = _make_controller(service=None)

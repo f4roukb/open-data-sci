@@ -51,8 +51,8 @@ class ProviderSpec:
     label: str
     default_model: str
     default_secondary_model: str
-    # The package extra that installs its client.
-    extra: str
+    # The package extra that installs its client; ``None`` if the package has it.
+    extra: str | None
     # "module:function" called with the config and ``secondary``. Imported when the
     # provider is used, as its client may not be installed.
     constructor: str
@@ -110,7 +110,7 @@ PROVIDER_SPECS: MappingProxyType[Provider, ProviderSpec] = MappingProxyType(
             label="OpenAI",
             default_model="gpt-6.2-sol",
             default_secondary_model="gpt-6-luna",
-            extra="openai",
+            extra=None,
             constructor="opendatasci.models.openai:create_openai_model",
             required_fields=(_OPENAI_KEY,),
         ),
@@ -159,7 +159,7 @@ PROVIDER_SPECS: MappingProxyType[Provider, ProviderSpec] = MappingProxyType(
             label="OpenAI-compatible server",
             default_model="Qwen/Qwen3.5-4B",
             default_secondary_model="Qwen/Qwen3.5-4B",
-            extra="openai",
+            extra=None,
             constructor="opendatasci.models.local:create_openai_compatible_model",
             has_catalog=False,
         ),

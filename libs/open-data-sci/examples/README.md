@@ -8,9 +8,9 @@ Patterns for working with OpenDataSci across every supported LLM provider, on yo
 - An API key or server running for the provider you choose
 
 ```bash
-pip install "open-data-sci[tui]"      # the terminal app, the desktop agent, and every provider but these two:
-pip install "open-data-sci[tui,aws]"  # with Bedrock, and the AWS backends (S3, DynamoDB, AgentCore)
-pip install "open-data-sci[tui,gcp]"  # with Vertex AI
+pip install "open-data-sci[anthropic]"  # the terminal app and the SDK, with Claude
+pip install "open-data-sci[aws]"        # with Bedrock, and the AWS backends (S3, DynamoDB, AgentCore)
+pip install "open-data-sci[gcp]"        # with Vertex AI
 ```
 
 For the scripts, notebooks and services, the extras named at the top of each are enough.

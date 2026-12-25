@@ -39,10 +39,10 @@ Full documentation, including the complete Python API reference: https://opendat
 ## Installation
 
 ```bash
-pip install "open-data-sci[tui]"
+pip install "open-data-sci[anthropic]"
 ```
 
-This installs the terminal app and everything it needs. For the Python SDK, see [Extras](#extras).
+This installs the terminal app and the Python SDK, with Claude as the model. For another LLM provider, see [Extras](#extras).
 
 **Requirements:**
 - Python: 3.12
@@ -56,25 +56,23 @@ The sandbox that runs model-generated code shells out to native binaries that `p
 
 ### Extras
 
-The package alone is the SDK core, for an `Agent` you wire yourself. The rest comes as extras, so that a service installs only what it uses. Combine them freely:
+The package includes the terminal app (`opendatasci`), the desktop agent (`create_desktop_agent`), and OpenAI, OpenAI-compatible servers (e.g. vLLM) included. Every other LLM provider is an extra, as are the AWS and Google Cloud clients and serving over A2A. Combine them freely:
 
 ```bash
-pip install "open-data-sci[tui]"                # the terminal app
-pip install "open-data-sci[tui,aws]"            # the terminal app, with AWS Bedrock
-pip install "open-data-sci[desktop,anthropic]"  # the Python SDK on your own machine
-pip install "open-data-sci[aws,a2a]"            # a service on AWS
+pip install "open-data-sci[anthropic]"  # with Claude
+pip install open-data-sci               # with OpenAI or an OpenAI-compatible server
+pip install "open-data-sci[aws]"        # with AWS Bedrock
+pip install "open-data-sci[aws,a2a]"    # a service on AWS
 ```
 
 | Extra | What it adds |
 |-------|--------------|
-| `tui` | The terminal app (`opendatasci`), with `desktop`, `anthropic`, `openai`, `gemini`, `azure` and `ollama` |
-| `desktop` | `create_desktop_agent`: the sandbox, the Python environment, saved conversations, screenshots |
-| `anthropic`, `openai`, `gemini`, `azure`, `ollama` | The LLM provider of that name; `openai` also serves OpenAI-compatible servers (e.g. vLLM) |
+| `anthropic`, `gemini`, `azure`, `ollama` | The LLM provider of that name |
 | `aws` | AWS Bedrock, and the AWS backends (S3, DynamoDB, AgentCore) |
 | `gcp` | Google Vertex AI |
 | `a2a` | [Serving over A2A](#serving-over-a2a) |
 
-Without the extra it needs, the terminal app, `create_desktop_agent` or an LLM provider stops with the command that installs it. Libraries the agent's code needs (e.g. `yfinance` for the **`finance-yahoo-com`** skill) are not extras: the agent installs them into its own [Python environment](#python-environment) when needed.
+Without the extra it needs, an LLM provider stops with the command that installs it. Libraries the agent's code needs (e.g. `yfinance` for the **`finance-yahoo-com`** skill) are not extras: the agent installs them into its own [Python environment](#python-environment) when needed.
 
 ### Python environment
 
@@ -353,15 +351,13 @@ OpenDataSci supports every major LLM provider. Pass `provider`/`model` in your `
 | Provider | Value | [Extra](#extras) | Default model |
 |----------|-------|------------------|---------------|
 | Anthropic *(default)* | `anthropic` | `anthropic` | `claude-sonnet-5-5` |
-| OpenAI | `openai` | `openai` | `gpt-6.2-sol` |
-| OpenAI-compatible server (e.g. vLLM) | `openai_compatible_server` | `openai` | `Qwen/Qwen3.5-4B` |
+| OpenAI | `openai` | none | `gpt-6.2-sol` |
+| OpenAI-compatible server (e.g. vLLM) | `openai_compatible_server` | none | `Qwen/Qwen3.5-4B` |
 | AWS Bedrock | `bedrock` | `aws` | `us.anthropic.claude-sonnet-5-5` |
 | Google Gemini | `gemini` | `gemini` | `gemini-4-hydrogen` |
 | Google Vertex AI | `vertexai` | `gcp` | `gemini-4-hydrogen` |
 | Azure OpenAI | `azure` | `azure` | `gpt-6.2-sol` |
 | Ollama | `ollama` | `ollama` | `qwen3.5:9b` |
-
-`tui` includes every extra of this table except `aws` and `gcp`.
 
 Local providers (`ollama`, `openai_compatible_server`) support **Qwen 3.5 up to Qwen 4** (e.g. `qwen3.5:9b`, `qwen3.5:27b`, `qwen3.8:27b` on Ollama; `Qwen/Qwen3.5-4B` on vLLM). Serve them with tool calling enabled.
 
