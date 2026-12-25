@@ -31,8 +31,8 @@ from opendatasci.configs import OpenDataSciMode
 from opendatasci.context.desktop import DesktopContextStore
 from opendatasci.sandbox.desktop import DesktopSandboxFactory
 from opendatasci.skills.desktop import DesktopSkillStore
-from opendatasci.tasks.desktop import DesktopBackgroundTaskDetailsStore
 from opendatasci.tasks import BackgroundTaskManager
+from opendatasci.tasks.desktop import DesktopBackgroundTaskDetailsStore
 from opendatasci.workspace.desktop import DesktopWorkspace
 
 RPC_URL = "/a2a"
