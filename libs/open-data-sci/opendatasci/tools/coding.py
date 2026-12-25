@@ -8,9 +8,9 @@ from uuid import UUID
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel, model_validator
 
-from opendatasci.human_inputs.human_approval import HumanApprovalBaseManager
+from opendatasci.human_inputs.human_approval import BaseHumanApprovalManager
 from opendatasci.sandbox.base import BaseStatelessSandbox, SandboxExecResult
-from opendatasci.tasks.base import BackgroundTaskManagerBase, RunMode
+from opendatasci.tasks.base import BaseBackgroundTaskManager, RunMode
 from opendatasci.tools.base import OpenDataSciBaseTool
 
 # A host name with at least one dot, or *. and one: what the sandbox's
@@ -180,8 +180,8 @@ with ``stop_task``. Have it listen on that port (e.g.
 
     args_schema: type[BaseModel] = CallArgs
 
-    background_task_manager: BackgroundTaskManagerBase
-    approval_manager: HumanApprovalBaseManager
+    background_task_manager: BaseBackgroundTaskManager
+    approval_manager: BaseHumanApprovalManager
 
     @model_validator(mode="after")
     def _describe(self) -> "ExecuteTool":
@@ -310,8 +310,8 @@ Keep quick commands, and anything you need before going on, in the foreground.
 def create_coding_tools(
     sandbox: BaseStatelessSandbox,
     *,
-    background_task_manager: BackgroundTaskManagerBase | None = None,
-    approval_manager: HumanApprovalBaseManager | None = None,
+    background_task_manager: BaseBackgroundTaskManager | None = None,
+    approval_manager: BaseHumanApprovalManager | None = None,
     list_packages: bool = False,
 ) -> list[BaseTool]:
     """Return the ``execute`` tool bound to *sandbox*, plus ``list_python_packages``

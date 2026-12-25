@@ -6,8 +6,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from opendatasci.human_inputs.human_approval import HumanApprovalBaseManager
-from opendatasci.tasks.base import BackgroundTaskManagerBase, RunMode
+from opendatasci.human_inputs.human_approval import BaseHumanApprovalManager
+from opendatasci.tasks.base import BaseBackgroundTaskManager, RunMode
 from opendatasci.tools.notebooks import (
     NOTEBOOK_TOOL_NAMES,
     create_notebook_tools,
@@ -25,7 +25,7 @@ def manager(tmp_path: Path) -> FakeKernels:
 
 @pytest.fixture
 def approval() -> AsyncMock:
-    approval = AsyncMock(spec=HumanApprovalBaseManager)
+    approval = AsyncMock(spec=BaseHumanApprovalManager)
     approval.ask_for_command_approval.return_value = True
     approval.ask_for_approval.return_value = True
     return approval
@@ -33,7 +33,7 @@ def approval() -> AsyncMock:
 
 @pytest.fixture
 def tasks() -> AsyncMock:
-    tasks = AsyncMock(spec=BackgroundTaskManagerBase)
+    tasks = AsyncMock(spec=BaseBackgroundTaskManager)
     tasks.submit_task.return_value = "t-1"
     return tasks
 

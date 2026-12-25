@@ -47,7 +47,7 @@ class TestCreateDesktopAgent:
         from opendatasci.agents.agents_factory import create_desktop_agent
         from opendatasci.configs import OpenDataSciConfig
 
-        config = OpenDataSciConfig(desktop_code_exec_timeout=42)
+        config = OpenDataSciConfig(desktop={"code_exec_timeout": 42})
         agent = create_desktop_agent(str(tmp_path), config=config)
 
         assert agent._sandbox_factory._command_timeout == 42
@@ -104,7 +104,9 @@ class TestCreateDesktopAgent:
         from opendatasci.tools.mcp import MCPServerSpec
 
         servers = [MCPServerSpec(name="a", url="http://a")]
-        agent = create_desktop_agent(str(tmp_path), config=OpenDataSciConfig(mcp_servers=servers))
+        agent = create_desktop_agent(
+            str(tmp_path), config=OpenDataSciConfig(desktop={"mcp_servers": servers})
+        )
 
         assert isinstance(agent._mcp_server_store, StaticMCPServerStore)
         assert await agent._mcp_server_store.list_servers() == servers
@@ -149,7 +151,9 @@ class TestCreateDesktopAgentPythonEnv:
         from opendatasci.configs import OpenDataSciConfig
 
         plain = create_desktop_agent(str(tmp_path))
-        gpu = create_desktop_agent(str(tmp_path), config=OpenDataSciConfig(deep_learning=True))
+        gpu = create_desktop_agent(
+            str(tmp_path), config=OpenDataSciConfig(desktop={"deep_learning": True})
+        )
 
         assert "torch" not in plain._python_env._trusted
         assert "torch" in gpu._python_env._trusted
@@ -161,7 +165,7 @@ class TestCreateDesktopAgentNotebooks:
         from opendatasci.configs import OpenDataSciConfig
         from opendatasci.notebooks.desktop import DesktopIPythonNotebookManager
 
-        config = OpenDataSciConfig(desktop_code_exec_timeout=42, desktop_notebook_cell_timeout=7)
+        config = OpenDataSciConfig(desktop={"code_exec_timeout": 42, "notebook_cell_timeout": 7})
         agent = create_desktop_agent(str(tmp_path), config=config)
 
         manager = agent._notebook_manager
@@ -176,7 +180,7 @@ class TestCreateDesktopAgentNetwork:
         from opendatasci.agents.agents_factory import create_desktop_agent
         from opendatasci.configs import OpenDataSciConfig
 
-        config = OpenDataSciConfig(sandbox_allowed_domains=["data.gov"])
+        config = OpenDataSciConfig(desktop={"sandbox_allowed_domains": ["data.gov"]})
         agent = create_desktop_agent(str(tmp_path), config=config)
 
         assert agent._sandbox_factory._allowed_domains == ["data.gov"]

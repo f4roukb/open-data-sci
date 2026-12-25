@@ -17,7 +17,7 @@ from opendatasci.notebooks.base import BaseNotebookManager
 from opendatasci.python_env.base import BasePythonEnv
 from opendatasci.sandbox.base import BaseStatelessSandbox, BaseStatelessSandboxFactory
 from opendatasci.skills import BaseSkillStore
-from opendatasci.tasks.base import BackgroundTaskManagerBase
+from opendatasci.tasks.base import BaseBackgroundTaskManager
 from opendatasci.tools.base import ToolOutputQueue
 from opendatasci.tools.computer_use import create_computer_use_tools
 from opendatasci.tools.databases import create_database_tools
@@ -50,7 +50,7 @@ def create_agent_tools(
     context_store: BaseContextStore | None,
     sandbox_factory: BaseStatelessSandboxFactory,
     skill_store: BaseSkillStore,
-    background_task_manager: BackgroundTaskManagerBase,
+    background_task_manager: BaseBackgroundTaskManager,
     tool_outputs: ToolOutputQueue,
     session_temp_dir: Path,
     datasci_config: OpenDataSciConfig | None = None,
@@ -120,10 +120,10 @@ def create_agent_tools(
         if directory is not None:
             tools.extend(
                 create_database_tools(
-                    reveal(datasci_config.database_connections),
+                    reveal(datasci_config.desktop.database_connections),
                     workspace_dir=directory,
                     python_env=python_env,
-                    timeout=datasci_config.desktop_code_exec_timeout,
+                    timeout=datasci_config.desktop.code_exec_timeout,
                 )
             )
     modes = set(DEFAULT_MODES)

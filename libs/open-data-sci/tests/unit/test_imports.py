@@ -38,7 +38,7 @@ def _loaded_desktop_modules(code: str) -> list[str]:
         "import opendatasci.context, opendatasci.skills",
         "import opendatasci.tasks, opendatasci.sandbox, opendatasci.workspace",
         "from opendatasci.skills import BaseSkillStore, Skill, SkillFile",
-        "from opendatasci.tasks import BackgroundTaskManagerBase, BackgroundTaskRecord, "
+        "from opendatasci.tasks import BaseBackgroundTaskManager, BackgroundTaskRecord, "
         "BackgroundTaskStatus",
         "from opendatasci.integrations import BaseMCPServerStore, StaticMCPServerStore",
         "from opendatasci.notebooks import BaseNotebookManager",
@@ -54,3 +54,12 @@ def test_desktop_names_load_on_first_use() -> None:
         "from opendatasci import create_desktop_agent, DesktopWorkspace"
     )
     assert {"opendatasci.agents.agents_factory", "opendatasci.workspace.desktop"} <= set(loaded)
+
+
+def test_classes_in_saved_conversations_keep_their_former_path() -> None:
+    # Checkpoints name classes by module: these moved to opendatasci.entities.
+    from opendatasci.entities import skills as entities
+    from opendatasci.skills import base
+
+    assert base.Skill is entities.Skill
+    assert base.SkillFile is entities.SkillFile

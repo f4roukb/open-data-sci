@@ -12,7 +12,7 @@ from opendatasci.configs import OpenDataSciConfig
 from opendatasci.context.base import BaseContextStore
 from opendatasci.entities.mcp import MCPServerSpec
 from opendatasci.entities.modes import AgentMode
-from opendatasci.human_inputs.human_approval import HumanApprovalBaseManager
+from opendatasci.human_inputs.human_approval import BaseHumanApprovalManager
 from opendatasci.python_env.base import BasePythonEnv
 from opendatasci.sandbox.base import BaseStatelessSandbox, BaseStatelessSandboxFactory
 from opendatasci.skills.base import BaseSkillStore
@@ -90,7 +90,7 @@ class TestCreateMainAgentTools:
         with (
             patch(
                 "opendatasci.tools.factory.HumanApprovalManager",
-                return_value=MagicMock(spec=HumanApprovalBaseManager),
+                return_value=MagicMock(spec=BaseHumanApprovalManager),
             ),
         ):
             yield
@@ -197,7 +197,9 @@ class TestCreateMainAgentTools:
         names = _names(
             workspace=_make_workspace(has_workspace=True),
             python_env=MagicMock(spec=BasePythonEnv),
-            datasci_config=OpenDataSciConfig(database_connections={"sales": "postgresql://h/db"}),
+            datasci_config=OpenDataSciConfig(
+                desktop={"database_connections": {"sales": "postgresql://h/db"}}
+            ),
         )
         assert "query_database" in names
 
@@ -210,7 +212,9 @@ class TestCreateMainAgentTools:
     def test_no_database_tool_without_an_environment_to_run_queries(self) -> None:
         names = _names(
             workspace=_make_workspace(has_workspace=True),
-            datasci_config=OpenDataSciConfig(database_connections={"sales": "postgresql://h/db"}),
+            datasci_config=OpenDataSciConfig(
+                desktop={"database_connections": {"sales": "postgresql://h/db"}}
+            ),
         )
         assert "query_database" not in names
 
@@ -226,7 +230,7 @@ class TestCreateMainAgentTools:
         config = OpenDataSciConfig()
         with patch(
             "opendatasci.tools.factory.HumanApprovalManager",
-            return_value=MagicMock(spec=HumanApprovalBaseManager),
+            return_value=MagicMock(spec=BaseHumanApprovalManager),
         ) as mock_manager_cls:
             tools = _tools(datasci_config=config)
         mock_manager_cls.assert_called_once_with(config)

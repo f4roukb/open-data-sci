@@ -25,12 +25,16 @@
 === "TUI"
 
     ```bash
-    pip install open-data-sci
+    pip install "open-data-sci[tui]"
     export ANTHROPIC_API_KEY=sk-ant-...
     opendatasci data.csv
     ```
 
 === "Python SDK"
+
+    ```bash
+    pip install "open-data-sci[desktop,anthropic]"
+    ```
 
     ```python
     from opendatasci import create_desktop_agent, Invocation

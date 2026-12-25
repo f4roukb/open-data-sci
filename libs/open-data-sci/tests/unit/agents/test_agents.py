@@ -313,10 +313,10 @@ class TestAgentInit:
             assert received == ["/tmp/fake_workspace", own]
 
     async def test_task_manager_property_exposes_shared_manager(self) -> None:
-        from opendatasci.tasks.base import BackgroundTaskManagerBase
+        from opendatasci.tasks.base import BaseBackgroundTaskManager
 
         async with _make_agent_ctx() as agent:
-            assert isinstance(agent.task_manager, BackgroundTaskManagerBase)
+            assert isinstance(agent.task_manager, BaseBackgroundTaskManager)
             assert agent.task_manager is agent._background_task_manager
 
     async def test_task_manager_property_returns_explicit_override(self) -> None:
@@ -1790,7 +1790,9 @@ class TestMCPServers:
         discover.assert_not_awaited()
 
     async def test_config_servers_alone_are_not_used(self) -> None:
-        config = OpenDataSciConfig(mcp_servers=[MCPServerSpec(name="a", url="http://a")])
+        config = OpenDataSciConfig(
+            desktop={"mcp_servers": [MCPServerSpec(name="a", url="http://a")]}
+        )
         with patch("opendatasci.agents.agents.discover_mcp_tools", AsyncMock()) as discover:
             async with _agent_with_overrides_ctx(config=config):
                 pass

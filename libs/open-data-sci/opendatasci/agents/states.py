@@ -40,8 +40,8 @@ def _reduce_to_ongoing_turn(
     turn has completed (its last message is a final AIMessage with no pending
     tool calls — the same check ``graphs.py`` uses to route to ``end``) does the
     turn reset from scratch instead of accumulating onto the old one: completed
-    turns live on only as :class:`~opendatasci._utils.mixins.LLMDigestibleContent` entries, never as raw
-    messages.
+    turns live on only as :class:`~opendatasci.memory.chat_memory.ChatTurnSummary`
+    entries, never as raw messages.
     """
     starts_new_turn = any(isinstance(m, HumanMessage) for m in incoming_messages)
     if current_turn_messages and starts_new_turn and is_final_ai_message(current_turn_messages[-1]):
@@ -66,8 +66,8 @@ class AgentState(BaseAgentState):
     """Shared state passed between nodes in the main agent graph.
 
     ``messages`` holds only the *ongoing* conversation turn (see
-    :func:`reduce_to_ongoing_turn`) — completed turns are folded into
-    ``turn_summaries`` (:class:`~opendatasci._utils.mixins.LLMDigestibleContent`) instead of accumulating here.
+    :func:`_reduce_to_ongoing_turn`) — completed turns are folded into
+    ``turn_summaries`` instead of accumulating here.
     """
 
     messages: Annotated[list[Any], _reduce_to_ongoing_turn] = field(default_factory=list)

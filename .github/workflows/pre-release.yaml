@@ -74,3 +74,5 @@ jobs:
           source test-install/bin/activate
           pip install dist/*.whl
           python -c "import opendatasci; print('ok')"
+          pip install "$(ls dist/*.whl)[tui]"
+          opendatasci --version

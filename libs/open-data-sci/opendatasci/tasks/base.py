@@ -42,7 +42,7 @@ class BackgroundTaskStatus(StrEnum):
 
 class RunMode(StrEnum):
     """Whether a tool that supports background execution waits for its result
-    (foreground) or schedules it against a :class:`BackgroundTaskManagerBase`
+    (foreground) or schedules it against a :class:`BaseBackgroundTaskManager`
     and returns immediately (background). Shared by every tool with this
     choice (``task``, ``execute``) so they present one consistent
     vocabulary to the model rather than each defining their own enum."""
@@ -148,7 +148,7 @@ class BackgroundTaskUpdateEvent(MutableStrictBaseModel):
     update_id: UUID
 
 
-class BackgroundTaskManagerBase(ABC):
+class BaseBackgroundTaskManager(ABC):
     """Registers and tracks background tasks: submit, check on, cancel.
 
     Submitted work runs as asyncio tasks in this process, and updates are

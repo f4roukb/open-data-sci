@@ -79,24 +79,33 @@ config = OpenDataSciConfig.from_yaml("opendatasci_config.yaml")
 | `skills_directory` | `OPENDATASCI_SKILLS_DIRECTORY` | `None` | Path to a directory of custom skill folders (Agent Skills format), loaded in addition to built-ins |
 | `builtin_skills_directory` | `OPENDATASCI_BUILTIN_SKILLS_DIRECTORY` | *(bundled)* | Path to the built-in skills directory — override only to replace defaults entirely |
 
-### Sandbox
+### Tools
 
 | Field | Env var | Default | Description |
 |-------|---------|---------|-------------|
-| `desktop_code_exec_timeout` | `OPENDATASCI_DESKTOP_CODE_EXEC_TIMEOUT` | `1800` | Max seconds for a single execution in the desktop sandbox |
-| `desktop_notebook_cell_timeout` | `OPENDATASCI_DESKTOP_NOTEBOOK_CELL_TIMEOUT` | `1800` | Max seconds a notebook cell runs in the desktop sandbox before it is interrupted |
-| `sandbox_allowed_domains` | `OPENDATASCI_SANDBOX_ALLOWED_DOMAINS` | GitHub, Hugging Face, arXiv, Yahoo Finance | Domains desktop sandboxed code may reach without asking: host names, or `*.example.com` for its subdomains (not `example.com` itself). The agent asks the user before reaching any other, for the rest of the session |
-| `deep_learning` | `OPENDATASCI_DEEP_LEARNING` | `False` | Include the deep-learning frameworks (PyTorch, JAX, ...) in the desktop Python environment, and let sandboxed code use the machine's GPU. A large download; the TUI asks on first launch when this is unset. Desktop mode only |
-
-### MCP
-
-| Field | Env var | Default | Description |
-|-------|---------|---------|-------------|
-| `database_connections` | `OPENDATASCI_DATABASE_CONNECTIONS` | `{}` | Name → SQLAlchemy URL of each database a desktop agent may query with `query_database` (see the [README](https://github.com/f4roukb/open-data-sci/tree/main/libs/open-data-sci#databases)); queries run outside the sandbox and the agent sees only the names |
-| `fetch_url_credentials` | `OPENDATASCI_FETCH_URL_CREDENTIALS` | `{}` | Host pattern (as in `sandbox_allowed_domains`) → `Authorization` header `fetch_url` sends there, e.g. `{"api.github.com": "Bearer <token>"}`. Sent only to matching hosts, dropped on a redirect to another host, never shown to the agent or the sandbox. Prefer `~/.opendatasci/secrets/api.yaml` |
+| `fetch_url_credentials` | `OPENDATASCI_FETCH_URL_CREDENTIALS` | `{}` | Host pattern (as in `desktop.sandbox_allowed_domains`) → `Authorization` header `fetch_url` sends there, e.g. `{"api.github.com": "Bearer <token>"}`. Sent only to matching hosts, dropped on a redirect to another host, never shown to the agent or the sandbox. Prefer `~/.opendatasci/secrets/api.yaml` |
 | `disabled_tools` | `OPENDATASCI_DISABLED_TOOLS` | `[]` | Names of [built-in tools](agent.md#built-in-tools) the agent and its workers are not given; set per tool in the TUI's `/config` > Tools. Disabling `switch_mode` also removes the plan, self-review, notebook and computer-use modes |
-| `enabled_tools` | `OPENDATASCI_ENABLED_TOOLS` | `[]` | Names of [built-in tools](agent.md#built-in-tools) kept on even if a release ships them off; a tool whose requirement is missing (e.g. `query_database` without `database_connections`) is still left out. A tool in neither list is as shipped |
-| `mcp_servers` | `OPENDATASCI_MCP_SERVERS` | `[]` | MCP servers for a desktop agent (`create_desktop_agent`), each available to the main agent only unless its `available_to` is `workers` or `all` (both), and offered in every agentic mode unless its `modes` lists some of them (`execution`, `plan`, `self_review`, `notebook` and `computer_use`); an `Agent` you wire yourself gets them from its `mcp_server_store` ([Deploying on AWS](cloud.md#mcp-servers-s3mcpserverstore)) |
+| `enabled_tools` | `OPENDATASCI_ENABLED_TOOLS` | `[]` | Names of [built-in tools](agent.md#built-in-tools) kept on even if a release ships them off; a tool whose requirement is missing (e.g. `query_database` without `desktop.database_connections`) is still left out. A tool in neither list is as shipped |
+
+### Desktop
+
+Settings that only the desktop agent has (`create_desktop_agent`, and the TUI), in the `desktop` section, a `DesktopConfig`. An `Agent` you wire yourself ignores them, as it is given its sandbox, MCP servers, ... directly; only its `query_database` tool, when it has a Python environment and a local workspace, reads `database_connections` and `code_exec_timeout`. Their environment variables have no section in their name.
+
+| Field of `desktop` | Env var | Default | Description |
+|-------|---------|---------|-------------|
+| `code_exec_timeout` | `OPENDATASCI_DESKTOP_CODE_EXEC_TIMEOUT` | `1800` | Max seconds for a single execution in the desktop sandbox |
+| `notebook_cell_timeout` | `OPENDATASCI_DESKTOP_NOTEBOOK_CELL_TIMEOUT` | `1800` | Max seconds a notebook cell runs in the desktop sandbox before it is interrupted |
+| `sandbox_allowed_domains` | `OPENDATASCI_SANDBOX_ALLOWED_DOMAINS` | GitHub, Hugging Face, arXiv, Yahoo Finance | Domains desktop sandboxed code may reach without asking: host names, or `*.example.com` for its subdomains (not `example.com` itself). The agent asks the user before reaching any other, for the rest of the session |
+| `deep_learning` | `OPENDATASCI_DEEP_LEARNING` | `False` | Include the deep-learning frameworks (PyTorch, JAX, ...) in the desktop Python environment, and let sandboxed code use the machine's GPU. A large download; the TUI asks on first launch when this is unset |
+| `database_connections` | `OPENDATASCI_DATABASE_CONNECTIONS` | `{}` | Name → SQLAlchemy URL of each database a desktop agent may query with `query_database` (see the [README](https://github.com/f4roukb/open-data-sci/tree/main/libs/open-data-sci#databases)); queries run outside the sandbox and the agent sees only the names |
+| `mcp_servers` | `OPENDATASCI_MCP_SERVERS` | `[]` | MCP servers, each available to the main agent only unless its `available_to` is `workers` or `all` (both), and offered in every agentic mode unless its `modes` lists some of them (`execution`, `plan`, `self_review`, `notebook` and `computer_use`); an `Agent` you wire yourself gets them from its `mcp_server_store` ([Deploying on AWS](cloud.md#mcp-servers-s3mcpserverstore)) |
+
+```python
+from opendatasci import OpenDataSciConfig
+from opendatasci.configs import DesktopConfig
+
+config = OpenDataSciConfig(desktop=DesktopConfig(code_exec_timeout=600, deep_learning=True))
+```
 
 ---
 
@@ -129,17 +138,23 @@ name: Sai
 
 worker_timeout_seconds: 300
 autocompaction_threshold: 250000
+
+desktop:
+  code_exec_timeout: 1800
+  mcp_servers:
+    - name: my-server
+      url: http://localhost:3000/mcp
 ```
 
 ```python
 config = OpenDataSciConfig.from_yaml("opendatasci_config.yaml")
 ```
 
-Unknown keys in the YAML file are ignored with a warning, so config files written for other versions keep loading. An unknown constructor argument, or an unknown `OPENDATASCI_` name in `.env`, is an error; a misspelled variable in the environment itself is not noticed.
+Unknown keys in the YAML file are ignored with a warning, so config files written for other versions keep loading; a setting that moved to the `desktop` section is an error saying so. An unknown constructor argument, or an unknown `OPENDATASCI_` name in `.env`, is an error; a misspelled variable in the environment itself is not noticed.
 
 You give API keys and the values of `database_connections` and `fetch_url_credentials` as plain strings; the configuration keeps them as pydantic `SecretStr`, so printing or dumping it doesn't show them. Read one with `config.openai_api_key.get_secret_value()`.
 
-A configuration can't be changed; `config.updated({"provider": "openai"})` returns a validated copy, with the defaults that depend on the provider worked out again.
+A configuration can't be changed; `config.updated({"provider": "openai"})` returns a validated copy, with the defaults that depend on the provider worked out again. `config.updated({"desktop": {"deep_learning": True}})` changes one setting of the section and keeps its others.
 
 The [example configs](https://github.com/f4roukb/open-data-sci/tree/main/libs/open-data-sci/examples/configs), one per provider, show every field with its default.
 
@@ -153,3 +168,11 @@ The [example configs](https://github.com/f4roukb/open-data-sci/tree/main/libs/op
       show_source: false
       members:
         - from_yaml
+        - updated
+        - env_name
+
+::: opendatasci.configs.DesktopConfig
+    options:
+      show_root_heading: true
+      show_source: false
+      members: false

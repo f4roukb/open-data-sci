@@ -26,9 +26,9 @@ from uuid import UUID
 from opendatasci._utils.aws_utils import aws_call, aws_client
 from opendatasci._utils.dynamodb_utils import create_table as create_table
 from opendatasci.tasks.base import (
-    BackgroundTaskManagerBase,
     BackgroundTaskRecord,
     BackgroundTaskUpdate,
+    BaseBackgroundTaskManager,
 )
 
 __all__ = ["DynamoDBBackgroundTaskManager", "create_table"]
@@ -52,7 +52,7 @@ def _monitor_sk(task_id: UUID, monitor_id: UUID) -> str:
     return f"{_monitors_sk_prefix(task_id)}{monitor_id}"
 
 
-class DynamoDBBackgroundTaskManager(BackgroundTaskManagerBase):
+class DynamoDBBackgroundTaskManager(BaseBackgroundTaskManager):
     """Runs submitted work as asyncio tasks; persists task state to DynamoDB.
 
     Completed results are also written to S3 as markdown under

@@ -551,7 +551,7 @@ class TestSetupWizard:
     ) -> None:
         unset = OpenDataSciConfig(provider="anthropic", model="claude-sonnet-5-5")
         chosen = OpenDataSciConfig(
-            provider="anthropic", model="claude-sonnet-5-5", deep_learning=False
+            provider="anthropic", model="claude-sonnet-5-5", desktop={"deep_learning": False}
         )
         for config, env_ready, asked in [
             (unset, False, True),

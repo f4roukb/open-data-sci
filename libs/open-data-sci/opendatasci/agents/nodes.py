@@ -16,8 +16,8 @@ from opendatasci.communication.base import (
 from opendatasci.memory.messages import AgentMessage
 from opendatasci.models.factory import RetryRunnable
 from opendatasci.tasks.base import (
-    BackgroundTaskManagerBase,
     BackgroundTaskUpdate,
+    BaseBackgroundTaskManager,
     merge_task_updates,
 )
 from opendatasci.tools.base import ToolOutputQueue
@@ -100,7 +100,7 @@ class SynchronizationNode(BaseNode):
 
     def __init__(
         self,
-        background_task_manager: BackgroundTaskManagerBase | None = None,
+        background_task_manager: BaseBackgroundTaskManager | None = None,
         cross_session_manager: BaseCrossSessionCommunicationManager | None = None,
         tool_outputs: ToolOutputQueue | None = None,
     ) -> None:

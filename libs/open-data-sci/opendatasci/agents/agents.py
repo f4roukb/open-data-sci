@@ -65,7 +65,7 @@ from opendatasci.streaming import (
     InputRequiredEvent,
     ResponseEvent,
 )
-from opendatasci.tasks.base import BackgroundTaskManagerBase
+from opendatasci.tasks.base import BaseBackgroundTaskManager
 from opendatasci.tools.base import ToolOutputQueue
 from opendatasci.tools.factory import (
     create_agent_tools,
@@ -176,7 +176,7 @@ class BaseOpenDataSciAgent(ABC):
 
     @property
     @abstractmethod
-    def task_manager(self) -> BackgroundTaskManagerBase: ...
+    def task_manager(self) -> BaseBackgroundTaskManager: ...
 
     @property
     def cross_session_manager(self) -> BaseCrossSessionCommunicationManager | None:
@@ -244,7 +244,7 @@ class Agent(BaseOpenDataSciAgent):
             it to its *agent_id*.  ``None`` disables messaging.
         mcp_server_store: Where the agent finds the MCP servers it may use,
             asked at the start of every turn.  ``None`` means no MCP servers;
-            ``config.mcp_servers`` is read only by :func:`create_desktop_agent`.
+            ``config.desktop.mcp_servers`` is read only by :func:`create_desktop_agent`.
         python_env: Python environment that code runs in and the agent can
             install packages into.  ``None`` (e.g. when serving agents remotely)
             disables package installation.
@@ -272,7 +272,7 @@ class Agent(BaseOpenDataSciAgent):
         tenant_id: str,
         context_store: BaseContextStore,
         skill_store: BaseSkillStore,
-        background_task_manager: BackgroundTaskManagerBase,
+        background_task_manager: BaseBackgroundTaskManager,
         sandbox_factory: BaseStatelessSandboxFactory,
         checkpointer: BaseCheckpointSaver[Any]
         | AbstractAsyncContextManager[BaseCheckpointSaver[Any]],
@@ -390,12 +390,12 @@ class Agent(BaseOpenDataSciAgent):
         await self._exit_stack.aclose()
 
     @property
-    def task_manager(self) -> BackgroundTaskManagerBase:
+    def task_manager(self) -> BaseBackgroundTaskManager:
         """The task manager tracking this agent's background (``task``, ``run_mode="background"``) work.
 
         Exposed so a caller driving this agent (the TUI, or a hosted-service
         equivalent) can watch for background-task completions via
-        :meth:`BackgroundTaskManagerBase.listen_task_updates`.
+        :meth:`BaseBackgroundTaskManager.listen_task_updates`.
         """
         return self._background_task_manager
 

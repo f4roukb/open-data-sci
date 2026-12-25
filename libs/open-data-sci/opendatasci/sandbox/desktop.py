@@ -986,7 +986,7 @@ class DesktopSandboxFactory(BaseStatelessSandboxFactory):
             builds it. ``None`` runs code with the host's own interpreter.
         allowed_domains: Domains sandboxed code may reach (see
             :class:`DesktopSandboxPolicy`), e.g. the config's
-            ``sandbox_allowed_domains``. None by default.
+            ``desktop.sandbox_allowed_domains``. None by default.
 
     Raises:
         RuntimeError: From :meth:`create`, if the host is missing a required

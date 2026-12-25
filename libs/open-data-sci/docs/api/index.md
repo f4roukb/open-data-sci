@@ -35,7 +35,7 @@ from opendatasci import (
 
 The public API is the names below, imported from the modules below. They keep their place: moving, renaming or removing one is a breaking change, announced as such in the changelog. Everything else is internal and may change in any release, including modules not listed (such as `opendatasci.sandbox.base`) and any whose name starts with an underscore.
 
-The `aws` modules need the `aws` extra.
+Some need an [extra](../getting-started.md#extras): `create_desktop_agent` and the desktop sandbox, notebooks and saved conversations need `desktop`, the `aws` modules `aws`, `opendatasci.api.a2a` `a2a`, and each LLM provider its own.
 
 | Module | Names |
 |--------|-------|
@@ -47,11 +47,11 @@ The `aws` modules need the `aws` extra.
 | `opendatasci.communication` | `AgentInfo`, `AgentType`, `BaseCrossSessionCommunicationManager`, `InterAgentMessage`, `new_agent_id` |
 | `opendatasci.communication.desktop` | `DesktopCrossSessionCommunicationManager`, `agent_messaging_dir` |
 | `opendatasci.computer_use` | `App`, `AppNotFoundError`, `BaseComputerUseManager`, `ComputerUseError`, `LinuxComputerUseManager`, `MacOSComputerUseManager`, `Window`, `choose_app`, `create_computer_use_manager` |
-| `opendatasci.configs` | `OpenDataSciConfig`, `OpenDataSciMode` |
+| `opendatasci.configs` | `DesktopConfig`, `OpenDataSciConfig`, `OpenDataSciMode` |
 | `opendatasci.context` | `BaseContextStore` |
 | `opendatasci.context.aws` | `DynamoDBContextStore`, `create_table` |
 | `opendatasci.context.desktop` | `DesktopContextStore` |
-| `opendatasci.human_inputs` | `CommandImpactAssessment`, `HumanApprovalBaseManager`, `HumanApprovalManager` |
+| `opendatasci.human_inputs` | `CommandImpactAssessment`, `BaseHumanApprovalManager`, `HumanApprovalManager` |
 | `opendatasci.integrations` | `BaseMCPServerStore`, `StaticMCPServerStore` |
 | `opendatasci.integrations.aws` | `S3MCPServerStore` |
 | `opendatasci.memory.chat_memory` | `ChatHistoryCompaction`, `ChatTurnContext`, `ChatTurnSummary` |
@@ -68,7 +68,7 @@ The `aws` modules need the `aws` extra.
 | `opendatasci.skills.aws` | `S3SkillStore` |
 | `opendatasci.skills.desktop` | `DesktopSkillStore` |
 | `opendatasci.streaming` | `AgentStreamEvent`, `ApprovalRequiredEvent`, `BaseAgentStreamEvent`, `ErrorEvent`, `InputRequiredEvent`, `ReasoningEvent`, `ResponseEvent`, `SubagentEvent`, `TaskDoneEvent`, `TokenEvent`, `ToolCallEvent`, `ToolCommunicationEvent`, `ToolResultEvent`, `UsageEvent`, `AgentTurnStreamProcessor` |
-| `opendatasci.tasks` | `BackgroundTaskManagerBase`, `BackgroundTaskRecord`, `BackgroundTaskStatus`, `BackgroundTaskUpdate`, `BackgroundTaskUpdateEvent`, `BackgroundTaskUpdateKind`, `RunMode` |
+| `opendatasci.tasks` | `BaseBackgroundTaskManager`, `BackgroundTaskRecord`, `BackgroundTaskStatus`, `BackgroundTaskUpdate`, `BackgroundTaskUpdateEvent`, `BackgroundTaskUpdateKind`, `RunMode` |
 | `opendatasci.tasks.aws` | `DynamoDBBackgroundTaskManager`, `create_table` |
 | `opendatasci.tasks.desktop` | `DesktopBackgroundTaskManager`, `worker_outputs_dir` |
 | `opendatasci.tools` | `AgentMode`, `MCPAudience`, `MCPServerSpec`, `MCPTransport`, `ToolOutputQueue` |
@@ -87,7 +87,7 @@ The `aws` modules need the `aws` extra.
 | [Workspace](workbench.md) | `BaseWorkspace`, `DesktopWorkspace` |
 | [Skills](skills.md) | `Skill`, `SkillFile`, `BaseSkillStore`, `DesktopSkillStore` |
 | [Sandbox & Execution](session.md) | `BaseStatelessSandbox`, `SandboxExecResult`, shell commands, `BaseStatefulSandbox`, `BaseNotebookManager` and the notebook tools |
-| [Background Tasks](tasks.md) | `BackgroundTaskManagerBase`, `DesktopBackgroundTaskManager`, `BackgroundTaskRecord`, `BackgroundTaskStatus` — the data model behind background-scheduled worker subtasks |
+| [Background Tasks](tasks.md) | `BaseBackgroundTaskManager`, `DesktopBackgroundTaskManager`, `BackgroundTaskRecord`, `BackgroundTaskStatus` — the data model behind background-scheduled worker subtasks |
 | [Agent Messaging](communication.md) | `BaseCrossSessionCommunicationManager`, `DesktopCrossSessionCommunicationManager`, `AgentInfo`, `AgentType`, `InterAgentMessage`, `new_agent_id` — how agents and workers in a workspace find and message each other |
 | [Computer Use](computer_use.md) | `BaseComputerUseManager`, `LinuxComputerUseManager`, `MacOSComputerUseManager`, `create_computer_use_manager`, the computer-use tools and `ToolOutputQueue`: opening the workspace's files in the user's apps and taking screenshots |
 | [Python Environment](python_env.md) | `BasePythonEnv`, `DesktopPythonEnv`, `create_desktop_python_env`, `trusted_packages` — the desktop environment the agent's code runs in and installs into |
@@ -107,11 +107,11 @@ OpenDataSci runs both on the desktop and in the AWS cloud. Every stateful depend
 | Python environment | The interpreter and packages the agent's code runs with | `BasePythonEnv` | `uv` virtual environment | Provided by the sandbox | Conda | Container image |
 | Project memory | Dataset profiles and notes | `BaseContextStore` | The workspace's `.opendatasci/` directory | `DynamoDBContextStore` (DynamoDB) | MongoDB | MongoDB Atlas |
 | Conversation checkpoints | Conversation state, keyed by tenant and session, the plan and pending questions and approvals included | `BaseCheckpointSaver` (LangGraph) | In-memory saver | `DynamoDBSaver` (third-party, DynamoDB) | MongoDB | MongoDB Atlas |
-| Background tasks | Running and tracking background tasks | `BackgroundTaskManagerBase` | In-process async tasks | `DynamoDBBackgroundTaskManager` (DynamoDB) | Celery + Valkey | Celery + SQS |
+| Background tasks | Running and tracking background tasks | `BaseBackgroundTaskManager` | In-process async tasks | `DynamoDBBackgroundTaskManager` (DynamoDB) | Celery + Valkey | Celery + SQS |
 | Skill store | Skill folders shared across an agent fleet | `BaseSkillStore` | Skill folders on disk | `S3SkillStore` (S3) | Object store (e.g., Ceph, MinIO) | GCS or Azure Blob Storage |
 | MCP servers | The MCP servers whose tools the agent discovers every turn | `BaseMCPServerStore` | `StaticMCPServerStore` (config, or the TUI's `mcp.json`) | `S3MCPServerStore` (S3) | | |
 | Computer use | Opening the workspace's files in the user's apps and taking screenshots | `BaseComputerUseManager` | `LinuxComputerUseManager` (freedesktop, xdg-desktop-portal), `MacOSComputerUseManager` | | | |
 | Agent messaging | Agents and workers in a workspace finding and messaging each other | `BaseCrossSessionCommunicationManager` | Files in the temp directory | | Valkey | SQS |
-| Human approval channel | Collecting the user's approve/reject decision for guarded actions (`ask_for_command_approval`, `ask_for_approval`) | `HumanApprovalBaseManager` | TUI prompt | A2A `input-required` (`opendatasci.api.a2a`) | | |
+| Human approval channel | Collecting the user's approve/reject decision for guarded actions (`ask_for_command_approval`, `ask_for_approval`) | `BaseHumanApprovalManager` | TUI prompt | A2A `input-required` (`opendatasci.api.a2a`) | | |
 
 The desktop implementations are the defaults; the AWS ones make a stateless, multi-tenant service — see [Deploying on AWS](cloud.md). Each implementation is independent, so a deployment can mix them per dependency. The last two columns are routes to other providers and stacks; where it fits, the same technology carries across rows instead of pulling in something new per dependency: MongoDB covers both project memory and checkpoints, Valkey covers both the task queue and agent messaging, and the same object store covers both workspace and skill registry.

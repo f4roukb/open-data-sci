@@ -10,6 +10,7 @@ from pydantic_core import ValidationError
 
 from opendatasci.configs import (
     BUILTIN_SKILLS_DIRECTORY,
+    DesktopConfig,
     OpenDataSciConfig,
     OpenDataSciMode,
 )
@@ -174,19 +175,78 @@ class TestSecretsAreHidden:
             openai_api_key="s3cret-2",
             google_api_key="s3cret-3",
             azure_api_key="s3cret-4",
-            database_connections={"sales": "postgresql://u:s3cret-5@h/db"},
             fetch_url_credentials={"api.github.com": "Bearer s3cret-6"},
-            mcp_servers=[
-                MCPServerSpec(name="a", url="http://a", headers={"Authorization": "s3cret-7"})
-            ],
+            desktop={
+                "database_connections": {"sales": "postgresql://u:s3cret-5@h/db"},
+                "mcp_servers": [
+                    MCPServerSpec(name="a", url="http://a", headers={"Authorization": "s3cret-7"})
+                ],
+            },
         )
         assert "s3cret" not in repr(cfg)
         assert "s3cret" not in str(cfg)
-        dumped = cfg.model_dump(exclude={"mcp_servers"})
+        dumped = cfg.model_dump(exclude={"desktop": {"mcp_servers"}})
         assert "s3cret" not in str(dumped)
-        assert "s3cret" not in cfg.model_dump_json(exclude={"mcp_servers"})
+        assert "s3cret" not in cfg.model_dump_json(exclude={"desktop": {"mcp_servers"}})
         assert cfg.openai_api_key is not None
         assert cfg.openai_api_key.get_secret_value() == "s3cret-2"
+
+
+class TestDesktopSection:
+    """The settings of the desktop agent only, whose environment names have no section."""
+
+    def test_settings_come_from_the_environment_and_env_file(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / ".env").write_text(
+            "OPENDATASCI_DESKTOP_NOTEBOOK_CELL_TIMEOUT=7\n"
+            "OPENDATASCI_DEEP_LEARNING=true\nOPENDATASCI_NAME=Ada\n"
+        )
+        monkeypatch.setenv("OPENDATASCI_DESKTOP_CODE_EXEC_TIMEOUT", "42")
+        config = OpenDataSciConfig()
+        assert (config.desktop.code_exec_timeout, config.desktop.notebook_cell_timeout) == (42, 7)
+        assert config.desktop.deep_learning is True
+        assert config.name == "Ada"
+
+    def test_what_is_given_wins_over_the_environment(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("OPENDATASCI_DESKTOP_CODE_EXEC_TIMEOUT", "42")
+        monkeypatch.setenv("OPENDATASCI_DEEP_LEARNING", "true")
+        for desktop in ({"code_exec_timeout": 5}, DesktopConfig(code_exec_timeout=5)):
+            config = OpenDataSciConfig(desktop=desktop)
+            assert config.desktop.code_exec_timeout == 5
+            assert config.desktop.deep_learning is True  # still read for the others
+
+    def test_a_misspelled_name_in_the_env_file_is_still_an_error(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / ".env").write_text("OPENDATASCI_DEEP_LEARNIN=true\n")
+        with pytest.raises(ValidationError, match="deep_learnin"):
+            OpenDataSciConfig()
+
+    def test_the_former_top_level_names_say_where_they_went(self, tmp_path: Path) -> None:
+        message = "desktop_code_exec_timeout is desktop.code_exec_timeout"
+        with pytest.raises(ValidationError, match=message):
+            OpenDataSciConfig(desktop_code_exec_timeout=5)  # type: ignore[call-arg]
+        file = tmp_path / "config.yaml"
+        file.write_text("desktop_code_exec_timeout: 5\n")
+        with pytest.raises(ValidationError, match=message):
+            OpenDataSciConfig.from_yaml(file)
+
+    def test_unknown_settings_of_the_section_are_ignored_in_a_file(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        file = tmp_path / "config.yaml"
+        file.write_text("desktop:\n  deep_learning: true\n  later: 1\n")
+        assert OpenDataSciConfig.from_yaml(file).desktop.deep_learning is True
+        assert "desktop.later" in caplog.text
+
+    def test_updating_one_setting_keeps_the_others(self) -> None:
+        config = OpenDataSciConfig(name="Ada", desktop={"code_exec_timeout": 5})
+        updated = config.updated({"desktop": {"deep_learning": True}})
+        assert (updated.name, updated.desktop.code_exec_timeout) == ("Ada", 5)
+        assert updated.desktop.deep_learning is True
 
 
 class TestUpdated:
@@ -276,35 +336,42 @@ class TestAgentConfigFromYaml:
     def test_loads_list_fields(self, tmp_path: Path) -> None:
         f = tmp_path / "cfg.yaml"
         f.write_text(
-            "mcp_servers:\n"
-            "  - name: a\n"
-            "    url: http://localhost:1234\n"
-            "  - name: b\n"
-            "    url: http://localhost:5678\n"
-            "    transport: sse\n"
+            "desktop:\n"
+            "  mcp_servers:\n"
+            "    - name: a\n"
+            "      url: http://localhost:1234\n"
+            "    - name: b\n"
+            "      url: http://localhost:5678\n"
+            "      transport: sse\n"
         )
         cfg = OpenDataSciConfig.from_yaml(f)
-        assert [s.name for s in cfg.mcp_servers] == ["a", "b"]
-        assert [s.url for s in cfg.mcp_servers] == [
+        assert [s.name for s in cfg.desktop.mcp_servers] == ["a", "b"]
+        assert [s.url for s in cfg.desktop.mcp_servers] == [
             "http://localhost:1234",
             "http://localhost:5678",
         ]
-        assert cfg.mcp_servers[1].transport == "sse"
+        assert cfg.desktop.mcp_servers[1].transport == "sse"
 
     def test_loads_database_connections(self, tmp_path: Path) -> None:
         f = tmp_path / "cfg.yaml"
-        f.write_text("database_connections:\n  sales: postgresql+psycopg://u:p@h/db\n")
+        f.write_text(
+            "desktop:\n  database_connections:\n    sales: postgresql+psycopg://u:p@h/db\n"
+        )
         cfg = OpenDataSciConfig.from_yaml(f)
-        assert cfg.database_connections == {"sales": SecretStr("postgresql+psycopg://u:p@h/db")}
+        assert cfg.desktop.database_connections == {
+            "sales": SecretStr("postgresql+psycopg://u:p@h/db")
+        }
 
     def test_database_connections_from_the_environment(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setenv("OPENDATASCI_DATABASE_CONNECTIONS", '{"sales": "postgresql://h/db"}')
-        assert OpenDataSciConfig().database_connections == {"sales": SecretStr("postgresql://h/db")}
+        assert OpenDataSciConfig().desktop.database_connections == {
+            "sales": SecretStr("postgresql://h/db")
+        }
 
     def test_sandboxed_code_reaches_the_common_data_hosts_by_default(self) -> None:
-        domains = OpenDataSciConfig().sandbox_allowed_domains
+        domains = OpenDataSciConfig().desktop.sandbox_allowed_domains
         for host in ("github.com", "*.githubusercontent.com", "huggingface.co", "*.hf.co"):
             assert host in domains
         assert "*.finance.yahoo.com" in domains
@@ -314,7 +381,7 @@ class TestAgentConfigFromYaml:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setenv("OPENDATASCI_SANDBOX_ALLOWED_DOMAINS", '["data.gov"]')
-        assert OpenDataSciConfig().sandbox_allowed_domains == ["data.gov"]
+        assert OpenDataSciConfig().desktop.sandbox_allowed_domains == ["data.gov"]
 
     def test_fetch_url_has_no_credentials_by_default(self) -> None:
         assert OpenDataSciConfig().fetch_url_credentials == {}
@@ -446,11 +513,11 @@ class TestOpenDataSciMode:
 
 class TestDeepLearning:
     def test_off_by_default(self) -> None:
-        assert OpenDataSciConfig().deep_learning is False
+        assert OpenDataSciConfig().desktop.deep_learning is False
 
     def test_reads_the_environment_variable(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("OPENDATASCI_DEEP_LEARNING", "true")
-        assert OpenDataSciConfig().deep_learning is True
+        assert OpenDataSciConfig().desktop.deep_learning is True
 
 
 # ---------------------------------------------------------------------------
@@ -479,7 +546,7 @@ def _shown_keys(path: Path) -> set[str]:
 @pytest.mark.parametrize("path", _EXAMPLE_CONFIGS, ids=lambda p: p.stem)
 class TestExampleConfigs:
     def test_shows_every_field(self, path: Path) -> None:
-        missing = set(OpenDataSciConfig.model_fields) - _shown_keys(path)
+        missing = {*OpenDataSciConfig.model_fields, *DesktopConfig.model_fields} - _shown_keys(path)
         assert not missing, f"{path.name} does not show {sorted(missing)}"
 
     def test_shows_every_mcp_server_field(self, path: Path) -> None:

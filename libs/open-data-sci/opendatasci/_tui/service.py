@@ -11,7 +11,7 @@ from opendatasci.agents.agents import BaseOpenDataSciAgent, Invocation, Transcri
 from opendatasci.communication.base import BaseCrossSessionCommunicationManager
 from opendatasci.sandbox.base import BaseStatelessSandbox
 from opendatasci.streaming import AgentStreamEvent
-from opendatasci.tasks.base import BackgroundTaskManagerBase
+from opendatasci.tasks.base import BaseBackgroundTaskManager
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +44,7 @@ class OpenDataSciTuiService:
         await self._sandbox.close()
 
     @property
-    def task_manager(self) -> BackgroundTaskManagerBase:
+    def task_manager(self) -> BaseBackgroundTaskManager:
         """The agent's background-task manager (see ``listen_task_updates``)."""
         return self._agent.task_manager
 

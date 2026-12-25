@@ -6,7 +6,7 @@ from pathlib import Path
 from uuid import UUID
 
 from opendatasci._utils.fs_utils import WORKER_OUTPUTS_DIR, session_temp_dir
-from opendatasci.tasks.base import BackgroundTaskManagerBase, BackgroundTaskRecord
+from opendatasci.tasks.base import BackgroundTaskRecord, BaseBackgroundTaskManager
 
 __all__ = ["DesktopBackgroundTaskManager", "worker_outputs_dir"]
 
@@ -22,7 +22,7 @@ def worker_outputs_dir(tenant_id: str, session_id: str) -> Path:
     return session_temp_dir(tenant_id, session_id) / WORKER_OUTPUTS_DIR
 
 
-class DesktopBackgroundTaskManager(BackgroundTaskManagerBase):
+class DesktopBackgroundTaskManager(BaseBackgroundTaskManager):
     """Runs submitted work as ``asyncio.tasks`` objects on the current event loop.
 
     Records are kept for the lifetime of this manager instance (i.e. for as long

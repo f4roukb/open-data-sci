@@ -130,7 +130,7 @@ class BaseStatelessSandbox(ABC):
         the code produces, in the order produced, while execution is still
         in progress rather than only once the whole run has finished. Used
         to stream progress into a background task's activity log (e.g.
-        :meth:`opendatasci.tasks.base.BackgroundTaskManagerBase.push_activity`)
+        :meth:`opendatasci.tasks.base.BaseBackgroundTaskManager.push_activity`)
         so a long-running background execution can be monitored mid-run.
         """
 

@@ -60,6 +60,7 @@ def test_the_sdk_imports_without_any_extra() -> None:
 
 
 def test_an_aws_service_needs_only_the_aws_extra() -> None:
+    pytest.importorskip("langchain_aws")
     result = _run_without(
         [name for name in _OPTIONAL if name not in _AWS],
         "import opendatasci.aws_credentials\n"

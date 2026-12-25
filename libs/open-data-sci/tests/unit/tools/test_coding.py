@@ -7,9 +7,9 @@ from uuid import uuid4
 import pytest
 from langchain_core.tools import BaseTool
 
-from opendatasci.human_inputs.human_approval import HumanApprovalBaseManager
+from opendatasci.human_inputs.human_approval import BaseHumanApprovalManager
 from opendatasci.sandbox.base import BaseStatelessSandbox, SandboxExecResult
-from opendatasci.tasks.base import BackgroundTaskManagerBase
+from opendatasci.tasks.base import BaseBackgroundTaskManager
 from opendatasci.tools.coding import (
     ExecuteTool,
     ListPythonPackagesTool,
@@ -42,13 +42,13 @@ def _sandbox(
 
 
 def _task_manager() -> MagicMock:
-    manager = MagicMock(spec=BackgroundTaskManagerBase)
+    manager = MagicMock(spec=BaseBackgroundTaskManager)
     manager.submit_task = AsyncMock(return_value=uuid4())
     manager.push_activity = AsyncMock()
     return manager
 
 
-class _FakeApprovalManager(HumanApprovalBaseManager):
+class _FakeApprovalManager(BaseHumanApprovalManager):
     def __init__(self, approve: bool = True, approve_actions: bool = True) -> None:
         self.approve = approve
         self.approve_actions = approve_actions
@@ -72,7 +72,7 @@ def _worker_execute(sandbox: MagicMock) -> BaseTool:
 def _main_execute(
     sandbox: MagicMock,
     manager: MagicMock | None = None,
-    approval: HumanApprovalBaseManager | None = None,
+    approval: BaseHumanApprovalManager | None = None,
 ) -> BaseTool:
     """The main agent's ``execute``, with background runs and approval."""
     return create_coding_tools(

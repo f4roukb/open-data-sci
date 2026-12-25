@@ -82,7 +82,7 @@ class TestSubmitAndStatus:
     @pytest.mark.asyncio
     async def test_work_receives_only_the_task_id(self) -> None:
         # submit_task hands `work` just the task_id, not the record — there is
-        # no BackgroundTaskManagerBase method for mutating a record from outside.
+        # no BaseBackgroundTaskManager method for mutating a record from outside.
         manager = DesktopBackgroundTaskManager()
         received: list[object] = []
 

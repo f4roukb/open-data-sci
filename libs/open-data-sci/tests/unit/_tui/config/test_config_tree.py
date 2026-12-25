@@ -13,7 +13,8 @@ from opendatasci._tui.config.config_tree import (
     coerce_value,
     initial_values,
 )
-from opendatasci.configs import OpenDataSciConfig
+from opendatasci._tui.controller import updated_config
+from opendatasci.configs import DESKTOP_SETTINGS, OpenDataSciConfig
 from opendatasci.entities.providers import PROVIDER_SPECS, Provider
 
 
@@ -67,7 +68,8 @@ def _leaves(node: ConfigNode) -> dict[str, ConfigNode]:
 class TestConfigCoverage:
     def test_every_user_facing_config_field_is_in_the_panel(self) -> None:
         in_panel = set(_leaves(build_config_tree())) | {"mcp_servers"}
-        expected = set(OpenDataSciConfig.model_fields) - _NOT_IN_PANEL | {"mcp_servers"}
+        fields = set(OpenDataSciConfig.model_fields) - {"desktop"} | set(DESKTOP_SETTINGS)
+        expected = fields - _NOT_IN_PANEL | {"mcp_servers"}
         assert expected - in_panel == set()
 
     def test_api_keys_are_masked(self) -> None:
@@ -105,15 +107,17 @@ class TestConfigCoverage:
             worker_timeout_seconds=None,
             autocompaction_threshold=50000,
             skills_directory=Path("/tmp/skills"),
+            desktop={"code_exec_timeout": 60},
         )
         values = initial_values(cfg, "dark")
         assert values["azure_api_key"] == "k"
         changes = {name: coerce_value(name, values[name]) for name in FIELD_KINDS}
-        updated = cfg.updated(changes)
-        for field_name in FIELD_KINDS:
-            assert getattr(updated, field_name) == getattr(cfg, field_name)
+        updated, error = updated_config(cfg, changes)
+        assert error is None
+        assert updated == cfg
         assert values["worker_timeout_seconds"] == ""
         assert values["autocompaction_threshold"] == "50000"
+        assert values["desktop_code_exec_timeout"] == "60"
 
 
 class TestCoerceValue:

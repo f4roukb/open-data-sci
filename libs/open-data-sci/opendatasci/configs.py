@@ -2,17 +2,22 @@
 
 import logging
 from pathlib import Path
-from typing import List, Mapping
+from typing import Any, List, Mapping
 
 import yaml
 from pydantic import Field, SecretStr, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import (
+    BaseSettings,
+    DotEnvSettingsSource,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
 
 from opendatasci.entities.mcp import MCPServerSpec
 from opendatasci.entities.modes import OpenDataSciMode
 from opendatasci.entities.providers import PROVIDER_SPECS, Provider
 
-__all__ = ["OpenDataSciConfig", "OpenDataSciMode"]
+__all__ = ["DesktopConfig", "OpenDataSciConfig", "OpenDataSciMode"]
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +46,100 @@ DEFAULT_SANDBOX_ALLOWED_DOMAINS: tuple[str, ...] = (
 )
 
 
-class OpenDataSciConfig(BaseSettings):
+class _Settings(BaseSettings):
+    """What the config and its sections have in common."""
+
+    model_config = SettingsConfigDict(
+        frozen=True,
+        populate_by_name=True,
+        env_prefix=ENV_PREFIX,
+        env_ignore_empty=True,
+        env_file=".env",
+        # A misspelled setting is an error: an argument, or a prefixed name in
+        # .env, whose other entries are the host app's.
+        extra="forbid",
+        # What an error is about may be a secret.
+        hide_input_in_errors=True,
+    )
+
+    @classmethod
+    def env_name(cls, field: str) -> str:
+        """The environment variable that sets *field*: the vendor's own name for
+        credentials and endpoints (``OPENAI_API_KEY``), ``OPENDATASCI_<FIELD>``
+        for the rest."""
+        alias = cls.model_fields[field].validation_alias
+        return alias if isinstance(alias, str) else f"{ENV_PREFIX}{field.upper()}"
+
+    def _given(self) -> dict[str, object]:
+        """The settings that were given, not left to their default."""
+        return {name: getattr(self, name) for name in self.model_fields_set}
+
+
+class DesktopConfig(_Settings):
+    """The settings only the desktop agent has, in ``OpenDataSciConfig.desktop``.
+
+    Like the others, they can be set by environment variables or a ``.env`` file,
+    as ``OPENDATASCI_<FIELD>``, except for the two timeouts (names in parentheses).
+
+    Attributes:
+        code_exec_timeout: Maximum seconds allowed for a single code-execution
+                         run in the sandbox
+                         (``OPENDATASCI_DESKTOP_CODE_EXEC_TIMEOUT``).  Defaults
+                         to ``1800`` (30 minutes).
+        notebook_cell_timeout: Maximum seconds a notebook cell may run in the
+                         sandbox before it is interrupted
+                         (``OPENDATASCI_DESKTOP_NOTEBOOK_CELL_TIMEOUT``).
+                         Defaults to ``1800`` (30 minutes).
+        sandbox_allowed_domains: Domains code in the sandbox may reach: host
+                         names, or ``*.example.com`` for its subdomains (not
+                         ``example.com`` itself).  Defaults to GitHub, Hugging
+                         Face, arXiv and Yahoo Finance.  The agent asks the
+                         user before reaching any other, for the rest of the
+                         session; list a domain here to allow it for good.
+        deep_learning:   Include the deep-learning frameworks (PyTorch, JAX,
+                         ...) in the Python environment, and let sandboxed code
+                         use the machine's GPU.  A large download.
+        database_connections: Name → SQLAlchemy URL of each database the agent
+                         may query.  Queries run outside the sandbox; the
+                         agent sees only the names.
+        mcp_servers:     MCP servers the agent may connect to.  Only the
+                         ``http`` and ``sse`` transports are supported; each
+                         server's tools are (re)discovered every turn.
+    """
+
+    # The rest of .env is for OpenDataSciConfig, which rejects misspelled names.
+    model_config = SettingsConfigDict(dotenv_filtering="only_existing")
+
+    code_exec_timeout: int = Field(
+        default=1800, gt=0, validation_alias=f"{ENV_PREFIX}DESKTOP_CODE_EXEC_TIMEOUT"
+    )
+    notebook_cell_timeout: int = Field(
+        default=1800, gt=0, validation_alias=f"{ENV_PREFIX}DESKTOP_NOTEBOOK_CELL_TIMEOUT"
+    )
+    sandbox_allowed_domains: list[str] = Field(
+        default_factory=lambda: list(DEFAULT_SANDBOX_ALLOWED_DOMAINS)
+    )
+    deep_learning: bool = Field(default=False)
+    database_connections: dict[str, SecretStr] = Field(default_factory=dict)
+    mcp_servers: List[MCPServerSpec] = Field(default_factory=list)
+
+
+DESKTOP_SETTINGS: dict[str, str] = {
+    DesktopConfig.env_name(field).removeprefix(ENV_PREFIX).lower(): field
+    for field in DesktopConfig.model_fields
+}
+"""The ``DesktopConfig`` field of each flat name: the environment variable's,
+without its prefix and in lower case. The terminal app's files use these too."""
+
+
+class _DotEnvSource(DotEnvSettingsSource):
+    """``.env`` without the desktop settings, which ``DesktopConfig`` reads."""
+
+    def __call__(self) -> dict[str, Any]:
+        return {k: v for k, v in super().__call__().items() if k not in DESKTOP_SETTINGS}
+
+
+class OpenDataSciConfig(_Settings):
     """Configuration for OpenDataSci.
 
     All fields can be set via environment variables or a ``.env`` file: credentials
@@ -87,11 +185,6 @@ class OpenDataSciConfig(BaseSettings):
                            ``http://localhost:8000/v1`` respectively when
                            not set.
         name:            Display name of the agent.  Defaults to ``"Sai"``.
-        mcp_servers:     MCP servers a desktop agent may connect to; other
-                         agents get theirs from an injected
-                         ``BaseMCPServerStore``.  Only the ``http``
-                         and ``sse`` transports are supported; each server's
-                         tools are (re)discovered every turn.
         skills_directory: Path to a directory of custom skills in the
                          Agent Skills format, one ``<name>/SKILL.md`` folder
                          per skill.  Loaded in addition to the built-in
@@ -108,23 +201,15 @@ class OpenDataSciConfig(BaseSettings):
                          context is compacted mid-turn (during a single turn's
                          reasoning/acting loop).  Must be strictly positive.
                          Defaults to ``250000``.
-        desktop_code_exec_timeout: Maximum seconds allowed for a single
-                         code-execution run in the desktop sandbox.  Defaults
-                         to ``1800`` (30 minutes).
-        desktop_notebook_cell_timeout: Maximum seconds a notebook cell may
-                         run in the desktop sandbox before it is interrupted.
-                         Defaults to ``1800`` (30 minutes).
-        sandbox_allowed_domains: Domains code in the desktop sandbox may
-                         reach: host names, or ``*.example.com`` for its
-                         subdomains (not ``example.com`` itself).  Defaults to GitHub, Hugging
-                         Face, arXiv and Yahoo Finance.  The agent asks the
-                         user before reaching any other, for the rest of the
-                         session; list a domain here to allow it for good.
         fetch_url_credentials: Credentials ``fetch_url`` sends, as the
                          value of the ``Authorization`` header, keyed by host
-                         pattern as for ``sandbox_allowed_domains``, e.g.
+                         pattern as for ``desktop.sandbox_allowed_domains``, e.g.
                          ``{"api.github.com": "Bearer <token>"}``.  Sent only
                          to matching hosts, never to the sandbox.
+        desktop:         Settings of :func:`create_desktop_agent` only, see
+                         :class:`DesktopConfig`.  An :class:`Agent` you wire
+                         yourself gets its sandbox, MCP servers, ... directly.
+
     Cloud authentication (environment variables read by the underlying SDKs):
 
     **AWS Bedrock** — boto3 credential chain (pick one):
@@ -149,19 +234,7 @@ class OpenDataSciConfig(BaseSettings):
       ``AZURE_CLIENT_SECRET``.
     """
 
-    model_config = SettingsConfigDict(
-        frozen=True,
-        populate_by_name=True,
-        env_prefix=ENV_PREFIX,
-        env_ignore_empty=True,
-        env_file=".env",
-        # A misspelled setting is an error: an argument, or a prefixed name in
-        # .env, whose other entries are the host app's.
-        extra="forbid",
-        dotenv_filtering="match_prefix",
-        # What an error is about may be a secret.
-        hide_input_in_errors=True,
-    )
+    model_config = SettingsConfigDict(dotenv_filtering="match_prefix")
 
     # ── Model selection ───────────────────────────────────────────────────────
     provider: Provider = Field(default=Provider.ANTHROPIC)
@@ -191,14 +264,6 @@ class OpenDataSciConfig(BaseSettings):
     # ── Agent Customization ───────────────────────────────────────────────────────
     name: str = Field(default="Sai")
 
-    # ── MCP ───────────────────────────────────────────────────────────
-    mcp_servers: List[MCPServerSpec] = Field(default_factory=list)
-
-    # ── Databases ─────────────────────────────────────────────────────────────
-    # Name → SQLAlchemy URL of each database the agent may query (desktop only).
-    # Queries run outside the sandbox; the agent sees only the names.
-    database_connections: dict[str, SecretStr] = Field(default_factory=dict)
-
     # ── Web ───────────────────────────────────────────────────────────────────
     # Host pattern → Authorization header fetch_url sends there. The sandbox never sees them.
     fetch_url_credentials: dict[str, SecretStr] = Field(default_factory=dict)
@@ -210,10 +275,6 @@ class OpenDataSciConfig(BaseSettings):
     # query_database without database connections).
     disabled_tools: list[str] = Field(default_factory=list)
     enabled_tools: list[str] = Field(default_factory=list)
-
-    # Include the deep-learning frameworks (PyTorch, JAX, ...) in the desktop Python
-    # environment, and let sandboxed code use the machine's GPU. Large download.
-    deep_learning: bool = Field(default=False)
 
     # ── Context management ───────────────────────────────────────────────────────
     autocompaction_threshold: int = Field(
@@ -235,21 +296,31 @@ class OpenDataSciConfig(BaseSettings):
         default=300.0,
     )
 
-    # ── Sandbox ───────────────────────────────────────────────────────────────────
-    desktop_code_exec_timeout: int = Field(
-        default=1800,  # 30 minutes
-        gt=0,
-        description="Maximum seconds allowed for a single code-execution run in the desktop sandbox.",
-    )
-    desktop_notebook_cell_timeout: int = Field(
-        default=1800,  # 30 minutes
-        gt=0,
-        description="Maximum seconds a notebook cell may run in the desktop sandbox.",
-    )
-    sandbox_allowed_domains: list[str] = Field(
-        default_factory=lambda: list(DEFAULT_SANDBOX_ALLOWED_DOMAINS),
-        description="Domains code in the desktop sandbox may reach without asking.",
-    )
+    # ── Desktop ───────────────────────────────────────────────────────────────────
+    desktop: DesktopConfig = Field(default_factory=DesktopConfig)
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        assert isinstance(dotenv_settings, DotEnvSettingsSource)
+        dotenv = _DotEnvSource(settings_cls, env_file=dotenv_settings.env_file)
+        return init_settings, env_settings, dotenv, file_secret_settings
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_moved_settings(cls, data: Any) -> Any:
+        if isinstance(data, dict) and (moved := [k for k in data if k in DESKTOP_SETTINGS]):
+            raise ValueError(
+                "These settings are now in the desktop section: "
+                + ", ".join(f"{name} is desktop.{DESKTOP_SETTINGS[name]}" for name in moved)
+            )
+        return data
 
     @model_validator(mode="after")
     def _validate_providers(self) -> "OpenDataSciConfig":
@@ -272,18 +343,13 @@ class OpenDataSciConfig(BaseSettings):
         """A copy with *changes* (field name → value), validated like a new config.
 
         The other fields that were given keep their value; those left to their
-        default are worked out again, such as the model of a new provider.
+        default are worked out again, such as the model of a new provider.  A
+        mapping for ``desktop`` changes only the settings it names.
         """
-        given = {name: getattr(self, name) for name in self.model_fields_set}
-        return self.model_validate({**given, **changes})
-
-    @classmethod
-    def env_name(cls, field: str) -> str:
-        """The environment variable that sets *field*: the vendor's own name for
-        credentials and endpoints (``OPENAI_API_KEY``), ``OPENDATASCI_<FIELD>``
-        for the rest."""
-        alias = cls.model_fields[field].validation_alias
-        return alias if isinstance(alias, str) else f"{ENV_PREFIX}{field.upper()}"
+        changes = dict(changes)
+        if isinstance(desktop := changes.get("desktop"), Mapping):
+            changes["desktop"] = {**self.desktop._given(), **desktop}
+        return self.model_validate({**self._given(), **changes})
 
     @classmethod
     def from_yaml(cls, path: str | Path) -> "OpenDataSciConfig":
@@ -295,7 +361,7 @@ class OpenDataSciConfig(BaseSettings):
         still applied for any field not present in the file.
 
         Raises:
-            ValueError: If the file does not contain a mapping.
+            ValueError: If the file does not contain a mapping, or a value is invalid.
         """
         with open(path) as fh:
             data = yaml.safe_load(fh) or {}
@@ -307,9 +373,14 @@ class OpenDataSciConfig(BaseSettings):
             )
 
         # Only warn about unknown keys, so config files written for other
-        # versions (e.g. containing removed fields) keep loading.
-        known = {k: v for k, v in data.items() if k in cls.model_fields}
-        if unknown := [str(k) for k in data if k not in cls.model_fields]:
+        # versions (e.g. containing removed fields) keep loading. A setting that
+        # moved to the desktop section is kept, for the error saying so.
+        known = {k: v for k, v in data.items() if k in cls.model_fields or k in DESKTOP_SETTINGS}
+        unknown = [str(k) for k in data if k not in known]
+        if isinstance(desktop := known.get("desktop"), dict):
+            known["desktop"] = {k: v for k, v in desktop.items() if k in DesktopConfig.model_fields}
+            unknown += [f"desktop.{k}" for k in desktop if k not in known["desktop"]]
+        if unknown:
             logger.warning("Ignoring unknown settings in %s: %s", path, ", ".join(unknown))
 
         return cls(**known)

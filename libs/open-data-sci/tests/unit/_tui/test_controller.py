@@ -2236,7 +2236,7 @@ class TestApplyConfigChangesExtendedFields:
         )
         assert error is None
         assert created[-1].autocompaction_threshold == 64000
-        assert created[-1].desktop_code_exec_timeout == 600
+        assert created[-1].desktop.code_exec_timeout == 600
         save_settings.assert_called_once_with(
             {"autocompaction_threshold": "64000", "desktop_code_exec_timeout": "600"}
         )
@@ -2285,6 +2285,16 @@ class TestUpdatedConfig:
         config, error = updated_config(OpenDataSciConfig(), {"provider": "openai"})
         assert error is None
         assert config.model == PROVIDER_SPECS[Provider.OPENAI].default_model
+
+    def test_an_invalid_desktop_setting_is_named_and_left_out(self) -> None:
+        from opendatasci._tui.controller import updated_config
+
+        config, error = updated_config(
+            OpenDataSciConfig(), {"desktop_code_exec_timeout": -1, "deep_learning": True}
+        )
+        assert error is not None and "desktop_code_exec_timeout" in error
+        assert config.desktop.code_exec_timeout == 1800
+        assert config.desktop.deep_learning is True
 
 
 class TestCoerceConfigValues:
@@ -2419,12 +2429,12 @@ class TestAgentMessageDelivery:
 
 class TestSetDeepLearning:
     def test_updates_the_base_config(self, controller) -> None:
-        assert controller.base_config.deep_learning is False
+        assert controller.base_config.desktop.deep_learning is False
 
         controller.set_deep_learning(True)
 
-        assert controller.base_config.deep_learning is True
-        assert "deep_learning" in controller.base_config.model_fields_set
+        assert controller.base_config.desktop.deep_learning is True
+        assert "deep_learning" in controller.base_config.desktop.model_fields_set
 
 
 # ---------------------------------------------------------------------------
@@ -2445,7 +2455,7 @@ class TestMcpServersFromConfigFile:
         ctrl = CLIController(
             ui=mock_ui,
             workspace_path="/fake/data.csv",
-            datasci_config=OpenDataSciConfig(mcp_servers=[from_file, overridden]),
+            datasci_config=OpenDataSciConfig(desktop={"mcp_servers": [from_file, overridden]}),
             session_id="cafebabe",
         )
         agent = MagicMock()
@@ -2467,7 +2477,10 @@ class TestMcpServersFromConfigFile:
             await ctrl.boot()
 
         # mcp.json's entry wins for a URL in both: it is the one /config edits.
-        assert create_agent.call_args.kwargs["config"].mcp_servers == [from_file, *from_json]
+        assert create_agent.call_args.kwargs["config"].desktop.mcp_servers == [
+            from_file,
+            *from_json,
+        ]
 
 
 # ---------------------------------------------------------------------------

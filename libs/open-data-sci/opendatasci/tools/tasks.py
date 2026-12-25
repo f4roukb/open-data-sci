@@ -25,9 +25,9 @@ from opendatasci.prompts.prompt_templates import WORKER_SYSTEM_PROMPT
 from opendatasci.sandbox.base import BaseStatelessSandboxFactory
 from opendatasci.skills import BaseSkillStore
 from opendatasci.tasks.base import (
-    BackgroundTaskManagerBase,
     BackgroundTaskRecord,
     BackgroundTaskStatus,
+    BaseBackgroundTaskManager,
     RunMode,
 )
 from opendatasci.tools.base import OpenDataSciBaseTool, ToolOutputQueue
@@ -117,7 +117,7 @@ Args:
     datasci_config: OpenDataSciConfig
     sandbox_factory: BaseStatelessSandboxFactory
     skill_store: BaseSkillStore
-    background_task_manager: BackgroundTaskManagerBase
+    background_task_manager: BaseBackgroundTaskManager
     # The session's folder, where workers' tools save their results too.
     session_temp_dir: Path
     cross_session_manager: BaseCrossSessionCommunicationManager | None = None
@@ -314,7 +314,7 @@ def create_task_tools(
     workspace: BaseWorkspace,
     datasci_config: OpenDataSciConfig,
     sandbox_factory: BaseStatelessSandboxFactory,
-    background_task_manager: BackgroundTaskManagerBase,
+    background_task_manager: BaseBackgroundTaskManager,
     skill_store: BaseSkillStore,
     session_temp_dir: Path,
     cross_session_manager: BaseCrossSessionCommunicationManager | None = None,
@@ -410,7 +410,7 @@ Args:
 
     args_schema: type[BaseModel] = CallArgs
 
-    background_task_manager: BackgroundTaskManagerBase
+    background_task_manager: BaseBackgroundTaskManager
 
     @override
     async def _arun(self, task_id: UUID, **kwargs: Any) -> str:
@@ -448,7 +448,7 @@ Args:
 
     args_schema: type[BaseModel] = CallArgs
 
-    background_task_manager: BackgroundTaskManagerBase
+    background_task_manager: BaseBackgroundTaskManager
 
     @override
     async def _arun(
@@ -500,7 +500,7 @@ Args:
 
     args_schema: type[BaseModel] = CallArgs
 
-    background_task_manager: BackgroundTaskManagerBase
+    background_task_manager: BaseBackgroundTaskManager
 
     @override
     async def _arun(self, task_id: UUID, **kwargs: Any) -> str:
@@ -537,7 +537,7 @@ Args:
 
     args_schema: type[BaseModel] = CallArgs
 
-    background_task_manager: BackgroundTaskManagerBase
+    background_task_manager: BaseBackgroundTaskManager
 
     @override
     async def _arun(self, task_id: UUID, regex_patterns: list[str], **kwargs: Any) -> str:
@@ -556,7 +556,7 @@ Args:
 
 
 def create_task_management_tools(
-    background_task_manager: BackgroundTaskManagerBase,
+    background_task_manager: BaseBackgroundTaskManager,
 ) -> list[BaseTool]:
     """Return the ``check_task``, ``list_tasks``, ``stop_task``, and ``monitor_task`` tools.
 

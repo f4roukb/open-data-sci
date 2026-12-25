@@ -7,10 +7,10 @@ from langchain_core.tools import BaseTool
 from opendatasci._utils.fs_utils import TOOL_RESULTS_DIR
 from opendatasci._utils.pydantic_utils import reveal
 from opendatasci.configs import OpenDataSciConfig
-from opendatasci.human_inputs.human_approval import HumanApprovalBaseManager
+from opendatasci.human_inputs.human_approval import BaseHumanApprovalManager
 from opendatasci.sandbox.base import BaseStatelessSandbox
 from opendatasci.skills.base import BaseSkillStore
-from opendatasci.tasks.base import BackgroundTaskManagerBase
+from opendatasci.tasks.base import BaseBackgroundTaskManager
 from opendatasci.tools.base import ToolOutputQueue
 from opendatasci.tools.coding import create_coding_tools
 from opendatasci.tools.files import GrepTool, create_file_tools
@@ -30,8 +30,8 @@ def create_shared_tools(
     *,
     agent_messaging: bool,
     list_packages: bool,
-    background_task_manager: BackgroundTaskManagerBase | None = None,
-    approval_manager: HumanApprovalBaseManager | None = None,
+    background_task_manager: BaseBackgroundTaskManager | None = None,
+    approval_manager: BaseHumanApprovalManager | None = None,
 ) -> list[BaseTool]:
     """Running commands, files, skills and the web: add a tool here to give it to
     the main agent and to workers.

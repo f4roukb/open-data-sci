@@ -61,7 +61,7 @@ class BaseMCPServerStore(ABC):
 
 
 class StaticMCPServerStore(BaseMCPServerStore):
-    """A fixed list of servers; the desktop's, from ``OpenDataSciConfig.mcp_servers``."""
+    """A fixed list of servers; the desktop's, from ``DesktopConfig.mcp_servers``."""
 
     def __init__(self, servers: list[MCPServerSpec] | None = None) -> None:
         self._servers = list(servers or [])

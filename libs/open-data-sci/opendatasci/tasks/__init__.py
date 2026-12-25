@@ -1,17 +1,17 @@
 """Background tasks: running and tracking them. Implementations live in their own modules."""
 
 from opendatasci.tasks.base import (
-    BackgroundTaskManagerBase,
     BackgroundTaskRecord,
     BackgroundTaskStatus,
     BackgroundTaskUpdate,
     BackgroundTaskUpdateEvent,
     BackgroundTaskUpdateKind,
+    BaseBackgroundTaskManager,
     RunMode,
 )
 
 __all__ = [
-    "BackgroundTaskManagerBase",
+    "BaseBackgroundTaskManager",
     "BackgroundTaskRecord",
     "BackgroundTaskStatus",
     "BackgroundTaskUpdate",

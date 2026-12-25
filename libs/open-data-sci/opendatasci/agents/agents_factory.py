@@ -63,10 +63,11 @@ def create_desktop_agent(
     workspace = DesktopWorkspace(path)
     directory = workspace.local_directory
     config = config or OpenDataSciConfig()
+    desktop = config.desktop
     session_id = session_id or uuid.uuid4().hex
     tenant_id = desktop_tenant_id()
     temp_dir = session_temp_dir(tenant_id, session_id)
-    python_env = create_desktop_python_env(deep_learning=config.deep_learning)
+    python_env = create_desktop_python_env(deep_learning=desktop.deep_learning)
     skill_directories = [
         config.builtin_skills_directory,
         directory / OPENDATASCI_DIRNAME / WORKSPACE_SKILLS_DIRNAME,
@@ -82,21 +83,21 @@ def create_desktop_agent(
             output_root=worker_outputs_dir(tenant_id, session_id)
         ),
         sandbox_factory=DesktopSandboxFactory(
-            command_timeout=config.desktop_code_exec_timeout,
+            command_timeout=desktop.code_exec_timeout,
             python_env=python_env,
-            allowed_domains=config.sandbox_allowed_domains,
+            allowed_domains=desktop.sandbox_allowed_domains,
         ),
         checkpointer=open_desktop_checkpointer(directory, session_id),
         durability="exit",
         config=config,
         cross_session_manager=DesktopCrossSessionCommunicationManager(directory),
-        mcp_server_store=StaticMCPServerStore(config.mcp_servers),
+        mcp_server_store=StaticMCPServerStore(desktop.mcp_servers),
         python_env=python_env,
         notebook_manager=DesktopIPythonNotebookManager(
             directory,
-            timeout=config.desktop_notebook_cell_timeout,
+            timeout=desktop.notebook_cell_timeout,
             python_env=python_env,
-            allowed_domains=config.sandbox_allowed_domains,
+            allowed_domains=desktop.sandbox_allowed_domains,
             session_temp_dir=temp_dir,
         ),
         computer_use_manager=create_computer_use_manager(temp_dir / SCREENSHOTS_DIR),

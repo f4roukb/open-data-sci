@@ -40,31 +40,6 @@ worker_timeout_seconds: 300
 # Token count after which the agent's context is compacted mid-turn (execution mode only).
 autocompaction_threshold: 250000
 
-# ── Desktop sandbox ───────────────────────────────────────────────────────────
-# Maximum seconds for one command, and for one notebook cell.
-desktop_code_exec_timeout: 1800
-desktop_notebook_cell_timeout: 1800
-# Domains sandboxed code may reach: host names, or *.example.com for its
-# subdomains.  The agent asks you before reaching any other, for the session;
-# list a domain here to allow it for good.  Defaults to these.
-# sandbox_allowed_domains:
-#   - github.com
-#   - "*.github.com"
-#   - "*.githubusercontent.com"
-#   - huggingface.co
-#   - "*.huggingface.co"
-#   - "*.hf.co"
-#   - arxiv.org
-#   - export.arxiv.org
-#   - "*.finance.yahoo.com"
-#   - fc.yahoo.com
-
-# ── Desktop Python environment ────────────────────────────────────────────────
-# Include the deep-learning frameworks (PyTorch, JAX, ...) and let sandboxed
-# code use the GPU; a large download.  Defaults to false.  Left unset, the TUI
-# asks on first launch.
-# deep_learning: false
-
 # ── Skills ────────────────────────────────────────────────────────────────────
 # A folder of custom skills, one <name>/SKILL.md each, added to the built-in
 # ones (a custom skill overrides a built-in one of the same name).
@@ -79,35 +54,63 @@ disabled_tools: []
 enabled_tools: []
 # disabled_tools: [web_search, fetch_url]
 
-# ── Databases (desktop) ───────────────────────────────────────────────────────
-# Name -> SQLAlchemy URL of each database the agent may query with
-# query_database.  Queries run outside the sandbox; the agent sees only names.
-# Prefer ~/.opendatasci/secrets/api.yaml for URLs holding passwords.
-database_connections: {}
-# database_connections:
-#   sales: postgresql+psycopg://analyst:password@db.internal:5432/sales
-
 # ── Web ───────────────────────────────────────────────────────────────────────
-# Authorization header fetch_url sends to each host (pattern as above), e.g. to
-# call the GitHub API as you.  Never shown to the agent or the sandbox.
+# Authorization header fetch_url sends to each host (a host name, or
+# *.example.com for its subdomains), e.g. to call the GitHub API as you.  Never shown to the agent or the sandbox.
 # Prefer ~/.opendatasci/secrets/api.yaml for these too.
 fetch_url_credentials: {}
 # fetch_url_credentials:
 #   api.github.com: Bearer ghp_yourtoken
 
-# ── MCP tool servers ──────────────────────────────────────────────────────────
-# Remote MCP servers (http or sse) whose tools the agent discovers every turn.
-# The TUI adds the servers of ~/.opendatasci/integrations/mcp.json (same
-# fields), edited live from /config > Integrations > MCP Servers; a server in
-# both, by URL, is taken from mcp.json.
-mcp_servers: []
-# mcp_servers:
-#   - name: my-server
-#     url: http://localhost:3000/mcp
-#     transport: http                    # or sse
-#     headers:
-#       Authorization: Bearer ...
-#     # Who gets the server's tools: agent (the default), workers or all (both):
-#     available_to: agent
-#     # The main agent's modes they are offered in (every one by default):
-#     modes: [execution, plan, self_review, notebook, computer_use]
+# ── Desktop agent ─────────────────────────────────────────────────────────────
+# Read by the TUI and create_desktop_agent only.
+desktop:
+  # Sandbox:
+  # Maximum seconds for one command, and for one notebook cell.
+  code_exec_timeout: 1800
+  notebook_cell_timeout: 1800
+  # Domains sandboxed code may reach: host names, or *.example.com for its
+  # subdomains.  The agent asks you before reaching any other, for the session;
+  # list a domain here to allow it for good.  Defaults to these.
+  # sandbox_allowed_domains:
+  #   - github.com
+  #   - "*.github.com"
+  #   - "*.githubusercontent.com"
+  #   - huggingface.co
+  #   - "*.huggingface.co"
+  #   - "*.hf.co"
+  #   - arxiv.org
+  #   - export.arxiv.org
+  #   - "*.finance.yahoo.com"
+  #   - fc.yahoo.com
+
+  # Python environment:
+  # Include the deep-learning frameworks (PyTorch, JAX, ...) and let sandboxed
+  # code use the GPU; a large download.  Defaults to false.  Left unset, the TUI
+  # asks on first launch.
+  # deep_learning: false
+
+  # Databases:
+  # Name -> SQLAlchemy URL of each database the agent may query with
+  # query_database.  Queries run outside the sandbox; the agent sees only names.
+  # Prefer ~/.opendatasci/secrets/api.yaml for URLs holding passwords.
+  database_connections: {}
+  # database_connections:
+  #   sales: postgresql+psycopg://analyst:password@db.internal:5432/sales
+
+  # MCP tool servers:
+  # Remote MCP servers (http or sse) whose tools the agent discovers every turn.
+  # The TUI adds the servers of ~/.opendatasci/integrations/mcp.json (same
+  # fields), edited live from /config > Integrations > MCP Servers; a server in
+  # both, by URL, is taken from mcp.json.
+  mcp_servers: []
+  # mcp_servers:
+  #   - name: my-server
+  #     url: http://localhost:3000/mcp
+  #     transport: http                    # or sse
+  #     headers:
+  #       Authorization: Bearer ...
+  #     # Who gets the server's tools: agent (the default), workers or all (both):
+  #     available_to: agent
+  #     # The main agent's modes they are offered in (every one by default):
+  #     modes: [execution, plan, self_review, notebook, computer_use]

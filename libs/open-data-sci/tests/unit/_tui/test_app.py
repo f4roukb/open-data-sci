@@ -145,6 +145,31 @@ class TestMainArgparse:
         assert cfg.disabled_tools == []
         assert cfg.model == "claude-opus-5-5"  # not in the file: the saved setting applies
 
+    def test_saved_desktop_settings_fill_in_the_section(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("OPENDATASCI_DESKTOP_NOTEBOOK_CELL_TIMEOUT", "9")
+        yaml_file = tmp_path / "cfg.yaml"
+        yaml_file.write_text("desktop:\n  code_exec_timeout: 5\n")
+        saved = {
+            "desktop_code_exec_timeout": "60",
+            "desktop_notebook_cell_timeout": "60",
+            "deep_learning": True,
+            "database_connections": {"sales": "postgresql://h/db"},
+        }
+        app_cls = self._run_main(["data.csv", "--config", str(yaml_file)], settings=saved)
+        desktop = app_cls.call_args[1]["datasci_config"].desktop
+        assert desktop.code_exec_timeout == 5  # the file wins
+        assert desktop.notebook_cell_timeout == 9  # so does the environment
+        assert desktop.deep_learning is True
+        assert list(desktop.database_connections) == ["sales"]
+
+    def test_a_setting_that_moved_stops_with_where_it_went(self, tmp_path: Path) -> None:
+        yaml_file = tmp_path / "cfg.yaml"
+        yaml_file.write_text("deep_learning: true\n")
+        with pytest.raises(SystemExit, match="deep_learning is desktop.deep_learning"):
+            self._run_main(["data.csv", "--config", str(yaml_file)])
+
     def test_tool_calls_are_hidden_by_default(self) -> None:
         assert self._run_main(["data.csv"]).call_args[1]["show_tool_calls"] is False
 

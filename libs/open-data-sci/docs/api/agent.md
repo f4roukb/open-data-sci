@@ -76,7 +76,7 @@ async for event in agent.astream(invocation):
         print()
 ```
 
-Approvals are asked by a `HumanApprovalBaseManager`, which implements `ask_for_command_approval(command)`, for commands and notebook cells, and `ask_for_approval(action, description, heads_up="")`, for actions the caller describes itself. The built-in `HumanApprovalManager` pauses the graph with `ask_user()` and an `ApprovalRequest`, as the `ask_user_mcq` tool does with an `InputRequest` (`opendatasci.agents.interrupts`); the request is stored in the checkpoint as plain JSON, so any checkpointer can hold it, and `pending_request()` reads it back.
+Approvals are asked by a `BaseHumanApprovalManager`, which implements `ask_for_command_approval(command)`, for commands and notebook cells, and `ask_for_approval(action, description, heads_up="")`, for actions the caller describes itself. The built-in `HumanApprovalManager` pauses the graph with `ask_user()` and an `ApprovalRequest`, as the `ask_user_mcq` tool does with an `InputRequest` (`opendatasci.agents.interrupts`); the request is stored in the checkpoint as plain JSON, so any checkpointer can hold it, and `pending_request()` reads it back.
 
 ## Managing conversation history
 
@@ -98,7 +98,7 @@ summary = await agent.compact_chat_history(instructions="Keep each model's AUC")
 
 ## Built-in tools
 
-The tools the agent is given, by name: the names `disabled_tools` and `enabled_tools` take ([Configuration](config.md#mcp)), and `agent.builtin_tools` lists, each with a short description. Some are given only when the agent has what they need.
+The tools the agent is given, by name: the names `disabled_tools` and `enabled_tools` take ([Configuration](config.md#tools)), and `agent.builtin_tools` lists, each with a short description. Some are given only when the agent has what they need.
 
 | Tool | What it does | Given |
 |------|--------------|-------|
@@ -110,7 +110,7 @@ The tools the agent is given, by name: the names `disabled_tools` and `enabled_t
 | `grep`, `list_workspace_files` | Search the workspace's text files; list its files and folders | Local workspaces |
 | `profile_dataset` | Profiles a dataset (shape, types, nulls, distributions) | Local workspaces |
 | `read_dataset_info`, `update_dataset_info` | Read and record what is known about a dataset, across sessions | Always |
-| `query_database` | Runs SQL on a database of `database_connections`, outside the sandbox | Desktop, with `database_connections` |
+| `query_database` | Runs SQL on a database of `desktop.database_connections`, outside the sandbox | Desktop, with `desktop.database_connections` |
 | `list_skills`, `load_skill` | List the skills and load one, or a file bundled with it ([Skills](skills.md)) | Always |
 | `switch_mode` | Enters plan, self-review, notebook or computer-use mode; `exit_plan_mode`, `exit_self_review_mode`, `exit_notebook_mode` and `exit_computer_use_mode` leave them and go with it | Always (notebook mode with a notebook manager, computer-use mode with a computer-use manager) |
 | `list_notebooks`, `grep_notebook`, `read_notebook`, `read_notebook_cell`, `edit_notebook_cell`, `modify_notebook_cell_type`, `delete_notebook_cell`, `move_notebook_cell`, `clear_notebook_outputs`, `execute_notebook_cell`, `restart_notebook_kernel`, `interrupt_notebook_kernel` | Work in notebooks ([Notebooks](session.md#notebooks)) | In notebook mode, with a notebook manager |
@@ -121,7 +121,7 @@ The tools the agent is given, by name: the names `disabled_tools` and `enabled_t
 | `web_search`, `fetch_url` | Search the web, and fetch a URL into a session temp file whose path it returns; `fetch_url` sends the configured `fetch_url_credentials` to matching hosts | Always |
 | `ask_user_mcq` | Asks the user a multiple-choice question, pausing the turn | Always |
 
-MCP servers' tools come on top of these, for the servers available to the agent and in the modes each is enabled in ([Configuration](config.md#mcp)).
+MCP servers' tools come on top of these, for the servers available to the agent and in the modes each is enabled in ([Configuration](config.md#tools)).
 
 ---
 
@@ -198,7 +198,7 @@ A subtask can run in one of two modes. In the foreground, it runs to completion 
 
 A background task's result reaches the model automatically if it finishes while the agent is already working on something else. If it finishes while the agent is idle, delivering it is up to whoever is driving the agent — the bundled TUI does this for you — see [Background Tasks](tasks.md) for how.
 
-Workers get a subset of the [built-in tools](#built-in-tools), minus `disabled_tools`: `execute` (foreground only, without approvals), `list_python_packages`, `read_file`, `edit_file`, `write_file`, `list_skills`, `load_skill`, `web_search` and `fetch_url`; with a local workspace, `grep` and `list_workspace_files`; and with messaging, `list_agents` and `message_agent`. They also get the tools of the MCP servers whose `available_to` is `workers` or `all` ([Configuration](config.md#mcp)).
+Workers get a subset of the [built-in tools](#built-in-tools), minus `disabled_tools`: `execute` (foreground only, without approvals), `list_python_packages`, `read_file`, `edit_file`, `write_file`, `list_skills`, `load_skill`, `web_search` and `fetch_url`; with a local workspace, `grep` and `list_workspace_files`; and with messaging, `list_agents` and `message_agent`. They also get the tools of the MCP servers whose `available_to` is `workers` or `all` ([Configuration](config.md#tools)).
 
 Each worker has its own `agent_id` too. When the spawning agent has messaging, the `task` tool passes the worker the same `cross_session_manager`; the worker binds it to its ID and, while it runs, other agents — including other workers — can list and message it ([Agent Messaging](communication.md)).
 

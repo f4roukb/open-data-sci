@@ -39,8 +39,10 @@ Full documentation, including the complete Python API reference: https://opendat
 ## Installation
 
 ```bash
-pip install open-data-sci
+pip install "open-data-sci[tui]"
 ```
+
+This installs the terminal app and everything it needs. For the Python SDK, see [Extras](#extras).
 
 **Requirements:**
 - Python: 3.12
@@ -52,16 +54,27 @@ pip install open-data-sci
 
 The sandbox that runs model-generated code shells out to native binaries that `pip` cannot install: `ripgrep` everywhere, plus `bubblewrap` and `socat` on Linux. **The TUI detects a missing dependency on first launch and offers to install it for you** — you only need to install them by hand if you're setting things up ahead of time (scripted installs, containers, CI). See the documentation for the exact command per platform.
 
-### Provider extras
+### Extras
 
-Two providers need an extra, as their clients are large:
+The package alone is the SDK core, for an `Agent` you wire yourself. The rest comes as extras, so that a service installs only what it uses. Combine them freely:
 
 ```bash
-pip install "open-data-sci[aws]"       # AWS Bedrock, and the AWS backends (S3, DynamoDB, AgentCore)
-pip install "open-data-sci[gcp]"       # Google Vertex AI
+pip install "open-data-sci[tui]"                # the terminal app
+pip install "open-data-sci[tui,aws]"            # the terminal app, with AWS Bedrock
+pip install "open-data-sci[desktop,anthropic]"  # the Python SDK on your own machine
+pip install "open-data-sci[aws,a2a]"            # a service on AWS
 ```
 
-Anthropic, OpenAI, Google Gemini (AI Studio), Azure OpenAI, Ollama and any OpenAI-compatible server (e.g. vLLM) work with no extra, and so does [serving over A2A](#serving-over-a2a). Libraries the agent's code needs (e.g. `yfinance` for the **`finance-yahoo-com`** skill) are not extras either: the agent installs them into its own [Python environment](#python-environment) when needed.
+| Extra | What it adds |
+|-------|--------------|
+| `tui` | The terminal app (`opendatasci`), with `desktop`, `anthropic`, `openai`, `gemini`, `azure` and `ollama` |
+| `desktop` | `create_desktop_agent`: the sandbox, the Python environment, saved conversations, screenshots |
+| `anthropic`, `openai`, `gemini`, `azure`, `ollama` | The LLM provider of that name; `openai` also serves OpenAI-compatible servers (e.g. vLLM) |
+| `aws` | AWS Bedrock, and the AWS backends (S3, DynamoDB, AgentCore) |
+| `gcp` | Google Vertex AI |
+| `a2a` | [Serving over A2A](#serving-over-a2a) |
+
+Without the extra it needs, the terminal app, `create_desktop_agent` or an LLM provider stops with the command that installs it. Libraries the agent's code needs (e.g. `yfinance` for the **`finance-yahoo-com`** skill) are not extras: the agent installs them into its own [Python environment](#python-environment) when needed.
 
 ### Python environment
 
@@ -69,11 +82,9 @@ On your own machine, the agent's code runs in a Python environment of its own, c
 
 The agent can add more from an allowlist of trusted packages (MLflow, LightGBM, XGBoost, Optuna, SHAP, ...) with its `install_from_pypi` tool. Only plain PyPI requirements are accepted, as prebuilt wheels, with your API keys withheld from the installer; anything else is refused. The **`python-environment`** skill documents the environment and the installable libraries, including MLflow experiment tracking.
 
-**Deep learning** (PyTorch, JAX, Flax, Transformers, Sentence-Transformers) is off by default because it adds several gigabytes. The first launch asks whether to include it, or set `OPENDATASCI_DEEP_LEARNING=true` (or `deep_learning: true` in a config file) before launching. It is required for the **`deep-learning`** skill.
+**Deep learning** (PyTorch, JAX, Flax, Transformers, Sentence-Transformers) is off by default because it adds several gigabytes. The first launch asks whether to include it, or set `OPENDATASCI_DEEP_LEARNING=true` (or `deep_learning: true` under `desktop:` in a config file) before launching. It is required for the **`deep-learning`** skill.
 
 > **GPU access inside the sandbox is opt-in, and it's a real host-kernel exposure.** When the environment contains a deep-learning framework, the sandbox bind-mounts the host's accelerator device nodes so those frameworks can actually use the hardware — a materially different risk than the sandbox's filesystem/network isolation, since it hands sandboxed code direct access to the host kernel's GPU driver. A warning is logged whenever this activates; leave deep learning off to disable it entirely. See the documentation for the full breakdown (device nodes, per-platform coverage, and the underlying risk).
-
-Extras can be combined: `pip install "open-data-sci[aws,gcp]"`.
 
 ---
 
@@ -339,16 +350,18 @@ The agent is built per request, so the service holds no state of its own: the A2
 
 OpenDataSci supports every major LLM provider. Pass `provider`/`model` in your `--config` YAML or `OpenDataSciConfig`, or pick them from the setup wizard / `/config` → Models.
 
-| Provider | Value | Extra required | Default model |
-|----------|-------|-----------------|---------------|
-| Anthropic | `anthropic` | *(none — default)* | `claude-sonnet-5-5` |
-| OpenAI | `openai` | *(none)* | `gpt-6.2-sol` |
-| OpenAI-compatible server (e.g. vLLM) | `openai_compatible_server` | *(none)* | `Qwen/Qwen3.5-4B` |
-| AWS Bedrock | `bedrock` | `open-data-sci[aws]` | `us.anthropic.claude-sonnet-5-5` |
-| Google Gemini | `gemini` | *(none)* | `gemini-4-hydrogen` |
-| Google Vertex AI | `vertexai` | `open-data-sci[gcp]` | `gemini-4-hydrogen` |
-| Azure OpenAI | `azure` | *(none)* | `gpt-6.2-sol` |
-| Ollama | `ollama` | *(none)* | `qwen3.5:9b` |
+| Provider | Value | [Extra](#extras) | Default model |
+|----------|-------|------------------|---------------|
+| Anthropic *(default)* | `anthropic` | `anthropic` | `claude-sonnet-5-5` |
+| OpenAI | `openai` | `openai` | `gpt-6.2-sol` |
+| OpenAI-compatible server (e.g. vLLM) | `openai_compatible_server` | `openai` | `Qwen/Qwen3.5-4B` |
+| AWS Bedrock | `bedrock` | `aws` | `us.anthropic.claude-sonnet-5-5` |
+| Google Gemini | `gemini` | `gemini` | `gemini-4-hydrogen` |
+| Google Vertex AI | `vertexai` | `gcp` | `gemini-4-hydrogen` |
+| Azure OpenAI | `azure` | `azure` | `gpt-6.2-sol` |
+| Ollama | `ollama` | `ollama` | `qwen3.5:9b` |
+
+`tui` includes every extra of this table except `aws` and `gcp`.
 
 Local providers (`ollama`, `openai_compatible_server`) support **Qwen 3.5 up to Qwen 4** (e.g. `qwen3.5:9b`, `qwen3.5:27b`, `qwen3.8:27b` on Ollama; `Qwen/Qwen3.5-4B` on vLLM). Serve them with tool calling enabled.
 
@@ -394,19 +407,19 @@ These settings are for the main agent: workers have no modes. A server's tools a
 }
 ```
 
-A `--config` file's `mcp_servers` are used as well; a server in both, by URL, is taken from `mcp.json`, which `/config` edits.
+An entry with an invalid setting is left out, with a warning in the log.
+
+A `--config` file's `desktop: mcp_servers:` are used as well; a server in both, by URL, is taken from `mcp.json`, which `/config` edits.
 
 ### Via the SDK
 
 ```python
 from opendatasci import OpenDataSciConfig, create_desktop_agent
+from opendatasci.configs import DesktopConfig
 from opendatasci.tools import MCPServerSpec, MCPTransport
 
-config = OpenDataSciConfig(
-    mcp_servers=[
-        MCPServerSpec(name="my-server", url="http://localhost:8080", transport=MCPTransport.HTTP),
-    ]
-)
+server = MCPServerSpec(name="my-server", url="http://localhost:8080", transport=MCPTransport.HTTP)
+config = OpenDataSciConfig(desktop=DesktopConfig(mcp_servers=[server]))
 
 async with create_desktop_agent("data.csv", config=config) as agent:
     ...
@@ -416,7 +429,7 @@ async with create_desktop_agent("data.csv", config=config) as agent:
 
 ## Databases
 
-On the desktop, the agent can query your databases with its `query_database` tool. Give each connection a name and a [SQLAlchemy URL](https://docs.sqlalchemy.org/en/latest/core/engines.html#database-urls), in `~/.opendatasci/secrets/api.yaml` (owner-only), a `--config` file, or the `OPENDATASCI_DATABASE_CONNECTIONS` environment variable (JSON):
+On the desktop, the agent can query your databases with its `query_database` tool. Give each connection a name and a [SQLAlchemy URL](https://docs.sqlalchemy.org/en/latest/core/engines.html#database-urls), in `~/.opendatasci/secrets/api.yaml` (owner-only), under `desktop:` in a `--config` file, or the `OPENDATASCI_DATABASE_CONNECTIONS` environment variable (JSON):
 
 ```yaml
 # ~/.opendatasci/secrets/api.yaml
@@ -508,14 +521,16 @@ Each variable below is also settable as a field on `OpenDataSciConfig` directly 
 | `OPENDATASCI_LLM_SERVER_BASE_URL` | Custom API base URL — used by `ollama` and `openai_compatible_server` providers |
 | `OPENDATASCI_MCP_SERVERS` | MCP server definitions — see [MCP Servers](#mcp-servers) |
 | `OPENDATASCI_DATABASE_CONNECTIONS` | Databases the agent may query, as JSON `{"name": "sqlalchemy-url"}` — see [Databases](#databases) |
+| `OPENDATASCI_FETCH_URL_CREDENTIALS` | `Authorization` header `fetch_url` sends to each host, as JSON `{"api.github.com": "Bearer <token>"}` |
 | `OPENDATASCI_DISABLED_TOOLS` | Built-in tools the agent is not given, as a JSON list of names (also `/config` > Tools) — see [Built-in tools](https://github.com/f4roukb/open-data-sci/blob/main/libs/open-data-sci/docs/api/agent.md#built-in-tools) |
 | `OPENDATASCI_ENABLED_TOOLS` | Built-in tools kept on even if a release ships them off, as a JSON list of names |
 | `OPENDATASCI_SKILLS_DIRECTORY` | Path to a directory of user-defined skill folders |
 | `OPENDATASCI_BUILTIN_SKILLS_DIRECTORY` | Path to the built-in skills directory (defaults to the bundled skills) |
-| `OPENDATASCI_WORKER_TIMEOUT_SECONDS` | Max seconds to wait for spawned workers (default: `300`) |
+| `OPENDATASCI_WORKER_TIMEOUT_SECONDS` | Max seconds each worker the agent waits for may run (default: `300`) |
 | `OPENDATASCI_AUTOCOMPACTION_THRESHOLD` | Token count at which context is compacted mid-turn (default: `250000`) |
 | `OPENDATASCI_DESKTOP_CODE_EXEC_TIMEOUT` | Max seconds for a single sandboxed command (default: `1800`) |
 | `OPENDATASCI_DESKTOP_NOTEBOOK_CELL_TIMEOUT` | Max seconds a notebook cell runs before it is interrupted (default: `1800`) |
+| `OPENDATASCI_SANDBOX_ALLOWED_DOMAINS` | Domains sandboxed code may reach without asking, as a JSON list (default: GitHub, Hugging Face, arXiv, Yahoo Finance) |
 | `OPENDATASCI_DEEP_LEARNING` | Include the deep-learning frameworks in the desktop Python environment (default: `false`) |
 
 A `.env` file in the working directory is loaded automatically at startup. A `--config` YAML file's fields take precedence over environment variables and `.env`, which in turn take precedence over whatever the setup wizard has saved to `~/.opendatasci/settings/global.yaml` and `~/.opendatasci/secrets/api.yaml`.

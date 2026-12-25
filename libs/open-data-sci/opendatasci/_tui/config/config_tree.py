@@ -14,9 +14,7 @@ from pydantic import SecretStr
 
 from opendatasci._tui import tips as _tips
 from opendatasci._tui.style import theme as _theme
-from opendatasci.configs import (
-    OpenDataSciConfig,
-)
+from opendatasci.configs import DESKTOP_SETTINGS, OpenDataSciConfig
 from opendatasci.entities.providers import PROVIDER_SPECS, Provider, ProviderSpec, RequiredField
 
 # Staged-value key of a tool's Enabled row: TOOL_FIELD_PREFIX + tool name.
@@ -32,7 +30,8 @@ PROVIDER_FIELDS: tuple[RequiredField, ...] = tuple(
 )
 
 # How a staged string converts back into its OpenDataSciConfig value.  Fields
-# not listed here (provider / model selections, name) are plain strings.
+# not listed here (provider / model selections, name) are plain strings.  Desktop
+# settings go by their flat name (see ``DESKTOP_SETTINGS``).
 #   optional_str   "" -> None
 #   optional_path  "" -> None, otherwise Path
 #   optional_float "" -> None, otherwise float
@@ -511,6 +510,12 @@ def _as_text(value: object) -> str:
     return str(value)
 
 
+def _config_value(cfg: OpenDataSciConfig, name: str) -> object:
+    if name in DESKTOP_SETTINGS:
+        return getattr(cfg.desktop, DESKTOP_SETTINGS[name])
+    return getattr(cfg, name)
+
+
 def initial_values(cfg: OpenDataSciConfig, theme_name: str) -> dict[str, str]:
     """Seed the staged-values dict from the current config and active theme."""
     values = {
@@ -523,7 +528,7 @@ def initial_values(cfg: OpenDataSciConfig, theme_name: str) -> dict[str, str]:
         "name": cfg.name,
     }
     for field_name in {*FIELD_KINDS, *(required.field for required in PROVIDER_FIELDS)}:
-        values[field_name] = _as_text(getattr(cfg, field_name))
+        values[field_name] = _as_text(_config_value(cfg, field_name))
     return values
 
 

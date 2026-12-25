@@ -1,6 +1,7 @@
 import argparse
 import logging
 import os
+import sys
 import uuid
 from pathlib import Path
 from typing import Awaitable, Callable
@@ -57,7 +58,7 @@ from opendatasci._tui.screens.setup_screen import SetupScreen
 from opendatasci._tui.screens.startup_wizard_screen import StartupWizardScreen
 from opendatasci._tui.style import theme as _theme
 from opendatasci._utils.version import package_version
-from opendatasci.configs import OpenDataSciConfig
+from opendatasci.configs import DESKTOP_SETTINGS, ENV_PREFIX, OpenDataSciConfig
 from opendatasci.entities.mcp import MCPServerSpec
 from opendatasci.entities.providers import Provider, RequiredField
 from opendatasci.python_env.base import BasePythonEnv
@@ -99,9 +100,13 @@ def _apply_global_config_fallback(kwargs: dict[str, object], global_cfg: dict[st
     for field_name, value in global_cfg.items():
         if field_name in kwargs:
             continue
-        if field_name not in OpenDataSciConfig.model_fields:
+        if field_name in DESKTOP_SETTINGS:
+            env_name = ENV_PREFIX + field_name.upper()
+        elif field_name in OpenDataSciConfig.model_fields:
+            env_name = OpenDataSciConfig.env_name(field_name)
+        else:
             continue
-        if os.environ.get(OpenDataSciConfig.env_name(field_name)):
+        if os.environ.get(env_name):
             continue
         kwargs[field_name] = value
 
@@ -188,14 +193,14 @@ class OpenDataSciApp(App[None]):
         )
         self._build_python_env = (
             self._create_python_env is not None
-            and not await self._create_python_env(config.deep_learning).is_ready()
+            and not await self._create_python_env(config.desktop.deep_learning).is_ready()
         )
         # Ask only when the user never chose (config file, env var or saved setting).
         self._ask_deep_learning = (
-            self._build_python_env and "deep_learning" not in config.model_fields_set
+            self._build_python_env and "deep_learning" not in config.desktop.model_fields_set
         )
         staged = build_initial_values(config, _theme.active_name)
-        staged["deep_learning"] = "true" if config.deep_learning else "false"
+        staged["deep_learning"] = "true" if config.desktop.deep_learning else "false"
         for field in PROVIDER_FIELDS:
             if field.default is not None:
                 staged.setdefault(field.field, field.default)
@@ -631,14 +636,21 @@ Examples:
         _tips.set_enabled(settings["tips"] == "on")
 
     if args.config:
-        datasci_config = OpenDataSciConfig.from_yaml(args.config)
+        try:
+            datasci_config = OpenDataSciConfig.from_yaml(args.config)
+        except ValueError as exc:
+            sys.exit(f"Invalid config file {args.config}: {exc}")
         yaml_data = _load_yaml_dict(args.config)
     else:
         datasci_config = OpenDataSciConfig()
         yaml_data = {}
 
     # Saved settings fill in only what the --config file leaves unset.
-    saved = {k: v for k, v in {**secrets, **settings}.items() if k not in yaml_data}
+    desktop_data = yaml_data.get("desktop")
+    in_file = set(yaml_data)
+    if isinstance(desktop_data, dict):
+        in_file |= {name for name, field in DESKTOP_SETTINGS.items() if field in desktop_data}
+    saved = {k: v for k, v in {**secrets, **settings}.items() if k not in in_file}
     overrides: dict[str, object] = {}
     _apply_global_config_fallback(overrides, saved)
     datasci_config, error = updated_config(datasci_config, overrides)

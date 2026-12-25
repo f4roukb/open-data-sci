@@ -31,7 +31,7 @@ Package layout::
         sandbox/        sandbox abstraction and its SRT, IPython and AgentCore implementations
         skills/         skill loading and registry
         streaming/      AgentStreamEvent types and stream processors
-        tasks/          background task tracking (BackgroundTaskManagerBase and its implementations)
+        tasks/          background task tracking (BaseBackgroundTaskManager and its implementations)
         tools/          LangChain tools available to the agent
         workspace/      BaseWorkspace ABC and its desktop and S3 implementations
 """

@@ -8,15 +8,12 @@ Patterns for working with OpenDataSci across every supported LLM provider, on yo
 - An API key or server running for the provider you choose
 
 ```bash
-pip install open-data-sci
+pip install "open-data-sci[tui]"      # the terminal app, the desktop agent, and every provider but these two:
+pip install "open-data-sci[tui,aws]"  # with Bedrock, and the AWS backends (S3, DynamoDB, AgentCore)
+pip install "open-data-sci[tui,gcp]"  # with Vertex AI
 ```
 
-Provider extras (only needed for non-default providers):
-
-```bash
-pip install "open-data-sci[aws]"      # Bedrock, and the AWS backends (S3, DynamoDB, AgentCore)
-pip install "open-data-sci[gcp]"      # Vertex AI
-```
+For the scripts, notebooks and services, the extras named at the top of each are enough.
 
 ---
 
@@ -68,7 +65,7 @@ async with create_desktop_agent(path, config=config) as agent:
 ## Serving over HTTP (A2A)
 
 Run the agent as a service: a FastAPI app that mounts the A2A routes from
-`create_a2a_routes` and builds a fresh agent per request. They need `pip install fastapi uvicorn` besides the extras above.
+`create_a2a_routes` and builds a fresh agent per request. They need the `a2a` extra and `pip install fastapi uvicorn`.
 
 | File | What it shows |
 |------|---------------|

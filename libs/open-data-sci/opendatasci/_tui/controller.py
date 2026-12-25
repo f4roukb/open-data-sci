@@ -75,7 +75,7 @@ from opendatasci.agents.desktop_sessions import (
     import_desktop_conversation,
     list_desktop_conversations,
 )
-from opendatasci.configs import OpenDataSciConfig
+from opendatasci.configs import DESKTOP_SETTINGS, OpenDataSciConfig
 from opendatasci.entities.mcp import MCPServerSpec
 from opendatasci.entities.providers import PROVIDER_SPECS
 from opendatasci.integrations.desktop import load_global_mcp_servers, save_global_mcp_servers
@@ -157,6 +157,21 @@ def _coerce_config_values(
     return config_changes, error
 
 
+def _flat_name(loc: tuple[int | str, ...]) -> str:
+    """The flat name of the setting that the error location *loc* is about."""
+    if loc[0] == "desktop" and len(loc) > 1:
+        return next((k for k, field in DESKTOP_SETTINGS.items() if field == loc[1]), "desktop")
+    return str(loc[0])
+
+
+def _in_sections(changes: Mapping[str, object]) -> dict[str, object]:
+    """*changes* with the desktop settings, flat in the app's files and panels, in
+    their section."""
+    desktop = {DESKTOP_SETTINGS[k]: v for k, v in changes.items() if k in DESKTOP_SETTINGS}
+    others = {k: v for k, v in changes.items() if k not in DESKTOP_SETTINGS}
+    return {**others, "desktop": desktop} if desktop else others
+
+
 def updated_config(
     config: OpenDataSciConfig, raw_changes: Mapping[str, object]
 ) -> tuple[OpenDataSciConfig, str | None]:
@@ -165,9 +180,9 @@ def updated_config(
     changes, error = _coerce_config_values(raw_changes)
     while True:
         try:
-            return config.updated(changes), error
+            return config.updated(_in_sections(changes)), error
         except ValidationError as exc:
-            invalid = {str(e["loc"][0]): e["msg"] for e in exc.errors() if e["loc"]}
+            invalid = {_flat_name(e["loc"]): e["msg"] for e in exc.errors() if e["loc"]}
             rejected = [name for name in changes if name in invalid]
             if not rejected:
                 raise
@@ -280,7 +295,7 @@ class CLIController:
 
     def set_deep_learning(self, enabled: bool) -> None:
         """Record the user's deep-learning choice (made in the environment setup step)."""
-        self._base_config = self._base_config.updated({"deep_learning": enabled})
+        self._base_config = self._base_config.updated({"desktop": {"deep_learning": enabled}})
 
     def _agent_mcp_servers(self, global_servers: list[MCPServerSpec]) -> list[MCPServerSpec]:
         """The --config file's MCP servers, then *global_servers* (``mcp.json``'s).
@@ -288,7 +303,7 @@ class CLIController:
         A server in both, by URL, is ``mcp.json``'s: that is the one /config edits.
         """
         urls = {server.url for server in global_servers}
-        from_file = [s for s in self._base_config.mcp_servers if s.url not in urls]
+        from_file = [s for s in self._base_config.desktop.mcp_servers if s.url not in urls]
         return [*from_file, *global_servers]
 
     # ── Boot ──────────────────────────────────────────────────────────────────
@@ -298,7 +313,7 @@ class CLIController:
 
         try:
             cfg = self._base_config.updated(
-                {"mcp_servers": self._agent_mcp_servers(load_global_mcp_servers())}
+                {"desktop": {"mcp_servers": self._agent_mcp_servers(load_global_mcp_servers())}}
             )
             self._cfg = cfg
 
@@ -1141,7 +1156,9 @@ class CLIController:
         try:
             if mcp_servers is None:
                 mcp_servers = load_global_mcp_servers()
-            cfg = new_base_config.updated({"mcp_servers": self._agent_mcp_servers(mcp_servers)})
+            cfg = new_base_config.updated(
+                {"desktop": {"mcp_servers": self._agent_mcp_servers(mcp_servers)}}
+            )
             session_id = session_id or self._session_id
             agent = await exit_stack.enter_async_context(
                 create_desktop_agent(self._workspace_path, session_id=session_id, config=cfg)

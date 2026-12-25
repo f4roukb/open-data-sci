@@ -15,14 +15,14 @@ from langchain_core.tools import BaseTool
 from nbformat import NotebookNode
 from pydantic import BaseModel
 
-from opendatasci.human_inputs.human_approval import HumanApprovalBaseManager
+from opendatasci.human_inputs.human_approval import BaseHumanApprovalManager
 from opendatasci.notebooks.base import (
     BaseNotebookManager,
     CellChangedError,
     NotebookChangedError,
     notebook_name,
 )
-from opendatasci.tasks.base import BackgroundTaskManagerBase, RunMode
+from opendatasci.tasks.base import BaseBackgroundTaskManager, RunMode
 from opendatasci.tools.base import OpenDataSciBaseTool
 
 _GREP_MAX_MATCHES = 200
@@ -404,7 +404,7 @@ Args:
     args_schema: type[BaseModel] = CallArgs
 
     seen: _SeenSources
-    approval_manager: HumanApprovalBaseManager
+    approval_manager: BaseHumanApprovalManager
 
     @override
     async def _act(
@@ -538,8 +538,8 @@ Args:
     args_schema: type[BaseModel] = CallArgs
 
     seen: _SeenSources
-    background_task_manager: BackgroundTaskManagerBase
-    approval_manager: HumanApprovalBaseManager
+    background_task_manager: BaseBackgroundTaskManager
+    approval_manager: BaseHumanApprovalManager
 
     @override
     async def _act(
@@ -658,8 +658,8 @@ NOTEBOOK_TOOL_NAMES = frozenset(
 def create_notebook_tools(
     manager: BaseNotebookManager,
     *,
-    background_task_manager: BackgroundTaskManagerBase,
-    approval_manager: HumanApprovalBaseManager,
+    background_task_manager: BaseBackgroundTaskManager,
+    approval_manager: BaseHumanApprovalManager,
 ) -> list[BaseTool]:
     """Return the tools that write, search and run *manager*'s notebooks."""
     seen = _SeenSources()

@@ -21,7 +21,7 @@ from opendatasci.computer_use import (
     ComputerUseError,
     choose_app,
 )
-from opendatasci.human_inputs.human_approval import HumanApprovalBaseManager
+from opendatasci.human_inputs.human_approval import BaseHumanApprovalManager
 from opendatasci.memory.messages import ToolOutputMessage
 from opendatasci.tools.base import OpenDataSciBaseTool, ToolOutputQueue
 
@@ -78,7 +78,7 @@ Args:
     args_schema: type[BaseModel] = CallArgs
 
     workspace_dir: Path
-    approval_manager: HumanApprovalBaseManager
+    approval_manager: BaseHumanApprovalManager
 
     @override
     async def _act(
@@ -171,7 +171,7 @@ Args:
 {_SAY_ARGS}"""
     args_schema: type[BaseModel] = CallArgs
 
-    approval_manager: HumanApprovalBaseManager
+    approval_manager: BaseHumanApprovalManager
     tool_outputs: ToolOutputQueue
 
     @override
@@ -215,7 +215,7 @@ def create_computer_use_tools(
     manager: BaseComputerUseManager,
     *,
     workspace_dir: Path,
-    approval_manager: HumanApprovalBaseManager,
+    approval_manager: BaseHumanApprovalManager,
     tool_outputs: ToolOutputQueue,
 ) -> list[BaseTool]:
     """The computer-use tools, for computer-use mode.

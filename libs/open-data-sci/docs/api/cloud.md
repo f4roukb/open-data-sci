@@ -6,6 +6,8 @@ OpenDataSci ships AWS implementations of its storage and execution interfaces, s
 pip install "open-data-sci[aws]"
 ```
 
+It includes Bedrock; another LLM provider needs [its own extra](../getting-started.md#extras).
+
 Each implementation is independent — use one, several, or mix them with desktop or custom backends. None is configured through `OpenDataSciConfig`: you construct them and pass them to `Agent`. Each takes a `tenant_id` that leads every S3 key and DynamoDB partition key, and an optional boto3 `client` (one is created from the default credentials otherwise).
 
 | Interface | AWS implementation | Storage |
@@ -13,7 +15,7 @@ Each implementation is independent — use one, several, or mix them with deskto
 | `BaseWorkspace` | `opendatasci.workspace.aws.S3Workspace` | `s3://<bucket>/<tenant_id>/<workspace_id>/` |
 | `BaseSkillStore` | `opendatasci.skills.aws.S3SkillStore` | `s3://<bucket>/<tenant_id>/skills/<name>/SKILL.md` |
 | `BaseContextStore` | `opendatasci.context.aws.DynamoDBContextStore` | DynamoDB table |
-| `BackgroundTaskManagerBase` | `opendatasci.tasks.aws.DynamoDBBackgroundTaskManager` | DynamoDB table |
+| `BaseBackgroundTaskManager` | `opendatasci.tasks.aws.DynamoDBBackgroundTaskManager` | DynamoDB table |
 | `BaseMCPServerStore` | `opendatasci.integrations.aws.S3MCPServerStore` | `s3://<bucket>/<tenant_id>/integrations/mcp.json` + Secrets Manager |
 | `BaseStatelessSandboxFactory` | `opendatasci.sandbox.aws.AgentCoreSandboxFactory` | Bedrock AgentCore Code Interpreter |
 | `BaseCheckpointSaver` | `langgraph_checkpoint_aws.DynamoDBSaver` (third-party) | DynamoDB table (+ optional S3) |

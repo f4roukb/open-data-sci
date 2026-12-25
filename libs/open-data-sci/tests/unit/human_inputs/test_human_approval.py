@@ -7,8 +7,8 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from opendatasci.agents.interrupts import InterruptKind
 from opendatasci.human_inputs.human_approval import (
+    BaseHumanApprovalManager,
     CommandImpactAssessment,
-    HumanApprovalBaseManager,
     HumanApprovalManager,
     _CommandImpactAssessment,
 )
@@ -39,11 +39,11 @@ def _make_manager(
 class TestBaseManagerContract:
     def test_abstract_class_cannot_be_instantiated(self) -> None:
         with pytest.raises(TypeError):
-            HumanApprovalBaseManager()  # type: ignore[abstract]
+            BaseHumanApprovalManager()  # type: ignore[abstract]
 
     def test_manager_implements_base_api(self) -> None:
         manager, _ = _make_manager()
-        assert isinstance(manager, HumanApprovalBaseManager)
+        assert isinstance(manager, BaseHumanApprovalManager)
 
 
 class TestManagerConstruction:
