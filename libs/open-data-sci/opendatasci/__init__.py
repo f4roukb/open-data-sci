@@ -20,6 +20,7 @@ Package layout::
         communication/  messaging between agents in the same workspace
         computer_use/   opening files in the user's apps, and screenshots of their screen
         context/        dataset context stores
+        entities/       plain data types shared across the package
         human_inputs/   asking the user to approve actions
         integrations/   where the agent finds its MCP servers
         memory/         chat history, its summaries and the plan
@@ -30,7 +31,7 @@ Package layout::
         sandbox/        sandbox abstraction and its SRT, IPython and AgentCore implementations
         skills/         skill loading and registry
         streaming/      AgentStreamEvent types and stream processors
-        tasks/          background task tracking (BackgroundTaskManagerBase and its implementations)
+        tasks/          background task tracking (BaseBackgroundTaskManager and its implementations)
         tools/          LangChain tools available to the agent
         workspace/      BaseWorkspace ABC and its desktop and S3 implementations
 """

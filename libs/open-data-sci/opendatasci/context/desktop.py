@@ -12,6 +12,8 @@ from opendatasci.context import okf
 from opendatasci.context.base import BaseContextStore, Concept, ConceptKind
 from opendatasci.workspace.base import OPENDATASCI_DIRNAME
 
+__all__ = ["DesktopContextStore"]
+
 logger = logging.getLogger(__name__)
 
 _KNOWLEDGE_DIR = "knowledge"

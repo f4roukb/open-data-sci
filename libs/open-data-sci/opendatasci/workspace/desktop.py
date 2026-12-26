@@ -16,6 +16,8 @@ from opendatasci.workspace.base import (
     WorkspaceFile,
 )
 
+__all__ = ["DesktopWorkspace"]
+
 _WRITE_LOCK_FILE = "workspace.lock"
 WORKSPACE_SKILLS_DIRNAME = "skills"
 """Folder of ``.opendatasci/`` holding the workspace's own skills, which agents may edit."""

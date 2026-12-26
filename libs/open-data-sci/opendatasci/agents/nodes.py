@@ -3,10 +3,9 @@ from collections import defaultdict
 from typing import Any, Awaitable, Callable, Optional
 from uuid import UUID
 
-from langchain_core.messages import SystemMessage
+from langchain_core.messages import BaseMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
 
-from opendatasci._utils.background_tasks_utils import merge_task_updates
 from opendatasci._utils.mixins import RenderableMessageMixin
 from opendatasci.agents.chat_history import ChatHistoryBuilder
 from opendatasci.agents.states import AgentState
@@ -15,8 +14,12 @@ from opendatasci.communication.base import (
     to_agent_to_agent_message,
 )
 from opendatasci.memory.messages import AgentMessage
-from opendatasci.models.factory import _RetryRunnable
-from opendatasci.tasks.base import BackgroundTaskManagerBase, BackgroundTaskUpdate
+from opendatasci.models.factory import RetryRunnable
+from opendatasci.tasks.base import (
+    BackgroundTaskUpdate,
+    BaseBackgroundTaskManager,
+    merge_task_updates,
+)
 from opendatasci.tools.base import ToolOutputQueue
 
 BuildSystemContext = Callable[[AgentState], list[SystemMessage]]
@@ -54,7 +57,7 @@ class AgentNode(BaseNode):
 
     def __init__(
         self,
-        get_llm_with_tools: Callable[[AgentState], _RetryRunnable],
+        get_llm_with_tools: Callable[[AgentState], RetryRunnable],
         build_system_context: BuildSystemContext,
         chat_history_builder: ChatHistoryBuilder | None,
     ) -> None:
@@ -93,17 +96,20 @@ class AgentNode(BaseNode):
 class SynchronizationNode(BaseNode):
     """Graph node that folds what arrived during a tool step into context
     mid-turn: what the tools left for the model (e.g. screenshots), finished
-    background tasks, and messages from other agents in the workspace."""
+    background tasks, messages from other agents in the workspace, and those the
+    user sent meanwhile."""
 
     def __init__(
         self,
-        background_task_manager: BackgroundTaskManagerBase | None = None,
+        background_task_manager: BaseBackgroundTaskManager | None = None,
         cross_session_manager: BaseCrossSessionCommunicationManager | None = None,
         tool_outputs: ToolOutputQueue | None = None,
+        pull_user_messages: Callable[[], Awaitable[list[BaseMessage]]] | None = None,
     ) -> None:
         self._background_task_manager = background_task_manager
         self._cross_session_manager = cross_session_manager
         self._tool_outputs = tool_outputs
+        self._pull_user_messages = pull_user_messages
 
     async def ainvoke(
         self, state: AgentState, config: Optional[RunnableConfig] = None
@@ -124,4 +130,6 @@ class SynchronizationNode(BaseNode):
         if self._cross_session_manager is not None:
             received = await self._cross_session_manager.receive()
             messages.extend(to_agent_to_agent_message(m) for m in received)
+        if self._pull_user_messages is not None:
+            messages.extend(await self._pull_user_messages())
         return {"messages": messages} if messages else {}

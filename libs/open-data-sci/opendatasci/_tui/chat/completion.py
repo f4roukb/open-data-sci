@@ -97,7 +97,8 @@ class CompletionState:
         if fragment != self._last_at_fragment:
             self._cached_at_matches = _discover_files(fragment)
             self._last_at_fragment = fragment
-        matches = self._cached_at_matches
+        # Nothing left to complete once the path is typed in full.
+        matches = [match for match in self._cached_at_matches if match != fragment]
         if not matches:
             self.hide(ui)
             return False
@@ -143,16 +144,14 @@ class CompletionState:
         return True
 
     def try_accept(self, ui: UIAdapter) -> bool:
-        """Accept the active completion popup as-is (Enter key).
+        """Accept the completion the user picked in the popup (Enter key).
 
-        Closes the popup without submitting, so Enter first confirms a
-        completion and only submits the message on a second press. Returns
-        True when a popup was showing and consumed the key press.
+        Returns True when there was one, so that this Enter confirms it and the
+        next one submits. A popup nothing was picked in is only closed.
         """
-        if not self._matches:
-            return False
+        picked = self._idx != -1
         self.hide(ui)
-        return True
+        return picked
 
     def hide(self, ui: UIAdapter) -> None:
         """Clear completion state and hide the popup (no-op if already hidden)."""

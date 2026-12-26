@@ -26,7 +26,8 @@ from opendatasci.configs import OpenDataSciMode
 from opendatasci.context.desktop import DesktopContextStore
 from opendatasci.sandbox.desktop import DesktopSandboxFactory
 from opendatasci.skills.desktop import DesktopSkillStore
-from opendatasci.tasks.desktop import DesktopBackgroundTaskManager, worker_outputs_dir
+from opendatasci.tasks.desktop import DesktopBackgroundTaskDetailsStore, worker_outputs_dir
+from opendatasci.tasks import BackgroundTaskManager
 from opendatasci.workspace.desktop import DesktopWorkspace
 
 path = Path("./data").resolve()
@@ -36,7 +37,9 @@ async with Agent(
     tenant_id="me",  # who the agent works for: create_desktop_agent uses the OS user
     context_store=DesktopContextStore(path),
     skill_store=DesktopSkillStore(mode=OpenDataSciMode.DESKTOP),  # the built-in skills
-    background_task_manager=DesktopBackgroundTaskManager(output_root=worker_outputs_dir()),
+    background_task_manager=BackgroundTaskManager(
+        DesktopBackgroundTaskDetailsStore(output_root=worker_outputs_dir("s1"))
+    ),
     sandbox_factory=DesktopSandboxFactory(),
     checkpointer=MemorySaver(),  # in memory: use a shared one with several replicas
     config=OpenDataSciConfig(provider="anthropic"),
@@ -76,7 +79,7 @@ async for event in agent.astream(invocation):
         print()
 ```
 
-Approvals are asked by a `HumanApprovalBaseManager`, which implements `ask_for_command_approval(command)`, for commands and notebook cells, and `ask_for_approval(action, description, heads_up="")`, for actions the caller describes itself. The built-in `HumanApprovalManager` pauses the graph with `ask_user()` and an `ApprovalRequest`, as the `ask_user_mcq` tool does with an `InputRequest` (`opendatasci.agents.interrupts`); the request is stored in the checkpoint as plain JSON, so any checkpointer can hold it, and `pending_request()` reads it back.
+Approvals are asked by a `BaseHumanApprovalManager`, which implements `ask_for_command_approval(command)`, for commands and notebook cells, and `ask_for_approval(action, description, heads_up="")`, for actions the caller describes itself. The built-in `HumanApprovalManager` pauses the graph with `ask_user()` and an `ApprovalRequest`, as the `ask_user_mcq` tool does with an `InputRequest` (`opendatasci.agents.interrupts`); the request is stored in the checkpoint as plain JSON, so any checkpointer can hold it, and `pending_request()` reads it back.
 
 ## Managing conversation history
 
@@ -85,6 +88,7 @@ Approvals are asked by a `HumanApprovalBaseManager`, which implements `ask_for_c
 | `clear_chat_history()` | Remove all messages and rolling memory summaries. |
 | `rewind_turn()` | Remove only the last turn (user message + agent response) from the conversation. |
 | `compact_chat_history(instructions=None)` | Fold all turn summaries and any existing compaction into a single `ChatHistoryCompaction` record, following the user's `instructions` if given (e.g. what to keep). Returns the compaction text. Use this instead of `clear_chat_history` when you want to preserve context across a long session. |
+| `get_transcript()` | The conversation as the user saw it, to show it again (e.g. after resuming it): each turn's message and answer, whether earlier turns were compacted, and the question or approval it is paused on. |
 
 ```python
 # After many turns, compact instead of clearing:
@@ -97,18 +101,19 @@ summary = await agent.compact_chat_history(instructions="Keep each model's AUC")
 
 ## Built-in tools
 
-The tools the agent is given, by name: the names `disabled_tools` and `enabled_tools` take ([Configuration](config.md#mcp)), and `agent.builtin_tools` lists, each with a short description. Some are given only when the agent has what they need.
+The tools the agent is given, by name: the names `disabled_tools` and `enabled_tools` take ([Configuration](config.md#tools)), and `agent.builtin_tools` lists, each with a short description. Some are given only when the agent has what they need.
 
 | Tool | What it does | Given |
 |------|--------------|-------|
-| `execute` | Runs a shell command in the sandbox, in the foreground or the background; asks for approval when the command could affect the user's device or work | Always |
+| `execute` | Runs a shell command in the sandbox, in the foreground or the background; asks for approval only when the model sets `request_approval` (default `False`), which it is told to do for commands that could disrupt the user's device or work. On the desktop it also asks the user before code may reach a domain not yet allowed (`network_domains`), and can start a server the user opens on `http://127.0.0.1:<port>` (`serve_port`) | Always |
 | `install_from_pypi` | Installs Python packages into the environment `execute` runs in | With a managed Python environment (desktop) |
-| `list_python_packages` | Lists the sandbox's Python libraries and versions | Without a managed Python environment |
-| `read_file`, `edit_file`, `write_file` | Read, edit and write the workspace's text files; edits and overwrites need a read since the file last changed | Always |
+| `list_python_packages` | Lists the sandbox's Python libraries and versions | Without a managed Python environment; always for workers |
+| `read_file`, `edit_file`, `write_file` | Read, edit and write the workspace's text files; edits and overwrites need a read since the file last changed. `read_file` also reads `fetch_url`'s downloads by their full path, which can't be edited | Always |
+| `view_image` | Shows the agent an image file of the workspace, such as a chart it saved, or one `fetch_url` downloaded. Needs a model that accepts images; turn it off with `disabled_tools` for one that doesn't | Local workspaces |
 | `grep`, `list_workspace_files` | Search the workspace's text files; list its files and folders | Local workspaces |
 | `profile_dataset` | Profiles a dataset (shape, types, nulls, distributions) | Local workspaces |
 | `read_dataset_info`, `update_dataset_info` | Read and record what is known about a dataset, across sessions | Always |
-| `query_database` | Runs SQL on a database of `database_connections`, outside the sandbox | Desktop, with `database_connections` |
+| `query_database` | Runs SQL on a database of `desktop.database_connections`, outside the sandbox | Desktop, with `desktop.database_connections` |
 | `list_skills`, `load_skill` | List the skills and load one, or a file bundled with it ([Skills](skills.md)) | Always |
 | `switch_mode` | Enters plan, self-review, notebook or computer-use mode; `exit_plan_mode`, `exit_self_review_mode`, `exit_notebook_mode` and `exit_computer_use_mode` leave them and go with it | Always (notebook mode with a notebook manager, computer-use mode with a computer-use manager) |
 | `list_notebooks`, `grep_notebook`, `read_notebook`, `read_notebook_cell`, `edit_notebook_cell`, `modify_notebook_cell_type`, `delete_notebook_cell`, `move_notebook_cell`, `clear_notebook_outputs`, `execute_notebook_cell`, `restart_notebook_kernel`, `interrupt_notebook_kernel` | Work in notebooks ([Notebooks](session.md#notebooks)) | In notebook mode, with a notebook manager |
@@ -116,10 +121,10 @@ The tools the agent is given, by name: the names `disabled_tools` and `enabled_t
 | `task` | Spawns workers for independent subtasks ([Background Tasks](tasks.md)) | Always |
 | `check_task`, `list_tasks`, `monitor_task`, `stop_task` | Follow and stop background tasks | Always |
 | `list_agents`, `message_agent` | List and message the other agents in the workspace ([Agent Messaging](communication.md)) | With a `cross_session_manager` |
-| `web_search`, `fetch_url` | Search the web and read a page | Always |
+| `web_search`, `fetch_url` | Search the web, and fetch a URL into a session temp file whose path it returns; `fetch_url` sends the configured `fetch_url_credentials` to matching hosts | Local workspaces |
 | `ask_user_mcq` | Asks the user a multiple-choice question, pausing the turn | Always |
 
-MCP servers' tools come on top of these, in the agentic modes each server is enabled in ([Configuration](config.md#mcp)).
+MCP servers' tools come on top of these, for the servers available to the agent and in the modes each is enabled in ([Configuration](config.md#tools)).
 
 ---
 
@@ -139,12 +144,45 @@ MCP servers' tools come on top of these, in the agentic modes each server is ena
         - rewind_turn
         - clear_chat_history
         - compact_chat_history
+        - get_transcript
+
+::: opendatasci.agents.agents.Transcript
+    options:
+      show_root_heading: true
+      show_source: false
+
+::: opendatasci.agents.agents.ConversationTurn
+    options:
+      show_root_heading: true
+      show_source: false
 
 ---
 
 ## Conversation state
 
-The conversation lives in the graph checkpointer, keyed by `tenant_id` and `session_id`: agents given the same pair and a shared checkpointer carry on the same conversation, so a turn paused for input on one replica can be resumed on another. `clear_chat_history()` deletes the session's checkpoints, so the checkpointer must support `adelete_thread`. `create_desktop_agent()` uses an in-memory `MemorySaver`; for cloud or multi-process deployments, pass a shared one (e.g. DynamoDB, see [Deploying on AWS](cloud.md#checkpoints-dynamodbsaver)).
+The conversation lives in the graph checkpointer, keyed by `tenant_id` and `session_id`: agents given the same pair and a shared checkpointer carry on the same conversation, so a turn paused for input on one replica can be resumed on another. `clear_chat_history()` deletes the session's checkpoints, so the checkpointer must support `adelete_thread`. A checkpointer with a connection to open, such as `AsyncSqliteSaver.from_conn_string(...)`, can be passed as an async context manager: the agent opens it on entry and closes it on exit. For cloud or multi-process deployments, pass a shared one (e.g. DynamoDB, see [Deploying on AWS](cloud.md#checkpoints-dynamodbsaver)).
+
+`durability` sets when a turn saves its state: `"async"` (the default) after every step, `"exit"` only when the turn ends, pauses for the user, fails or is stopped. `"exit"` writes far less, but a turn the process dies in is lost.
+
+`create_desktop_agent()` saves each conversation to SQLite in the session's temporary folder, `<tmp>/opendatasci-<session_id>/state/checkpoints/<session_id>.sqlite`, with `durability="exit"`. A later desktop session of the same workspace finds it with `list_desktop_conversations()` and carries it on with an agent of its `session_id`, in the same folder; this is what the TUI's `/resume` does. The temporary folder is cleared when the machine restarts, and so are the conversations.
+
+```python
+from opendatasci import create_desktop_agent
+from opendatasci.agents.desktop_sessions import list_desktop_conversations
+
+[latest, *_] = await list_desktop_conversations(workspace_dir)  # newest first
+async with create_desktop_agent(workspace_dir, session_id=latest.session_id) as agent:
+    transcript = await agent.get_transcript()
+```
+
+::: opendatasci.agents.desktop_sessions
+    options:
+      show_root_heading: true
+      show_source: false
+      members:
+        - DesktopConversation
+        - list_desktop_conversations
+        - open_desktop_checkpointer
 
 ---
 
@@ -157,6 +195,8 @@ Workers run concurrently by design, each in its own sandbox, so their commands e
 A subtask can run in one of two modes. In the foreground, it runs to completion and returns its result immediately, blocking the conversation until it's done — the right choice when OpenDataSci needs the result before it can proceed. In the background, it's scheduled instead: the tool call returns right away with a task ID, and OpenDataSci keeps the conversation moving while the work continues — the right choice for long-running work like heavy training runs or large-scale processing. `agent.task_manager` exposes the full task-tracking API for background subtasks, including `listen_task_updates()` for learning about completions without polling — see [Background Tasks](tasks.md).
 
 A background task's result reaches the model automatically if it finishes while the agent is already working on something else. If it finishes while the agent is idle, delivering it is up to whoever is driving the agent — the bundled TUI does this for you — see [Background Tasks](tasks.md) for how.
+
+Workers get a subset of the [built-in tools](#built-in-tools), minus `disabled_tools`: `execute` (foreground only, and it can't ask for approval, so nothing a worker runs is confirmed by the user), `list_python_packages`, `read_file`, `edit_file`, `write_file`, `list_skills` and `load_skill`; with a local workspace, `grep`, `list_workspace_files`, `web_search` and `fetch_url`; and with messaging, `list_agents` and `message_agent`. They also get the tools of the MCP servers whose `available_to` is `workers` or `all` ([Configuration](config.md#tools)).
 
 Each worker has its own `agent_id` too. When the spawning agent has messaging, the `task` tool passes the worker the same `cross_session_manager`; the worker binds it to its ID and, while it runs, other agents — including other workers — can list and message it ([Agent Messaging](communication.md)).
 

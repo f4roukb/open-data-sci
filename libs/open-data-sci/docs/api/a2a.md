@@ -1,6 +1,10 @@
 # Serving over A2A
 
-`opendatasci.api.a2a` exposes an agent over the [A2A protocol](https://a2a-protocol.org), so other agents and A2A clients can send it work. It returns Starlette routes to mount in **your own** ASGI app — Starlette, FastAPI, or anything that accepts Starlette routes — rather than running a server of its own.
+`opendatasci.api.a2a` exposes an agent over the [A2A protocol](https://a2a-protocol.org), so other agents and A2A clients can send it work. It returns Starlette routes to mount in **your own** ASGI app — Starlette, FastAPI, or anything that accepts Starlette routes — rather than running a server of its own. Install the `a2a` extra, with those of your agent:
+
+```bash
+pip install "open-data-sci[a2a,desktop,anthropic]"
+```
 
 The routes serve the Agent Card at `/.well-known/agent-card.json` and the JSON-RPC binding (`SendMessage`, `SendStreamingMessage`, `GetTask`, `CancelTask`, ...) at `rpc_url`.
 
@@ -36,7 +40,7 @@ See [`examples/api/`](https://github.com/f4roukb/open-data-sci/tree/main/libs/op
 | Tool calls during the turn | `working` status updates (streamed with `SendStreamingMessage`) |
 | Final answer | A `response` artifact, then `completed` |
 | Agent error | `failed`, with the error as the status message |
-| A question, or an action needing approval (a command, a notebook cell) | `input-required`; the client's next message on the task answers it (`yes`/`no` for approvals) |
+| A question, or an approval the agent asks for (a command, a notebook cell) | `input-required`; the client's next message on the task answers it (`yes`/`no` for approvals) |
 
 ## Stateless deployment
 

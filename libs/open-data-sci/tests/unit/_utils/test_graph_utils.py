@@ -2,7 +2,7 @@
 
 from langgraph.types import Interrupt, PregelTask, StateSnapshot
 
-from opendatasci._utils.graph_utils import is_interrupt_state_snapshot
+from opendatasci._utils.graph_utils import next_interrupt
 
 
 def _snapshot(*task_interrupts: tuple[Interrupt, ...]) -> StateSnapshot:
@@ -26,24 +26,11 @@ def _interrupt(value: str = "question") -> Interrupt:
     return Interrupt(value=value)
 
 
-class TestIsInterruptStateSnapshot:
-    def test_no_tasks_returns_false(self) -> None:
-        assert is_interrupt_state_snapshot(_snapshot()) is False
+class TestNextInterrupt:
+    def test_none_without_a_pending_one(self) -> None:
+        assert next_interrupt(_snapshot()) is None
+        assert next_interrupt(_snapshot((), ())) is None
 
-    def test_task_with_no_interrupts_returns_false(self) -> None:
-        assert is_interrupt_state_snapshot(_snapshot(())) is False
-
-    def test_multiple_tasks_all_without_interrupts_returns_false(self) -> None:
-        assert is_interrupt_state_snapshot(_snapshot((), ())) is False
-
-    def test_single_task_with_interrupt_returns_true(self) -> None:
-        assert is_interrupt_state_snapshot(_snapshot((_interrupt(),))) is True
-
-    def test_multiple_interrupts_on_one_task_returns_true(self) -> None:
-        assert is_interrupt_state_snapshot(_snapshot((_interrupt("q1"), _interrupt("q2")))) is True
-
-    def test_only_second_task_has_interrupt_returns_true(self) -> None:
-        assert is_interrupt_state_snapshot(_snapshot((), (_interrupt(),))) is True
-
-    def test_interrupt_value_does_not_affect_result(self) -> None:
-        assert is_interrupt_state_snapshot(_snapshot((_interrupt(""),))) is True
+    def test_the_first_even_if_an_earlier_task_has_none(self) -> None:
+        first = _interrupt("q1")
+        assert next_interrupt(_snapshot((), (first,), (_interrupt("q2"),))) is first

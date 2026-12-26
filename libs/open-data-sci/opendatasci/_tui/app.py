@@ -1,6 +1,7 @@
 import argparse
 import logging
 import os
+import sys
 import uuid
 from pathlib import Path
 from typing import Awaitable, Callable
@@ -13,12 +14,14 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal
 from textual.timer import Timer
-from textual.widgets import Footer, Input
+from textual.widgets import Footer
 
+from opendatasci._tui import clipboard as system_clipboard
 from opendatasci._tui import tips as _tips
 from opendatasci._tui.adapter import SubmitAction
 from opendatasci._tui.chat.path_links import reveal_in_file_manager
 from opendatasci._tui.chat.widgets import (
+    ActivityLine,
     AppHeader,
     ChatPane,
     CommandApprovalPrompt,
@@ -26,7 +29,6 @@ from opendatasci._tui.chat.widgets import (
     MessageBubble,
     PendingMessageBubble,
     SmartInput,
-    ThinkingBlock,
     TipsBar,
     ToolCallBlock,
     TurnStatusBar,
@@ -36,6 +38,7 @@ from opendatasci._tui.config.config_tree import (
     ConfigNode,
     ConfigOption,
     build_model_leaf,
+    build_onboarding_leaf,
     build_provider_leaf,
     build_theme_leaf,
 )
@@ -43,51 +46,49 @@ from opendatasci._tui.config.config_tree import (
     initial_values as build_initial_values,
 )
 from opendatasci._tui.config.onboarding import (
-    PROVIDER_REQUIRED_FIELDS,
     SELECTION_FIELDS,
-    RequiredField,
     compute_missing_fields,
     compute_missing_selection_fields,
 )
-from opendatasci._tui.config.secrets import SECRETS_PATH, load_secrets, save_secret_values
-from opendatasci._tui.config.settings import SETTINGS_PATH, load_settings, save_settings_values
-from opendatasci._tui.controller import CLIController, _coerce_config_values
+from opendatasci._tui.config.secrets import load_secrets, save_secret_values
+from opendatasci._tui.config.settings import load_settings, save_settings_values
+from opendatasci._tui.controller import CLIController, updated_config
 from opendatasci._tui.screens.config_screen import ConfigScreen
 from opendatasci._tui.screens.setup_screen import SetupScreen
 from opendatasci._tui.screens.startup_wizard_screen import StartupWizardScreen
 from opendatasci._tui.style import theme as _theme
+from opendatasci._utils.system_dependency_utils import build_linux_install_command
 from opendatasci._utils.version import package_version
-from opendatasci.configs import OpenDataSciConfig
-from opendatasci.models.providers import Provider
+from opendatasci.configs import DESKTOP_SETTINGS, ENV_PREFIX, OpenDataSciConfig
+from opendatasci.entities.mcp import MCPServerSpec
+from opendatasci.entities.providers import PROVIDER_SPECS, Provider, RequiredField
 from opendatasci.python_env.base import BasePythonEnv
 from opendatasci.python_env.desktop import create_desktop_python_env
 from opendatasci.sandbox.desktop import (
     build_auto_install_command,
     get_system_dependency_status,
 )
-from opendatasci.tools.mcp import MCPServerSpec
 
 logger = logging.getLogger(__name__)
+
+_WELCOME = (
+    "Welcome to OpenDataSci!\n\n"
+    "It looks like this is your first time here, so let's go through a quick setup together. "
+    "It should take less than 5 minutes.\n\n"
+    "Are you ready?"
+)
 
 _DEEP_LEARNING_LEAF = ConfigLeaf(
     field="deep_learning",
     static_options=[
-        ConfigOption("false", "Core libraries only (recommended)", "pandas, scikit-learn, ..."),
+        ConfigOption("false", "No (recommended)", "Covers most data science work"),
         ConfigOption(
             "true",
-            "Core libraries and deep learning",
-            "adds PyTorch, JAX: several GB, uses your GPU",
+            "Yes",
+            "Adds PyTorch and JAX, a download of several GB",
         ),
     ],
 )
-
-
-def _display_path(path: Path) -> str:
-    """*path*, under ``~`` when it is in the home directory."""
-    try:
-        return str(Path("~") / path.relative_to(Path.home()))
-    except ValueError:
-        return str(path)
 
 
 def _apply_global_config_fallback(kwargs: dict[str, object], global_cfg: dict[str, object]) -> None:
@@ -99,10 +100,13 @@ def _apply_global_config_fallback(kwargs: dict[str, object], global_cfg: dict[st
     for field_name, value in global_cfg.items():
         if field_name in kwargs:
             continue
-        model_field = OpenDataSciConfig.model_fields.get(field_name)
-        if model_field is None:
+        if field_name in DESKTOP_SETTINGS:
+            env_name = ENV_PREFIX + field_name.upper()
+        elif field_name in OpenDataSciConfig.model_fields:
+            env_name = OpenDataSciConfig.env_name(field_name)
+        else:
             continue
-        if model_field.alias and os.environ.get(model_field.alias):
+        if os.environ.get(env_name):
             continue
         kwargs[field_name] = value
 
@@ -126,6 +130,7 @@ class OpenDataSciApp(App[None]):
         missing_selection: list[str] | None = None,
         create_python_env: Callable[[bool], BasePythonEnv] | None = None,
         show_tool_calls: bool = False,
+        first_launch: bool = False,
     ) -> None:
         super().__init__()
         self._initial_datasci_config = datasci_config
@@ -140,6 +145,7 @@ class OpenDataSciApp(App[None]):
             show_tool_calls=show_tool_calls,
         )
         self._missing_selection = missing_selection or []
+        self._first_launch = first_launch
 
     def get_css_variables(self) -> dict[str, str]:
         """Expose the active theme palette as $ods-* CSS variables.
@@ -165,7 +171,7 @@ class OpenDataSciApp(App[None]):
     async def on_mount(self) -> None:
         self._quit_requested = False
         self._quit_timer: Timer | None = None
-        self.query_one("#user-input", Input).focus()
+        self.query_one("#user-input", SmartInput).focus()
         await self._prepare_setup()
         staged = self._initial_staged
         if self._install_packages or self._build_python_env or self._wizard_steps(staged):
@@ -187,20 +193,19 @@ class OpenDataSciApp(App[None]):
         self._install_packages = (
             self._dependency_status.supported and not self._dependency_status.satisfied
         )
+        # Installed along with the rest of the setup, but no reason by itself to
+        # set up: without it, only copy and paste may not work.
+        self._clipboard_package = system_clipboard.missing_package()
         self._build_python_env = (
             self._create_python_env is not None
-            and not await self._create_python_env(config.deep_learning).is_ready()
+            and not await self._create_python_env(config.desktop.deep_learning).is_ready()
         )
         # Ask only when the user never chose (config file, env var or saved setting).
         self._ask_deep_learning = (
-            self._build_python_env and "deep_learning" not in config.model_fields_set
+            self._build_python_env and "deep_learning" not in config.desktop.model_fields_set
         )
         staged = build_initial_values(config, _theme.active_name)
-        staged["deep_learning"] = "true" if config.deep_learning else "false"
-        for required in PROVIDER_REQUIRED_FIELDS.values():
-            for field in required:
-                if field.default is not None:
-                    staged.setdefault(field.field, field.default)
+        staged["deep_learning"] = "true" if config.desktop.deep_learning else "false"
         self._initial_staged = staged
 
     def _open_wizard(self, staged: dict[str, str], *, at_summary: bool = False) -> None:
@@ -208,90 +213,109 @@ class OpenDataSciApp(App[None]):
             StartupWizardScreen(
                 self._wizard_steps,
                 staged,
-                summary=self._setup_summary,
+                summary=self._setup_summary(),
+                welcome=_WELCOME if self._first_launch else None,
                 on_confirm=self._on_setup_confirmed,
                 at_summary=at_summary,
             )
         )
-
-    def _selection_steps(self) -> list[tuple[str, ConfigLeaf]]:
-        """The theme and whichever provider/model fields weren't already
-        resolved via --config/env/persisted settings (see
-        ``compute_missing_selection_fields``)."""
-        steps: list[tuple[str, ConfigLeaf]] = []
-        if "theme" in self._missing_selection:
-            steps.append(("Theme", build_theme_leaf()))
-        if "provider" in self._missing_selection:
-            steps.append(("Provider", build_provider_leaf("provider", "model")))
-        if "model" in self._missing_selection:
-            steps.append(("Model", build_model_leaf("model", "provider")))
-        if "secondary_provider" in self._missing_selection:
-            steps.append(
-                ("Secondary provider", build_provider_leaf("secondary_provider", "secondary_model"))
-            )
-        if "secondary_model" in self._missing_selection:
-            steps.append(
-                ("Secondary model", build_model_leaf("secondary_model", "secondary_provider"))
-            )
-        return steps
 
     def _credential_fields(self, staged: dict[str, str]) -> list[RequiredField]:
         """The API keys and settings the chosen providers need that aren't known yet."""
         providers = [Provider(staged["provider"]), Provider(staged["secondary_provider"])]
         return compute_missing_fields(providers, {}, self._secrets)
 
-    def _wizard_steps(self, staged: dict[str, str]) -> list[tuple[str, ConfigLeaf]]:
-        steps = self._selection_steps()
-        steps += [
-            (
-                field.label,
-                ConfigLeaf(field=field.field, secret=field.secret, text_placeholder=field.label),
+    def _wizard_steps(self, staged: dict[str, str]) -> list[tuple[str, list[ConfigLeaf]]]:
+        """The theme, whichever provider/model choices weren't already made (see
+        ``compute_missing_selection_fields``), and what the chosen providers need.
+        A provider's settings come before its model, which its server may list; those
+        to type in share a page."""
+        missing = self._missing_selection
+        asked: set[str] = set()
+
+        def settings_of(provider_field: str) -> list[tuple[str, list[ConfigLeaf]]]:
+            fields = [
+                field
+                for field in compute_missing_fields(
+                    [Provider(staged[provider_field])], {}, self._secrets
+                )
+                if field.field not in asked
+            ]
+            asked.update(field.field for field in fields)
+            steps = [
+                (f"Choose your {field.label}", [build_onboarding_leaf(field)])
+                for field in fields
+                if field.choices
+            ]
+            typed = [field for field in fields if not field.choices]
+            if typed:
+                label = PROVIDER_SPECS[Provider(staged[provider_field])].label
+                what = typed[0].label if len(typed) == 1 else f"{label} details"
+                steps.append((f"Enter your {what}", [build_onboarding_leaf(f) for f in typed]))
+            return steps
+
+        steps: list[tuple[str, list[ConfigLeaf]]] = []
+        if "theme" in missing:
+            steps.append(("Choose a theme", [build_theme_leaf()]))
+        if "provider" in missing:
+            steps.append(("Choose your AI provider", [build_provider_leaf("provider", "model")]))
+        steps += settings_of("provider")
+        if "model" in missing:
+            steps.append(("Choose a model", [build_model_leaf("model", "provider")]))
+        if "secondary_provider" in missing:
+            steps.append(
+                (
+                    "Choose a provider for small tasks",
+                    [build_provider_leaf("secondary_provider", "secondary_model")],
+                )
             )
-            for field in self._credential_fields(staged)
-        ]
+        steps += settings_of("secondary_provider")
+        if "secondary_model" in missing:
+            steps.append(
+                (
+                    "Choose a model for small tasks",
+                    [build_model_leaf("secondary_model", "secondary_provider")],
+                )
+            )
         if self._ask_deep_learning:
-            steps.append(("Deep learning", _DEEP_LEARNING_LEAF))
+            steps.append(("Will you use deep learning?", [_DEEP_LEARNING_LEAF]))
         return steps
 
     def _choices_to_save(self, staged: dict[str, str]) -> tuple[dict[str, object], dict[str, str]]:
         """The settings and the secrets the wizard asked for, as they will be saved."""
-        secret_fields = {field.field for field in self._credential_fields(staged)}
+        secret_fields = {field.field: field for field in self._credential_fields(staged)}
         settings: dict[str, object] = {}
         secrets: dict[str, str] = {}
-        for _title, leaf in self._wizard_steps(staged):
+        for leaf in (leaf for _prompt, leaves in self._wizard_steps(staged) for leaf in leaves):
             if leaf.field in secret_fields:
-                secrets[leaf.field] = staged[leaf.field]
+                if staged[leaf.field] or not secret_fields[leaf.field].optional:
+                    secrets[leaf.field] = staged[leaf.field]
             elif leaf.field == "deep_learning":
                 settings[leaf.field] = staged[leaf.field] == "true"
             else:
                 settings[leaf.field] = staged[leaf.field]
         return settings, secrets
 
-    def _setup_summary(self, staged: dict[str, str]) -> list[str]:
-        """What the setup will do, for the wizard's last page."""
-        lines = []
+    def _setup_summary(self) -> str:
+        """A short, friendly word on what happens next, for the wizard's last page.
+
+        Only what the user will notice: the wait, a password prompt and something
+        to do by hand. The details are in the README.
+        """
+        commands = []
         if self._install_packages:
-            status = self._dependency_status
-            argv = build_auto_install_command(status.platform)
-            if argv is None:
-                lines.append(
-                    f"Show you how to install {status.description}, which the sandbox needs"
-                )
-            else:
-                password = " (sudo asks for your password)" if argv[0] == "sudo" else ""
-                lines.append(f"Install {status.description}: {' '.join(argv)}{password}")
-        if self._build_python_env:
-            deep_learning = " with deep learning" if staged["deep_learning"] == "true" else ""
-            lines.append(
-                f"Set up the Python environment for the agent's code{deep_learning}: a few minutes"
-            )
-        settings, secrets = self._choices_to_save(staged)
-        if settings:
-            lines.append(f"Save your choices in {_display_path(SETTINGS_PATH)}")
-        if secrets:
-            lines.append(f"Save your API keys and credentials in {_display_path(SECRETS_PATH)}")
-        lines.append("Start OpenDataSci")
-        return lines
+            commands.append(build_auto_install_command(self._dependency_status.platform))
+        if self._clipboard_package is not None:
+            commands.append(build_linux_install_command([self._clipboard_package]))
+
+        sentences = ["That's all we need!"]
+        if commands or self._build_python_env:
+            sentences.append("We'll set everything up for you, which can take a few minutes.")
+        if any(argv is not None and argv[0] == "sudo" for argv in commands):
+            sentences.append("You may be asked for your password.")
+        if None in commands:
+            sentences.append("We'll show you how to install one part yourself.")
+        return " ".join(sentences)
 
     def _on_setup_confirmed(self, staged: dict[str, str]) -> None:
         python_env = None
@@ -301,6 +325,7 @@ class OpenDataSciApp(App[None]):
         self.push_screen(
             SetupScreen(
                 install_system_packages=self._install_packages,
+                clipboard_package=self._clipboard_package,
                 python_env=python_env,
                 on_done=lambda: self._finish_setup(staged),
                 on_back=lambda: self._back_to_wizard(staged),
@@ -324,7 +349,7 @@ class OpenDataSciApp(App[None]):
         )
         if "deep_learning" in settings:
             self._controller.set_deep_learning(staged["deep_learning"] == "true")
-        self.query_one("#user-input", Input).focus()
+        self.query_one("#user-input", SmartInput).focus()
         self._boot()
 
     async def on_unmount(self) -> None:
@@ -353,8 +378,8 @@ class OpenDataSciApp(App[None]):
     def add_task_block(self, communication: str, task_summaries: list[str]) -> ToolCallBlock:
         return self.query_one(ChatPane).add_task_block(communication, task_summaries)
 
-    def add_thinking_block(self) -> ThinkingBlock:
-        return self.query_one(ChatPane).add_thinking_block()
+    def add_activity(self, label: str) -> ActivityLine:
+        return self.query_one(ChatPane).add_activity(label)
 
     def clear_messages(self) -> None:
         self.query_one(ChatPane).clear_messages()
@@ -381,20 +406,14 @@ class OpenDataSciApp(App[None]):
                 self.notify, f"Couldn't open the file manager: {exc}", severity="error"
             )
 
-    def set_file_count(self, description: str) -> None:
-        self.query_one(AppHeader).set_file_count(description)
-
     def set_background_tasks(self, description: str) -> None:
         self.query_one(AppHeader).set_background_tasks(description)
-
-    def set_model_info(self, description: str) -> None:
-        self.query_one(AppHeader).set_model_info(description)
 
     def show_workspace_panel(self, files: list[str]) -> None:
         self.query_one(ChatPane).show_workspace_panel(files)
 
-    def show_approval_prompt(self, description: str, heads_up: str) -> None:
-        self.query_one(ChatPane).show_approval_prompt(description, heads_up)
+    def show_approval_prompt(self, command: str, description: str, heads_up: str) -> None:
+        self.query_one(ChatPane).show_approval_prompt(command, description, heads_up)
 
     def show_attachment(self, label: str) -> None:
         self.query_one(ChatPane).show_attachment(label)
@@ -426,16 +445,16 @@ class OpenDataSciApp(App[None]):
         self.workers.cancel_group(self, "agent")
 
     def set_input_placeholder(self, text: str) -> None:
-        self.query_one("#user-input", Input).placeholder = text
+        self.query_one("#user-input", SmartInput).placeholder = text
 
     def add_input_class(self, cls: str) -> None:
-        self.query_one("#user-input", Input).add_class(cls)
+        self.query_one("#user-input", SmartInput).add_class(cls)
 
     def remove_input_class(self, cls: str) -> None:
-        self.query_one("#user-input", Input).remove_class(cls)
+        self.query_one("#user-input", SmartInput).remove_class(cls)
 
     def set_input_value(self, value: str, cursor: int | None = None) -> None:
-        inp = self.query_one("#user-input", Input)
+        inp = self.query_one("#user-input", SmartInput)
         inp.value = value
         if cursor is not None:
             inp.cursor_position = cursor
@@ -448,6 +467,25 @@ class OpenDataSciApp(App[None]):
 
     # ── Event handlers ────────────────────────────────────────────────────────
 
+    def copy_to_clipboard(self, text: str) -> None:
+        """Copy through the terminal and through the desktop's clipboard tool too,
+        since some terminals (GNOME's, built on VTE) ignore the terminal's way."""
+        super().copy_to_clipboard(text)
+        if system_clipboard.copy(text):
+            self.notify("Copied", timeout=2)
+        elif package := system_clipboard.missing_package():
+            self.notify(
+                f"Copied, if your terminal allows it. Install {package} to be sure it does.",
+                severity="warning",
+                timeout=6,
+            )
+
+    @property
+    def clipboard(self) -> str:
+        """What Ctrl+V pastes: the system clipboard, else what was last copied here."""
+        pasted = system_clipboard.paste()
+        return self._clipboard if pasted is None else pasted
+
     def on_text_selected(self, event: events.TextSelected) -> None:
         """Copy text selected with the mouse once the button is released."""
         selected = self.screen.get_selected_text()
@@ -458,12 +496,12 @@ class OpenDataSciApp(App[None]):
     def on_paste_attachment(self, event: SmartInput.Pasted) -> None:
         self._controller.on_paste(event._text)
 
-    @on(Input.Changed, "#user-input")
-    def on_input_changed(self, event: Input.Changed) -> None:
-        self._controller.on_input_changed(event.value)
+    @on(SmartInput.Changed, "#user-input")
+    def on_input_changed(self, event: SmartInput.Changed) -> None:
+        self._controller.on_input_changed(event.text_area.text)
 
-    @on(Input.Submitted, "#user-input")
-    async def on_submit(self, event: Input.Submitted) -> None:
+    @on(SmartInput.Submitted)
+    async def on_submit(self, event: SmartInput.Submitted) -> None:
         if self._controller.accept_completion():
             # A completion popup was active: Enter confirms the selection
             # (already written into the input text) instead of sending it.
@@ -471,38 +509,32 @@ class OpenDataSciApp(App[None]):
         raw = event.value.strip()
         if raw:
             self.query_one("#user-input", SmartInput).push_history(raw)
-        self.query_one("#user-input", Input).value = ""
+        self.query_one("#user-input", SmartInput).value = ""
         action, query = await self._controller.on_submit(raw)
         if action is SubmitAction.RUN:
             self._run_agent(query)
         elif action is SubmitAction.RESUME_INPUT:
             self._resume_with_input(query)
+        elif action is SubmitAction.COMPACT:
+            self._compact(query)
         elif action is SubmitAction.QUIT:
             self.exit()
+        elif self._controller.awaiting_approval:
+            self.query_one(ChatPane).focus_approval_prompt()
 
     @on(CommandApprovalPrompt.Decision)
     async def on_approval_decision(self, event: CommandApprovalPrompt.Decision) -> None:
-        self.query_one("#user-input", Input).focus()
+        self.query_one("#user-input", SmartInput).focus()
         self._resume_with_approval(event.approved)
 
-    @on(events.Key)
-    def on_input_key(self, event: events.Key) -> None:
-        if event.key not in {"up", "down"}:
-            return
-        inp = self.query_one("#user-input", Input)
-        if self.focused is not inp:
-            return
-        direction = 1 if event.key == "down" else -1
+    @on(SmartInput.VerticalMove)
+    def on_input_vertical_move(self, event: SmartInput.VerticalMove) -> None:
+        inp = self.query_one("#user-input", SmartInput)
         if self._controller.has_completion_matches:
-            if self._controller.cycle_completion(inp.value, direction=direction):
-                event.stop()
-                event.prevent_default()
-        else:
-            self._controller.suppress_next_input_change()  # value update fires Input.Changed
-            if self.query_one("#user-input", SmartInput).navigate_history(direction):
-                event.stop()
-                event.prevent_default()
-            else:
+            self._controller.cycle_completion(inp.value, direction=event.direction)
+        elif not inp.move_cursor_row(event.direction):
+            self._controller.suppress_next_input_change()  # value update fires SmartInput.Changed
+            if not inp.navigate_history(event.direction):
                 self._controller.cancel_input_change_suppression()
 
     # ── @work wrappers ────────────────────────────────────────────────────────
@@ -523,9 +555,13 @@ class OpenDataSciApp(App[None]):
     async def _resume_with_approval(self, approved: bool) -> None:
         await self._controller.resume_with_approval(approved)
 
-    @work
-    async def _compact(self) -> None:
-        await self._controller.compact()
+    @work(exclusive=True, group="agent", exit_on_error=False)
+    async def _send_queued(self) -> None:
+        await self._controller.send_queued()
+
+    @work(exclusive=True, group="agent", exit_on_error=False)
+    async def _compact(self, instructions: str) -> None:
+        await self._controller.compact(instructions)
 
     # ── Action handlers ───────────────────────────────────────────────────────
 
@@ -536,7 +572,7 @@ class OpenDataSciApp(App[None]):
         if self._controller.agent_running:
             # While a turn is running, Ctrl+C means "stop the agent" (same as
             # /stop). Quitting remains a deliberate double-press while idle.
-            await self._controller.stop_agent()
+            await self._stop_agent()
             return
         if self._quit_requested:
             self.exit()
@@ -547,15 +583,16 @@ class OpenDataSciApp(App[None]):
             self._quit_timer.stop()
         self._quit_timer = self.set_timer(3, self._reset_quit_request)
 
+    async def _stop_agent(self) -> None:
+        await self._controller.stop_agent()
+        self._send_queued()
+
     def _reset_quit_request(self) -> None:
         self._quit_requested = False
         self._quit_timer = None
 
     async def action_clear_conv(self) -> None:
         await self._controller.clear_conv()
-
-    def action_compact(self) -> None:
-        self._compact()
 
     async def action_focus_input(self) -> None:
         had_completion = self._controller.has_completion_matches
@@ -568,13 +605,17 @@ class OpenDataSciApp(App[None]):
                 self._resume_with_input(resume_input)
         elif not had_completion and not had_paste and self._controller.agent_running:
             # A bare Esc during a turn stops the agent, mirroring Ctrl+C.
-            await self._controller.stop_agent()
-        self.query_one("#user-input", Input).focus()
+            await self._stop_agent()
+        self.query_one("#user-input", SmartInput).focus()
 
     @on(SmartInput.TabComplete)
     def on_smart_input_tab_complete(self, event: SmartInput.TabComplete) -> None:
-        inp = self.query_one("#user-input", Input)
-        if not self._controller.cycle_completion(inp.value, direction=event._direction):
+        inp = self.query_one("#user-input", SmartInput)
+        if self._controller.cycle_completion(inp.value, direction=event._direction):
+            return
+        if self._controller.awaiting_approval:
+            self.query_one(ChatPane).focus_approval_prompt()
+        else:
             self.action_focus_next()
 
 
@@ -630,20 +671,26 @@ Examples:
         _tips.set_enabled(settings["tips"] == "on")
 
     if args.config:
-        datasci_config = OpenDataSciConfig.from_yaml(args.config)
+        try:
+            datasci_config = OpenDataSciConfig.from_yaml(args.config)
+        except ValueError as exc:
+            sys.exit(f"Invalid config file {args.config}: {exc}")
         yaml_data = _load_yaml_dict(args.config)
     else:
         datasci_config = OpenDataSciConfig()
         yaml_data = {}
 
     # Saved settings fill in only what the --config file leaves unset.
-    saved = {k: v for k, v in {**secrets, **settings}.items() if k not in yaml_data}
+    desktop_data = yaml_data.get("desktop")
+    in_file = set(yaml_data)
+    if isinstance(desktop_data, dict):
+        in_file |= {name for name, field in DESKTOP_SETTINGS.items() if field in desktop_data}
+    saved = {k: v for k, v in {**secrets, **settings}.items() if k not in in_file}
     overrides: dict[str, object] = {}
     _apply_global_config_fallback(overrides, saved)
-    overrides, coerce_error = _coerce_config_values(overrides)
-    if coerce_error is not None:
-        logger.warning("Dropping invalid persisted config value: %s", coerce_error)
-    datasci_config = datasci_config.model_copy(update=overrides)
+    datasci_config, error = updated_config(datasci_config, overrides)
+    if error is not None:
+        logger.warning("Dropping invalid persisted config value: %s", error)
 
     missing_selection = compute_missing_selection_fields(yaml_data, settings)
     if "theme" not in settings:
@@ -659,6 +706,9 @@ Examples:
             deep_learning=deep_learning
         ),
         show_tool_calls=settings.get("show_tool_calls") is True,
+        # Not whether ~/.opendatasci exists: a sandbox's cache or an interrupted
+        # setup creates it too, and only a finished setup saves settings.
+        first_launch=not settings,
     ).run()
 
 

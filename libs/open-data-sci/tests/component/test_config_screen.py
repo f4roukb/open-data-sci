@@ -5,6 +5,8 @@ their row: Enter sets the value, Escape puts the original back. Nothing is
 applied until the panel is left and the user picks "Save changes".
 """
 
+from unittest.mock import AsyncMock
+
 from textual.app import App
 from textual.screen import Screen
 from textual.widgets import Input, ListItem, OptionList, Static
@@ -12,7 +14,9 @@ from textual.widgets import Input, ListItem, OptionList, Static
 from opendatasci._tui.config.config_tree import ConfigLeaf, ConfigNode, ConfigOption
 from opendatasci._tui.screens.config_screen import ConfigScreen
 from opendatasci._tui.style import theme
-from opendatasci.tools.mcp import MCPServerSpec
+from opendatasci.entities.mcp import MCPServerSpec
+from opendatasci.entities.modes import AgentMode
+from opendatasci.entities.providers import ModelListUnavailableError
 
 
 class Host(App[None]):
@@ -342,6 +346,7 @@ _MCP_TREE = ConfigNode(
     ],
 )
 _ALL_MODES = [
+    "Available to: Agent",
     "[x] Execution mode",
     "[x] Plan mode",
     "[x] Self-review mode",
@@ -377,19 +382,62 @@ class TestServerAgenticModes:
         h = McpHarness()
         async with h.app.run_test() as pilot:
             await pilot.pause()
-            await _press(pilot, "enter", *["down"] * 4, "enter")
-            assert h.options()[4] == "[ ] Computer use mode"
+            await _press(pilot, "enter", *["down"] * 5, "enter")
+            assert h.options()[5] == "[ ] Computer use mode"
             await _press(pilot, "escape")
             assert h.options()[0].endswith("· not in: Computer use mode[/dim]")
             await _press(pilot, "escape", "escape", "enter")  # leave, then Save changes
             [[saved]] = h.applied_servers
             assert saved == MCPServerSpec(
-                name="srv", url="http://srv", enable_in_computer_use_mode=False
+                name="srv", url="http://srv", modes=frozenset(AgentMode) - {AgentMode.COMPUTER_USE}
             )
+
+    async def test_who_a_server_is_for_is_saved(self) -> None:
+        h = McpHarness()
+        async with h.app.run_test() as pilot:
+            await pilot.pause()
+            await _press(pilot, "enter", "enter")
+            assert h.options()[0] == "Available to: Workers"
+            await _press(pilot, "enter")
+            assert h.options()[0] == "Available to: Agent and workers"
+            await _press(pilot, "enter")
+            assert h.options()[0] == "Available to: Agent"
+            await _press(pilot, "enter", "escape")
+            assert h.options()[0].endswith("· for: Workers[/dim]")
+            await _press(pilot, "escape", "escape", "enter")  # leave, then Save changes
+            [[saved]] = h.applied_servers
+            assert saved == MCPServerSpec(name="srv", url="http://srv", available_to="workers")
 
     async def test_a_server_can_still_be_removed(self) -> None:
         h = McpHarness()
         async with h.app.run_test() as pilot:
             await pilot.pause()
-            await _press(pilot, "enter", *["down"] * 5, "enter")
+            await _press(pilot, "enter", *["down"] * 6, "enter")
             assert h.options() == ["+ Load from config file", "+ Add manually"]
+
+
+class TestUnlistedChoices:
+    async def test_a_choice_whose_list_cannot_be_had_says_why(self) -> None:
+        def unlisted(staged: dict[str, str]) -> list[ConfigOption]:
+            raise ModelListUnavailableError("Nothing answers at http://localhost:8000/v1")
+
+        tree = ConfigNode(
+            key="root",
+            label="Configure",
+            children=[
+                ConfigNode(
+                    key="model",
+                    label="Model",
+                    leaf=ConfigLeaf(field="model", options_provider=unlisted),
+                )
+            ],
+        )
+        screen = ConfigScreen(tree, {"model": "old"}, [], AsyncMock(return_value=None))
+        app = Host(screen)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await _press(pilot, "enter")
+
+            assert screen.query(Input)  # typed in its row
+            breadcrumb = str(screen.query_one("#config-breadcrumb", Static).render())
+            assert "Nothing answers at http://localhost:8000/v1" in breadcrumb

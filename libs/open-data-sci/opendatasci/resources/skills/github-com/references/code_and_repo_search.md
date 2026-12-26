@@ -1,7 +1,8 @@
-# github.com — Code & Repo Search via `gh`
+# github.com — Code & Repo Search
 
-- `gh search --help` (and `--help` on `code`/`repos`/`issues` beneath it) is the source of truth for available filters — treat any specific flag as a starting guess to verify, not a fact to memorize, since search filters are among the parts of `gh` most likely to gain or rename options over time
-- `gh search code` finds real-world usage examples across all public repos — the fastest way to see how a library or API is actually called in practice, rather than inferring usage from docs alone
-- `gh search repos` finds reference implementations for a paper, technique, or SOTA result — pair with the `arxiv-org`/`paperswithcode-com` skills when the paper itself links to no code, or the linked repo has gone stale
-- `gh search issues` without scoping to one repo searches across all of GitHub — useful for confirming whether a symptom is a widespread dependency-compatibility issue rather than specific to the one project being debugged
-- Results default to a relevance/popularity ranking; narrowing by language, recency, or star count (exact flag names via `--help`) before reading results avoids wading through abandoned or toy repos that happen to match the query text
+- GitHub's search syntax (qualifiers such as `language:`, `stars:>`, `pushed:>`, `in:readme`) is documented in its search reference — treat any specific qualifier as a starting guess to verify, not a fact to memorize
+- `GET https://api.github.com/search/repositories?q={terms}+language:python&sort=stars` finds reference implementations for a paper, technique, or SOTA result — pair with the `arxiv-org`/`paperswithcode-com` skills when the paper itself links to no code, or the linked repo has gone stale
+- Narrowing by language, recency (`pushed:>2025-01-01`) or star count before reading results avoids wading through abandoned or toy repos that happen to match the query text
+- `GET /search/code?q={terms}+language:python` finds real-world usage examples across public repos — the fastest way to see how a library or API is actually called in practice — but only with credentials: if `fetch_url` isn't authenticated on `api.github.com`, search repositories instead and read their code
+- `GET /search/issues?q={terms}` without a `repo:` qualifier searches across all of GitHub — useful for confirming whether a symptom is a widespread dependency-compatibility issue rather than specific to the one project being debugged
+- Search allows few requests a minute: write one precise query rather than many broad ones

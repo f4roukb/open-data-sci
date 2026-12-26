@@ -1,6 +1,8 @@
 """Unit tests for opendatasci._utils.fs_utils."""
 
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -10,6 +12,10 @@ from opendatasci._utils.fs_utils import (
     _corridor_deny_paths,
     _is_within,
     find_maybe_sensitive_paths,
+    new_session_temp_dir,
+    opendatasci_temp_dir,
+    session_temp_dir,
+    sessions_temp_dirs,
 )
 
 
@@ -189,46 +195,123 @@ class TestFindMaybeSensitivePaths:
         assert not any(fs_utils._is_within(path, str(env.resolve())) for path in denied)
         assert os.path.realpath(str(secrets)) in denied
 
+    def test_the_interpreter_a_python_env_was_created_from_stays_readable(
+        self, _fake_home: Path
+    ) -> None:
+        # uv links the environment's python to a folder that is itself a link:
+        # default/bin/python -> cpython-3.12/bin/python3.12, cpython-3.12 -> cpython-3.12.1.
+        # The host runs on another interpreter.
+        installs = _fake_home / ".local" / "share" / "uv" / "python"
+        base = installs / "cpython-3.12.1"
+        (base / "bin").mkdir(parents=True)
+        (base / "bin" / "python3.12").touch()
+        minor = installs / "cpython-3.12"
+        minor.symlink_to(base)
+        other = installs / "cpython-3.13.0"
+        other.mkdir()
+        keyrings = _fake_home / ".local" / "share" / "keyrings"
+        keyrings.mkdir()
+        env_bin = _fake_home / ".opendatasci" / "pyenvs" / "default" / "bin"
+        env_bin.mkdir(parents=True)
+        (env_bin / "python").symlink_to(minor / "bin" / "python3.12")
+
+        denied = find_maybe_sensitive_paths(env_bin / "python")
+
+        for needed in (env_bin / "python", minor, base / "bin" / "python3.12"):
+            assert not any(fs_utils._is_within(path, str(needed)) for path in denied), needed
+        assert str(other) in denied
+        assert str(keyrings) in denied
+
+    def test_folders_given_as_readable_stay_readable_under_a_dotdir(self, _fake_home: Path) -> None:
+        # The sandbox's own caches live in ~/.opendatasci/cache, next to secrets.
+        cache = _fake_home / ".opendatasci" / "cache"
+        cache.mkdir(parents=True)
+        secrets = _fake_home / ".opendatasci" / "secrets"
+        secrets.mkdir()
+
+        denied = find_maybe_sensitive_paths(readable=[cache])
+
+        assert not any(fs_utils._is_within(path, str(cache.resolve())) for path in denied)
+        assert os.path.realpath(str(secrets)) in denied
+
+
+class TestSandboxCacheDir:
+    def test_is_under_the_users_opendatasci_folder(self) -> None:
+        from opendatasci._utils.fs_utils import opendatasci_home_dir, sandbox_cache_dir
+
+        assert sandbox_cache_dir() == opendatasci_home_dir() / "cache"
+
+
+@pytest.fixture
+def system_tmp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+    return tmp_path
+
+
+def _mode(path: Path) -> int:
+    return path.stat().st_mode & 0o777
+
 
 class TestOpendatasciTempDir:
-    def test_is_opendatasci_under_the_system_temp_dir(self) -> None:
-        import tempfile
-
-        from opendatasci._utils.fs_utils import opendatasci_temp_dir
-
+    def test_is_the_users_own(self, system_tmp: Path) -> None:
         path = opendatasci_temp_dir()
-        assert path == Path(tempfile.gettempdir()) / "opendatasci"
-        assert path.is_dir()
+        assert path == system_tmp / f"opendatasci-{os.getuid()}"
+        assert _mode(path) == 0o700
+
+    def test_a_folder_open_to_others_is_closed(self, system_tmp: Path) -> None:
+        (system_tmp / f"opendatasci-{os.getuid()}").mkdir(mode=0o755)
+        assert _mode(opendatasci_temp_dir()) == 0o700
+
+    def test_refuses_a_link_planted_by_another_user(self, system_tmp: Path) -> None:
+        (system_tmp / "elsewhere").mkdir()
+        (system_tmp / f"opendatasci-{os.getuid()}").symlink_to(system_tmp / "elsewhere")
+        with pytest.raises(PermissionError):
+            opendatasci_temp_dir()
 
 
-class TestDesktopSessionTempDir:
-    def test_is_named_after_the_desktop_session_id(self) -> None:
-        import tempfile
+class TestSessionTempDir:
+    def test_is_named_after_the_session_and_private(self, system_tmp: Path) -> None:
+        path = session_temp_dir("s1")
+        assert path == system_tmp / "opendatasci-s1"
+        assert _mode(path) == 0o700
+        assert session_temp_dir("s1") == path
 
-        from opendatasci._utils.fs_utils import desktop_session_id, desktop_session_temp_dir
-
-        path = desktop_session_temp_dir()
-        assert path == Path(tempfile.gettempdir()) / f"opendatasci-{desktop_session_id()}"
-        assert path.is_dir()
-
-    def test_id_is_8_hex_characters_fixed_for_the_process(self) -> None:
-        from opendatasci._utils.fs_utils import desktop_session_id
-
-        assert len(desktop_session_id()) == 8
-        int(desktop_session_id(), 16)
-        assert desktop_session_id() == desktop_session_id()
-
-    def test_another_process_gets_another_folder(self) -> None:
-        import subprocess
-        import sys
-
-        from opendatasci._utils.fs_utils import desktop_session_temp_dir
-
-        code = "from opendatasci._utils.fs_utils import desktop_session_temp_dir as d; print(d())"
+    def test_another_process_gets_the_same_folder(self, system_tmp: Path) -> None:
+        # So a later process resumes the session where it was saved.
+        code = "from opendatasci._utils.fs_utils import session_temp_dir as d; print(d('s'))"
         other = subprocess.run(
-            [sys.executable, "-c", code], capture_output=True, text=True, check=True
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            check=True,
+            env={**os.environ, "TMPDIR": str(system_tmp)},
         ).stdout.strip()
-        assert Path(other) != desktop_session_temp_dir()
+        assert Path(other) == session_temp_dir("s")
+
+    @pytest.mark.parametrize(
+        "session_id", ["../../etc", "/etc", "..", ".", "", "a/b", "a b", str(os.getuid())]
+    )
+    def test_refuses_an_id_that_is_not_a_plain_name(
+        self, system_tmp: Path, session_id: str
+    ) -> None:
+        # The uid's folder is the user's own, shared by every session.
+        with pytest.raises(ValueError):
+            session_temp_dir(session_id)
+
+    def test_refuses_a_link_planted_by_another_user(self, system_tmp: Path) -> None:
+        (system_tmp / "elsewhere").mkdir()
+        (system_tmp / "opendatasci-s1").symlink_to(system_tmp / "elsewhere")
+        with pytest.raises(PermissionError):
+            session_temp_dir("s1")
+
+
+class TestSessionsTempDirs:
+    def test_every_sessions_folder_but_the_users_own(self, system_tmp: Path) -> None:
+        opendatasci_temp_dir()
+        (system_tmp / "opendatasci-not-a-folder").write_text("")
+        (system_tmp / "unrelated").mkdir()
+        sessions = {session_temp_dir("a"), session_temp_dir("b"), new_session_temp_dir()}
+        assert set(sessions_temp_dirs()) == sessions
 
 
 class TestAtomicWrite:

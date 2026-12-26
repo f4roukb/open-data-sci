@@ -21,6 +21,8 @@ from botocore.credentials import (
 
 from opendatasci._utils.aws_utils import aws_client
 
+__all__ = ["assume_role_session"]
+
 
 def assume_role_session(
     role_arn: str,

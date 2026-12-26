@@ -9,9 +9,12 @@ from typing import Any
 
 from langchain_core.language_models import BaseChatModel
 
+from opendatasci._utils.import_utils import import_function
+from opendatasci._utils.package_extras_utils import install_command
 from opendatasci.configs import OpenDataSciConfig
+from opendatasci.entities.internal_calls import INTERNAL_CALL_TAG
+from opendatasci.entities.providers import PROVIDER_SPECS, Provider
 from opendatasci.models._rejections import API_REJECTION_LOGGER, is_transient_error
-from opendatasci.models.providers import Provider
 
 _LOG = logging.getLogger(__name__)
 
@@ -19,7 +22,7 @@ _MAX_RETRY_WAIT = 60.0
 _DEFAULT_MAX_ATTEMPTS = 5
 
 
-class _RetryRunnable:
+class RetryRunnable:
     """Wraps a LangChain Runnable, retrying transient errors with exponential backoff."""
 
     def __init__(self, runnable: Any, max_attempts: int = _DEFAULT_MAX_ATTEMPTS) -> None:
@@ -45,13 +48,9 @@ class _RetryRunnable:
                     raise
 
 
-def with_retry(runnable: Any, max_attempts: int = _DEFAULT_MAX_ATTEMPTS) -> _RetryRunnable:
+def with_retry(runnable: Any, max_attempts: int = _DEFAULT_MAX_ATTEMPTS) -> RetryRunnable:
     """Wrap *runnable* so that transient LLM errors are retried with exponential backoff."""
-    return _RetryRunnable(runnable, max_attempts=max_attempts)
-
-
-def _supported_providers() -> str:
-    return ", ".join(f"'{p}'" for p in Provider)
+    return RetryRunnable(runnable, max_attempts=max_attempts)
 
 
 def bind_structured_output(llm: BaseChatModel, schema: type[Any], **kwargs: Any) -> Any:
@@ -84,113 +83,40 @@ def _with_rejection_logging(llm: BaseChatModel) -> BaseChatModel:
     return llm
 
 
+def _create(provider: Provider, config: OpenDataSciConfig, *, secondary: bool) -> BaseChatModel:
+    spec = PROVIDER_SPECS[provider]
+    try:
+        llm = import_function(spec.constructor)(config, secondary=secondary)
+    except ModuleNotFoundError as exc:
+        if spec.extra is None:
+            raise
+        raise ImportError(
+            f"{spec.label} needs {exc.name!r}. Run: {install_command(spec.extra)}"
+        ) from exc
+    return _with_rejection_logging(llm)
+
+
 def create_model(config: OpenDataSciConfig) -> BaseChatModel:
     """Instantiate the primary LLM for the agent and workers.
 
-    Adaptive thinking is enabled for Claude providers (Anthropic, Bedrock).
-    Falls back to the provider's default primary model when none is specified.
     Refusals and rejected API requests are logged as errors.
+
+    Raises:
+        ImportError: If the provider's client isn't installed; it says how to.
     """
-    return _with_rejection_logging(_create_primary(config))
-
-
-def _create_primary(config: OpenDataSciConfig) -> BaseChatModel:
-    match config.provider:
-        case Provider.ANTHROPIC:
-            from opendatasci.models.anthropic import create_anthropic_model as _create
-
-            return _create(config)
-        case Provider.BEDROCK:
-            from opendatasci.models.aws import create_bedrock_model as _create
-
-            return _create(config)
-        case Provider.OPENAI:
-            from opendatasci.models.openai import create_openai_model as _create
-
-            return _create(config)
-        case Provider.GEMINI:
-            from opendatasci.models.google import create_gemini_model as _create
-
-            return _create(config)
-        case Provider.VERTEXAI:
-            from opendatasci.models.google import create_vertexai_model as _create
-
-            return _create(config)
-        case Provider.AZURE:
-            from opendatasci.models.microsoft import create_azure_model as _create
-
-            return _create(config)
-        case Provider.OLLAMA:
-            from opendatasci.models.local import create_ollama_model as _create
-
-            return _create(config)
-        case Provider.OPENAI_COMPATIBLE_SERVER:
-            from opendatasci.models.local import create_openai_compatible_model as _create
-
-            return _create(config)
-
-    raise ValueError(
-        f"Unknown provider '{config.provider}'. Supported providers: {_supported_providers()}."
-    )
+    return _create(config.provider, config, secondary=False)
 
 
 def create_secondary_model(config: OpenDataSciConfig) -> BaseChatModel:
     """Instantiate the secondary (auxiliary) LLM for lightweight tasks such as summarization.
 
-    Reasoning models run at ``medium`` effort, like the primary model. Falls back to the provider's default
-    secondary model when none is specified. Refusals and rejected API requests are logged as
-    errors.
+    It may be another provider's than the primary model: each reads its own
+    credentials. Refusals and rejected API requests are logged as errors. Its calls
+    are tagged as internal, so its output never shows as the agent's.
 
-    When ``config.secondary_provider`` differs from ``config.provider``, a
-    lightweight config copy is used so the secondary model's factory resolves its
-    API key from its own environment variable rather than the primary provider's.
+    Raises:
+        ImportError: If the provider's client isn't installed; it says how to.
     """
-    return _with_rejection_logging(_create_secondary(config))
-
-
-def _create_secondary(config: OpenDataSciConfig) -> BaseChatModel:
-    secondary_provider = config.secondary_provider
-
-    # When the secondary model uses a different provider, switch the provider
-    # field so the factory dispatches correctly.  Each provider reads its own
-    # dedicated API-key field, so no credential clearing is needed.
-    if secondary_provider != config.provider:
-        config = config.model_copy(update={"provider": secondary_provider})
-
-    match secondary_provider:
-        case Provider.ANTHROPIC:
-            from opendatasci.models.anthropic import create_anthropic_secondary_model as _create
-
-            return _create(config)
-        case Provider.BEDROCK:
-            from opendatasci.models.aws import create_bedrock_secondary_model as _create
-
-            return _create(config)
-        case Provider.OPENAI:
-            from opendatasci.models.openai import create_openai_secondary_model as _create
-
-            return _create(config)
-        case Provider.GEMINI:
-            from opendatasci.models.google import create_gemini_secondary_model as _create
-
-            return _create(config)
-        case Provider.VERTEXAI:
-            from opendatasci.models.google import create_vertexai_secondary_model as _create
-
-            return _create(config)
-        case Provider.AZURE:
-            from opendatasci.models.microsoft import create_azure_secondary_model as _create
-
-            return _create(config)
-        case Provider.OLLAMA:
-            from opendatasci.models.local import create_ollama_secondary_model as _create
-
-            return _create(config)
-        case Provider.OPENAI_COMPATIBLE_SERVER:
-            from opendatasci.models.local import create_openai_compatible_secondary_model as _create
-
-            return _create(config)
-
-    raise ValueError(
-        f"Unknown provider '{secondary_provider}'. Supported providers: {_supported_providers()}."
-    )
+    llm = _create(config.secondary_provider, config, secondary=True)
+    llm.tags = [*(llm.tags or []), INTERNAL_CALL_TAG]
+    return llm

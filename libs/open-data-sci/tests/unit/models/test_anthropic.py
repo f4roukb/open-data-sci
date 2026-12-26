@@ -7,15 +7,19 @@ from unittest.mock import MagicMock, patch
 import pytest
 from anthropic.types import RefusalStopDetails
 from langchain_anthropic import ChatAnthropic
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.models.anthropic import (
     cached_system_prompt,
     create_anthropic_model,
-    create_anthropic_secondary_model,
 )
 
-_NO_DISPLAY_THINKING = {"type": "adaptive", "display": "omitted"}
+_NO_DISPLAY_THINKING = {
+    "type": "adaptive",
+    "display": "omitted",
+    "block_binding": {"prefix_mismatch_behavior": "drop_block"},
+}
 
 
 @pytest.fixture
@@ -57,13 +61,13 @@ class TestCreateAnthropicPrimaryModel:
         monkeypatch.setenv("ANTHROPIC_API_KEY", "env-key")
         config = OpenDataSciConfig(provider="anthropic", anthropic_api_key="config-key")  # type: ignore[arg-type]
         create_anthropic_model(config)
-        assert fake_chat_anthropic["api_key"] == "config-key"
+        assert fake_chat_anthropic["api_key"].get_secret_value() == "config-key"
 
     def test_api_key_falls_back_to_env_var(self, fake_chat_anthropic, monkeypatch) -> None:
         monkeypatch.setenv("ANTHROPIC_API_KEY", "env-fallback")
         config = OpenDataSciConfig(provider="anthropic")  # type: ignore[arg-type]
         create_anthropic_model(config)
-        assert fake_chat_anthropic["api_key"] == "env-fallback"
+        assert fake_chat_anthropic["api_key"].get_secret_value() == "env-fallback"
 
     def test_medium_effort_like_every_other_model(self, fake_chat_anthropic) -> None:
         create_anthropic_model(OpenDataSciConfig(provider="anthropic"))  # type: ignore[arg-type]
@@ -74,35 +78,51 @@ class TestCreateAnthropicPrimaryModel:
         # Large max_tokens budget gives adaptive thinking room to work.
         assert fake_chat_anthropic["max_tokens"] == 16000
 
-    def test_missing_package_raises_llm_provider_error(self, monkeypatch) -> None:
-        with patch.dict(sys.modules, {"langchain_anthropic": None}):
-            with pytest.raises(ValueError, match="langchain-anthropic"):
-                create_anthropic_model(OpenDataSciConfig(provider="anthropic"))  # type: ignore[arg-type]
-
 
 class TestCreateAnthropicSecondaryModel:
     def test_uses_resolved_secondary_model(self, fake_chat_anthropic) -> None:
         config = OpenDataSciConfig(provider="anthropic", secondary_model="haiku-test")  # type: ignore[arg-type]
-        create_anthropic_secondary_model(config)
+        create_anthropic_model(config, secondary=True)
         assert fake_chat_anthropic["model"] == "haiku-test"
 
     def test_no_sampling_params(self, fake_chat_anthropic) -> None:
-        create_anthropic_secondary_model(OpenDataSciConfig(provider="anthropic"))  # type: ignore[arg-type]
+        create_anthropic_model(OpenDataSciConfig(provider="anthropic"), secondary=True)  # type: ignore[arg-type]
         assert "temperature" not in fake_chat_anthropic
 
     def test_adaptive_thinking_at_medium_effort(self, fake_chat_anthropic) -> None:
-        create_anthropic_secondary_model(OpenDataSciConfig(provider="anthropic"))  # type: ignore[arg-type]
+        create_anthropic_model(OpenDataSciConfig(provider="anthropic"), secondary=True)  # type: ignore[arg-type]
         assert fake_chat_anthropic["thinking"] == _NO_DISPLAY_THINKING
         assert fake_chat_anthropic["effort"] == "medium"
 
     def test_max_tokens_leaves_room_for_thinking(self, fake_chat_anthropic) -> None:
-        create_anthropic_secondary_model(OpenDataSciConfig(provider="anthropic"))  # type: ignore[arg-type]
+        create_anthropic_model(OpenDataSciConfig(provider="anthropic"), secondary=True)  # type: ignore[arg-type]
         assert fake_chat_anthropic["max_tokens"] == 4000
 
-    def test_missing_package_raises_llm_provider_error(self, monkeypatch) -> None:
-        with patch.dict(sys.modules, {"langchain_anthropic": None}):
-            with pytest.raises(ValueError, match="langchain-anthropic"):
-                create_anthropic_secondary_model(OpenDataSciConfig(provider="anthropic"))  # type: ignore[arg-type]
+
+class TestClaude56Requests:
+    """What the real langchain-anthropic sends for the 5.6 models."""
+
+    @pytest.mark.parametrize("model", ["claude-opus-5-6", "claude-sonnet-5-6"])
+    def test_edited_history_drops_thinking_rather_than_failing(self, model: str) -> None:
+        # The history the agent sends changes (modes, summaries, compaction), which
+        # these models reject with a 400 unless asked to drop the thinking after it.
+        llm = create_anthropic_model(
+            OpenDataSciConfig(provider="anthropic", model=model, anthropic_api_key="k")  # type: ignore[arg-type]
+        )
+        payload = llm._get_request_payload([HumanMessage("hi")])  # type: ignore[attr-defined]
+        assert payload["thinking"]["block_binding"] == {"prefix_mismatch_behavior": "drop_block"}
+        assert "thinking-binding-controls-2026-08-01" in payload["betas"]
+
+    @pytest.mark.parametrize("model", ["claude-opus-5-6", "claude-sonnet-5-6"])
+    def test_a_compacted_turn_can_be_sent(self, model: str) -> None:
+        # AgentLoopCompactor puts a system message in the middle of the turn.
+        llm = create_anthropic_model(
+            OpenDataSciConfig(provider="anthropic", model=model, anthropic_api_key="k")  # type: ignore[arg-type]
+        )
+        payload = llm._get_request_payload(  # type: ignore[attr-defined]
+            [SystemMessage("base"), HumanMessage("q"), SystemMessage("compacted"), AIMessage("a")]
+        )
+        assert [m["role"] for m in payload["messages"]] == ["user", "system", "assistant"]
 
 
 class TestCachedSystemPrompt:

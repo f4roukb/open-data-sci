@@ -36,7 +36,8 @@ This lets the tools refuse to change a file the agent hasn't read since it last 
 Subclass `BaseWorkspace` to implement a custom backend (GCS, a database, etc.). Implement `get_reference()`, a string identifier that the rest of the stack understands, and the three file methods (`read_file`, `get_version`, `write_file`); `write_file` must check `expected_version` and write atomically (e.g. an S3 conditional write). Override `local_directory` only if the workspace is a directory on this machine: the agent then also gets the tools that work on local files (listing the workspace, profiling datasets, querying databases).
 
 ```python
-from opendatasci.workspace.base import BaseWorkspace, WorkspaceFile
+from opendatasci.workspace import BaseWorkspace, WorkspaceFile
+
 
 class GCSWorkspace(BaseWorkspace):
     def __init__(self, bucket: str, prefix: str) -> None:

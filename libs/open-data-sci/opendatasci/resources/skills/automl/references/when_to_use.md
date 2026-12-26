@@ -1,0 +1,8 @@
+# AutoML — When to Use It
+
+- A search pays off on tabular or forecasting problems where the framing, the target and the split are settled and the question is which model family and settings predict best; it does not decide what to predict, which rows to use or what counts as leakage, so the `machine-learning` skill's problem framing and splitting come first
+- Fit a simple baseline before any search (the majority class or the mean, a linear model, a seasonal-naive forecast): the search's winner is only worth its complexity if it clearly beats it, and the baseline tells how much signal there is to find
+- Prefer hand-built models when the user needs a specific, explainable model family, when the data is small enough that every validation fold is noisy (a search then mostly fits noise), or when the features, not the model, are what limits the score; a search over models cannot invent missing information
+- Pick the library by the question: FLAML for the best tabular model within a budget, quickly; mljar-supervised when the user wants a report of every model tried and why the winner won; statsforecast for automatic ARIMA, exponential smoothing and Theta models on time series. Text, images and audio are deep-learning problems, outside these libraries
+- Size the time budget to the data and the stakes: a few minutes on a sample is enough to see which families compete; spend longer only on the families that do. Tell the user the budget before a long search, and run long searches as background work so the conversation is not blocked
+- State what was automated when reporting: the families searched, the budget, the validation scheme and the metric, so the result can be judged and reproduced

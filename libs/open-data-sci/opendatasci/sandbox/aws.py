@@ -46,6 +46,7 @@ import base64
 import shlex
 import traceback
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable
 
 from opendatasci._utils.aws_utils import aws_call, aws_client
@@ -58,6 +59,8 @@ from opendatasci.sandbox.base import (
     runner_env,
 )
 from opendatasci.workspace.base import OPENDATASCI_DIRNAME
+
+__all__ = ["AgentCoreSandbox", "AgentCoreSandboxFactory"]
 
 # AWS's built-in code interpreter. Workspace sync needs a custom one instead
 # (see the module docstring).
@@ -226,7 +229,11 @@ class AgentCoreSandbox(BaseStatelessSandbox):
         self,
         command: str,
         on_stdout_line: Callable[[str], Awaitable[None]] | None = None,
+        expose_port: int | None = None,
     ) -> SandboxExecResult:
+        if expose_port is not None:
+            error = "AgentCore sandboxes can't expose ports to the user."
+            return SandboxExecResult(success=False, error=error, code=command)
         try:
             await self._ensure_initialized()
             exports = "".join(
@@ -378,7 +385,9 @@ class AgentCoreSandboxFactory(BaseStatelessSandboxFactory):
         }
 
     @asynccontextmanager
-    async def create(self, workspace: str | None = None) -> AsyncIterator[AgentCoreSandbox]:
+    async def create(
+        self, workspace: str | None = None, *, session_temp_dir: Path | None = None
+    ) -> AsyncIterator[AgentCoreSandbox]:
         sandbox = AgentCoreSandbox(**self._kwargs, workspace_uri=workspace)
         await sandbox.start()
         try:

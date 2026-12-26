@@ -1,4 +1,4 @@
-"""Unit tests for opendatasci.tasks.desktop.DesktopBackgroundTaskManager."""
+"""Unit tests for BackgroundTaskManager, over a DesktopBackgroundTaskDetailsStore."""
 
 import asyncio
 import re
@@ -6,7 +6,10 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
+from pydantic import TypeAdapter
 
+from opendatasci.inboxes import MemoryInbox
+from opendatasci.inboxes.desktop import DesktopInbox
 from opendatasci.tasks.base import (
     MAX_ACTIVITY_ENTRIES,
     MAX_ACTIVITY_ENTRY_LEN,
@@ -17,14 +20,15 @@ from opendatasci.tasks.base import (
 )
 from opendatasci.tasks.desktop import (
     _MAX_RECORDS,
-    DesktopBackgroundTaskManager,
+    DesktopBackgroundTaskDetailsStore,
 )
+from opendatasci.tasks.manager import BackgroundTaskManager
 
 
 class TestSubmitAndStatus:
     @pytest.mark.asyncio
     async def test_completed_task_reports_result(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
 
         async def _work(task_id: object) -> str:
             return "done"
@@ -41,7 +45,7 @@ class TestSubmitAndStatus:
 
     @pytest.mark.asyncio
     async def test_failed_task_reports_error_not_raised(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
 
         async def _work(task_id: object) -> str:
             raise RuntimeError("boom")
@@ -57,7 +61,7 @@ class TestSubmitAndStatus:
 
     @pytest.mark.asyncio
     async def test_running_task_reports_running_status(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         started = asyncio.Event()
 
         async def _work(task_id: object) -> str:
@@ -76,14 +80,14 @@ class TestSubmitAndStatus:
 
     @pytest.mark.asyncio
     async def test_unknown_task_id_returns_none(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         assert await manager.get_task("no-such-id") is None
 
     @pytest.mark.asyncio
     async def test_work_receives_only_the_task_id(self) -> None:
         # submit_task hands `work` just the task_id, not the record — there is
-        # no BackgroundTaskManagerBase method for mutating a record from outside.
-        manager = DesktopBackgroundTaskManager()
+        # no BaseBackgroundTaskManager method for mutating a record from outside.
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         received: list[object] = []
 
         async def _work(task_id: object) -> str:
@@ -99,12 +103,12 @@ class TestSubmitAndStatus:
 class TestList:
     @pytest.mark.asyncio
     async def test_list_empty_by_default(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         assert await manager.list_tasks() == []
 
     @pytest.mark.asyncio
     async def test_list_includes_all_submitted_tasks(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
 
         async def _work(task_id: object) -> str:
             return "done"
@@ -120,7 +124,7 @@ class TestList:
 class TestCancel:
     @pytest.mark.asyncio
     async def test_cancel_running_task_marks_cancelled(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         started = asyncio.Event()
 
         async def _work(task_id: object) -> str:
@@ -141,7 +145,7 @@ class TestCancel:
 
     @pytest.mark.asyncio
     async def test_cancel_unknown_task_id_returns_false(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         assert await manager.cancel_task("no-such-id") is False
 
     @pytest.mark.asyncio
@@ -149,7 +153,7 @@ class TestCancel:
         # asyncio.tasks.cancel() on an already-finished task is a no-op that
         # returns False from asyncio's perspective, but the manager only cares
         # whether the task_id was known, so it should still report True.
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
 
         async def _work(task_id: object) -> str:
             return "done"
@@ -166,7 +170,7 @@ class TestCancel:
 class TestPublishResult:
     @pytest.mark.asyncio
     async def test_completed_task_written_to_output_root(self, tmp_path: Path) -> None:
-        manager = DesktopBackgroundTaskManager(output_root=tmp_path)
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore(output_root=tmp_path))
 
         async def _work(task_id: object) -> str:
             return "the answer"
@@ -182,7 +186,7 @@ class TestPublishResult:
 
     @pytest.mark.asyncio
     async def test_no_output_root_skips_publish(self, tmp_path: Path) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
 
         async def _work(task_id: object) -> str:
             return "the answer"
@@ -194,7 +198,7 @@ class TestPublishResult:
 
     @pytest.mark.asyncio
     async def test_failed_task_not_published(self, tmp_path: Path) -> None:
-        manager = DesktopBackgroundTaskManager(output_root=tmp_path)
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore(output_root=tmp_path))
 
         async def _work(task_id: object) -> str:
             raise RuntimeError("boom")
@@ -208,7 +212,7 @@ class TestPublishResult:
 class TestUpsertRecord:
     @pytest.mark.asyncio
     async def test_upsert_inserts_new_record(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         task_id = uuid4()
         record = BackgroundTaskRecord(
             task_id=task_id, summary="s", status=BackgroundTaskStatus.RUNNING
@@ -220,7 +224,7 @@ class TestUpsertRecord:
 
     @pytest.mark.asyncio
     async def test_upsert_overwrites_existing_record(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         task_id = uuid4()
         await manager.upsert_record(
             BackgroundTaskRecord(task_id=task_id, summary="s", status=BackgroundTaskStatus.RUNNING)
@@ -235,7 +239,7 @@ class TestUpsertRecord:
 
     @pytest.mark.asyncio
     async def test_evicts_oldest_record_once_at_capacity(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         task_ids = [uuid4() for _ in range(_MAX_RECORDS)]
         for task_id in task_ids:
             await manager.upsert_record(
@@ -258,7 +262,7 @@ class TestUpsertRecord:
 
     @pytest.mark.asyncio
     async def test_updating_existing_record_does_not_evict(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         task_ids = [uuid4() for _ in range(_MAX_RECORDS)]
         for task_id in task_ids:
             await manager.upsert_record(
@@ -280,7 +284,7 @@ class TestUpsertRecord:
 class TestPushActivity:
     @pytest.mark.asyncio
     async def test_appends_activity_entry(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         started = asyncio.Event()
 
         async def _work(task_id: object) -> str:
@@ -300,14 +304,14 @@ class TestPushActivity:
 
     @pytest.mark.asyncio
     async def test_unknown_task_id_is_a_noop(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         await manager.push_activity("no-such-id", "entry")
         # No exception, and nothing to read back — the only observable
         # behavior is that this doesn't raise.
 
     @pytest.mark.asyncio
     async def test_caps_at_max_activity_entries(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         started = asyncio.Event()
 
         async def _work(task_id: object) -> str:
@@ -333,7 +337,7 @@ class TestPushActivity:
 class TestMonitorTask:
     @pytest.mark.asyncio
     async def test_matching_activity_produces_a_progress_update(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         started = asyncio.Event()
 
         async def _work(task_id: object) -> str:
@@ -359,7 +363,7 @@ class TestMonitorTask:
 
     @pytest.mark.asyncio
     async def test_fires_once_then_is_removed(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         started = asyncio.Event()
 
         async def _work(task_id: object) -> str:
@@ -382,7 +386,7 @@ class TestMonitorTask:
 
     @pytest.mark.asyncio
     async def test_multiple_matches_in_one_entry_are_numbered_in_one_update(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         started = asyncio.Event()
 
         async def _work(task_id: object) -> str:
@@ -404,7 +408,7 @@ class TestMonitorTask:
 
     @pytest.mark.asyncio
     async def test_does_not_rematch_earlier_activity_entries(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         started = asyncio.Event()
 
         async def _work(task_id: object) -> str:
@@ -419,7 +423,7 @@ class TestMonitorTask:
         await manager.monitor_task(task_id, ["boom"])
         await manager.push_activity(task_id, "quiet")
 
-        assert manager.has_task_updates() is False
+        assert await manager.has_task_updates() is False
 
         await manager.cancel_task(task_id)
 
@@ -427,7 +431,7 @@ class TestMonitorTask:
     async def test_multiple_patterns_registered_in_one_call_get_distinct_monitor_ids(
         self,
     ) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         started = asyncio.Event()
 
         async def _work(task_id: object) -> str:
@@ -446,7 +450,7 @@ class TestMonitorTask:
 
     @pytest.mark.asyncio
     async def test_same_pattern_on_different_tasks_gets_different_monitor_ids(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         started1 = asyncio.Event()
 
         async def _hangs1(task_id: object) -> str:
@@ -480,7 +484,7 @@ class TestMonitorTask:
         # bounded by MAX_ACTIVITY_ENTRY_LEN regardless of how much a single
         # tool call actually printed — a match placed past the cutoff is
         # therefore not found.
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         started = asyncio.Event()
 
         async def _work(task_id: object) -> str:
@@ -495,7 +499,7 @@ class TestMonitorTask:
         entry = ("x" * (MAX_ACTIVITY_ENTRY_LEN + 10)) + "needle"
         await manager.push_activity(task_id, entry)
 
-        assert manager.has_task_updates() is False
+        assert await manager.has_task_updates() is False
 
         record = await manager.get_task(task_id)
         assert record is not None
@@ -505,7 +509,7 @@ class TestMonitorTask:
 
     @pytest.mark.asyncio
     async def test_matches_within_the_truncation_cutoff(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         started = asyncio.Event()
 
         async def _work(task_id: object) -> str:
@@ -527,12 +531,12 @@ class TestMonitorTask:
 
     @pytest.mark.asyncio
     async def test_unknown_task_id_is_a_noop(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         assert await manager.monitor_task("no-such-id", ["pattern"]) == []
 
     @pytest.mark.asyncio
     async def test_invalid_pattern_raises_and_registers_nothing(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         started = asyncio.Event()
 
         async def _work(task_id: object) -> str:
@@ -552,7 +556,7 @@ class TestMonitorTask:
 
     @pytest.mark.asyncio
     async def test_monitors_dropped_on_terminal_status_without_a_match(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
 
         async def _work(task_id: object) -> str:
             return "done"
@@ -565,7 +569,7 @@ class TestMonitorTask:
 
     @pytest.mark.asyncio
     async def test_monitors_dropped_when_task_fails(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
 
         async def _fails(task_id: object) -> str:
             raise RuntimeError("boom")
@@ -578,7 +582,7 @@ class TestMonitorTask:
 
     @pytest.mark.asyncio
     async def test_monitors_dropped_when_task_cancelled(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         started = asyncio.Event()
 
         async def _hangs(task_id: object) -> str:
@@ -597,7 +601,7 @@ class TestMonitorTask:
 
     @pytest.mark.asyncio
     async def test_registering_the_same_pattern_twice_reuses_the_monitor_id(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         started = asyncio.Event()
 
         async def _work(task_id: object) -> str:
@@ -618,7 +622,7 @@ class TestMonitorTask:
 
     @pytest.mark.asyncio
     async def test_dedup_is_scoped_to_the_task_not_global(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         started1 = asyncio.Event()
 
         async def _hangs1(task_id: object) -> str:
@@ -649,7 +653,7 @@ class TestMonitorTask:
 
     @pytest.mark.asyncio
     async def test_dedup_alongside_a_new_pattern_in_the_same_call(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         started = asyncio.Event()
 
         async def _work(task_id: object) -> str:
@@ -673,12 +677,12 @@ class TestMonitorTask:
 class TestListTaskMonitors:
     @pytest.mark.asyncio
     async def test_empty_for_unknown_task_id(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         assert await manager.list_task_monitors("no-such-id") == {}
 
     @pytest.mark.asyncio
     async def test_returns_pattern_per_monitor_id(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         started = asyncio.Event()
 
         async def _hangs(task_id: object) -> str:
@@ -696,7 +700,7 @@ class TestListTaskMonitors:
         await manager.cancel_task(task_id)
 
 
-async def _pulled(manager: DesktopBackgroundTaskManager, update_id: UUID) -> BackgroundTaskUpdate:
+async def _pulled(manager: BackgroundTaskManager, update_id: UUID) -> BackgroundTaskUpdate:
     """The pending update with *update_id*."""
     (update,) = [u for u in await manager.pull_task_updates() if u.update_id == update_id]
     return update
@@ -705,7 +709,7 @@ async def _pulled(manager: DesktopBackgroundTaskManager, update_id: UUID) -> Bac
 class TestListenTaskUpdates:
     @pytest.mark.asyncio
     async def test_yields_completed_task(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
 
         async def _work(task_id: object) -> str:
             return "done"
@@ -719,7 +723,7 @@ class TestListenTaskUpdates:
 
     @pytest.mark.asyncio
     async def test_yields_failed_and_cancelled_tasks_too(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
 
         async def _fails(task_id: object) -> str:
             raise RuntimeError("boom")
@@ -731,7 +735,7 @@ class TestListenTaskUpdates:
 
     @pytest.mark.asyncio
     async def test_blocks_until_next_completion(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         watcher = manager.listen_task_updates()
 
         pending = asyncio.ensure_future(watcher.__anext__())
@@ -746,15 +750,39 @@ class TestListenTaskUpdates:
         assert (await _pulled(manager, event.update_id)).status == BackgroundTaskStatus.COMPLETED
 
 
+class TestUpdatesInbox:
+    async def test_recorded_updates_wait_in_its_inbox_until_pulled(self) -> None:
+        inbox: MemoryInbox[BackgroundTaskUpdate] = MemoryInbox()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore(), updates_inbox=inbox)
+        task_id = uuid4()
+        await manager.record_task_update(task_id, BackgroundTaskUpdateKind.PROGRESS, "s")
+        assert [u.task_id for u in await inbox.read(drain=False)] == [task_id]
+        assert [u.task_id for u in await manager.pull_task_updates()] == [task_id]
+        assert await inbox.read() == []
+
+    async def test_another_manager_of_the_session_pulls_them(self, tmp_path: Path) -> None:
+        # E.g. the agent rebuilt after /config, or a later process.
+        def inbox() -> DesktopInbox[BackgroundTaskUpdate]:
+            return DesktopInbox(tmp_path, TypeAdapter(BackgroundTaskUpdate))
+
+        task_id = uuid4()
+        await BackgroundTaskManager(
+            DesktopBackgroundTaskDetailsStore(), updates_inbox=inbox()
+        ).record_task_update(task_id, BackgroundTaskUpdateKind.PROGRESS, "s")
+        later = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore(), updates_inbox=inbox())
+        assert await later.has_task_updates() is True
+        assert [u.task_id for u in await later.pull_task_updates()] == [task_id]
+
+
 class TestTaskUpdates:
     @pytest.mark.asyncio
     async def test_has_task_updates_false_by_default(self) -> None:
-        manager = DesktopBackgroundTaskManager()
-        assert manager.has_task_updates() is False
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
+        assert await manager.has_task_updates() is False
 
     @pytest.mark.asyncio
     async def test_completed_task_becomes_a_task_update(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
 
         async def _work(task_id: object) -> str:
             return "done"
@@ -762,7 +790,7 @@ class TestTaskUpdates:
         task_id = await manager.submit_task(_work, summary="s")
         await asyncio.sleep(0)
 
-        assert manager.has_task_updates() is True
+        assert await manager.has_task_updates() is True
         updates = await manager.pull_task_updates()
         assert [u.task_id for u in updates] == [task_id]
         assert updates[0].kind == BackgroundTaskUpdateKind.COMPLETED
@@ -771,7 +799,7 @@ class TestTaskUpdates:
 
     @pytest.mark.asyncio
     async def test_multiple_completions_accumulate_and_pull_together(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
 
         async def _work(task_id: object) -> str:
             return "done"
@@ -785,7 +813,7 @@ class TestTaskUpdates:
 
     @pytest.mark.asyncio
     async def test_pull_clears_the_buffer(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
 
         async def _work(task_id: object) -> str:
             return "done"
@@ -795,12 +823,12 @@ class TestTaskUpdates:
 
         await manager.pull_task_updates()
 
-        assert manager.has_task_updates() is False
+        assert await manager.has_task_updates() is False
         assert await manager.pull_task_updates() == []
 
     @pytest.mark.asyncio
     async def test_failed_and_cancelled_tasks_are_also_task_updates(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         started = asyncio.Event()
 
         async def _fails(task_id: object) -> str:
@@ -829,7 +857,7 @@ class TestTaskUpdates:
     async def test_independent_of_listen_task_updates(self) -> None:
         # Pulling must not consume the listener's stream: both observe the
         # same updates, but each has its own consumer.
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
 
         async def _work(task_id: object) -> str:
             return "done"
@@ -840,14 +868,14 @@ class TestTaskUpdates:
         listened_event = await asyncio.wait_for(listener.__anext__(), timeout=1)
         assert listened_event.task_id == task_id
 
-        assert manager.has_task_updates() is True
+        assert await manager.has_task_updates() is True
         pulled = await manager.pull_task_updates()
         assert [u.task_id for u in pulled] == [task_id]
 
 
 class TestWorkerOutputsDir:
-    def test_uses_the_desktop_session_temp_dir(self) -> None:
-        from opendatasci._utils.fs_utils import desktop_session_temp_dir
+    def test_is_in_the_sessions_temp_dir(self) -> None:
+        from opendatasci._utils.fs_utils import session_temp_dir
         from opendatasci.tasks.desktop import worker_outputs_dir
 
-        assert worker_outputs_dir() == desktop_session_temp_dir() / "outputs" / "workers"
+        assert worker_outputs_dir("s") == session_temp_dir("s") / "outputs" / "workers"

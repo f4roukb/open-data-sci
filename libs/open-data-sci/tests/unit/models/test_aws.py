@@ -1,6 +1,6 @@
 """Unit tests for opendatasci.models.aws factory functions.
 
-Covers create_bedrock_model / create_bedrock_secondary_model, the error paths that
+Covers create_bedrock_model, the error paths that
 fire when langchain-aws is unavailable, and the streaming-fix regressions
 (disable_streaming override and _strip_list_usage_fields for Bedrock's
 list-valued cacheDetails usage field).
@@ -21,6 +21,11 @@ from opendatasci.models.aws import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _region(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENDATASCI_AWS_REGION", "us-east-1")
+
+
 def _create_model(model_id: str):
     config = OpenDataSciConfig(provider="bedrock", model=model_id)  # type: ignore[arg-type]
     return create_bedrock_model(config)
@@ -38,73 +43,65 @@ class TestCachedSystemPrompt:
 class TestCreateBedrockSecondaryModel:
     def test_streams_through_the_usage_fix(self) -> None:
         # The secondary model streams too, so it needs the same cacheDetails fix.
-        model = aws_module.create_bedrock_secondary_model(
-            OpenDataSciConfig(provider="bedrock")  # type: ignore[arg-type]
+        model = aws_module.create_bedrock_model(
+            OpenDataSciConfig(provider="bedrock"),  # type: ignore[arg-type]
+            secondary=True,
         )
         assert isinstance(model, aws_module._CustomBedrockConverse)
         assert model.disable_streaming is False
 
     def test_uses_resolved_secondary_model(self) -> None:
         config = OpenDataSciConfig(provider="bedrock", secondary_model="us.anthropic.fake-haiku")  # type: ignore[arg-type]
-        model = aws_module.create_bedrock_secondary_model(config)
+        model = aws_module.create_bedrock_model(config, secondary=True)
         assert model.model_id == "us.anthropic.fake-haiku"
 
     def test_region_from_config_preferred_over_env(self, monkeypatch) -> None:
-        monkeypatch.setenv("REGION", "eu-west-1")
+        monkeypatch.setenv("OPENDATASCI_AWS_REGION", "eu-west-1")
         config = OpenDataSciConfig(provider="bedrock", aws_region="us-east-2")  # type: ignore[arg-type]
-        model = aws_module.create_bedrock_secondary_model(config)
+        model = aws_module.create_bedrock_model(config, secondary=True)
         assert model.region_name == "us-east-2"
 
     def test_region_falls_back_to_env(self, monkeypatch) -> None:
-        monkeypatch.setenv("REGION", "ap-south-1")
+        monkeypatch.setenv("OPENDATASCI_AWS_REGION", "ap-south-1")
         config = OpenDataSciConfig(provider="bedrock")  # type: ignore[arg-type]
-        model = aws_module.create_bedrock_secondary_model(config)
+        model = aws_module.create_bedrock_model(config, secondary=True)
         assert model.region_name == "ap-south-1"
 
-    def test_region_defaults_to_us_east_1_when_unset(self, monkeypatch) -> None:
-        monkeypatch.delenv("REGION", raising=False)
+    @pytest.mark.parametrize("secondary", [False, True])
+    def test_the_region_must_be_given(self, monkeypatch, secondary: bool) -> None:
+        monkeypatch.delenv("OPENDATASCI_AWS_REGION")
         config = OpenDataSciConfig(provider="bedrock")  # type: ignore[arg-type]
-        model = aws_module.create_bedrock_secondary_model(config)
-        assert model.region_name == "us-east-1"
+        with pytest.raises(ValueError, match="aws_region"):
+            aws_module.create_bedrock_model(config, secondary=secondary)
 
     def test_no_sampling_params(self) -> None:
-        model = aws_module.create_bedrock_secondary_model(
-            OpenDataSciConfig(provider="bedrock")  # type: ignore[arg-type]
+        model = aws_module.create_bedrock_model(
+            OpenDataSciConfig(provider="bedrock"),  # type: ignore[arg-type]
+            secondary=True,
         )
         assert model.temperature is None
 
     def test_adaptive_thinking_at_medium_effort(self) -> None:
-        model = aws_module.create_bedrock_secondary_model(
-            OpenDataSciConfig(provider="bedrock")  # type: ignore[arg-type]
+        model = aws_module.create_bedrock_model(
+            OpenDataSciConfig(provider="bedrock"),  # type: ignore[arg-type]
+            secondary=True,
         )
         assert model.additional_model_request_fields == {
-            "thinking": {"type": "adaptive", "display": "omitted"},
+            "thinking": {
+                "type": "adaptive",
+                "display": "omitted",
+                "block_binding": {"prefix_mismatch_behavior": "drop_block"},
+            },
             "output_config": {"effort": "medium"},
+            "anthropic_beta": ["thinking-binding-controls-2026-08-01"],
         }
 
     def test_max_tokens_leaves_room_for_thinking(self) -> None:
-        model = aws_module.create_bedrock_secondary_model(
-            OpenDataSciConfig(provider="bedrock")  # type: ignore[arg-type]
+        model = aws_module.create_bedrock_model(
+            OpenDataSciConfig(provider="bedrock"),  # type: ignore[arg-type]
+            secondary=True,
         )
         assert model.max_tokens == 4000
-
-
-class TestMissingLangchainAws:
-    """When langchain-aws is not installed, both factories must raise ValueError."""
-
-    def test_create_bedrock_model_raises_when_custom_base_is_none(self) -> None:
-        with patch.object(aws_module, "_CustomBedrockConverse", None):
-            with pytest.raises(ValueError, match="langchain-aws"):
-                aws_module.create_bedrock_model(
-                    OpenDataSciConfig(provider="bedrock")  # type: ignore[arg-type]
-                )
-
-    def test_create_bedrock_secondary_model_raises_when_custom_base_is_none(self) -> None:
-        with patch.object(aws_module, "_CustomBedrockConverse", None):
-            with pytest.raises(ValueError, match="langchain-aws"):
-                aws_module.create_bedrock_secondary_model(
-                    OpenDataSciConfig(provider="bedrock")  # type: ignore[arg-type]
-                )
 
 
 class TestCustomBedrockConverseStream:

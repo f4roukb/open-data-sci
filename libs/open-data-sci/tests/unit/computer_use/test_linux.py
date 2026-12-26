@@ -425,7 +425,7 @@ class TestScreenshots:
         shot.parent.mkdir()
         shot.write_bytes(b"png")
         with patch(
-            "opendatasci.computer_use.linux.portal_screenshot",
+            "opendatasci.computer_use._portal.portal_screenshot",
             new=AsyncMock(return_value=shot.as_uri()),
         ):
             path = await _manager(tmp_path).take_screenshot()
@@ -436,7 +436,7 @@ class TestScreenshots:
     async def test_a_screenshot_that_is_not_a_file(self, tmp_path: Path) -> None:
         with (
             patch(
-                "opendatasci.computer_use.linux.portal_screenshot",
+                "opendatasci.computer_use._portal.portal_screenshot",
                 new=AsyncMock(return_value="https://example.com/a.png"),
             ),
             pytest.raises(ComputerUseError),

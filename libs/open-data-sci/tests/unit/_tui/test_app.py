@@ -1,12 +1,13 @@
 """Unit tests for opendatasci._tui.app."""
 
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from opendatasci._tui.adapter import SubmitAction
-from opendatasci._tui.app import OpenDataSciApp, _display_path, main
+from opendatasci._tui.app import OpenDataSciApp, main
+from opendatasci._tui.chat.widgets import SmartInput
 from opendatasci.configs import OpenDataSciConfig
 
 # ---------------------------------------------------------------------------
@@ -17,7 +18,12 @@ from opendatasci.configs import OpenDataSciConfig
 class TestMainArgparse:
     """Verify that main() correctly parses TUI arguments and passes them to OpenDataSciApp."""
 
-    def _run_main(self, argv: list[str], settings: dict[str, object] | None = None) -> MagicMock:
+    def _run_main(
+        self,
+        argv: list[str],
+        settings: dict[str, object] | None = None,
+        secrets: dict[str, object] | None = None,
+    ) -> MagicMock:
         """Run main() with the given argv and return the OpenDataSciApp class mock."""
         app_instance = MagicMock()
         app_instance.run = MagicMock()
@@ -27,7 +33,7 @@ class TestMainArgparse:
             patch("sys.argv", ["opendatasci"] + argv),
             patch("opendatasci._tui.app.OpenDataSciApp", app_cls),
             patch("dotenv.load_dotenv"),
-            patch("opendatasci._tui.app.load_secrets", return_value={}),
+            patch("opendatasci._tui.app.load_secrets", return_value=secrets or {}),
             patch("opendatasci._tui.app.load_settings", return_value=settings or {}),
         ):
             main()
@@ -42,11 +48,25 @@ class TestMainArgparse:
         app_cls = self._run_main(["data.csv"])
         assert app_cls.call_args[1]["workspace_path"] == "data.csv"
 
+    @pytest.mark.parametrize(
+        ("settings", "secrets", "first"),
+        [
+            ({}, {}, True),
+            ({"theme": "dark"}, {}, False),
+            ({}, {"openai_api_key": "sk"}, True),
+        ],
+    )
+    def test_it_is_the_first_launch_until_settings_are_saved(
+        self, settings: dict[str, object], secrets: dict[str, object], first: bool
+    ) -> None:
+        app_cls = self._run_main(["data.csv"], settings, secrets)
+        assert app_cls.call_args[1]["first_launch"] is first
+
     def test_default_provider_is_anthropic(self) -> None:
         assert self._agent_config(["data.csv"]).provider == "anthropic"
 
-    def test_default_model_anthropic_is_claude_sonnet(self) -> None:
-        assert self._agent_config(["data.csv"]).model == "claude-sonnet-5-5"
+    def test_default_model_anthropic_is_claude_opus(self) -> None:
+        assert self._agent_config(["data.csv"]).model == "claude-opus-5-6"
 
     def test_region_flag_is_removed(self) -> None:
         """--region is no longer a valid flag; aws_region defaults via OpenDataSciConfig."""
@@ -145,6 +165,31 @@ class TestMainArgparse:
         assert cfg.disabled_tools == []
         assert cfg.model == "claude-opus-5-5"  # not in the file: the saved setting applies
 
+    def test_saved_desktop_settings_fill_in_the_section(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("OPENDATASCI_DESKTOP_NOTEBOOK_CELL_TIMEOUT", "9")
+        yaml_file = tmp_path / "cfg.yaml"
+        yaml_file.write_text("desktop:\n  code_exec_timeout: 5\n")
+        saved = {
+            "desktop_code_exec_timeout": "60",
+            "desktop_notebook_cell_timeout": "60",
+            "deep_learning": True,
+            "database_connections": {"sales": "postgresql://h/db"},
+        }
+        app_cls = self._run_main(["data.csv", "--config", str(yaml_file)], settings=saved)
+        desktop = app_cls.call_args[1]["datasci_config"].desktop
+        assert desktop.code_exec_timeout == 5  # the file wins
+        assert desktop.notebook_cell_timeout == 9  # so does the environment
+        assert desktop.deep_learning is True
+        assert list(desktop.database_connections) == ["sales"]
+
+    def test_a_setting_that_moved_stops_with_where_it_went(self, tmp_path: Path) -> None:
+        yaml_file = tmp_path / "cfg.yaml"
+        yaml_file.write_text("deep_learning: true\n")
+        with pytest.raises(SystemExit, match="deep_learning is desktop.deep_learning"):
+            self._run_main(["data.csv", "--config", str(yaml_file)])
+
     def test_tool_calls_are_hidden_by_default(self) -> None:
         assert self._run_main(["data.csv"]).call_args[1]["show_tool_calls"] is False
 
@@ -157,17 +202,6 @@ class TestMainArgparse:
         with patch("opendatasci._tui.app.create_desktop_python_env") as create:
             create_python_env(True)
         create.assert_called_once_with(deep_learning=True)
-
-
-class TestDisplayPath:
-    def test_path_under_home_uses_tilde(self) -> None:
-        assert _display_path(Path.home() / ".opendatasci" / "settings.yaml") == str(
-            Path("~/.opendatasci/settings.yaml")
-        )
-
-    def test_path_outside_home_is_unchanged(self, tmp_path: Path) -> None:
-        with patch("opendatasci._tui.app.Path.home", return_value=tmp_path / "home"):
-            assert _display_path(tmp_path / "other") == str(tmp_path / "other")
 
 
 # ---------------------------------------------------------------------------
@@ -227,63 +261,48 @@ class TestOnSubmitHistory:
 # ---------------------------------------------------------------------------
 
 
-class TestOnInputKeyHistory:
-    def _app(self) -> tuple[OpenDataSciApp, MagicMock]:
-        return _make_app()
+class TestOnInputVerticalMove:
+    def _app(
+        self, *, completing: bool = False, moves_row: bool = False, navigates: bool = True
+    ) -> tuple[OpenDataSciApp, MagicMock]:
+        app, mock_input = _make_app()
+        app._controller.has_completion_matches = completing
+        mock_input.move_cursor_row.return_value = moves_row
+        mock_input.navigate_history.return_value = navigates
+        return app, mock_input
 
-    def test_up_navigates_history_when_no_completions(self) -> None:
+    @pytest.mark.parametrize("direction", [-1, 1])
+    def test_navigates_history_at_the_edge_of_the_text(self, direction: int) -> None:
         app, mock_input = self._app()
-        app._controller.has_completion_matches = False
-        mock_input.navigate_history.return_value = True
-        event = MagicMock()
-        event.key = "up"
 
-        with patch.object(type(app), "focused", new_callable=PropertyMock, return_value=mock_input):
-            app.on_input_key(event)
+        app.on_input_vertical_move(SmartInput.VerticalMove(direction))
 
-        mock_input.navigate_history.assert_called_once_with(-1)
-        event.stop.assert_called_once()
-        event.prevent_default.assert_called_once()
+        mock_input.navigate_history.assert_called_once_with(direction)
         app._controller.suppress_next_input_change.assert_called_once()
         app._controller.cancel_input_change_suppression.assert_not_called()
 
-    def test_down_navigates_history_when_no_completions(self) -> None:
-        app, mock_input = self._app()
-        app._controller.has_completion_matches = False
-        mock_input.navigate_history.return_value = True
-        event = MagicMock()
-        event.key = "down"
+    def test_moving_within_the_text_leaves_history_alone(self) -> None:
+        app, mock_input = self._app(moves_row=True)
 
-        with patch.object(type(app), "focused", new_callable=PropertyMock, return_value=mock_input):
-            app.on_input_key(event)
-
-        mock_input.navigate_history.assert_called_once_with(1)
-        event.stop.assert_called_once()
-
-    def test_completion_takes_precedence_over_history(self) -> None:
-        app, mock_input = self._app()
-        app._controller.has_completion_matches = True
-        app._controller.cycle_completion.return_value = True
-        event = MagicMock()
-        event.key = "up"
-
-        with patch.object(type(app), "focused", new_callable=PropertyMock, return_value=mock_input):
-            app.on_input_key(event)
+        app.on_input_vertical_move(SmartInput.VerticalMove(-1))
 
         mock_input.navigate_history.assert_not_called()
+        app._controller.suppress_next_input_change.assert_not_called()
+
+    def test_completion_takes_precedence(self) -> None:
+        app, mock_input = self._app(completing=True)
+
+        app.on_input_vertical_move(SmartInput.VerticalMove(-1))
+
         app._controller.cycle_completion.assert_called_once()
+        mock_input.move_cursor_row.assert_not_called()
+        mock_input.navigate_history.assert_not_called()
 
-    def test_event_not_consumed_and_completing_reset_when_navigation_fails(self) -> None:
-        app, mock_input = self._app()
-        app._controller.has_completion_matches = False
-        mock_input.navigate_history.return_value = False
-        event = MagicMock()
-        event.key = "up"
+    def test_completing_is_reset_when_navigation_fails(self) -> None:
+        app, _ = self._app(navigates=False)
 
-        with patch.object(type(app), "focused", new_callable=PropertyMock, return_value=mock_input):
-            app.on_input_key(event)
+        app.on_input_vertical_move(SmartInput.VerticalMove(-1))
 
-        event.stop.assert_not_called()
         app._controller.suppress_next_input_change.assert_called_once()
         app._controller.cancel_input_change_suppression.assert_called_once()
 
@@ -300,6 +319,7 @@ class TestCtrlCDuringTurn:
         app, _ = _make_app()
         app._controller.agent_running = agent_running
         app._controller.stop_agent = AsyncMock()
+        app._send_queued = MagicMock()
         app._quit_requested = False
         app._quit_timer = None
         app.exit = MagicMock()
@@ -313,6 +333,7 @@ class TestCtrlCDuringTurn:
         await app.action_request_quit()
 
         app._controller.stop_agent.assert_awaited_once()
+        app._send_queued.assert_called_once()
         assert app._quit_requested is False
         app.exit.assert_not_called()
 
@@ -353,6 +374,8 @@ class TestEscDuringTurn:
         controller.has_paste_attachment = has_paste
         controller.awaiting_choice = awaiting_choice
         controller.stop_agent = AsyncMock()
+        app._send_queued = MagicMock()
+        app._send_queued = MagicMock()
         app._run_agent = MagicMock()
         app._resume_with_input = MagicMock()
         return app

@@ -3,7 +3,6 @@
 import asyncio
 import bisect
 import logging
-import math
 import time
 from pathlib import Path
 
@@ -17,11 +16,10 @@ from textual.binding import Binding
 from textual.containers import Horizontal, ScrollableContainer, Vertical
 from textual.css.query import NoMatches
 from textual.message import Message
-from textual.suggester import Suggester
 from textual.timer import Timer
 from textual.widget import Widget
-from textual.widgets import Input, Static
 from textual.widgets import Markdown as TUIMarkdown
+from textual.widgets import Static, TextArea
 from textual.widgets.markdown import MarkdownStream
 
 try:
@@ -30,6 +28,7 @@ except ImportError:
     _TUIImage = None
 
 from opendatasci._tui import tips
+from opendatasci._tui.adapter import INPUT_PLACEHOLDER
 from opendatasci._tui.chat.commands import SLASH_COMMAND_ARGUMENT_HINTS, SLASH_COMMANDS
 from opendatasci._tui.chat.models import SPINNER, SPINNER_INTERVAL
 from opendatasci._tui.chat.path_links import path_link_parser
@@ -82,8 +81,6 @@ class AppHeader(Widget):
         self._version = version
         self._workspace = workspace
         self._workspace_name = workspace_name
-        self._file_count: str = ""
-        self._model_info: str = ""
         self._background_tasks: str = ""
         _logo_path = Path(__file__).parents[5] / "docs" / "logo.png"
         self._use_image = _TUIImage is not None and _logo_path.exists()
@@ -117,15 +114,9 @@ class AppHeader(Widget):
         t.append("\n")
         t.append("Workspace  ", style=lbl)
         t.append(self._workspace, style=theme["text_primary"])
-        if self._file_count:
-            t.append(f"  ({self._file_count})", style=theme["text_secondary"])
         if self._workspace_name:
             t.append("   Workspace  ", style=lbl)
             t.append(self._workspace_name, style=theme["accent"])
-        if self._model_info:
-            t.append("\n")
-            t.append("Model      ", style=lbl)
-            t.append(self._model_info, style=theme["accent"])
         if self._background_tasks:
             t.append("\n")
             t.append("Background ", style=lbl)
@@ -136,22 +127,34 @@ class AppHeader(Widget):
         self._workspace_name = name
         self._render_info()
 
-    def set_file_count(self, description: str) -> None:
-        self._file_count = description
-        self._render_info()
-
-    def set_model_info(self, description: str) -> None:
-        self._model_info = description
-        self._render_info()
-
     def set_background_tasks(self, description: str) -> None:
         """Update the "running background tasks" line, or clear it if *description* is empty."""
         self._background_tasks = description
         self._render_info()
 
 
+def format_duration(seconds: int) -> str:
+    """*seconds* as e.g. "45s", "2min" or "2min 05s"."""
+    if seconds < 60:
+        return f"{seconds}s"
+    mins, secs = divmod(seconds, 60)
+    return f"{mins}min {secs:02d}s" if secs else f"{mins}min"
+
+
+def _live(text: str, spin_idx: int, start: float) -> str:
+    """*text* as something still going on: a spinner before it, the time since *start* after."""
+    elapsed = int(time.monotonic() - start)
+    suffix = f" · {format_duration(elapsed)}" if elapsed else ""
+    return f"{SPINNER[spin_idx]} {text}{suffix}"
+
+
+# Above this size, the footer warns that the context is long.
+LONG_CONTEXT_TOKENS = 150_000
+
+
 class TurnStatusBar(Static):
-    """Inline status bar appended at the end of the conversation during an agent turn."""
+    """What the user can do about the turn (stop it, or answer), and the size of
+    the agent's context."""
 
     DEFAULT_CSS = """
     TurnStatusBar {
@@ -163,31 +166,23 @@ class TurnStatusBar(Static):
     }
     """
 
-    def __init__(self, *args: object, **kwargs: object) -> None:
-        super().__init__(*args, **kwargs)  # type: ignore[arg-type]
-        # Initialise instance variables so that stop() / on_unmount() are safe
-        # to call even if on_mount() has not yet fired (e.g. when a stale
-        # bar widget is removed by add_turn_status_bar's cleanup loop right
-        # after mount() but before the event-loop dispatches on_mount).
-        self._stopped: bool = False  # False = running once on_mount fires
-        self._mounted: bool = False  # True only after on_mount has run
-        self._start: float = 0.0
-        self._interval: Timer | None = None
+    _WORKING = "Esc to stop"
+    _WAITING = "Waiting for you"
+
+    class ContextChanged(Message):
+        """Posted with the new size of the context, in tokens."""
+
+        def __init__(self, tokens: int) -> None:
+            self.tokens = tokens
+            super().__init__()
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._status = self._WORKING
         self._context_tokens: int | None = None
-        self._cached_tokens: int | None = None
 
     def on_mount(self) -> None:
-        self._mounted = True
-        self._start = time.monotonic()
-        self._interval = self.set_interval(1, self._tick)
-        self._stopped = False
-        self._tick()
-
-    def _fmt(self, s: int) -> str:
-        if s < 60:
-            return f"{s}s"
-        mins, secs = divmod(s, 60)
-        return f"{mins}min {secs:02d}s" if secs else f"{mins}min"
+        self._refresh_label()
 
     @staticmethod
     def _fmt_tokens(n: int) -> str:
@@ -195,49 +190,34 @@ class TurnStatusBar(Static):
         k = (n // 100) / 10
         return f"{k:.1f}k"
 
-    def _context_suffix(self) -> str:
-        if self._context_tokens is None:
-            return ""
-        size = self._fmt_tokens(self._context_tokens)
-        if self._cached_tokens is None:
-            return f" | Context: {size} tokens"
-        # cached_tokens is the fraction of the total context (input + output)
-        # that was served from cache. Clamped defensively: cache_read is a
-        # subset of input_tokens by construction, so the ratio should never
-        # exceed 1, but this guards against any upstream provider quirk that
-        # breaks that invariant.
-        pct = min(99.9, math.ceil(self._cached_tokens / max(self._context_tokens, 1) * 1000) / 10)
-        return f" | Context: {size} tokens ({pct:.1f}% cached)"
+    def _context_size(self) -> str:
+        if self._context_tokens is None or self._context_tokens > LONG_CONTEXT_TOKENS:
+            return ""  # unknown, or said by the TipsBar's warning
+        return f"Context: {self._fmt_tokens(self._context_tokens)} tokens"
 
-    def _tick(self) -> None:
-        s = int(time.monotonic() - self._start)
-        label = f"Sciencing for {self._fmt(s)}{self._context_suffix()}"
+    def _refresh_label(self) -> None:
+        label = " | ".join(filter(None, [self._status, self._context_size()]))
         self.update(f"[{theme['text_muted']}]{label}[/{theme['text_muted']}]")
 
-    def update_context(self, context_tokens: int | None, cached_tokens: int | None) -> None:
-        """Update context size and cached token count and re-render the label."""
+    def update_context(self, context_tokens: int | None) -> None:
+        """Update the context size and re-render the label."""
         self._context_tokens = context_tokens
-        self._cached_tokens = cached_tokens
-        if not self._stopped and self._mounted:
-            self._tick()
+        self._refresh_label()
+        self.post_message(self.ContextChanged(context_tokens or 0))
+
+    def wait_for_user(self) -> None:
+        self._set_status(self._WAITING)
+
+    def resume(self) -> None:
+        """The agent works again after :meth:`wait_for_user`."""
+        self._set_status(self._WORKING)
 
     def stop(self) -> None:
-        if self._stopped or not self._mounted:
-            return
-        self._stopped = True
-        if self._interval is not None:
-            self._interval.stop()
-        s = int(time.monotonic() - self._start)
-        label = f"Scienced for {self._fmt(s)}{self._context_suffix()}"
-        self.update(f"[{theme['text_muted']}]{label}[/{theme['text_muted']}]")
+        self._set_status("")
 
-    def on_unmount(self) -> None:
-        # Guard against removal before stop() was explicitly called, and also
-        # against removal before on_mount() ever fired (_mounted is False).
-        if self._mounted and not self._stopped:
-            self._stopped = True
-            if self._interval is not None:
-                self._interval.stop()
+    def _set_status(self, status: str) -> None:
+        self._status = status
+        self._refresh_label()
 
 
 # Short, discoverable tips — cycled round-robin by TipsBar regardless of
@@ -266,20 +246,30 @@ _TIP_INTERVAL_SECONDS = 7
 
 class TipsBar(Static):
     """Rotating one-line tip docked at the footer's left — always cycling,
-    independent of agent/turn state."""
+    independent of agent/turn state. While the context is long, a warning
+    takes its place, even with the tips turned off."""
 
     DEFAULT_CSS = """
     TipsBar {
         width: 1fr;
-        height: auto;
+        height: 1;
+        text-wrap: nowrap;
+        text-overflow: ellipsis;
         padding: 0 2;
         color: $ods-text-muted;
+    }
+    TipsBar.-warning {
+        height: auto;
+        max-height: 2;
+        text-wrap: wrap;
+        color: $ods-warning;
     }
     """
 
     def __init__(self) -> None:
         super().__init__("")
         self._index = 0
+        self._context_tokens = 0
 
     def on_mount(self) -> None:
         self._render_tip()
@@ -290,7 +280,17 @@ class TipsBar(Static):
         self._render_tip()
 
     def _render_tip(self) -> None:
-        self.update(_TIPS[self._index] if tips.enabled else "")
+        is_long = self._context_tokens > LONG_CONTEXT_TOKENS
+        self.set_class(is_long, "-warning")
+        if is_long:
+            size = self._context_tokens // 1000
+            self.update(f"Context is {size}k tokens: /compact it or /clear to start a new chat")
+        else:
+            self.update(_TIPS[self._index] if tips.enabled else "")
+
+    def update_context(self, tokens: int) -> None:
+        self._context_tokens = tokens
+        self._render_tip()
 
     def apply_settings(self) -> None:
         """Re-render immediately after /config (or /settings) ▸ Display ▸ Tips is toggled."""
@@ -523,31 +523,27 @@ class _InputHistory:
         return self._history[-(self._index + 1)]
 
 
-class _CommandArgumentHints(Suggester):
-    """Shows what a command takes after it (e.g. "/compact what should I
-    remember?") until the user starts typing it."""
-
-    def __init__(self) -> None:
-        super().__init__(use_cache=False, case_sensitive=True)
-
-    async def get_suggestion(self, value: str) -> str | None:
-        hint = SLASH_COMMAND_ARGUMENT_HINTS.get(value.rstrip(" "))
-        if hint is None or value.count(" ") > 1:
-            return None
-        return f"{value.rstrip(' ')} {hint}"
+def _command_argument_hint(value: str) -> str:
+    """What to show after *value* when it is a command that takes text (e.g.
+    "/compact"), until the user starts typing that text; empty otherwise."""
+    command = value.rstrip(" ")
+    hint = SLASH_COMMAND_ARGUMENT_HINTS.get(command)
+    if hint is None or value.count(" ") > 1:
+        return ""
+    return hint if value != command else f" {hint}"
 
 
-class SmartInput(Input):
-    """Input widget that converts multi-line paste events into a typed Pasted message.
+class SmartInput(TextArea):
+    """The message box: text wraps, and the box grows to show all of it.
 
-    Single-line pastes pass through to the default Input handler unchanged.
-    Multi-line pastes (text containing a newline) are intercepted and posted
-    as ``SmartInput.Pasted`` so the controller can store them as a
-    ``PasteAttachment`` and display a compact pill in the UI.
+    Enter posts :class:`Submitted`. Pastes of several lines are posted as
+    :class:`Pasted`, so the controller can store them as a ``PasteAttachment``
+    and display a compact pill in the UI; others are inserted.
 
     Tab is intercepted here (at the focused-widget level) so it fires before
     the Screen's default ``focus_next`` binding, enabling completion cycling.
-    Up/Down navigate the submission history when no completion popup is active.
+    Up/Down are posted as :class:`VerticalMove`: they cycle the completion popup,
+    move through the wrapped text or navigate the submission history.
     After a command that takes text (``/compact``, ``/when-done``), a dimmed hint
     says what to type.
     """
@@ -555,6 +551,13 @@ class SmartInput(Input):
     BINDINGS = [
         Binding("tab", "tab_complete_forward", show=False),
     ]
+
+    class Submitted(Message):
+        """Posted when Enter is pressed."""
+
+        def __init__(self, value: str) -> None:
+            self.value = value
+            super().__init__()
 
     class Pasted(Message):
         """Posted when the user pastes multi-line text into the input."""
@@ -570,14 +573,81 @@ class SmartInput(Input):
             self._direction = direction
             super().__init__()
 
-    def __init__(self, *args: object, **kwargs: object) -> None:
-        super().__init__(*args, suggester=_CommandArgumentHints(), **kwargs)  # type: ignore[arg-type]
+    class VerticalMove(Message):
+        """Posted when Up (*direction* -1) or Down (+1) is pressed."""
+
+        def __init__(self, direction: int) -> None:
+            self.direction = direction
+            super().__init__()
+
+    def __init__(self, *, placeholder: str = "", id: str | None = None) -> None:
+        super().__init__(placeholder=placeholder, id=id, highlight_cursor_line=False)
         self._input_history = _InputHistory()
+        self._highlighter = CommandHighlighter()
+
+    @property
+    def value(self) -> str:
+        """The text typed. Setting it moves the cursor to the end."""
+        return self.text
+
+    @value.setter
+    def value(self, value: str) -> None:
+        self.text = value
+        self.cursor_position = len(value)
+
+    @property
+    def cursor_position(self) -> int:
+        """The cursor's index in :attr:`value`."""
+        return len(self.get_text_range((0, 0), self.cursor_location))
+
+    @cursor_position.setter
+    def cursor_position(self, index: int) -> None:
+        before = self.value[:index]
+        self.cursor_location = (before.count("\n"), len(before) - before.rfind("\n") - 1)
+
+    def get_line(self, line_index: int) -> Text:
+        line = super().get_line(line_index)
+        if line_index == 0:
+            self._highlighter.highlight(line)
+        return line
+
+    def update_suggestion(self) -> None:
+        # Shown at the cursor, so only when that is where the text ends.
+        self.suggestion = _command_argument_hint(self.value) if self.cursor_at_end_of_text else ""
+
+    def on_text_area_selection_changed(self) -> None:
+        self.update_suggestion()
 
     def action_cursor_right(self, select: bool = False) -> None:
         # The only suggestions are hints of what to type, not text to accept.
-        if select or not self.cursor_at_end:
+        if select or not self.cursor_at_end_of_text:
             super().action_cursor_right(select)
+
+    def action_cursor_up(self, select: bool = False) -> None:
+        if select:
+            super().action_cursor_up(select)
+        else:
+            self.post_message(self.VerticalMove(-1))
+
+    def action_cursor_down(self, select: bool = False) -> None:
+        if select:
+            super().action_cursor_down(select)
+        else:
+            self.post_message(self.VerticalMove(1))
+
+    def move_cursor_row(self, direction: int) -> bool:
+        """Move the cursor a row up (*direction* -1) or down (+1) in the wrapped text.
+
+        Returns False, without moving it, when there is no such row.
+        """
+        row = self.wrapped_document.location_to_offset(self.cursor_location).y + direction
+        if not 0 <= row < self.wrapped_document.height:
+            return False
+        if direction < 0:
+            super().action_cursor_up()
+        else:
+            super().action_cursor_down()
+        return True
 
     def push_history(self, text: str) -> None:
         """Store a submitted text in history."""
@@ -592,17 +662,34 @@ class SmartInput(Input):
         if result is None:
             return False
         self.value = result
-        self.cursor_position = len(result)
         return True
+
+    async def _on_key(self, event: events.Key) -> None:
+        # Not a binding: TextArea's own handler, called next unless the default
+        # is prevented, inserts a new line before bindings are looked up.
+        if event.key == "enter":
+            event.stop()
+            event.prevent_default()
+            self.post_message(self.Submitted(self.value))
 
     def action_tab_complete_forward(self) -> None:
         self.post_message(self.TabComplete(direction=1))
 
-    def _on_paste(self, event: events.Paste) -> None:
-        if "\n" in event.text:
-            self.post_message(self.Pasted(event.text))
+    def action_paste(self) -> None:
+        # Ctrl+V pastes like the terminal's own paste: several lines become an attachment.
+        text = self.app.clipboard
+        if "\n" in text:
+            self.post_message(self.Pasted(text))
         else:
-            super()._on_paste(event)
+            super().action_paste()
+
+    async def _on_paste(self, event: events.Paste) -> None:
+        # Textual calls TextArea's own handler next, which inserts the text,
+        # unless the default is prevented. Stopped, or the app pastes it again.
+        event.stop()
+        if "\n" in event.text:
+            event.prevent_default()
+            self.post_message(self.Pasted(event.text))
 
 
 class AttachmentBar(Static):
@@ -745,7 +832,7 @@ class WorkspacePanel(Widget):
         self.remove_class("active")
         self._files = []
         try:
-            self.app.query_one("#user-input", Input).focus()
+            self.app.query_one("#user-input", SmartInput).focus()
         except NoMatches:
             logger.debug("action_close_panel: #user-input not found, skipping focus")
 
@@ -753,10 +840,13 @@ class WorkspacePanel(Widget):
 class CommandApprovalPrompt(Widget):
     """Yes/no prompt asking the user to approve a command the agent wants to run.
 
-    Shows the LLM-generated description of the command, then a heads-up warning
-    (only when a potential negative impact was identified), then Yes / No
-    options. Up/Down moves the selection, Enter confirms, Esc declines.
-    Posts a ``Decision`` message with the outcome and freezes afterwards.
+    Shows the command, its LLM-generated description, a heads-up warning (only when
+    a potential negative impact was identified), then Yes / No options, No first
+    selected so that a stray Enter approves nothing. The command comes first so that
+    the rest is in view, at the bottom of the chat, however long the command is.
+    Up/Down moves the selection, Enter confirms, Esc declines.
+    Posts a ``Decision`` message with the outcome, then only keeps the command
+    (its first lines) and the answer.
     """
 
     DEFAULT_CSS = """
@@ -778,6 +868,7 @@ class CommandApprovalPrompt(Widget):
     can_focus = True
 
     _OPTIONS = ("Yes", "No")
+    _MAX_ANSWERED_LINES = 3
 
     class Decision(Message):
         """Posted when the user confirms a choice (``approved`` True for Yes)."""
@@ -786,21 +877,48 @@ class CommandApprovalPrompt(Widget):
             self.approved = approved
             super().__init__()
 
-    def __init__(self, description: str, heads_up: str = "") -> None:
+    def __init__(self, command: str, description: str, heads_up: str = "") -> None:
         super().__init__()
+        self._command = command
         self._description = description
         self._heads_up = heads_up
-        self._selected = 0
+        self._selected = self._OPTIONS.index("No")
         self._resolved = False
 
     def compose(self) -> ComposeResult:
         yield Static(id="approval-prompt-content")
 
     def on_mount(self) -> None:
-        self.focus()
         self._refresh_content()
 
+    def watch_has_focus(self, has_focus: bool) -> None:
+        super().watch_has_focus(has_focus)
+        if self.is_mounted:
+            self._refresh_content()
+
+    def _command_lines(self) -> list[str]:
+        """The command, cut once answered when it is long (e.g. a notebook cell)."""
+        lines = self._command.strip().splitlines()
+        hidden = len(lines) - self._MAX_ANSWERED_LINES
+        if self._resolved and hidden > 0:
+            lines = [*lines[: self._MAX_ANSWERED_LINES], f"… {hidden} more lines"]
+        return [
+            f"[{theme['text_secondary']}]{escape(line)}[/{theme['text_secondary']}]"
+            for line in lines
+        ]
+
     def _refresh_content(self) -> None:
+        lines = [*self._command_lines(), *(self._outcome() if self._resolved else self._question())]
+        self.query_one("#approval-prompt-content", Static).update(
+            Text.from_markup("\n".join(lines))
+        )
+
+    def _outcome(self) -> list[str]:
+        if self._OPTIONS[self._selected] == "Yes":
+            return [f"[bold {theme['tool_done']}]✓ Approved[/bold {theme['tool_done']}]"]
+        return [f"[bold {theme['text_secondary']}]✗ Declined[/bold {theme['text_secondary']}]"]
+
+    def _question(self) -> list[str]:
         lines = [
             f"[bold {theme['warning']}]Approval required[/bold {theme['warning']}]"
             f" — [{theme['text_primary']}]{escape(self._description)}[/{theme['text_primary']}]"
@@ -808,24 +926,13 @@ class CommandApprovalPrompt(Widget):
         if self._heads_up:
             lines.append(f"[{theme['warning']}]{escape(self._heads_up)}[/{theme['warning']}]")
         for idx, option in enumerate(self._OPTIONS):
-            if self._resolved:
-                if idx == self._selected:
-                    lines.append(
-                        f"[bold {theme['tool_done']}]✓ {option}[/bold {theme['tool_done']}]"
-                    )
-                continue
             if idx == self._selected:
                 lines.append(f"[bold {theme['accent']}]▸ {option}[/bold {theme['accent']}]")
             else:
                 lines.append(f"  [{theme['text_secondary']}]{option}[/{theme['text_secondary']}]")
-        if not self._resolved:
-            lines.append(
-                f"[dim {theme['text_secondary']}]↑↓ select  Enter confirm  "
-                f"Esc decline[/dim {theme['text_secondary']}]"
-            )
-        self.query_one("#approval-prompt-content", Static).update(
-            Text.from_markup("\n".join(lines))
-        )
+        hint = "↑↓ select  Enter confirm  Esc decline" if self.has_focus else "Tab to answer"
+        lines.append(f"[dim {theme['text_secondary']}]{hint}[/dim {theme['text_secondary']}]")
+        return lines
 
     def action_move_up(self) -> None:
         if not self._resolved and self._selected > 0:
@@ -851,58 +958,50 @@ class CommandApprovalPrompt(Widget):
         self.action_confirm()
 
 
-class ThinkingBlock(Static):
-    """Ephemeral 'Thinking...' indicator shown while the LLM is processing.
+class ActivityLine(Static):
+    """The live line saying what is going on right now (e.g. "Thinking"), with a
+    spinner and how long it has taken.
 
-    Displays a cycling dots animation (Thinking → Thinking. → Thinking.. →
-    Thinking...) in a muted grey so it doesn't dominate the screen.  Call
-    ``dismiss()`` to remove the block from the DOM.
+    ``dismiss()`` removes it; ``finish()`` leaves a summary in its place.
     """
 
     DEFAULT_CSS = """
-    ThinkingBlock {
+    ActivityLine {
         height: auto;
         padding: 0 0 0 3;
         margin: 1 0;
     }
     """
 
-    def __init__(self) -> None:
+    def __init__(self, label: str) -> None:
+        self._label = label
+        self._start = time.monotonic()
         self._spin_idx = 0
         self._spin_timer: Timer | None = None
-        super().__init__(self._markup())
+        self.live = True
+        super().__init__(self._muted(_live(label, 0, self._start)))
 
     def on_mount(self) -> None:
-        self._spin_timer = self.set_interval(SPINNER_INTERVAL, self._tick)
+        if self.live:
+            self._spin_timer = self.set_interval(SPINNER_INTERVAL, self._tick)
 
     def _tick(self) -> None:
         self._spin_idx = (self._spin_idx + 1) % len(SPINNER)
-        self._update_display()
+        self.update(self._muted(_live(self._label, self._spin_idx, self._start)))
 
-    def _markup(self) -> Text:
-        spin = SPINNER[self._spin_idx]
-        return Text.from_markup(
-            f"[dim {theme['text_muted']}]{spin} Thinking[/dim {theme['text_muted']}]"
-        )
-
-    def _update_display(self) -> None:
-        self.update(self._markup())
+    @staticmethod
+    def _muted(text: str) -> Text:
+        return Text(text, style=f"dim {theme['text_muted']}")
 
     def dismiss(self) -> None:
+        self.live = False
         self.remove()
 
     def finish(self, summary: str) -> None:
+        self.live = False
         if self._spin_timer is not None:
             self._spin_timer.stop()
-            self._spin_timer = None
-        self.update(
-            Text.from_markup(f"[dim {theme['text_muted']}]{summary}[/dim {theme['text_muted']}]")
-        )
-
-    def on_unmount(self) -> None:
-        if self._spin_timer is not None:
-            self._spin_timer.stop()
-            self._spin_timer = None
+        self.update(self._muted(summary))
 
 
 class PendingMessageBubble(Static):
@@ -917,17 +1016,13 @@ class PendingMessageBubble(Static):
         height: auto;
         padding: 0 2;
         margin-bottom: 1;
-        background: $ods-warning-bg;
-        border-left: thick $ods-warning;
+        background: $ods-surface-alt;
+        border-left: thick $ods-text-muted;
     }
     """
 
-    def __init__(self, text: str) -> None:
-        super().__init__("")
-        self._text = text
-
-    def on_mount(self) -> None:
-        self.update(Text(self._text))
+    def __init__(self, markup: str) -> None:
+        super().__init__(Text.from_markup(markup))
 
 
 class PendingMessagePanel(Vertical):
@@ -980,23 +1075,24 @@ class ChatPane(Widget):
             yield CompletionPopup(id="completion-popup")
             yield AttachmentBar(id="attachment-bar")
             yield SmartInput(
-                placeholder="Ask anything… (/ for commands, @ to attach files)",
+                placeholder=INPUT_PLACEHOLDER,
                 id="user-input",
-                highlighter=CommandHighlighter(),
             )
         with Horizontal(id="status-bar"):
             yield TipsBar()
         yield WorkspacePanel(id="workspace-panel")
 
     def _mount_in_messages(self, widget: Widget) -> None:
-        """Mount *widget* in #messages.
+        """Mount *widget* in #messages, above the live line, if any: what the agent
+        is doing now stays last.
 
         The view follows new content while Textual's scroll anchor is armed
         (see ``MessagesContainer``); a user who scrolled up keeps their
         position.
         """
         container = self.query_one("#messages", MessagesContainer)
-        container.mount(widget)
+        live = [line for line in container.query(ActivityLine) if line.live]
+        container.mount(widget, before=live[0] if live else None)
 
     def add_message(self, role: str, content: str = "") -> MessageBubble:
         bubble = MessageBubble(role, content, workspace_root=self.workspace_root)
@@ -1010,12 +1106,12 @@ class ChatPane(Widget):
     def add_turn_status_bar(self) -> "TurnStatusBar":
         for existing in self.query(TurnStatusBar):
             existing.remove()
-        timer = TurnStatusBar()
-        self.query_one("#status-bar", Horizontal).mount(timer)
-        return timer
+        bar = TurnStatusBar()
+        self.query_one("#status-bar", Horizontal).mount(bar)
+        return bar
 
     def clear_turn_status(self) -> None:
-        """Remove any leftover turn-status bar (timer + context readout).
+        """Remove any leftover turn-status bar.
 
         Called after ``/clear`` and ``/compact`` so a frozen bar
         from a now-discarded conversation doesn't linger — the context size
@@ -1023,14 +1119,18 @@ class ChatPane(Widget):
         """
         for existing in self.query(TurnStatusBar):
             existing.remove()
+        self.query_one(TipsBar).update_context(0)
+
+    def on_turn_status_bar_context_changed(self, message: TurnStatusBar.ContextChanged) -> None:
+        self.query_one(TipsBar).update_context(message.tokens)
 
     def add_pending_message(self, text: str) -> "PendingMessageBubble":
         return self.query_one("#pending-panel", PendingMessagePanel).add_pending(text)
 
-    def add_thinking_block(self) -> "ThinkingBlock":
-        block = ThinkingBlock()
-        self._mount_in_messages(block)
-        return block
+    def add_activity(self, label: str) -> "ActivityLine":
+        line = ActivityLine(label)
+        self._mount_in_messages(line)
+        return line
 
     def add_ephemeral_block(self, communication: str, label: str, summary: str) -> "ToolCallBlock":
         widget = ToolCallBlock(communication, label, summary)
@@ -1045,10 +1145,20 @@ class ChatPane(Widget):
     def show_workspace_panel(self, files: list[str]) -> None:
         self.query_one("#workspace-panel", WorkspacePanel).show_files(files)
 
-    def show_approval_prompt(self, description: str, heads_up: str) -> "CommandApprovalPrompt":
-        widget = CommandApprovalPrompt(description, heads_up)
+    def show_approval_prompt(
+        self, command: str, description: str, heads_up: str
+    ) -> "CommandApprovalPrompt":
+        """Ask for approval. The keyboard stays with the user while they are typing,
+        so that a key meant for their message can't answer."""
+        widget = CommandApprovalPrompt(command, description, heads_up)
         self._mount_in_messages(widget)
+        if not self.query_one("#user-input", SmartInput).value:
+            widget.focus()
         return widget
+
+    def focus_approval_prompt(self) -> None:
+        """Give the keyboard to the approval prompt on screen, the last one."""
+        self.query(CommandApprovalPrompt).last().focus()
 
     def show_attachment(self, label: str) -> None:
         self.query_one("#attachment-bar", AttachmentBar).show_pill(label)
@@ -1103,6 +1213,7 @@ class ToolCallBlock(Static):
         self._task_activities: list[str] = [""] * len(self._task_summaries)
         self._done = False
         self._error = False
+        self._start = time.monotonic()
         self._spin_idx = 0
         self._spin_timer: Timer | None = None
         super().__init__(self._markup(), classes="-update" if self._is_update() else None)
@@ -1118,12 +1229,12 @@ class ToolCallBlock(Static):
     def _status_markup(self, text: str, done: bool | None = None) -> str:
         safe_text = escape(text)
         if self._error:
-            return f"[bold {theme['error']}]✗ {safe_text}[/bold {theme['error']}]"
+            return f"[bold {theme['error']}]✗ {safe_text}: failed[/bold {theme['error']}]"
         is_done = self._done if done is None else done
         if is_done:
             return f"[bold {theme['tool_done']}]{safe_text}[/bold {theme['tool_done']}]"
-        spin = SPINNER[self._spin_idx]
-        return f"[bold {theme['tool_running']}]{spin} {safe_text}[/bold {theme['tool_running']}]"
+        live = _live(safe_text, self._spin_idx, self._start)
+        return f"[bold {theme['tool_running']}]{live}[/bold {theme['tool_running']}]"
 
     def _task_status_markup(self, text: str, status: str, prefix: str = "") -> str:
         """Return markup for a single worker row based on its status.
@@ -1134,7 +1245,7 @@ class ToolCallBlock(Static):
         if status == "error":
             return f"[bold {theme['error']}]{prefix}✗ {safe_text}[/bold {theme['error']}]"
         if status == "done":
-            return f"[bold {theme['tool_done']}]{prefix}{safe_text}[/bold {theme['tool_done']}]"
+            return f"[bold {theme['tool_done']}]{prefix}✓ {safe_text}[/bold {theme['tool_done']}]"
         spin = SPINNER[self._spin_idx]
         return f"[bold {theme['tool_running']}]{prefix}{spin} {safe_text}[/bold {theme['tool_running']}]"
 
@@ -1152,7 +1263,9 @@ class ToolCallBlock(Static):
             if self._communication:
                 lines.append(escape(self._communication))
                 lines.append("")
-            lines.append(self._status_markup("Parallelizing", done=self._done or all_terminal))
+            count = len(self._task_summaries)
+            header = f"{count} worker{'s' if count > 1 else ''}"
+            lines.append(self._status_markup(header, done=self._done or all_terminal))
             for i, s in enumerate(self._task_summaries):
                 if self._done:
                     # Force-done: keep terminal rows as-is; promote any still-running row to
@@ -1241,9 +1354,6 @@ class ToolCallBlock(Static):
         self._done = True
         self._stop_spinner()
         self._refresh()
-
-    def is_running(self) -> bool:  # type: ignore[override]
-        return not self._done
 
     def on_unmount(self) -> None:
         self._stop_spinner()

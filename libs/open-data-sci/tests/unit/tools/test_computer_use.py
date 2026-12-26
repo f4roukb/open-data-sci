@@ -12,7 +12,7 @@ from PIL import Image
 from pydantic import ValidationError
 
 from opendatasci.computer_use import App, Window
-from opendatasci.human_inputs.human_approval import HumanApprovalBaseManager
+from opendatasci.human_inputs.human_approval import BaseHumanApprovalManager
 from opendatasci.memory.messages import MessageOrigin, ToolOutputMessage
 from opendatasci.tools.base import ToolOutputQueue
 from opendatasci.tools.computer_use import COMPUTER_USE_TOOL_NAMES, create_computer_use_tools
@@ -36,7 +36,7 @@ def computer(tmp_path: Path) -> FakeComputer:
 
 @pytest.fixture
 def approval() -> AsyncMock:
-    approval = AsyncMock(spec=HumanApprovalBaseManager)
+    approval = AsyncMock(spec=BaseHumanApprovalManager)
     approval.ask_for_approval.return_value = True
     return approval
 

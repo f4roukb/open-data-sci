@@ -1,6 +1,7 @@
 """Unit tests for opendatasci.python_env.desktop.DesktopPythonEnv (uv is never run)."""
 
 import asyncio
+import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -153,6 +154,26 @@ class TestRunCommand:
         result = await run_command([sys.executable, "-c", code], {})
 
         assert result.returncode == 3 and "bad" in result.output
+
+    async def test_cancelling_kills_the_command(self) -> None:
+        code = "import os, time; print(os.getpid(), flush=True); time.sleep(60)"
+        started: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+        task = asyncio.create_task(
+            run_command([sys.executable, "-c", code], {}, started.set_result)
+        )
+        pid = int(await started)
+
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        async with asyncio.timeout(5):
+            while True:
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    break
+                await asyncio.sleep(0.01)
 
 
 class TestInstall:

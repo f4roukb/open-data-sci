@@ -1,11 +1,9 @@
-"""Background task manager whose durable state lives in DynamoDB.
+"""A store of background task details in DynamoDB.
 
-Submitted work still runs as asyncio tasks in this process, and the update
-doorbell (:meth:`listen_task_updates`) and content buffer
-(:meth:`pull_task_updates`) stay in-process and single-consumer. Task records
-(incl. activity), updates, and monitors are stored in one DynamoDB table so
-another process (an API endpoint, an out-of-process worker calling
-:meth:`upsert_record`) can read and report task state.
+Task records (incl. activity), updates, and monitors are stored in one
+DynamoDB table so another process (an API endpoint, an out-of-process worker
+calling :meth:`upsert_record`) can read and report task state. The manager's
+work still runs as asyncio tasks in its own process.
 
 Table schema (see :func:`create_table`), one partition per tenant + session::
 
@@ -20,16 +18,18 @@ Requires the ``aws`` extra (``boto3``).
 import logging
 import time
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, override
 from uuid import UUID
 
 from opendatasci._utils.aws_utils import aws_call, aws_client
 from opendatasci._utils.dynamodb_utils import create_table as create_table
 from opendatasci.tasks.base import (
-    BackgroundTaskManagerBase,
     BackgroundTaskRecord,
     BackgroundTaskUpdate,
+    BaseBackgroundTaskDetailsStore,
 )
+
+__all__ = ["DynamoDBBackgroundTaskDetailsStore", "create_table"]
 
 logger = logging.getLogger(__name__)
 
@@ -50,8 +50,8 @@ def _monitor_sk(task_id: UUID, monitor_id: UUID) -> str:
     return f"{_monitors_sk_prefix(task_id)}{monitor_id}"
 
 
-class DynamoDBBackgroundTaskManager(BackgroundTaskManagerBase):
-    """Runs submitted work as asyncio tasks; persists task state to DynamoDB.
+class DynamoDBBackgroundTaskDetailsStore(BaseBackgroundTaskDetailsStore):
+    """Keeps the details of one session's tasks in DynamoDB.
 
     Completed results are also written to S3 as markdown under
     ``tenant={tenant_id}/year=YYYY/month=MM/day=DD/{task_id}.md`` when
@@ -60,7 +60,7 @@ class DynamoDBBackgroundTaskManager(BackgroundTaskManagerBase):
 
     # DynamoDB items are capped at 400 KB; keep activity well under that so the
     # rest of the record (summary, result, error) still fits.
-    _max_activity_bytes = 256 * 1024
+    max_activity_bytes = 256 * 1024
 
     def __init__(
         self,
@@ -72,7 +72,6 @@ class DynamoDBBackgroundTaskManager(BackgroundTaskManagerBase):
         outputs_bucket: str | None = None,
         s3_client: Any | None = None,
     ) -> None:
-        super().__init__()
         self._table_name = table_name
         self._tenant_id = tenant_id
         self._pk = f"{tenant_id}#{session_id}"
@@ -82,7 +81,8 @@ class DynamoDBBackgroundTaskManager(BackgroundTaskManagerBase):
             s3_client = aws_client("s3")
         self._s3_client: Any = s3_client
 
-    async def _publish_task_result(self, record: BackgroundTaskRecord) -> None:
+    @override
+    async def publish_result(self, record: BackgroundTaskRecord) -> None:
         if self._outputs_bucket is None:
             return
         day = datetime.fromtimestamp(record.finished_at or time.time(), tz=timezone.utc)
@@ -99,6 +99,7 @@ class DynamoDBBackgroundTaskManager(BackgroundTaskManagerBase):
             ContentType="text/markdown",
         )
 
+    @override
     async def get_task(self, task_id: UUID) -> BackgroundTaskRecord | None:
         response = await aws_call(
             self._client.get_item,
@@ -111,6 +112,7 @@ class DynamoDBBackgroundTaskManager(BackgroundTaskManagerBase):
             return None
         return BackgroundTaskRecord.model_validate_json(item["data"]["S"])
 
+    @override
     async def list_tasks(self) -> list[BackgroundTaskRecord]:
         records = [
             BackgroundTaskRecord.model_validate_json(item["data"]["S"])
@@ -118,19 +120,23 @@ class DynamoDBBackgroundTaskManager(BackgroundTaskManagerBase):
         ]
         return sorted(records, key=lambda record: record.created_at)
 
+    @override
     async def upsert_record(self, record: BackgroundTaskRecord) -> None:
         await self._put(_task_sk(record.task_id), record.model_dump_json(fallback=str))
 
-    async def list_task_monitors(self, task_id: UUID) -> dict[UUID, str]:
+    @override
+    async def list_monitors(self, task_id: UUID) -> dict[UUID, str]:
         return {
             UUID(item["sk"]["S"].rsplit("#", 1)[1]): item["data"]["S"]
             for item in await self._query(_monitors_sk_prefix(task_id))
         }
 
-    async def _add_monitor(self, task_id: UUID, monitor_id: UUID, pattern: str) -> None:
+    @override
+    async def add_monitor(self, task_id: UUID, monitor_id: UUID, pattern: str) -> None:
         await self._put(_monitor_sk(task_id, monitor_id), pattern)
 
-    async def _store_update(self, update: BackgroundTaskUpdate) -> None:
+    @override
+    async def store_update(self, update: BackgroundTaskUpdate) -> None:
         created = datetime.fromtimestamp(update.created_at, tz=timezone.utc)
         await self._put(
             f"{_UPDATE_PREFIX}{created:%Y-%m-%dT%H:%M:%S.%fZ}#{update.update_id}",
@@ -159,7 +165,8 @@ class DynamoDBBackgroundTaskManager(BackgroundTaskManagerBase):
 
         return await aws_call(_run)
 
-    async def _remove_monitor(self, task_id: UUID, monitor_id: UUID) -> bool:
+    @override
+    async def remove_monitor(self, task_id: UUID, monitor_id: UUID) -> bool:
         try:
             await aws_call(
                 self._client.delete_item,

@@ -1,7 +1,7 @@
 """Unit tests for opendatasci.integrations.base."""
 
+from opendatasci.entities.mcp import MCPServerSpec
 from opendatasci.integrations.base import StaticMCPServerStore
-from opendatasci.tools.mcp import MCPServerSpec
 
 
 class TestStaticMCPServerStore:

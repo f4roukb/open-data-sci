@@ -10,6 +10,11 @@ DEEP_LEARNING_IMPORT_NAMES: tuple[str, ...] = (
 )
 
 
+def install_command(extra: str) -> str:
+    """The command that installs OpenDataSci with *extra*."""
+    return f"pip install 'open-data-sci[{extra}]'"
+
+
 @lru_cache(maxsize=1)
 def host_has_deep_learning_framework() -> bool:
     """Whether a deep-learning framework is importable by the host interpreter itself.

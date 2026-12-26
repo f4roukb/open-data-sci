@@ -1,6 +1,6 @@
 # Python Environment — Database Connectivity
 
-Code execution on this machine has **no network access**: in `execute`, only DuckDB (and SQLite, built into Python) work, on database files in the workspace.
+Code run with `execute` **cannot reach database servers** — drivers connect directly, not through the sandbox's web proxy, and the credentials stay outside the sandbox — so in `execute` only DuckDB (and SQLite, built into Python) work, on database files in the workspace.
 
 To query a database server, use the `query_database` tool when it is offered: it runs your SQL against a connection the user configured, outside the sandbox, and saves the result as Parquet in the workspace for DuckDB, polars or pandas. It needs `sqlalchemy` plus the connection's driver, installed with `install_from_pypi`:
 

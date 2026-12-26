@@ -6,6 +6,8 @@ OpenDataSci ships AWS implementations of its storage and execution interfaces, s
 pip install "open-data-sci[aws]"
 ```
 
+It includes Bedrock; another LLM provider needs [its own extra](../getting-started.md#extras).
+
 Each implementation is independent — use one, several, or mix them with desktop or custom backends. None is configured through `OpenDataSciConfig`: you construct them and pass them to `Agent`. Each takes a `tenant_id` that leads every S3 key and DynamoDB partition key, and an optional boto3 `client` (one is created from the default credentials otherwise).
 
 | Interface | AWS implementation | Storage |
@@ -13,7 +15,7 @@ Each implementation is independent — use one, several, or mix them with deskto
 | `BaseWorkspace` | `opendatasci.workspace.aws.S3Workspace` | `s3://<bucket>/<tenant_id>/<workspace_id>/` |
 | `BaseSkillStore` | `opendatasci.skills.aws.S3SkillStore` | `s3://<bucket>/<tenant_id>/skills/<name>/SKILL.md` |
 | `BaseContextStore` | `opendatasci.context.aws.DynamoDBContextStore` | DynamoDB table |
-| `BackgroundTaskManagerBase` | `opendatasci.tasks.aws.DynamoDBBackgroundTaskManager` | DynamoDB table |
+| `BaseBackgroundTaskDetailsStore` | `opendatasci.tasks.aws.DynamoDBBackgroundTaskDetailsStore`, given to `BackgroundTaskManager` | DynamoDB table |
 | `BaseMCPServerStore` | `opendatasci.integrations.aws.S3MCPServerStore` | `s3://<bucket>/<tenant_id>/integrations/mcp.json` + Secrets Manager |
 | `BaseStatelessSandboxFactory` | `opendatasci.sandbox.aws.AgentCoreSandboxFactory` | Bedrock AgentCore Code Interpreter |
 | `BaseCheckpointSaver` | `langgraph_checkpoint_aws.DynamoDBSaver` (third-party) | DynamoDB table (+ optional S3) |
@@ -32,7 +34,8 @@ from opendatasci.integrations.aws import S3MCPServerStore
 from opendatasci.sandbox.aws import AgentCoreSandboxFactory
 from opendatasci.skills.desktop import DesktopSkillStore
 from opendatasci.skills.aws import S3SkillStore
-from opendatasci.tasks.aws import DynamoDBBackgroundTaskManager
+from opendatasci.tasks import BackgroundTaskManager
+from opendatasci.tasks.aws import DynamoDBBackgroundTaskDetailsStore
 from opendatasci.workspace.aws import S3Workspace
 
 ddb = boto3.client("dynamodb")  # the service's own tables
@@ -41,9 +44,13 @@ checkpointer = DynamoDBSaver(table_name="ods-checkpoints", consistent_read=True)
 
 def build_agent(tenant_id: str, session_id: str) -> Agent:
     # The tenant's data is reached as the tenant's role (see "Tenant permissions").
-    tenant = assume_role_session(f"arn:aws:iam::123456789012:role/ods-tenant-{tenant_id}", tenant_id)
+    tenant = assume_role_session(
+        f"arn:aws:iam::123456789012:role/ods-tenant-{tenant_id}", tenant_id
+    )
     s3 = tenant.client("s3")
-    workspace = S3Workspace(bucket="ods-data", tenant_id=tenant_id, workspace_id="default", client=s3)
+    workspace = S3Workspace(
+        bucket="ods-data", tenant_id=tenant_id, workspace_id="default", client=s3
+    )
     return Agent(
         workspace=workspace,
         session_id=session_id,
@@ -52,20 +59,31 @@ def build_agent(tenant_id: str, session_id: str) -> Agent:
             table_name="ods-context", tenant_id=tenant_id, workspace=workspace, client=ddb
         ),
         skill_store=S3SkillStore(
-            bucket="ods-skills", tenant_id=tenant_id, client=s3, fallback=DesktopSkillStore(),
+            bucket="ods-skills",
+            tenant_id=tenant_id,
+            client=s3,
+            fallback=DesktopSkillStore(),
             mode=OpenDataSciMode.CLOUD,  # hides desktop-only skills, the fallback's included
         ),
         sandbox_factory=AgentCoreSandboxFactory(
             code_interpreter_identifier="ods_interpreter-abc123",  # custom interpreter, see below
             session=tenant,
         ),
-        background_task_manager=DynamoDBBackgroundTaskManager(
-            table_name="ods-tasks", tenant_id=tenant_id, session_id=session_id, client=ddb,
-            outputs_bucket="ods-outputs", s3_client=s3,  # optional
+        background_task_manager=BackgroundTaskManager(
+            DynamoDBBackgroundTaskDetailsStore(
+                table_name="ods-tasks",
+                tenant_id=tenant_id,
+                session_id=session_id,
+                client=ddb,
+                outputs_bucket="ods-outputs",
+                s3_client=s3,  # optional
+            )
         ),
         checkpointer=checkpointer,
         mcp_server_store=S3MCPServerStore(
-            bucket="ods-config", tenant_id=tenant_id, client=s3,
+            bucket="ods-config",
+            tenant_id=tenant_id,
+            client=s3,
             secrets_client=tenant.client("secretsmanager"),
         ),
     )
@@ -115,9 +133,9 @@ Reads Agent Skills folders (`<name>/SKILL.md` plus any files) from S3. Pass `fal
 
 Stores the same [OKF](https://github.com/open-knowledge-format/open-knowledge-format) documents `DesktopContextStore` writes — dataset notes and profile cards. Datasets are keyed by `workspace.get_version(path)`, so knowledge follows a dataset's content. Items: `pk = "<tenant_id>#dataset#<hash>"` with `sk = "notes" | "profile"`. A DynamoDB item is limited to 400 KB, which bounds one dataset's notes or profile.
 
-### Background tasks — `DynamoDBBackgroundTaskManager`
+### Background tasks — `DynamoDBBackgroundTaskDetailsStore`
 
-Background work (workers, long-running tools) still runs as asyncio tasks in the agent's process, and the agent is notified of updates in-process as before. What moves to DynamoDB is the durable state — task records with their activity log, updates, and monitors — so another process, such as an API endpoint reporting progress, can read it with `get_task` / `list_tasks`. Items share `pk = "<tenant_id>#<session_id>"`, with `sk = "task#…"`, `"update#<time>#…"` and `"monitor#…"`. With `outputs_bucket`, each finished task's output is written to `s3://<bucket>/tenant=<tenant_id>/year=…/month=…/day=…/<task_id>.md`.
+Background work (workers, long-running tools) still runs as asyncio tasks in the agent's process, and the agent is notified of updates in-process as before; updates wait to be pulled in the `updates_inbox` given to the `BackgroundTaskManager`, in memory by default (there's no DynamoDB inbox yet). What its `DynamoDBBackgroundTaskDetailsStore` moves to DynamoDB is the durable state — task records with their activity log, updates, and monitors — so another process, such as an API endpoint reporting progress, can read it with `get_task` / `list_tasks`. Items share `pk = "<tenant_id>#<session_id>"`, with `sk = "task#…"`, `"update#<time>#…"` and `"monitor#…"`. With `outputs_bucket`, each finished task's output is written to `s3://<bucket>/tenant=<tenant_id>/year=…/month=…/day=…/<task_id>.md`.
 
 Limits: `cancel_task` only stops tasks running in the calling process; activity is trimmed to keep a record under DynamoDB's 400 KB item limit, but a very large task result (over about 140 KB) fails to save; old items are not expired.
 
@@ -132,7 +150,7 @@ Each tenant's MCP servers, in the desktop's `mcp.json` format at `s3://<bucket>/
 }}}
 ```
 
-As on the desktop, `enable_in_<mode>_mode` keys set to `false` keep a server's tools out of those agentic modes. A server whose secret cannot be read is left out, and a missing or malformed file lists none; both are logged. The service needs `s3:GetObject` on the file and `secretsmanager:GetSecretValue` on `arn:aws:secretsmanager:<region>:<account>:secret:opendatasci/*`. An `Agent` without a `mcp_server_store` uses no MCP servers: `OpenDataSciConfig.mcp_servers` is read only by `create_desktop_agent()`. For another backend, implement `BaseMCPServerStore.list_servers()`.
+As on the desktop, `available_to` (`agent`, the default, `workers` or `all`) says who gets a server's tools, and `modes` lists the agentic modes they are offered in (every one by default). A server whose secret cannot be read is left out, and a missing or malformed file lists none; both are logged. The service needs `s3:GetObject` on the file and `secretsmanager:GetSecretValue` on `arn:aws:secretsmanager:<region>:<account>:secret:opendatasci/*`. An `Agent` without a `mcp_server_store` uses no MCP servers: `OpenDataSciConfig.mcp_servers` is read only by `create_desktop_agent()`. For another backend, implement `BaseMCPServerStore.list_servers()`.
 
 ### Code execution — `AgentCoreSandboxFactory`
 
@@ -143,6 +161,7 @@ Requirements and limits:
 - S3 sync needs a **custom code interpreter** (not `aws.codeinterpreter.v1`) with network access to S3. The tenant's role needs `s3:ListBucket` on the bucket for its prefix and `s3:GetObject` / `s3:PutObject` on `arn:aws:s3:::<bucket>/<prefix>/*`. The service calling it needs `bedrock-agentcore:StartCodeInterpreterSession`, `InvokeCodeInterpreter` and `StopCodeInterpreterSession`.
 - The whole prefix is downloaded on first use — not suited to very large datasets. Deleted files are not removed from S3.
 - One code snippet is limited to about 96 KB, and printed output arrives when the execution ends rather than line by line.
+- The session's network is the code interpreter's own network mode: the agent can't ask the user for more domains (`execute` has no `network_domains` here), nor show the user a server (`serve_port`). The agent and its workers have no `web_search` or `fetch_url`: the web tools are for local workspaces only.
 
 ### Checkpoints — `DynamoDBSaver`
 

@@ -1,8 +1,7 @@
-# github.com — Issues & PRs via `gh`
+# github.com — Issues & PRs
 
-- When unsure of the current flags, `gh issue --help` / `gh pr --help` (and `--help` on the specific subcommand) is the authoritative reference — flags for search scope, state filters, and output fields shift between `gh` versions, so confirm rather than assume
-- `gh issue list` with a search term checks whether a bug is already known before assuming it's novel — searching across all states (not just open) surfaces issues that were closed with a workaround or a fix in a later release, so don't default to open-only
-- Reading an issue's full comment thread (not just its body) matters — the actual fix or workaround is frequently in a maintainer's reply partway down the thread
-- `gh pr list` with a search term finds the PR that fixed a given bug; viewing that PR's diff shows exactly what changed, which is more reliable than inferring a fix from a changelog line
-- A PR's CI status (surfaced via `gh pr checks` or equivalent) matters when deciding whether an unmerged fix is safe to apply manually before it lands in a release
-- Structured output flags (JSON output plus a query/filter flag — check `--help` for the current names) turn free-text results into something parseable; prefer that over scraping human-formatted table output when only a specific field is needed
+- `GET https://api.github.com/search/issues?q=repo:{owner}/{repo}+{terms}` checks whether a bug is already known before assuming it's novel — it searches issues and PRs in every state, so issues closed with a workaround or a fix in a later release show up too; add `+is:issue` or `+is:pr` to narrow it
+- Reading an issue's full comment thread (`GET /repos/{owner}/{repo}/issues/{number}/comments`), not just its body, matters — the actual fix or workaround is frequently in a maintainer's reply partway down the thread
+- The PR that fixed a bug is found by the same search with `+is:pr+is:merged`; its diff, `https://github.com/{owner}/{repo}/pull/{number}.diff`, shows exactly what changed, which is more reliable than inferring a fix from a changelog line. `GET /repos/{owner}/{repo}/pulls/{number}/files` lists the files it touched, for a large one
+- A PR's CI status matters when deciding whether an unmerged fix is safe to apply manually before it lands in a release: `GET /repos/{owner}/{repo}/commits/{sha}/check-runs`, with the PR's head SHA (`head.sha` in `GET /repos/{owner}/{repo}/pulls/{number}`)
+- Responses are paginated (`per_page` up to 100, then `page`): a long thread or result list needs more than one request, so ask only for the pages you'll read

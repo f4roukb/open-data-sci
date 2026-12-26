@@ -1,6 +1,6 @@
 # Contributing to OpenDataSci
 
-Thanks for your interest in contributing. OpenDataSci is an autonomous AI agent purpose-built for data science and machine learning. This document covers how to report bugs, propose features, and get a working dev environment so your PR can land cleanly.
+Thanks for your interest in contributing. OpenDataSci is the open-source data scientist you run on your own infrastructure, with the model you choose. This document covers how to report bugs, propose features, and get a working dev environment so your PR can land cleanly.
 
 ---
 
@@ -60,7 +60,7 @@ cd open-data-sci/libs/open-data-sci
 #    (ripgrep on macOS; bubblewrap + socat + ripgrep on Linux)
 make install-system-dependencies
 
-# 3. Install Python dependencies (includes dev extras)
+# 3. Install Python dependencies (the TUI and A2A extras, and the dev tools)
 make install-dev
 
 # 4. Set up your API keys
@@ -77,7 +77,7 @@ That's it. `uv` creates and manages a virtual environment automatically — no `
 All checks must pass before a PR can merge. Run them locally before pushing:
 
 ```bash
-make static-checks   # format check + lint + type check (read-only, mirrors CI)
+make static-checks   # format check + lint + type check + import layers (read-only, mirrors CI)
 make all             # format + lint-fix + type check (writes changes)
 ```
 

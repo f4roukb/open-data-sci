@@ -12,6 +12,9 @@ from opendatasci.skills.desktop import DesktopSkillStore
 
 # Built-in skills and the reference files each one bundles.
 _BUILTIN_REFERENCES: dict[str, set[str]] = {
+    "automl": {
+        "when_to_use", "tabular_search", "forecasting", "validation_leakage", "after_the_search",
+    },
     "competitive-data-science": {
         "reconnaissance", "eda", "validation", "baseline", "feature_engineering",
         "model_development", "hyperparameter_tuning", "ensembling", "final_submission",
@@ -49,7 +52,7 @@ _BUILTIN_REFERENCES: dict[str, set[str]] = {
     "paperswithcode-com": {"sota_leaderboards"},
     "finance-yahoo-com": {"yfinance_basics"},
     "python-environment": {
-        "environment_workflow", "mlflow", "cloud_services_aws", "data_science_core",
+        "environment_workflow", "mlflow", "automl", "cloud_services_aws", "data_science_core",
         "data_visualisation", "database_connectivity", "deep_learning", "explainability",
         "finance", "graphs_networks", "machine_learning", "time_series_forecasting",
     },
@@ -260,6 +263,7 @@ class TestExperimentTrackingGuidance:
 
 _PYTHON_ENVIRONMENT_REFERENCES = BUILTIN_SKILLS_DIRECTORY / "python-environment" / "references"
 _LIBRARY_REFERENCES = (
+    "automl",
     "cloud_services_aws",
     "data_science_core",
     "data_visualisation",
@@ -271,6 +275,44 @@ _LIBRARY_REFERENCES = (
     "machine_learning",
     "time_series_forecasting",
 )
+
+
+class TestAutoMLSkill:
+    """AutoML leans on the machine-learning practice and on the libraries python-environment lists."""
+
+    async def test_available_wherever_the_agent_models(self) -> None:
+        for mode in OpenDataSciMode:
+            assert "automl" in await DesktopSkillStore(mode=mode).list_skills()
+
+    async def test_skill_md_and_references_point_at_each_other(self) -> None:
+        store = DesktopSkillStore([BUILTIN_SKILLS_DIRECTORY])
+        skill = await store.load("automl")
+        assert skill is not None
+        pointers = set(re.findall(r"^- file: (\S+)$", skill.content, flags=re.MULTILINE))
+        assert pointers == {f"references/{name}.md" for name in _BUILTIN_REFERENCES["automl"]}
+        for pointer in pointers:
+            assert await store.load_file("automl", pointer) is not None
+
+    @pytest.mark.parametrize("package", ["flaml", "mljar-supervised", "statsforecast"])
+    def test_its_libraries_are_installable_and_documented(self, package: str) -> None:
+        from opendatasci.python_env.requirements import TRUSTED_PACKAGES
+
+        assert package in TRUSTED_PACKAGES
+        assert (
+            f"- Package: `{package}`" in (_PYTHON_ENVIRONMENT_REFERENCES / "automl.md").read_text()
+        )
+
+    def test_flaml_is_never_installed_with_its_automl_extra(self) -> None:
+        # flaml[automl] pins xgboost below 3, which would downgrade a shared environment.
+        for path in (BUILTIN_SKILLS_DIRECTORY / "automl").rglob("*.md"):
+            assert 'install_from_pypi(["flaml[automl]"' not in path.read_text(), path
+        text = (_PYTHON_ENVIRONMENT_REFERENCES / "automl.md").read_text()
+        assert "xgboost" in text and "`flaml[automl]`" in text
+
+    def test_points_at_the_machine_learning_and_python_environment_skills(self) -> None:
+        text = (BUILTIN_SKILLS_DIRECTORY / "automl" / "SKILL.md").read_text()
+        assert "`machine-learning`" in text
+        assert "`python-environment`" in text
 
 
 class TestPythonEnvironmentSkill:

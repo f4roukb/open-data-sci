@@ -10,11 +10,10 @@ never launches a child process to talk to an MCP server, only HTTP(S) calls.
 import asyncio
 import hashlib
 import json
+import logging
 import re
-import sys
 from contextlib import asynccontextmanager
-from enum import StrEnum
-from typing import Any, AsyncIterator, Optional, override
+from typing import Any, AsyncIterator, override
 
 import httpx2
 from langchain_core.tools import BaseTool
@@ -24,8 +23,8 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.shared._httpx_utils import create_mcp_http_client
 from mcp.types import TextContent
 from mcp.types import Tool as MCPToolDef
-from pydantic import BaseModel, ConfigDict, Field, create_model
 
+from opendatasci.entities.mcp import MCPServerSpec, MCPTransport
 from opendatasci.tools.base import OpenDataSciBaseTool
 
 # Timeout for an actual tool call — these can legitimately take a while.
@@ -35,48 +34,7 @@ _MCP_CALL_TIMEOUT = 30.0
 # not let one slow/unreachable server stall the whole session.
 _MCP_DISCOVERY_TIMEOUT = 8.0
 
-_JSON_SCHEMA_TYPE_MAP: dict[str, type] = {
-    "string": str,
-    "integer": int,
-    "number": float,
-    "boolean": bool,
-    "array": list,
-    "object": dict,
-}
-
-
-class MCPTransport(StrEnum):
-    """The remote MCP transports this client speaks."""
-
-    HTTP = "http"
-    SSE = "sse"
-
-
-class MCPServerSpec(BaseModel):
-    """One configured MCP server: how to connect to it, what to call it, and
-    the agentic modes its tools are offered in (every mode by default)."""
-
-    model_config = ConfigDict(frozen=True)
-
-    name: str
-    url: str
-    transport: MCPTransport = MCPTransport.HTTP
-    headers: dict[str, str] = Field(default_factory=dict)
-    enable_in_execution_mode: bool = True
-    enable_in_plan_mode: bool = True
-    enable_in_self_review_mode: bool = True
-    enable_in_notebook_mode: bool = True
-    enable_in_computer_use_mode: bool = True
-
-
-AGENTIC_MODE_TOGGLES: dict[str, str] = {
-    "enable_in_execution_mode": "Execution mode",
-    "enable_in_plan_mode": "Plan mode",
-    "enable_in_self_review_mode": "Self-review mode",
-    "enable_in_notebook_mode": "Notebook mode",
-    "enable_in_computer_use_mode": "Computer use mode",
-}
-"""Each :class:`MCPServerSpec` field turning a server on or off in an agentic mode, with the mode's label."""
+logger = logging.getLogger(__name__)
 
 
 def _sanitize_tool_name_part(value: str) -> str:
@@ -131,23 +89,6 @@ async def check_mcp_server(server: MCPServerSpec) -> None:
         await session.list_tools()
 
 
-def _build_args_model(tool_name: str, input_schema: dict[str, Any]) -> type[BaseModel]:
-    """Convert a JSON Schema object into a Pydantic model for the tool's args."""
-    properties: dict[str, Any] = input_schema.get("properties", {})
-    required: set[str] = set(input_schema.get("required", []))
-    fields: dict[str, Any] = {}
-
-    for prop_name, prop in properties.items():
-        py_type = _JSON_SCHEMA_TYPE_MAP.get(prop.get("type", "string"), str)
-        description = prop.get("description", "")
-        if prop_name in required:
-            fields[prop_name] = (py_type, Field(description=description))
-        else:
-            fields[prop_name] = (Optional[py_type], Field(default=None, description=description))
-
-    return create_model(f"_{tool_name}_args", **fields)
-
-
 class MCPTool(OpenDataSciBaseTool):
     """A single tool exposed by a connected MCP server, discovered dynamically.
 
@@ -161,6 +102,14 @@ class MCPTool(OpenDataSciBaseTool):
 
     server: MCPServerSpec
     mcp_tool_name: str
+
+    @override
+    def _parse_input(
+        self, tool_input: str | dict[str, Any], tool_call_id: str | None
+    ) -> str | dict[str, Any]:
+        """The arguments as the model gave them: the server names them, in camelCase
+        or not, and checks them against its schema."""
+        return tool_input
 
     @override
     async def _arun(self, **kwargs: Any) -> str:
@@ -189,7 +138,7 @@ class MCPTool(OpenDataSciBaseTool):
 async def _discover_server_tools(server: MCPServerSpec) -> list[BaseTool]:
     """Fetch *server*'s tool manifest and wrap each entry as an :class:`MCPTool`.
 
-    Returns an empty list (with a warning to stderr) if the server can't be
+    Returns an empty list (with a logged warning) if the server can't be
     reached or doesn't respond in time — one bad server never blocks the
     others' tools from loading.
     """
@@ -197,10 +146,12 @@ async def _discover_server_tools(server: MCPServerSpec) -> list[BaseTool]:
         async with _mcp_session(server, timeout=_MCP_DISCOVERY_TIMEOUT) as session:
             result = await session.list_tools()
     except Exception as exc:
-        print(
-            f"Warning: Failed to connect to MCP server '{server.name}' ({server.url}): "
-            f"{type(exc).__name__}: {exc}",
-            file=sys.stderr,
+        logger.warning(
+            "Failed to connect to MCP server %r (%s): %s: %s",
+            server.name,
+            server.url,
+            type(exc).__name__,
+            exc,
         )
         return []
 
@@ -209,20 +160,20 @@ async def _discover_server_tools(server: MCPServerSpec) -> list[BaseTool]:
     tool_def: MCPToolDef
     for tool_def in result.tools:
         try:
-            args_model = _build_args_model(tool_def.name, tool_def.input_schema or {})
             tools.append(
                 MCPTool(
                     name=f"mcp{server_tag}__{_sanitize_tool_name_part(tool_def.name)}",
                     description=tool_def.description or "",
-                    args_schema=args_model,
+                    # The server's own schema. LangChain needs "properties", which a
+                    # tool without arguments may leave out.
+                    args_schema={"type": "object", "properties": {}, **tool_def.input_schema},
                     server=server,
                     mcp_tool_name=tool_def.name,
                 )
             )
         except Exception as exc:
-            print(
-                f"Warning: Failed to wrap MCP tool {tool_def.name!r} from '{server.name}': {exc}",
-                file=sys.stderr,
+            logger.warning(
+                "Failed to wrap MCP tool %r from %r: %s", tool_def.name, server.name, exc
             )
     return tools
 
@@ -239,32 +190,3 @@ async def discover_mcp_tools(servers: list[MCPServerSpec]) -> list[BaseTool]:
         return []
     results = await asyncio.gather(*(_discover_server_tools(s) for s in servers))
     return [tool for server_tools in results for tool in server_tools]
-
-
-def parse_mcp_servers(data: dict[str, Any]) -> list[MCPServerSpec]:
-    """Extract :class:`MCPServerSpec` entries from a decoded ``mcp.json`` document."""
-    servers: dict[str, dict[str, Any]] = data.get("mcpServers", {})
-    specs: list[MCPServerSpec] = []
-    for name, entry in servers.items():
-        if not isinstance(entry, dict) or "url" not in entry:
-            continue
-        try:
-            transport = MCPTransport(entry.get("type", entry.get("transport", "http")))
-        except ValueError:
-            transport = MCPTransport.HTTP
-        headers = entry.get("headers")
-        modes = {
-            toggle: entry[toggle]
-            for toggle in AGENTIC_MODE_TOGGLES
-            if isinstance(entry.get(toggle), bool)
-        }
-        specs.append(
-            MCPServerSpec(
-                name=name,
-                url=entry["url"],
-                transport=transport,
-                headers=headers if isinstance(headers, dict) else {},
-                **modes,
-            )
-        )
-    return specs

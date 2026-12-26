@@ -86,6 +86,10 @@ class TestTrustedPackages:
     def test_cloud_database_and_explainability_libraries_are_trusted(self, name: str) -> None:
         assert name in trusted_packages(deep_learning=False)
 
+    @pytest.mark.parametrize("name", ["flaml", "mljar-supervised", "statsforecast"])
+    def test_automl_libraries_are_trusted(self, name: str) -> None:
+        assert name in trusted_packages(deep_learning=False)
+
     def test_deep_learning_frameworks_need_the_extra(self) -> None:
         assert "torch" in trusted_packages(deep_learning=True)
         assert "torch" not in trusted_packages(deep_learning=False)

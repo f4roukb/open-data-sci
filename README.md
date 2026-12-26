@@ -12,21 +12,36 @@
 
 </div>
 
-OpenDataSci is a secure AI agent specialized in data science and machine learning. It works autonomously: plans, codes, corrects itself, iterates, and accumulates knowledge about your data across sessions. A from-scratch run scored **top-30% among 3,000+ teams** in a live Kaggle competition, with **zero guidance**. OpenDataSci runs anywhere: It runs on your **Linux/macOS desktop**, offering a Claude-Code-adjacent experience, it runs in the **AWS cloud** as a stateless, multi-tenant service, its swappable backends leave room for other cloud providers, technologies and stacks, and it is compatible with **self-hosted deployments** (any OpenAI-compatible server). 
+**The open-source data scientist you run on your own infrastructure, with the model you choose.**
+
+Give OpenDataSci your data and a goal. It explores, engineers features, trains and evaluates models, and hands you notebooks, charts and files you can open and check. Use it from your terminal, call it from Python, or deploy it as a multi-tenant service in your AWS account.
+
+- **Your model.** Anthropic, OpenAI, Gemini, Bedrock, Vertex AI, Azure, or a model you host yourself.
+- **Your infrastructure.** Linux, macOS or AWS, under the Apache 2.0 license.
+- **Made for data work.** Live notebooks, dataset profiles, database queries and a ready-made Python environment.
+
+One instruction and no further guidance took it to the **top 30% of 3,000+ teams** in a live Kaggle competition ([details](#benchmark)).
+
+```bash
+pip install "open-data-sci[anthropic]"
+opendatasci data.csv
+```
+
+A setup wizard handles the rest. For another provider, see [Extras](libs/open-data-sci/README.md#extras).
 
 <div align="center">
-  <img src="resources/demo/run-open-data-sci-fast.gif" alt="OpenDataSci demo" width="95%" />
+  <img src="resources/demo/opendatasci.webp" alt="OpenDataSci demo" width="95%" />
 </div>
 
 ---
 
 ## Contents
 
+- [Why OpenDataSci?](#why-opendatasci)
+- [What it does](#what-it-does)
 - [Benchmark](#benchmark)
-- [What does OpenDataSci do?](#what-it-does)
 - [Supported LLM providers](#supported-llm-providers)
 - [Desktop and AWS cloud](#desktop-and-aws-cloud)
-- [Architecture](#architecture)
 - [Built-in ML library surface](#built-in-ml-library-surface)
 - [Documentation](#documentation)
 - [Setup](#setup)
@@ -35,48 +50,55 @@ OpenDataSci is a secure AI agent specialized in data science and machine learnin
 
 ---
 
-## Benchmark
+## Why OpenDataSci?
 
-**OpenDataSci v0.1.0 scored AUC 0.95069 -- Top-30% finish among 3k+ teams and 36k+ submissions.** ([Kaggle Playground Series S6E5](https://www.kaggle.com/competitions/playground-series-s6e5/leaderboard?tab=public&search=farouk+boukil))
+General coding agents can write a pandas script. OpenDataSci is built around what comes before and after the script: knowing the data, running the experiments, and working where your data is allowed to be.
 
-The task was to predict whether an F1 driver will pit on the next lap. Pit stops are rare, making class imbalance a core challenge. The right call depends on dozens of interacting variables that require careful feature engineering and proper temporal handling.
-
-The winner scored AUC 0.95503 across 195 submissions. That marginal gap relative to OpenDataSci's one-shot resolution cost a month of full-time work: a dozen model families, deep learning, notebooks with up to 400 hand-engineered features, AutoML sweeps across 4 libraries, AutoFE tools that either failed or timed out, and 186 out-of-fold models to ensemble. Claude was used throughout, yet repeatedly had to be talked out of giving up early and kept regenerating entire notebooks for marginal impact.
-
-OpenDataSci needed one instruction: try to win the competition. Given only the zipped data, with no domain hints, prompt tuning, or human guidance, it explored the data, engineered features, tuned models, built diverse ensembles, and created a submission.
-
-Find the winner's full writeup [here](https://www.kaggle.com/competitions/playground-series-s6e5/writeups/1st-place-by-the-skin-of-my-teeth).
+| You need to | OpenDataSci |
+|--|--|
+| **Choose where your data goes** | Runs on your machine or in your AWS account, with the LLM provider you pick. Host both models (primary and secondary) yourself and your prompts and data never go to an LLM provider |
+| **Work in notebooks** | Runs cells one by one in a live, sandboxed kernel and saves a standard `.ipynb` with its outputs. If you edit the notebook meanwhile, your changes are kept |
+| **Stop re-explaining your data** | Saves a profile and notes for each dataset as Markdown files in your workspace, and reads them in later sessions |
+| **Query a database without sharing its password** | The agent sees connection names, never URLs or passwords. Results are saved as Parquet, ready to analyse |
+| **Limit what generated code can reach** | Commands and notebook cells run in a sandbox that blocks writes outside your workspace (apart from temporary files and caches) and sites you haven't allowed. They can still change or delete files in the workspace, so [keep a copy of your data](https://opendatasci.readthedocs.io/en/latest/getting-started/#what-the-sandbox-does-not-protect) |
+| **Build it into your product** | An async Python SDK, A2A routes for your own web app, and AWS backends that keep tenants apart |
 
 ---
 
-## What does OpenDataSci do?
-
-Most "AI for data" tools turn you into the bottleneck. Every experiment starts with re-explaining your data from scratch. Every output still needs a data scientist to verify. Every wrong turn costs a full cycle: prompt, wait, review, correct, repeat. And the moment you close the session, every insight and learned quirk of your dataset is gone.
-
-**OpenDataSci is the expert you need.** It plans rigorously, executes, and catches its own mistakes before they reach you. When it goes in the wrong direction, it self-corrects. Every insight it uncovers is persisted and carried forward across sessions, so the next experiment starts smarter than the last. You set the goal. It does the work.
+## What it does
 
 | | |
 |--|--|
-| **Near-zero config** | Point it at your data and go — a setup wizard walks you through provider/model choice on first run |
-| **Full workflow** | EDA, cleaning, feature engineering, modelling, evaluation, visualisation, reporting |
-| **Self-correcting** | Reviews and revises its own steps, and recovers from wrong turns without starting over |
-| **Sandboxed execution** | Runs shell commands, Python included, safely inside your workspace |
-| **Notebooks** | Works step by step in Jupyter notebooks you can open: code, outputs and charts, reproducible, and your own edits are kept |
-| **Computer use** | Opens its work in your apps (e.g., a notebook in VS Code) and looks at your screen, with your approval |
-| **Parallel agents** | Up to 3 concurrent subagents running parallel code executions — in the background, non-blocking |
-| **Per-project knowledge accumulation** | Data schema, profiles, and notes carry over across sessions |
-| **Skills** | Built-in skills (e.g., Data Science, Machine Learning) plus your own in the open [Agent Skills](https://agentskills.io/specification) format, in `.opendatasci/skills/`. The agent can write them too |
-| **Web search** | Look up papers, docs, and library changelogs mid-analysis |
-| **MCP** | Connect internal tools, databases, and proprietary APIs |
-| **A2A** | Serve the agent to other agents over the A2A protocol, from a web app you own |
-| **Built-in TUI** | Use within your development environment (e.g., VSCode, Cursor) or from any terminal. It shows what the agent is doing as one running commentary |
-| **Human-in-the-loop** | Pauses at genuine decision forks, then gets on with it |
+| **Full workflow** | Exploration, cleaning, feature engineering, modelling, evaluation, visualisation and reporting |
+| **Planning and self-review** | Plans multi-step work, and can step back to critique its methods and results before reporting them |
+| **Parallel workers** | Splits independent subtasks between up to 3 workers at a time, in the background if they take long |
+| **Methodology built in** | Skills for statistics, machine learning, deep learning, AutoML, Kaggle competitions and more. Add your team's own in the open [Agent Skills](https://agentskills.io/specification) format, or have the agent write them |
+| **Research** | Looks up papers, docs and changelogs on the web mid-analysis |
+| **Your tools** | Connects to remote [MCP](https://modelcontextprotocol.io) servers |
+| **Computer use** | Opens its work in your apps (e.g., a notebook in VS Code) and looks at your screen, when you ask it to or approve it |
+| **Steer it as it works** | Can ask you questions along the way, and takes new messages while it works |
+
+Notebooks, database queries and computer use are desktop-only.
+
+---
+
+## Benchmark
+
+**OpenDataSci v0.1.0 scored AUC 0.95069, a top-30% finish among 3,000+ teams** in [Kaggle Playground Series S6E5](https://www.kaggle.com/competitions/playground-series-s6e5/leaderboard?tab=public&search=farouk+boukil).
+
+The task was to predict whether an F1 driver will pit on the next lap: a rare event that depends on many interacting variables and careful handling of time.
+
+OpenDataSci got the zipped data and one instruction: try to win the competition. With no domain hints, prompt tuning or human guidance, it explored the data, engineered features, tuned models, built ensembles and created a submission.
+
+For comparison, the winner scored 0.95503 over 195 submissions ([writeup](https://www.kaggle.com/competitions/playground-series-s6e5/writeups/1st-place-by-the-skin-of-my-teeth)).
+
+This is one run in one competition, not a comparison with other agents.
 
 ---
 
 ## Supported LLM providers
 
-OpenDataSci supports every major cloud provider and fully self-hosted deployments. Use your existing infrastructure, stay within your compliance boundary, or keep costs low with a local model.
+Use the provider you already have, stay within your compliance boundary, or keep costs low with a local model.
 
 - Anthropic
 - OpenAI
@@ -87,23 +109,13 @@ OpenDataSci supports every major cloud provider and fully self-hosted deployment
 - Ollama (local)
 - OpenAI-compatible servers (e.g., vLLM server)
 
-You can take it a step further and mix providers within a single session: one model for heavy reasoning, another for lightweight tasks like summarisation.
+You can also mix providers in one session: one model for the main work, another for lightweight tasks like summarisation.
 
 ---
 
 ## Desktop and AWS cloud
 
 OpenDataSci runs both on your desktop and in the AWS cloud. Every stateful dependency the agent relies on is built behind a swappable interface: the desktop implementations are the defaults, and AWS ones (S3, DynamoDB, Bedrock AgentCore) turn the agent into a stateless, multi-tenant service. Support for other cloud providers, technologies and stacks can be added by implementing the same interfaces, without touching the agent itself. See [Desktop and AWS Cloud](libs/open-data-sci/README.md#desktop-and-aws-cloud) in the library README, and the [table of dependencies and their implementations](https://opendatasci.readthedocs.io/en/latest/api/#desktop-and-aws-cloud).
-
----
-
-## Architecture
-
-<div align="center">
-  <img src="design/architecture.png" alt="OpenDataSci architecture" width="100%" />
-</div>
-
-The agent is one LangGraph state machine (plan, execute, notebook, computer use, self-review) that is handed every dependency it relies on. The desktop and AWS columns show what each dependency is backed by in each mode. The TUI, the Python SDK and the A2A routes are the three ways in.
 
 ---
 
@@ -145,11 +157,11 @@ The [examples directory](libs/open-data-sci/examples/README.md) covers every sup
 
 ## For Data Scientists
 
-If you already know what you're doing, **OpenDataSci removes the friction that eats your time**: boilerplate EDA, repetitive feature engineering cycles, juggling notebooks across experiments. You stay focused on what actually requires your judgment, like improving business metrics.
+OpenDataSci takes on the repetitive part of the job: first-pass exploration, baselines, feature engineering cycles and parallel experiments. You keep the part that needs your judgment.
 
-Use it as a first-pass analyst: let it explore the data, surface what matters, and run the baseline while you think about strategy. Spin up parallel experiments without managing multiple environments. Inject your domain knowledge via skill files and have it applied consistently across every run. When you want to take the wheel, take it. OpenDataSci hands off cleanly.
-
-The benchmark above was a from-scratch run with no expert guidance. With yours, it will certainly further!
+- **Start with a first pass.** Let it explore the data and build a baseline while you think about strategy.
+- **Add what you know.** Put your domain knowledge and your team's methods in skills, for the agent to use when they are relevant.
+- **Take over whenever you want.** The work is in ordinary notebooks and files in your workspace, so you can carry on without it.
 
 ---
 

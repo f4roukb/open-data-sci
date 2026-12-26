@@ -31,7 +31,13 @@ from opendatasci.tools.dataset_info import (
     ReadDatasetInfoTool,
     UpdateDatasetInfoTool,
 )
-from opendatasci.tools.files import EditFileTool, GrepTool, ReadFileTool, WriteFileTool
+from opendatasci.tools.files import (
+    EditFileTool,
+    GrepTool,
+    ReadFileTool,
+    ViewImageTool,
+    WriteFileTool,
+)
 from opendatasci.tools.messaging import ListAgentsTool, MessageAgentTool
 from opendatasci.tools.modes import (
     ExitComputerUseModeTool,
@@ -155,6 +161,7 @@ register(
 register(ReadFileTool.TOOL_NAME, ToolDisplay(label="Reading file", summary_arg="summary"))
 register(EditFileTool.TOOL_NAME, ToolDisplay(label="Editing file", summary_arg="summary"))
 register(WriteFileTool.TOOL_NAME, ToolDisplay(label="Writing file", summary_arg="summary"))
+register(ViewImageTool.TOOL_NAME, ToolDisplay(label="Viewing image", summary_arg="summary"))
 register(ListAgentsTool.TOOL_NAME, ToolDisplay(label="Listing agents", summary_arg="summary"))
 register(MessageAgentTool.TOOL_NAME, ToolDisplay(label="Messaging agent", summary_arg="summary"))
 register(

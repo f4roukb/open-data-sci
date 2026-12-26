@@ -1,8 +1,8 @@
 """LangGraph graph and state utilities."""
 
-from langgraph.types import StateSnapshot
+from langgraph.types import Interrupt, StateSnapshot
 
 
-def is_interrupt_state_snapshot(state: StateSnapshot) -> bool:
-    """Return True if *state* contains at least one pending LangGraph interrupt."""
-    return any(intr for task in state.tasks for intr in task.interrupts)
+def next_interrupt(state: StateSnapshot) -> Interrupt | None:
+    """The interrupt of *state* to answer next, if any: the first pending one."""
+    return next((intr for task in state.tasks for intr in task.interrupts), None)

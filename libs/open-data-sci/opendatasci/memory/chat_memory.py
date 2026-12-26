@@ -12,7 +12,6 @@ from opendatasci._utils.message_utils import (
     get_final_ai_message,
     get_message_text_content,
     get_thoughts,
-    render_turn,
 )
 from opendatasci._utils.mixins import LLMDigestibleMixin
 from opendatasci._utils.pydantic_utils import (
@@ -21,10 +20,10 @@ from opendatasci._utils.pydantic_utils import (
     MutableStrictBaseModel,
 )
 from opendatasci.memory.messages import (
-    TaskMessage,
-    UserMessage,
     get_turn_end_timestamp,
+    get_turn_request,
     get_turn_start_timestamp,
+    render_turn,
 )
 from opendatasci.models.factory import bind_structured_output
 from opendatasci.prompts.prompt_templates import (
@@ -32,6 +31,8 @@ from opendatasci.prompts.prompt_templates import (
     COMPACTION_INSTRUCTIONS_PROMPT,
     TURN_SUMMARIZER_SYSTEM_PROMPT,
 )
+
+__all__ = ["ChatHistoryCompaction", "ChatTurnContext", "ChatTurnSummary"]
 
 logger = logging.getLogger(__name__)
 
@@ -243,13 +244,8 @@ class ChatTurnSummarizer:
         turn_start_timestamp = get_turn_start_timestamp(turn_messages)
         turn_end_timestamp = get_turn_end_timestamp(turn_messages) or turn_start_timestamp
 
-        user_msg = turn_messages[0]
-        if not isinstance(user_msg, (UserMessage, TaskMessage)):
-            raise ValueError("First message in turn is not a UserMessage or TaskMessage")
-        final_ai_msg = get_final_ai_message(turn_messages)
-
-        user_message = get_message_text_content(user_msg)
-        agent_response = get_message_text_content(final_ai_msg)
+        user_message = get_turn_request(turn_messages)
+        agent_response = get_message_text_content(get_final_ai_message(turn_messages))
 
         if self._structured_llm is not None and _has_tool_calls(turn_messages):
             try:

@@ -28,15 +28,19 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, ListItem, ListView, OptionList, Static
 from textual.widgets.option_list import Option
 
-from opendatasci._tui.config.config_tree import ConfigLeaf, ConfigNode, ConfigOption, diff_values
-from opendatasci._tui.style.theme import active as theme
-from opendatasci.integrations.desktop import load_named_mcp_servers
-from opendatasci.tools.mcp import (
-    AGENTIC_MODE_TOGGLES,
-    MCPServerSpec,
-    MCPTransport,
-    check_mcp_server,
+from opendatasci._tui.config.config_tree import (
+    ConfigLeaf,
+    ConfigNode,
+    ConfigOption,
+    diff_values,
+    stage,
 )
+from opendatasci._tui.style.theme import active as theme
+from opendatasci.entities.mcp import MCPAudience, MCPServerSpec, MCPTransport
+from opendatasci.entities.modes import AgentMode
+from opendatasci.integrations.desktop import load_named_mcp_servers
+from opendatasci.tools.mcp import check_mcp_server
+from opendatasci.tools.modes import MODE_SPECS
 
 _SAVE = "Save changes"
 _DISCARD = "Discard changes"
@@ -347,9 +351,23 @@ class _MCPFormAction(Static, can_focus=True):
         self.post_message(_FormNavUp())
 
 
+_AUDIENCE_LABELS = {
+    MCPAudience.AGENT: "Agent",
+    MCPAudience.WORKERS: "Workers",
+    MCPAudience.ALL: "Agent and workers",
+}
+
+
+def _audience(server: MCPServerSpec) -> str:
+    """ " · for: <who>" when *server* is not for the agent only, the default."""
+    if server.available_to is MCPAudience.AGENT:
+        return ""
+    return f" · for: {_AUDIENCE_LABELS[server.available_to]}"
+
+
 def _modes_off(server: MCPServerSpec) -> str:
     """ " · not in: <modes>" for the modes *server* is off in; empty when it is in all."""
-    off = [label for toggle, label in AGENTIC_MODE_TOGGLES.items() if not getattr(server, toggle)]
+    off = [spec.label for mode, spec in MODE_SPECS.items() if mode not in server.modes]
     return f" · not in: {', '.join(off)}" if off else ""
 
 
@@ -611,7 +629,7 @@ class ConfigScreen(ModalScreen[None]):
         options = [
             Option(
                 f"{escape(server.name)} — {escape(server.url)} "
-                f"[dim]({server.transport.value}){_modes_off(server)}[/dim]",
+                f"[dim]({server.transport.value}){_audience(server)}{_modes_off(server)}[/dim]",
                 id=f"server:{idx}",
             )
             for idx, server in enumerate(self._mcp_servers)
@@ -624,15 +642,16 @@ class ConfigScreen(ModalScreen[None]):
         option_list.focus()
 
     async def _render_mcp_server(self, highlighted: int = 0) -> None:
-        """A server's page: the modes it is enabled in, and removing it."""
+        """A server's page: who it is for, the modes it is enabled in, and removing it."""
         self._mode = "mcp_server"
         self._breadcrumb_text()
         await self._clear_body()
         body = self.query_one("#config-body", Vertical)
         server = self._mcp_servers[self._mcp_server_index]
-        options = [
-            Option(f"{'[x]' if getattr(server, toggle) else '[ ]'} {label}", id=f"mode:{toggle}")
-            for toggle, label in AGENTIC_MODE_TOGGLES.items()
+        options = [Option(f"Available to: {_AUDIENCE_LABELS[server.available_to]}", id="audience")]
+        options += [
+            Option(f"{'[x]' if mode in server.modes else '[ ]'} {spec.label}", id=f"mode:{mode}")
+            for mode, spec in MODE_SPECS.items()
         ]
         options.append(Option("✕ Remove server", id="remove"))
         option_list = _ConfigOptionList(*options)
@@ -909,11 +928,15 @@ class ConfigScreen(ModalScreen[None]):
                 del self._mcp_servers[self._mcp_server_index]
                 await self._render_mcp_list()
                 return
-            toggle = option_id.split(":", 1)[1]
             server = self._mcp_servers[self._mcp_server_index]
-            self._mcp_servers[self._mcp_server_index] = server.model_copy(
-                update={toggle: not getattr(server, toggle)}
-            )
+            update: dict[str, object]
+            if option_id == "audience":
+                audiences = list(MCPAudience)
+                following = (audiences.index(server.available_to) + 1) % len(audiences)
+                update = {"available_to": audiences[following]}
+            else:
+                update = {"modes": server.modes ^ {AgentMode(option_id.split(":", 1)[1])}}
+            self._mcp_servers[self._mcp_server_index] = server.model_copy(update=update)
             await self._render_mcp_server(event.option_list.highlighted or 0)
             return
 
@@ -945,11 +968,12 @@ class ConfigScreen(ModalScreen[None]):
         assert isinstance(row, _Row)
         self._cursor_by_path[self._path_key()] = event.list_view.index or 0
         leaf = row.node.leaf
-        if (
-            leaf is None
-            or leaf.kind == "mcp_servers"
-            or (leaf.kind == "choice" and leaf.options(self._staged))
-        ):
+        choices, reason = (
+            leaf.options_and_reason(self._staged)
+            if leaf is not None and leaf.kind == "choice"
+            else ([], None)
+        )
+        if leaf is None or leaf.kind == "mcp_servers" or choices:
             self._path.append(row.node)
             await self._render_level()
         elif leaf.kind == "toggle":
@@ -958,6 +982,9 @@ class ConfigScreen(ModalScreen[None]):
             row.show(self._child_label(row.node))
         else:
             await self._start_edit(row, leaf)
+            if reason is not None:
+                self._error = f"{reason}, so type it in"
+                self._breadcrumb_text()
 
     async def _start_edit(self, row: _Row, leaf: ConfigLeaf) -> None:
         """Edit *row*'s value in the row itself."""
@@ -1042,9 +1069,7 @@ class ConfigScreen(ModalScreen[None]):
         await self._end_edit(value)
 
     def _stage_value(self, leaf: ConfigLeaf, value: str) -> None:
-        self._staged[leaf.field] = value
-        if leaf.linked_field and leaf.linked_default is not None:
-            self._staged[leaf.linked_field] = leaf.linked_default(value)
+        stage(leaf, self._staged, value)
 
     @on(Input.Changed)
     async def _on_text_changed(self, event: Input.Changed) -> None:

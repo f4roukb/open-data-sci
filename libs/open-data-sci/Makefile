@@ -1,12 +1,12 @@
-.PHONY: help install install-dev install-system-dependencies format format-check lint lint-fix type-check deadcode static-checks all clean test test-unit test-component test-integration docs docs-serve pyenv-lock test-pyenv
+.PHONY: help install install-dev install-system-dependencies format format-check lint lint-fix type-check deadcode import-layers static-checks all clean test test-unit test-component docs docs-serve pyenv-lock test-pyenv
 
 PACKAGE = opendatasci
 RUFF_PATHS = $(PACKAGE) examples
 
 help:
 	@echo "Available targets:"
-	@echo "  install        Install package in production mode (EXTRAS=aws,gemini,...)"
-	@echo "  install-dev    Install package with dev dependencies (EXTRAS=aws,gemini,...)"
+	@echo "  install        Install package in production mode (EXTRAS=\"anthropic aws ...\")"
+	@echo "  install-dev    Install package with dev dependencies (EXTRAS=\"aws gcp\")"
 	@echo "  install-system-dependencies Install system-level dependencies required by sandbox-runtime (SRT)"
 	@echo "  pyenv-lock     Re-resolve the managed Python environment's lock files"
 	@echo "  test-pyenv     Install the lock files for real (slow, needs network)"
@@ -16,12 +16,12 @@ help:
 	@echo "  lint-fix       Run ruff linter with auto-fix"
 	@echo "  type-check     Run mypy type checker"
 	@echo "  deadcode       Find dead code with vulture (60%% confidence)"
-	@echo "  static-checks  Run format-check, lint, and type-check"
+	@echo "  import-layers  Check that modules import only from the layers below them"
+	@echo "  static-checks  Run format-check, lint, type-check, and import-layers"
 	@echo "  all            Format, lint-fix, and type-check (writes)"
 	@echo "  test           Run all tests (unit + component)"
 	@echo "  test-unit      Run unit tests only"
 	@echo "  test-component       Run component tests only"
-	@echo "  test-integration     Run integration tests (real sandbox; skipped if unavailable)"
 	@echo "  docs           Build documentation to site/"
 	@echo "  docs-serve     Serve documentation locally with live-reload"
 	@echo "  clean          Remove build artifacts and caches"
@@ -30,10 +30,10 @@ EXTRAS ?=
 _extra_flags = $(foreach e,$(EXTRAS),--extra $(e))
 
 install:
-	uv sync $(_extra_flags)
+	uv sync --no-dev $(_extra_flags)
 
 install-dev:
-	uv sync --extra dev $(_extra_flags)
+	uv sync --extra anthropic --extra gemini --extra azure --extra ollama --extra a2a $(_extra_flags)
 
 # sandbox-runtime (SRT) relies on native OS sandboxing binaries.
 # macOS needs ripgrep; Linux also needs bubblewrap and socat.
@@ -76,7 +76,10 @@ type-check:
 deadcode:
 	uv run vulture $(PACKAGE) --min-confidence 60
 
-static-checks: format-check lint type-check
+import-layers:
+	uv run lint-imports
+
+static-checks: format-check lint type-check import-layers
 
 # The managed Python environment's lock files, for OpenDataSci's Python on every platform.
 PYENV_LOCKS = $(PACKAGE)/python_env/locks
@@ -91,16 +94,13 @@ test-pyenv:
 
 all: format lint-fix type-check
 
-test: test-unit test-component test-integration
+test: test-unit test-component
 
 test-unit:
 	uv run pytest tests/unit -n auto --cov=$(PACKAGE) --cov-report=term-missing --cov-report=html:coverage/unit --cov-report=xml:coverage/unit.xml --junitxml=coverage/unit-junit.xml -o junit_family=legacy
 
 test-component:
 	uv run pytest tests/component -n auto --cov=$(PACKAGE) --cov-report=term-missing --cov-report=html:coverage/component --cov-report=xml:coverage/component.xml --junitxml=coverage/component-junit.xml -o junit_family=legacy
-
-test-integration:
-	uv run pytest tests/integration
 
 clean:
 	rm -rf build/

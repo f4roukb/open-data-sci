@@ -27,7 +27,7 @@ These are part of the environment **only when the deep-learning option is enable
 - Popular extras: none in common use (GPU builds come from PyTorch's own package index)
 
 ### Transformers
-- When: pretrained text, vision and audio models from the Hugging Face Hub — fine-tuning or inference; pick the checkpoint with the `huggingface-co` skill. Downloading a checkpoint needs network access, so use checkpoints already in the workspace or cache
+- When: pretrained text, vision and audio models from the Hugging Face Hub — fine-tuning or inference; pick the checkpoint with the `huggingface-co` skill. Public checkpoints download from the Hub (`huggingface.co` is reachable on the desktop) into a cache kept between sessions, so a model downloads once; a gated or private one needs a token the sandbox doesn't have, so ask the user to download it into the workspace
 - Package: `transformers` (import `transformers`)
 - Docs: https://huggingface.co/docs/transformers/index
 - Popular extras: `torch` (PyTorch backend), `sentencepiece` and `tiktoken` (tokenizers), `vision`, `audio`, `accelerate` (multi-device training)

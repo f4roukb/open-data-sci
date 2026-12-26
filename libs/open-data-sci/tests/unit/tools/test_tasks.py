@@ -4,9 +4,10 @@ import asyncio
 import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
+from langchain_core.tools import BaseTool
 
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.sandbox.base import BaseStatelessSandbox, BaseStatelessSandboxFactory
@@ -15,7 +16,10 @@ from opendatasci.tasks.base import (
     BackgroundTaskRecord,
     BackgroundTaskStatus,
 )
-from opendatasci.tasks.desktop import DesktopBackgroundTaskManager
+from opendatasci.tasks.desktop import DesktopBackgroundTaskDetailsStore
+from opendatasci.tasks.manager import BackgroundTaskManager
+from opendatasci.tools.base import ToolOutputQueue
+from opendatasci.tools.shared import create_shared_tools
 from opendatasci.tools.tasks import (
     CheckTaskTool,
     ListTasksTool,
@@ -34,7 +38,9 @@ from opendatasci.workspace.base import BaseWorkspace
 
 class TestCreateTaskManagementTools:
     def test_returns_check_list_and_cancel_tools(self) -> None:
-        tools = create_task_management_tools(DesktopBackgroundTaskManager())
+        tools = create_task_management_tools(
+            BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
+        )
         names = {t.name for t in tools}
         assert names == {
             "check_task",
@@ -45,7 +51,9 @@ class TestCreateTaskManagementTools:
 
     def test_descriptions_name_every_tool_that_starts_background_runs(self) -> None:
         # execute and execute_notebook_cell schedule background runs too, not only task.
-        for tool in create_task_management_tools(DesktopBackgroundTaskManager()):
+        for tool in create_task_management_tools(
+            BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
+        ):
             for starter in ("`execute`", "`execute_notebook_cell`", "`task`"):
                 assert starter in tool.description, (tool.name, starter)
 
@@ -53,7 +61,9 @@ class TestCreateTaskManagementTools:
 class TestCheckTaskTool:
     @pytest.mark.asyncio
     async def test_unknown_task_id(self) -> None:
-        tool = CheckTaskTool(background_task_manager=DesktopBackgroundTaskManager())
+        tool = CheckTaskTool(
+            background_task_manager=BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
+        )
         unknown_id = uuid4()
         result = await tool.ainvoke({"task_id": str(unknown_id)})
         assert str(unknown_id) in result
@@ -61,7 +71,7 @@ class TestCheckTaskTool:
 
     @pytest.mark.asyncio
     async def test_completed_task_reports_result(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
 
         async def _work(task_id: object) -> str:
             return "the answer"
@@ -77,7 +87,7 @@ class TestCheckTaskTool:
 
     @pytest.mark.asyncio
     async def test_failed_task_reports_error(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
 
         async def _work(task_id: object) -> str:
             raise RuntimeError("boom")
@@ -95,7 +105,7 @@ class TestCheckTaskTool:
 
     @pytest.mark.asyncio
     async def test_includes_activity_log(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
 
         async def _work(task_id: object) -> str:
             await asyncio.sleep(10)
@@ -113,7 +123,7 @@ class TestCheckTaskTool:
 
     @pytest.mark.asyncio
     async def test_includes_monitoring_logs(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
 
         async def _work(task_id: object) -> str:
             await asyncio.sleep(10)
@@ -133,7 +143,7 @@ class TestCheckTaskTool:
 
     @pytest.mark.asyncio
     async def test_monitoring_logs_present_with_no_active_monitors(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
 
         async def _work(task_id: object) -> str:
             return "done"
@@ -150,7 +160,7 @@ class TestCheckTaskTool:
 class TestListTasksTool:
     @pytest.mark.asyncio
     async def test_defaults_to_running_only(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
 
         async def _slow(task_id: object) -> str:
             await asyncio.sleep(10)
@@ -172,7 +182,7 @@ class TestListTasksTool:
 
     @pytest.mark.asyncio
     async def test_status_in_filters_explicitly(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
 
         async def _work(task_id: object) -> str:
             return "done"
@@ -186,13 +196,15 @@ class TestListTasksTool:
 
     @pytest.mark.asyncio
     async def test_no_matches_reports_empty(self) -> None:
-        tool = ListTasksTool(background_task_manager=DesktopBackgroundTaskManager())
+        tool = ListTasksTool(
+            background_task_manager=BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
+        )
         result = await tool.ainvoke({})
         assert "no background tasks" in result.lower()
 
     @pytest.mark.asyncio
     async def test_show_monitors_false_by_default_omits_monitors(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         started = asyncio.Event()
 
         async def _work(task_id: object) -> str:
@@ -213,7 +225,7 @@ class TestListTasksTool:
 
     @pytest.mark.asyncio
     async def test_show_monitors_true_includes_monitoring_logs(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         started = asyncio.Event()
 
         async def _work(task_id: object) -> str:
@@ -238,13 +250,15 @@ class TestListTasksTool:
 class TestStopTaskTool:
     @pytest.mark.asyncio
     async def test_unknown_task_id(self) -> None:
-        tool = StopTaskTool(background_task_manager=DesktopBackgroundTaskManager())
+        tool = StopTaskTool(
+            background_task_manager=BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
+        )
         result = await tool.ainvoke({"task_id": str(uuid4())})
         assert "no background task found" in result.lower()
 
     @pytest.mark.asyncio
     async def test_stops_running_task(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         started = asyncio.Event()
 
         async def _work(task_id: object) -> str:
@@ -264,14 +278,16 @@ class TestStopTaskTool:
 class TestMonitorTaskTool:
     @pytest.mark.asyncio
     async def test_unknown_task_id(self) -> None:
-        tool = MonitorTaskTool(background_task_manager=DesktopBackgroundTaskManager())
+        tool = MonitorTaskTool(
+            background_task_manager=BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
+        )
         unknown_id = uuid4()
         result = await tool.ainvoke({"task_id": str(unknown_id), "regex_patterns": ["a"]})
         assert "no background task found" in result.lower()
 
     @pytest.mark.asyncio
     async def test_registers_monitors_and_reports_their_ids(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         started = asyncio.Event()
 
         async def _work(task_id: object) -> str:
@@ -293,7 +309,7 @@ class TestMonitorTaskTool:
 
     @pytest.mark.asyncio
     async def test_invalid_pattern_returns_error_string_not_raised(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         started = asyncio.Event()
 
         async def _work(task_id: object) -> str:
@@ -313,7 +329,7 @@ class TestMonitorTaskTool:
 
     @pytest.mark.asyncio
     async def test_registering_the_same_pattern_twice_does_not_duplicate(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         started = asyncio.Event()
 
         async def _work(task_id: object) -> str:
@@ -342,6 +358,7 @@ def _make_workspace() -> MagicMock:
     wb = MagicMock(spec=BaseWorkspace)
     # _run_one does Path(workspace.get_reference()), so a real path-like is needed.
     wb.get_reference.return_value = "/tmp/workspace"
+    wb.local_directory = None
     return wb
 
 
@@ -399,9 +416,10 @@ class TestCreateTaskToolsStructure:
     def test_returns_list_with_one_tool(self) -> None:
         tools = create_task_tools(
             _make_workspace(),
+            session_temp_dir=Path("/session"),
             datasci_config=OpenDataSciConfig(),
             sandbox_factory=_make_sandbox_factory(),
-            background_task_manager=DesktopBackgroundTaskManager(),
+            background_task_manager=BackgroundTaskManager(DesktopBackgroundTaskDetailsStore()),
             skill_store=_make_store(),
         )
         assert len(tools) == 1
@@ -409,9 +427,10 @@ class TestCreateTaskToolsStructure:
     def test_tool_name_is_task(self) -> None:
         tools = create_task_tools(
             _make_workspace(),
+            session_temp_dir=Path("/session"),
             datasci_config=OpenDataSciConfig(),
             sandbox_factory=_make_sandbox_factory(),
-            background_task_manager=DesktopBackgroundTaskManager(),
+            background_task_manager=BackgroundTaskManager(DesktopBackgroundTaskDetailsStore()),
             skill_store=_make_store(),
         )
         assert tools[0].name == "task"
@@ -423,10 +442,11 @@ _AGENT_PATCH = "opendatasci.tools.tasks.WorkerAgent"
 def _make_tool(**overrides) -> TaskTool:
     kwargs = {
         "workspace": _make_workspace(),
+        "session_temp_dir": Path("/session"),
         "datasci_config": OpenDataSciConfig(),
         "sandbox_factory": _make_sandbox_factory(),
         "skill_store": _make_store(),
-        "background_task_manager": DesktopBackgroundTaskManager(),
+        "background_task_manager": BackgroundTaskManager(DesktopBackgroundTaskDetailsStore()),
         **overrides,
     }
     return TaskTool(**kwargs)
@@ -509,6 +529,64 @@ class TestRunOne:
         assert len(file_tools) == 3
         assert all(t.workspace is tool.workspace for t in file_tools)  # type: ignore[attr-defined]
 
+    @staticmethod
+    async def _worker_tools(tool: TaskTool, task_id: UUID | None = None) -> dict[str, BaseTool]:
+        with patch(_AGENT_PATCH) as mock_agent_cls:
+            mock_agent_cls.return_value.ainvoke = AsyncMock(return_value="ok")
+            await tool._arun_one(
+                0, TaskTool.TaskDetails(subtask="x", summary="y"), task_id, MagicMock()
+            )
+        return {t.name: t for t in mock_agent_cls.call_args.kwargs["tools"]}
+
+    async def test_worker_tools(self) -> None:
+        cloud = {
+            "execute",
+            "list_python_packages",
+            "load_skill",
+            "list_skills",
+            "read_file",
+            "edit_file",
+            "write_file",
+        }
+        assert set(await self._worker_tools(_make_tool())) == cloud
+        # In the cloud the agent keeps no session folder on this machine.
+        assert set(await self._worker_tools(_make_tool(session_temp_dir=None))) == cloud
+        desktop = _make_workspace()
+        desktop.local_directory = Path("/tmp/workspace")
+        tools = await self._worker_tools(_make_tool(workspace=desktop))
+        assert set(tools) == cloud | {"grep", "list_workspace_files", "web_search", "fetch_url"}
+
+    async def test_worker_tool_outputs_wait_in_the_sessions_folder(self, tmp_path: Path) -> None:
+        from opendatasci.inboxes import MemoryInbox
+        from opendatasci.inboxes.desktop import DesktopInbox
+
+        task_id = uuid4()
+        tools = await self._worker_tools(_make_tool(session_temp_dir=tmp_path), task_id)
+        queue = tools["load_skill"].tool_outputs  # type: ignore[attr-defined]
+        assert isinstance(queue._inbox, DesktopInbox)
+        assert queue._inbox._folder == tmp_path / "inbox" / "tool_outputs" / task_id.hex[:8]
+        cloud = await self._worker_tools(_make_tool(session_temp_dir=None))
+        assert isinstance(cloud["load_skill"].tool_outputs._inbox, MemoryInbox)  # type: ignore[attr-defined]
+
+    async def test_worker_fetches_like_the_agent_and_can_read_the_result(self) -> None:
+        config = OpenDataSciConfig(fetch_url_credentials={"api.github.com": "Bearer t"})
+        desktop = _make_workspace()
+        desktop.local_directory = Path("/tmp/workspace")
+        tools = await self._worker_tools(_make_tool(workspace=desktop, datasci_config=config))
+        fetch, read = tools["fetch_url"], tools["read_file"]
+        assert fetch.credentials == {"api.github.com": "Bearer t"}  # type: ignore[attr-defined]
+        assert read.readable_dirs == (fetch.results_dir,)  # type: ignore[attr-defined]
+        assert fetch.results_dir == Path("/session/tool_results")  # type: ignore[attr-defined]
+
+    async def test_worker_gets_the_current_mcp_tools_for_workers(self) -> None:
+        lookup = MagicMock(spec=BaseTool)
+        lookup.name = "lookup"
+        available: list[BaseTool] = []
+        tool = _make_tool(mcp_tools=lambda: available)
+        assert "lookup" not in await self._worker_tools(tool)
+        available.append(lookup)
+        assert "lookup" in await self._worker_tools(tool)
+
     @pytest.mark.asyncio
     async def test_worker_toolset_same_in_background_and_foreground_mode(self) -> None:
         # report_progress used to be bound only in background mode; now that
@@ -537,7 +615,7 @@ class TestRunOne:
 class TestActivityLog:
     @pytest.mark.asyncio
     async def test_background_worker_tool_result_appends_activity(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         task_id = uuid4()
         await manager.upsert_record(
             BackgroundTaskRecord(task_id=task_id, summary="s", status=BackgroundTaskStatus.RUNNING)
@@ -567,7 +645,7 @@ class TestActivityLog:
 
     @pytest.mark.asyncio
     async def test_foreground_worker_tool_result_does_not_raise(self) -> None:
-        manager = DesktopBackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         tool = _make_tool(background_task_manager=manager)
 
         async def _fake_ainvoke(task, system_prompt, on_event=None, **kwargs):
@@ -598,10 +676,11 @@ class TestTaskTool:
     ):
         tools = create_task_tools(
             _make_workspace(),
+            session_temp_dir=Path("/session"),
             datasci_config=datasci_config or OpenDataSciConfig(),
             sandbox_factory=_make_sandbox_factory(),
             skill_store=store or _make_store(),
-            background_task_manager=DesktopBackgroundTaskManager(),
+            background_task_manager=BackgroundTaskManager(DesktopBackgroundTaskDetailsStore()),
         )
         return tools[0]
 
@@ -688,9 +767,11 @@ class TestTaskTool:
             await _drain_emit_tasks()
 
         done = [p for p in recorded if p.get("event_type") == "task_done"]
-        assert done
+        assert len(done) == 1
         assert done[0]["task_idx"] == 0
         assert done[0]["success"] is True
+        # Completion is told once.
+        assert {p["event_type"] for p in recorded} == {"task_started", "task_done"}
 
     @pytest.mark.asyncio
     async def test_task_started_event_dispatched(self) -> None:
@@ -722,10 +803,11 @@ class TestTaskTool:
         mock_store.load = AsyncMock(return_value=None)
         tools = create_task_tools(
             _make_workspace(),
+            session_temp_dir=Path("/session"),
             datasci_config=OpenDataSciConfig(),
             sandbox_factory=_make_sandbox_factory(),
             skill_store=mock_store,
-            background_task_manager=DesktopBackgroundTaskManager(),
+            background_task_manager=BackgroundTaskManager(DesktopBackgroundTaskDetailsStore()),
         )
         tool = tools[0]
         with patch(_AGENT_PATCH) as mock_agent_cls:
@@ -742,24 +824,50 @@ class TestTaskTool:
         mock_store.load.assert_awaited_once_with("data-science")
 
     @pytest.mark.asyncio
-    async def test_timeout_uses_agent_config_value(self) -> None:
-        config = OpenDataSciConfig(worker_timeout_seconds=0.01)
-        tool = self._get_tool(datasci_config=config)
-        with patch(_AGENT_PATCH) as mock_agent_cls:
+    async def test_a_slow_worker_keeps_the_results_of_the_others(self) -> None:
+        tool = self._get_tool(datasci_config=OpenDataSciConfig(worker_timeout_seconds=0.05))
 
-            async def _slow_run(*args, **kwargs):
+        async def _run(task: str, *args: object, **kwargs: object) -> str:
+            if task == "Slow.":
                 await asyncio.sleep(10)
-                return "never"
+            return "finished in time"
 
-            mock_agent_cls.return_value.ainvoke = _slow_run
-            with pytest.raises(asyncio.TimeoutError):
-                await tool.ainvoke(
-                    {
-                        "subtasks": [TaskTool.TaskDetails(subtask="Slow.", summary="slow")],
-                        "summary": "s",
-                        "communication": "go",
-                    }
-                )
+        with patch(_AGENT_PATCH) as mock_agent_cls:
+            mock_agent_cls.return_value.ainvoke = _run
+            result = await tool.ainvoke(
+                {
+                    "subtasks": [
+                        TaskTool.TaskDetails(subtask="Slow.", summary="slow"),
+                        TaskTool.TaskDetails(subtask="Fast.", summary="fast"),
+                    ],
+                    "summary": "s",
+                }
+            )
+
+        slow, fast = result.split("\n\n---\n\n")
+        assert "Error: worker stopped after 0.05 seconds" in slow
+        assert "finished in time" in fast
+
+    async def test_a_worker_past_the_timeout_is_reported_as_failed(self) -> None:
+        tool = self._get_tool(datasci_config=OpenDataSciConfig(worker_timeout_seconds=0.01))
+
+        async def _slow(*args: object, **kwargs: object) -> None:
+            await asyncio.sleep(10)
+
+        with (
+            patch(_AGENT_PATCH) as mock_agent_cls,
+            patch("opendatasci.tools.tasks.adispatch_custom_event", AsyncMock()) as dispatch,
+        ):
+            mock_agent_cls.return_value.ainvoke = _slow
+            await tool.ainvoke(
+                {"subtasks": [TaskTool.TaskDetails(subtask="S.", summary="s")], "summary": "s"}
+            )
+            await asyncio.sleep(0)
+
+        done = [
+            c.args[1] for c in dispatch.call_args_list if c.args[1]["event_type"] == "task_done"
+        ]
+        assert [event["success"] for event in done] == [False]
 
 
 class TestRunMode:
@@ -919,7 +1027,7 @@ class TestWorkerMessaging:
         from opendatasci.communication.desktop import DesktopCrossSessionCommunicationManager
 
         async with DesktopCrossSessionCommunicationManager(tmp_path).for_agent("main") as main:
-            manager = DesktopBackgroundTaskManager()
+            manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
             tool = _make_tool(cross_session_manager=main, background_task_manager=manager)
             with patch(_AGENT_PATCH) as mock_agent_cls:
                 mock_agent_cls.return_value.ainvoke = AsyncMock(return_value="ok")
@@ -932,3 +1040,29 @@ class TestWorkerMessaging:
                 (record,) = await manager.list_tasks()
                 await asyncio.sleep(0.05)
         assert f"worker agent ID: {record.task_id.hex[:8]}" in result
+
+
+class TestWorkerTools:
+    async def test_a_worker_has_the_agents_shared_tools(self) -> None:
+        """A tool added to the shared ones reaches workers too."""
+        workspace = _make_workspace()
+        workspace.local_directory = Path("/tmp/workspace")
+        tool = _make_tool(workspace=workspace)
+        with patch(_AGENT_PATCH) as mock_agent_cls:
+            mock_agent_cls.return_value.ainvoke = AsyncMock(return_value="ok")
+            await tool._arun_one(
+                0, TaskTool.TaskDetails(subtask="T.", summary="s"), None, MagicMock()
+            )
+        names = [t.name for t in mock_agent_cls.call_args.kwargs["tools"]]
+        shared = create_shared_tools(
+            workspace,
+            MagicMock(spec=BaseStatelessSandbox),
+            _make_store(),
+            ToolOutputQueue(),
+            Path("/session"),
+            OpenDataSciConfig(),
+            agent_messaging=False,
+            list_packages=True,
+        )
+        assert names == [t.name for t in shared]
+        assert {"execute", "fetch_url", "grep", "load_skill", "read_file"} <= set(names)

@@ -88,7 +88,7 @@ Be honest and specific; do not exaggerate risk for harmless read-only commands.\
 """
 
 
-class HumanApprovalBaseManager(ABC):
+class BaseHumanApprovalManager(ABC):
     """API for pausing the agent to request the user's approval of an action.
 
     Concrete implementations decide how the action is summarised and how the
@@ -113,7 +113,7 @@ class HumanApprovalBaseManager(ABC):
         """
 
 
-class HumanApprovalManager(HumanApprovalBaseManager):
+class HumanApprovalManager(BaseHumanApprovalManager):
     """LLM-backed approval manager using LangGraph's ``interrupt()`` mechanism.
 
     The secondary model generates a :class:`CommandImpactAssessment` for the

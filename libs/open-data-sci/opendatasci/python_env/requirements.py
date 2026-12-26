@@ -38,8 +38,12 @@ _ON_DEMAND_PACKAGES: tuple[str, ...] = (
     "yfinance",
     "interpret",
     "pyarrow",
+    # AutoML: searches over models and their settings (see the automl skill).
+    "flaml",
+    "mljar-supervised",
+    "statsforecast",
     # Database and cloud clients. On the desktop, query_database runs the SQLAlchemy
-    # ones outside the sandbox; sandboxed code has no network to use them.
+    # ones outside the sandbox; sandboxed code can't reach database servers.
     "sqlalchemy",
     "sqlalchemy-bigquery",
     "snowflake-sqlalchemy",

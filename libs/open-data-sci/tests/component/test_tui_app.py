@@ -10,6 +10,7 @@ Two seams are exercised:
   by a recording stub.
 """
 
+import asyncio
 import contextlib
 import sys
 from pathlib import Path
@@ -18,27 +19,28 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from textual.app import App
 from textual.screen import Screen
-from textual.widgets import Input, Static
+from textual.widgets import Static
 
 import opendatasci._tui.app as app_module
 from opendatasci._tui.adapter import SubmitAction
 from opendatasci._tui.app import OpenDataSciApp, main
 from opendatasci._tui.chat.widgets import (
+    ActivityLine,
     AppHeader,
     ChatPane,
+    CommandApprovalPrompt,
     CompletionPopup,
     MessageBubble,
     PendingMessageBubble,
     SmartInput,
-    ThinkingBlock,
     ToolCallBlock,
     TurnStatusBar,
     WorkspacePanel,
 )
 from opendatasci._tui.screens.setup_screen import SetupScreen
 from opendatasci._tui.screens.startup_wizard_screen import StartupWizardScreen
-from opendatasci.configs import DEFAULT_MODEL, OpenDataSciConfig
-from opendatasci.models.providers import Provider
+from opendatasci.configs import OpenDataSciConfig
+from opendatasci.entities.providers import PROVIDER_SPECS, Provider
 from opendatasci.sandbox.desktop import SystemDependencyStatus
 
 # ---------------------------------------------------------------------------
@@ -62,10 +64,12 @@ def _make_controller_stub(workspace_path: str) -> MagicMock:
     stub.reset = AsyncMock()
     stub.clear_conv = AsyncMock()
     stub.compact = AsyncMock()
+    stub.send_queued = AsyncMock()
     stub.run_agent = AsyncMock()
     stub.resume_with_input = AsyncMock()
     stub.resume_with_approval = AsyncMock()
     stub.on_submit = AsyncMock(return_value=(SubmitAction.NONE, ""))
+    stub.awaiting_approval = False
     stub.cycle_completion = MagicMock(return_value=False)
     stub.cancel_choice = AsyncMock(return_value=None)
     return stub
@@ -79,7 +83,7 @@ def _skip_wizard_on_mount(self) -> None:
     """
     self._quit_requested = False
     self._quit_timer = None
-    self.query_one("#user-input", Input).focus()
+    self.query_one("#user-input", SmartInput).focus()
     self._boot()
 
 
@@ -105,7 +109,7 @@ class TestAppShell:
         app, pilot, stub = running_app
         assert app.query_one(AppHeader) is not None
         assert app.query_one(ChatPane) is not None
-        assert app.focused is app.query_one("#user-input", Input)
+        assert app.focused is app.query_one("#user-input", SmartInput)
         stub.boot.assert_awaited_once()
 
     async def test_css_variables_expose_theme_palette(self, running_app) -> None:
@@ -124,7 +128,7 @@ class TestAppShell:
         assert isinstance(app.add_pending_message("queued"), PendingMessageBubble)
         assert isinstance(app.add_ephemeral_block("", "tool", "summary"), ToolCallBlock)
         assert isinstance(app.add_task_block("", ["w1"]), ToolCallBlock)
-        assert isinstance(app.add_thinking_block(), ThinkingBlock)
+        assert isinstance(app.add_activity("Thinking"), ActivityLine)
         await pilot.pause()
 
         app.clear_messages()
@@ -147,6 +151,60 @@ class TestAppShell:
         assert len(copied) == 1
         assert copied[0].strip()
         assert copied[0] in "The revenue grew by 12 percent."
+
+    async def test_copying_also_uses_the_desktop_clipboard(self, running_app) -> None:
+        # Some terminals (GNOME's, built on VTE) ignore the terminal's way of copying.
+        app, pilot, _ = running_app
+        with (
+            patch.object(app_module.system_clipboard, "copy", return_value=True) as copy,
+            patch.object(app, "notify") as notify,
+        ):
+            app.copy_to_clipboard("The revenue grew.")
+
+        copy.assert_called_once_with("The revenue grew.")
+        assert notify.call_args.args == ("Copied",)
+
+    async def test_copying_without_the_desktop_tool_says_what_to_install(self, running_app) -> None:
+        app, pilot, _ = running_app
+        with (
+            patch.object(app_module.system_clipboard, "copy", return_value=False),
+            patch.object(
+                app_module.system_clipboard, "missing_package", return_value="wl-clipboard"
+            ),
+            patch.object(app, "notify") as notify,
+        ):
+            app.copy_to_clipboard("x")
+
+        assert "wl-clipboard" in notify.call_args.args[0]
+
+    async def test_copying_where_nothing_is_missing_says_nothing(self, running_app) -> None:
+        # Over SSH, say: only the terminal can copy, and nothing can be installed to help.
+        app, pilot, _ = running_app
+        with (
+            patch.object(app_module.system_clipboard, "copy", return_value=False),
+            patch.object(app_module.system_clipboard, "missing_package", return_value=None),
+            patch.object(app, "notify") as notify,
+        ):
+            app.copy_to_clipboard("x")
+
+        notify.assert_not_called()
+
+    async def test_pasting_reads_the_system_clipboard(self, running_app) -> None:
+        app, _, _ = running_app
+        with patch.object(app_module.system_clipboard, "paste", return_value="from elsewhere"):
+            assert app.clipboard == "from elsewhere"
+
+    async def test_without_the_system_clipboard_pasting_uses_what_was_copied_here(
+        self, running_app
+    ) -> None:
+        app, _, _ = running_app
+        with (
+            patch.object(app_module.system_clipboard, "copy", return_value=False),
+            patch.object(app_module.system_clipboard, "missing_package", return_value=None),
+            patch.object(app_module.system_clipboard, "paste", return_value=None),
+        ):
+            app.copy_to_clipboard("copied here")
+            assert app.clipboard == "copied here"
 
     async def test_a_file_link_reveals_the_file(self, running_app, tmp_path) -> None:
         app, _, _ = running_app
@@ -215,7 +273,7 @@ class TestAppShell:
 
     async def test_adapter_input_and_header_helpers(self, running_app) -> None:
         app, pilot, _ = running_app
-        inp = app.query_one("#user-input", Input)
+        inp = app.query_one("#user-input", SmartInput)
 
         app.set_input_placeholder("waiting…")
         assert inp.placeholder == "waiting…"
@@ -230,7 +288,6 @@ class TestAppShell:
         assert not inp.has_class("busy")
 
         app.set_workspace("ws-name")
-        app.set_file_count("2 files")
         app.show_completion(["a.csv"], 0)
         assert app.query_one(CompletionPopup).has_class("active")
         app.hide_completion()
@@ -287,13 +344,47 @@ class TestAppShell:
 
     async def test_approval_decision_resumes_agent(self, running_app) -> None:
         app, pilot, stub = running_app
-        app.query_one(ChatPane).show_approval_prompt("Do it?", "")
+        app.query_one(ChatPane).show_approval_prompt("cmd", "Do it?", "")
         await pilot.pause()
-        await pilot.press("enter")
+        await pilot.press("up", "enter")
         await pilot.pause()
 
         stub.resume_with_approval.assert_awaited_once_with(True)
-        assert app.focused is app.query_one("#user-input", Input)
+        assert app.focused is app.query_one("#user-input", SmartInput)
+
+    @pytest.mark.parametrize(
+        ("typed", "sent"),
+        [
+            ("hello", "enter"),  # it is queued, and the agent still needs an answer
+            ("hello", "tab"),
+        ],
+    )
+    async def test_the_user_goes_from_typing_to_the_approval(
+        self, running_app, typed, sent
+    ) -> None:
+        app, pilot, stub = running_app
+        await pilot.press(*typed)
+        app.show_approval_prompt("cmd", "Do it?", "")
+        stub.awaiting_approval = True
+        await pilot.pause()
+        assert app.focused is app.query_one("#user-input", SmartInput)
+
+        await pilot.press(sent)
+        await pilot.pause()
+        assert app.focused is app.query_one(CommandApprovalPrompt)
+        stub.resume_with_approval.assert_not_awaited()
+
+    async def test_the_user_can_write_while_the_conversation_is_compacted(
+        self, running_app
+    ) -> None:
+        app, pilot, stub = running_app
+        done = asyncio.Event()
+        stub.on_submit = AsyncMock(return_value=(SubmitAction.COMPACT, "keep the scores"))
+        stub.compact = AsyncMock(side_effect=lambda _: done.wait())
+        await pilot.press("x", "enter", "h", "i")
+        stub.compact.assert_awaited_once_with("keep the scores")
+        assert app.query_one("#user-input", SmartInput).value == "hi"
+        done.set()
 
 
 class TestQuitSemantics:
@@ -344,7 +435,7 @@ class TestKeyRouting:
         app, pilot, stub = running_app
         stub.has_completion_matches = True
         stub.cycle_completion = MagicMock(return_value=True)
-        app.query_one("#user-input", Input).value = "@sal"
+        app.query_one("#user-input", SmartInput).value = "@sal"
         await pilot.pause()
         await pilot.press("down")
         stub.cycle_completion.assert_called_with("@sal", direction=1)
@@ -355,6 +446,18 @@ class TestKeyRouting:
         app, pilot, stub = running_app
         inp = app.query_one("#user-input", SmartInput)
         inp.push_history("previous command")
+        await pilot.press("up")
+        assert inp.value == "previous command"
+
+    async def test_up_moves_through_wrapped_text_before_history(self, running_app) -> None:
+        app, pilot, stub = running_app
+        inp = app.query_one("#user-input", SmartInput)
+        inp.push_history("previous command")
+        text = "a" * (inp.size.width + 5)  # two rows
+        inp.value = text
+        await pilot.pause()
+        await pilot.press("up")
+        assert inp.value == text
         await pilot.press("up")
         assert inp.value == "previous command"
 
@@ -435,7 +538,10 @@ class _Setup:
         packages_installed: bool = True,
         env_ready: bool | None = True,
         secrets: dict[str, str] | None = None,
+        clipboard_package: str | None = None,
+        first_launch: bool = False,
     ) -> None:
+        self.clipboard_package = clipboard_package
         self.controller = _make_controller_stub(str(tmp_path))
         self.controller.base_config = config
         self.python_env = MagicMock()
@@ -451,6 +557,7 @@ class _Setup:
                 datasci_config=config,
                 missing_selection=list(missing_selection),
                 create_python_env=None if env_ready is None else self.factory,
+                first_launch=first_launch,
             )
 
     @contextlib.asynccontextmanager
@@ -467,6 +574,16 @@ class _Setup:
                 "build_auto_install_command",
                 return_value=["sudo", "apt-get", "install", "-y", "socat"],
             ),
+            patch.object(
+                app_module.system_clipboard,
+                "missing_package",
+                return_value=self.clipboard_package,
+            ),
+            patch.object(
+                app_module,
+                "build_linux_install_command",
+                lambda packages: ["sudo", "apt-get", "install", "-y", *packages],
+            ),
             patch.object(app_module, "load_secrets", return_value=self.secrets),
             patch.object(app_module, "save_settings_values") as self.save_settings,
             patch.object(app_module, "save_secret_values") as self.save_secrets,
@@ -476,7 +593,7 @@ class _Setup:
                 yield pilot
 
     def titles(self, staged: dict[str, str]) -> list[str]:
-        return [title for title, _leaf in self.app._wizard_steps(staged)]
+        return [title for title, _leaves in self.app._wizard_steps(staged)]
 
     def staged(self, **values: str) -> dict[str, str]:
         return {**self.app._initial_staged, **values}
@@ -514,6 +631,17 @@ class TestSetupWizard:
             setup.python_env.ensure.assert_not_called()
         setup.controller.boot.assert_not_awaited()
 
+    @pytest.mark.parametrize("first_launch", [True, False])
+    async def test_only_a_first_launch_is_welcomed(
+        self, tmp_path, datasci_config, first_launch
+    ) -> None:
+        setup = _Setup(
+            tmp_path, datasci_config, missing_selection=["theme"], first_launch=first_launch
+        )
+        async with setup.running():
+            prompt = str(setup.app.screen.query_one("#wizard-prompt").render())
+        assert ("first time" in prompt) is first_launch
+
     async def test_steps_follow_what_is_missing_in_order(self, tmp_path, datasci_config) -> None:
         setup = _Setup(
             tmp_path,
@@ -529,11 +657,11 @@ class TestSetupWizard:
         )
         async with setup.running():
             assert setup.titles(setup.staged()) == [
-                "Theme",
-                "Provider",
-                "Model",
-                "Secondary provider",
-                "Secondary model",
+                "Choose a theme",
+                "Choose your AI provider",
+                "Choose a model",
+                "Choose a provider for small tasks",
+                "Choose a model for small tasks",
             ]
 
     async def test_api_keys_are_asked_for_the_chosen_providers_only(
@@ -541,15 +669,137 @@ class TestSetupWizard:
     ) -> None:
         setup = _Setup(tmp_path, datasci_config, missing_selection=["provider"], secrets=_ANTHROPIC)
         async with setup.running():
-            assert setup.titles(setup.staged(provider="anthropic")) == ["Provider"]
-            assert setup.titles(setup.staged(provider="openai")) == ["Provider", "OpenAI API key"]
+            assert setup.titles(setup.staged(provider="anthropic")) == ["Choose your AI provider"]
+            assert setup.titles(setup.staged(provider="openai")) == [
+                "Choose your AI provider",
+                "Enter your OpenAI API key",
+            ]
+
+    @pytest.mark.parametrize(
+        ("provider", "title", "default"),
+        [
+            (
+                "openai_compatible_server",
+                "Enter your OpenAI-compatible server details",
+                "http://localhost:8000/v1",
+            ),
+            ("ollama", "Enter your Ollama server URL", "http://localhost:11434"),
+        ],
+    )
+    async def test_a_self_hosted_server_is_asked_for_its_url(
+        self, tmp_path, datasci_config, provider, title, default
+    ) -> None:
+        setup = _Setup(tmp_path, datasci_config, missing_selection=["provider"], secrets=_ANTHROPIC)
+        async with setup.running():
+            steps = dict(setup.app._wizard_steps(setup.staged(provider=provider)))
+            leaf = steps[title][0]
+            assert leaf.field == "llm_server_base_url"
+            assert leaf.text_default == default
+            assert leaf.validate is not None
+            assert leaf.validate("localhost:8080") is not None
+            assert leaf.validate("http://localhost:8080/v1") is None
+
+    async def test_the_server_is_set_up_before_its_model_is_picked(
+        self, tmp_path, datasci_config
+    ) -> None:
+        setup = _Setup(
+            tmp_path, datasci_config, missing_selection=["provider", "model"], secrets=_ANTHROPIC
+        )
+        async with setup.running():
+            assert setup.titles(setup.staged(provider="openai_compatible_server")) == [
+                "Choose your AI provider",
+                "Enter your OpenAI-compatible server details",
+                "Choose a model",
+            ]
+
+    async def test_bedrock_asks_for_the_us_or_the_eu_before_the_model(
+        self, tmp_path, datasci_config
+    ) -> None:
+        setup = _Setup(
+            tmp_path, datasci_config, missing_selection=["provider", "model"], secrets=_ANTHROPIC
+        )
+        async with setup.running():
+            steps = setup.app._wizard_steps(setup.staged(provider="bedrock"))
+            assert [title for title, _leaves in steps] == [
+                "Choose your AI provider",
+                "Choose your AWS region",
+                "Choose a model",
+            ]
+            options = steps[1][1][0].options({})
+            assert [(o.value, o.label) for o in options] == [
+                ("us-east-1", "US"),
+                ("eu-west-1", "EU"),
+            ]
+
+    async def test_picking_the_eu_in_the_wizard_picks_eu_models(
+        self, tmp_path, datasci_config
+    ) -> None:
+        setup = _Setup(
+            tmp_path, datasci_config, missing_selection=["provider", "model"], secrets=_ANTHROPIC
+        )
+        async with setup.running():
+            wizard = setup.app.screen
+            assert isinstance(wizard, StartupWizardScreen)
+            wizard._choose("bedrock")
+            wizard._choose("eu-west-1")
+            assert wizard._staged["model"] == "eu.anthropic.claude-opus-5-5"
+
+    async def test_the_server_api_key_may_be_left_empty(self, tmp_path, datasci_config) -> None:
+        setup = _Setup(tmp_path, datasci_config, missing_selection=["provider"], secrets=_ANTHROPIC)
+        async with setup.running():
+            steps = dict(setup.app._wizard_steps(setup.staged(provider="openai_compatible_server")))
+            _url, leaf = steps["Enter your OpenAI-compatible server details"]
+            assert leaf.secret and leaf.allow_empty
+
+            staged = setup.staged(
+                provider="openai_compatible_server",
+                llm_server_base_url="http://localhost:8080/v1",
+                llm_server_api_key="",
+            )
+            _settings, secrets = setup.app._choices_to_save(staged)
+            assert secrets == {"llm_server_base_url": "http://localhost:8080/v1"}
+
+    async def test_a_shared_server_is_asked_about_once(self, tmp_path, datasci_config) -> None:
+        setup = _Setup(
+            tmp_path,
+            datasci_config,
+            missing_selection=["provider", "secondary_provider"],
+            secrets=_ANTHROPIC,
+        )
+        async with setup.running():
+            staged = setup.staged(
+                provider="openai_compatible_server", secondary_provider="openai_compatible_server"
+            )
+            assert setup.titles(staged) == [
+                "Choose your AI provider",
+                "Enter your OpenAI-compatible server details",
+                "Choose a provider for small tasks",
+            ]
+
+    async def test_a_saved_server_url_is_not_asked_again(self, tmp_path, datasci_config) -> None:
+        secrets = {**_ANTHROPIC, "llm_server_base_url": "http://localhost:8080/v1"}
+        setup = _Setup(tmp_path, datasci_config, missing_selection=["provider"], secrets=secrets)
+        async with setup.running():
+            staged = setup.staged(provider="openai_compatible_server")
+            assert setup.titles(staged) == ["Choose your AI provider"]
+
+    async def test_the_server_url_is_saved_with_the_credentials(
+        self, tmp_path, datasci_config
+    ) -> None:
+        setup = _Setup(tmp_path, datasci_config, missing_selection=["provider"], secrets=_ANTHROPIC)
+        async with setup.running():
+            staged = setup.staged(
+                provider="openai_compatible_server", llm_server_base_url="http://localhost:8080/v1"
+            )
+            _settings, secrets = setup.app._choices_to_save(staged)
+            assert secrets == {"llm_server_base_url": "http://localhost:8080/v1"}
 
     async def test_deep_learning_is_asked_only_when_the_environment_is_built(
         self, tmp_path
     ) -> None:
         unset = OpenDataSciConfig(provider="anthropic", model="claude-sonnet-5-5")
         chosen = OpenDataSciConfig(
-            provider="anthropic", model="claude-sonnet-5-5", deep_learning=False
+            provider="anthropic", model="claude-sonnet-5-5", desktop={"deep_learning": False}
         )
         for config, env_ready, asked in [
             (unset, False, True),
@@ -558,20 +808,69 @@ class TestSetupWizard:
         ]:
             setup = _Setup(tmp_path, config, env_ready=env_ready, secrets=_ANTHROPIC)
             async with setup.running():
-                assert ("Deep learning" in setup.titles(setup.staged())) is asked
+                assert ("Will you use deep learning?" in setup.titles(setup.staged())) is asked
 
-    async def test_the_last_page_says_everything_that_will_happen(
+    async def test_the_last_page_reassures_without_the_details(
         self, tmp_path, datasci_config
     ) -> None:
         setup = _Setup(
-            tmp_path, datasci_config, packages_installed=False, env_ready=False, secrets={}
+            tmp_path,
+            datasci_config,
+            packages_installed=False,
+            env_ready=False,
+            secrets={},
+            clipboard_package="wl-clipboard",
         )
         async with setup.running():
-            summary = "\n".join(setup.app._setup_summary(setup.staged(deep_learning="true")))
-        assert "sudo apt-get install -y socat" in summary
-        assert "password" in summary
-        assert "deep learning" in summary
-        assert "API key" in summary
+            summary = setup.app._setup_summary()
+        assert "few minutes" in summary
+        assert "password" in summary  # sudo's prompt must not come as a surprise
+        for detail in ("apt-get", "sudo", "socat", "wl-clipboard", ".opendatasci"):
+            assert detail not in summary
+
+    async def test_the_last_page_mentions_only_what_applies(self, tmp_path, datasci_config) -> None:
+        setup = _Setup(tmp_path, datasci_config, env_ready=False, secrets=_ANTHROPIC)
+        async with setup.running():
+            summary = setup.app._setup_summary()
+        assert "few minutes" in summary
+        assert "password" not in summary
+
+    async def test_the_last_page_says_when_a_tool_has_to_be_installed_by_hand(
+        self, tmp_path, datasci_config
+    ) -> None:
+        setup = _Setup(tmp_path, datasci_config, packages_installed=False)
+        async with setup.running():
+            with patch.object(app_module, "build_auto_install_command", return_value=None):
+                summary = setup.app._setup_summary()
+        assert "show you how" in summary
+        assert "password" not in summary
+
+    async def test_the_clipboard_tool_alone_does_not_open_the_wizard(
+        self, tmp_path, datasci_config
+    ) -> None:
+        # It is optional: asking at every start until it's installed would nag.
+        setup = _Setup(
+            tmp_path, datasci_config, secrets=_ANTHROPIC, clipboard_package="wl-clipboard"
+        )
+        async with setup.running():
+            assert not isinstance(setup.app.screen, (StartupWizardScreen, SetupScreen))
+        setup.controller.boot.assert_awaited_once()
+
+    async def test_confirming_installs_the_clipboard_tool(self, tmp_path, datasci_config) -> None:
+        setup = _Setup(tmp_path, datasci_config, env_ready=False, clipboard_package="wl-clipboard")
+        created: list[dict] = []
+
+        def setup_screen(**kwargs):
+            created.append(kwargs)
+            return Screen()
+
+        async with setup.running() as pilot:
+            with patch.object(app_module, "SetupScreen", setup_screen):
+                setup.app._on_setup_confirmed(setup.staged())
+                await pilot.pause()
+
+        [kwargs] = created
+        assert kwargs["clipboard_package"] == "wl-clipboard"
 
     async def test_confirming_runs_the_setup(self, tmp_path, datasci_config) -> None:
         setup = _Setup(tmp_path, datasci_config, packages_installed=False, env_ready=False)
@@ -670,7 +969,7 @@ class TestMainArgParsing:
         config: OpenDataSciConfig = kwargs["datasci_config"]
         assert kwargs["workspace_path"] == str(data)
         assert config.provider == Provider.ANTHROPIC
-        assert config.model == DEFAULT_MODEL[Provider.ANTHROPIC]
+        assert config.model == PROVIDER_SPECS[Provider.ANTHROPIC].default_model
         assert config.secondary_provider == Provider.ANTHROPIC
         app_cls_stub.return_value.run.assert_called_once()
 

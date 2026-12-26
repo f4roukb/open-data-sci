@@ -1,8 +1,9 @@
 """Component tests for SetupScreen, driven through Textual's pilot.
 
-It runs the setup the user confirmed at the end of the wizard: the system
-packages, then the Python environment. Both are required, so a problem offers
-to try again, go back to the wizard or quit, never to skip.
+It runs the setup the user confirmed at the end of the wizard: the sandbox's
+system packages, the clipboard tool, then the Python environment. The sandbox
+and the environment are required, so a problem with them offers to try again,
+go back to the wizard or quit, never to skip; the clipboard tool may be skipped.
 """
 
 import asyncio
@@ -23,6 +24,7 @@ from opendatasci.sandbox.desktop import SystemDependencyStatus
 from tests.component.test_startup_wizard_screen import Host, option_ids, static_text
 
 _ARGV = ["sudo", "apt-get", "install", "-y", "socat"]
+_CLIPBOARD_ARGV = ["sudo", "apt-get", "install", "-y", "wl-clipboard"]
 
 
 class FakePythonEnv(BasePythonEnv):
@@ -66,10 +68,14 @@ class SuspendingHost(Host):
 class System:
     """The host's packages and package managers, as the screen sees them."""
 
-    def __init__(self, *, installed: bool = False, busy: bool = False) -> None:
+    def __init__(
+        self, *, installed: bool = False, busy: bool = False, clipboard_installed: bool = True
+    ) -> None:
         self.installed = installed
+        self.clipboard_installed = clipboard_installed
         self.busy = [(360012, "unattended-upgr")] if busy else []
         self.argv: list[str] | None = _ARGV
+        self.clipboard_argv: list[str] | None = _CLIPBOARD_ARGV
         self.fail_install = False
         self.installs: list[list[str]] = []
 
@@ -82,11 +88,21 @@ class System:
             manual_install_hint="sudo apt-get install -y socat",
         )
 
+    def missing_clipboard_package(self) -> str | None:
+        return None if self.clipboard_installed else "wl-clipboard"
+
+    def clipboard_install_command(self, packages: list[str]) -> list[str] | None:
+        assert packages == ["wl-clipboard"]
+        return self.clipboard_argv
+
     def run(self, argv: list[str], check: bool) -> None:
         self.installs.append(argv)
         if self.fail_install:
             raise subprocess.CalledProcessError(100, argv)
-        self.installed = True
+        if argv == _CLIPBOARD_ARGV:
+            self.clipboard_installed = True
+        else:
+            self.installed = True
 
     @contextlib.contextmanager
     def patched(self) -> Iterator[None]:
@@ -95,18 +111,34 @@ class System:
             patch.object(setup_screen_module, "build_auto_install_command", lambda _: self.argv),
             patch.object(setup_screen_module, "running_package_managers", lambda: self.busy),
             patch.object(setup_screen_module.subprocess, "run", self.run),
+            patch.object(
+                setup_screen_module.system_clipboard,
+                "missing_package",
+                self.missing_clipboard_package,
+            ),
+            patch.object(
+                setup_screen_module, "build_linux_install_command", self.clipboard_install_command
+            ),
         ):
             yield
 
 
 class Harness:
-    def __init__(self, system: System, python_env: FakePythonEnv | None = None) -> None:
+    def __init__(
+        self,
+        system: System,
+        python_env: FakePythonEnv | None = None,
+        *,
+        clipboard_package: str | None = None,
+        install_system_packages: bool = True,
+    ) -> None:
         self.system = system
         self.python_env = python_env
         self.done = 0
         self.back = 0
         self.screen = SetupScreen(
-            install_system_packages=True,
+            install_system_packages=install_system_packages,
+            clipboard_package=clipboard_package,
             python_env=python_env,
             on_done=self._done,
             on_back=self._back,
@@ -153,9 +185,9 @@ async def test_packages_installed_meanwhile_are_not_installed_again() -> None:
 async def test_a_busy_package_manager_is_shown_before_installing() -> None:
     harness = Harness(System(busy=True))
     async with harness.running() as pilot:
-        assert "unattended-upgr" in harness.text()
-        assert "360012" in harness.text()
-        assert option_ids(harness.screen) == ["install", "back", "quit"]
+        assert "automatic updates" in harness.text()
+        assert "360012" not in harness.text()  # a process id means nothing to the user
+        assert option_ids(harness.screen) == ["install", "quit"]
         assert harness.system.installs == []
 
         await pilot.press("enter")  # install now: the package manager waits for its turn
@@ -165,16 +197,13 @@ async def test_a_busy_package_manager_is_shown_before_installing() -> None:
         assert harness.done == 1
 
 
-@pytest.mark.parametrize(("press", "back", "exits"), [(["down"], 1, 0), (["down", "down"], 0, 1)])
-async def test_a_busy_package_manager_can_be_left_for_later(
-    press: list[str], back: int, exits: int
-) -> None:
+async def test_a_busy_package_manager_can_be_left_for_later() -> None:
     harness = Harness(System(busy=True))
     async with harness.running() as pilot:
-        await pilot.press(*press, "enter")
+        await pilot.press("down", "enter")
         await harness.settle(pilot)
 
-        assert (harness.back, harness.app.exits) == (back, exits)
+        assert harness.app.exits == 1
         assert harness.system.installs == []
         assert harness.done == 0
 
@@ -185,7 +214,7 @@ async def test_without_a_package_manager_it_shows_the_command_and_checks_again()
     harness = Harness(system)
     async with harness.running() as pilot:
         assert "sudo apt-get install -y socat" in harness.text()
-        assert option_ids(harness.screen) == ["check", "back", "quit"]
+        assert option_ids(harness.screen) == ["check", "quit"]
 
         await pilot.press("enter")
         await harness.settle(pilot)
@@ -202,7 +231,7 @@ async def test_a_failed_install_can_be_retried_but_not_skipped() -> None:
     system.fail_install = True
     harness = Harness(system)
     async with harness.running() as pilot:
-        assert option_ids(harness.screen) == ["retry", "back", "quit"]
+        assert option_ids(harness.screen) == ["retry", "quit"]
 
         system.fail_install = False
         await pilot.press("enter")
@@ -217,7 +246,7 @@ async def test_a_failed_environment_build_can_be_retried_but_not_skipped() -> No
     harness = Harness(System(installed=True), python_env)
     async with harness.running() as pilot:
         assert "no network" in harness.text()
-        assert option_ids(harness.screen) == ["retry", "back", "quit"]
+        assert option_ids(harness.screen) == ["retry", "quit"]
 
         python_env.fail = False
         await pilot.press("enter")
@@ -246,19 +275,81 @@ async def test_shows_progress_and_the_latest_installer_line_while_building() -> 
             assert harness.done == 1
 
 
-async def test_escape_quits_at_any_point() -> None:
+@pytest.mark.parametrize(
+    ("key", "back", "exits"), [("shift+tab", 1, 0), ("escape", 1, 0), ("ctrl+d", 0, 1)]
+)
+async def test_can_go_back_or_quit_at_any_point(key: str, back: int, exits: int) -> None:
     gate = asyncio.Event()
     harness = Harness(System(installed=True), FakePythonEnv(gate=gate))  # building
     with harness.system.patched():
         async with harness.app.run_test() as pilot:
             await pilot.pause()
-            await pilot.press("escape")
+            await pilot.press(key)
+            await pilot.pause()
 
-            assert harness.app.exits == 1
+            assert (harness.back, harness.app.exits) == (back, exits)
             assert harness.done == 0
-            gate.set()
+            if back:  # the build was cancelled with the screen
+                gate.set()
+                await harness.settle(pilot)
+                assert harness.done == 0
 
     harness = Harness(System(busy=True))  # at a prompt
     async with harness.running() as pilot:
-        await pilot.press("escape")
-        assert harness.app.exits == 1
+        await pilot.press(key)
+        assert (harness.back, harness.app.exits) == (back, exits)
+
+
+class TestClipboardTool:
+    async def test_installed_after_the_sandbox_packages_and_before_the_environment(self) -> None:
+        python_env = FakePythonEnv()
+        harness = Harness(
+            System(clipboard_installed=False), python_env, clipboard_package="wl-clipboard"
+        )
+        async with harness.running():
+            assert harness.system.installs == [_ARGV, _CLIPBOARD_ARGV]
+            assert python_env.attempts == 1
+            assert harness.done == 1
+
+    async def test_installed_meanwhile_it_is_not_installed_again(self) -> None:
+        harness = Harness(System(installed=True), clipboard_package="wl-clipboard")
+        async with harness.running():
+            assert harness.system.installs == []
+            assert harness.done == 1
+
+    async def test_a_failed_install_can_be_skipped(self) -> None:
+        system = System(installed=True, clipboard_installed=False)
+        system.fail_install = True
+        harness = Harness(system, clipboard_package="wl-clipboard")
+        async with harness.running() as pilot:
+            assert option_ids(harness.screen) == ["retry", "skip", "quit"]
+
+            await pilot.press("down", "enter")
+            await harness.settle(pilot)
+
+            assert harness.done == 1
+            assert len(system.installs) == 1
+
+    async def test_without_a_package_manager_it_names_the_package(self) -> None:
+        system = System(installed=True, clipboard_installed=False)
+        system.clipboard_argv = None
+        harness = Harness(system, clipboard_package="wl-clipboard")
+        async with harness.running() as pilot:
+            assert "wl-clipboard" in harness.text()
+            assert "copy and paste" in harness.text().lower()
+            assert option_ids(harness.screen) == ["check", "skip", "quit"]
+
+            system.clipboard_installed = True  # the user installed it in another terminal
+            await pilot.press("enter")
+            await harness.settle(pilot)
+            assert harness.done == 1
+
+    async def test_alone_it_is_installed_without_the_sandbox_packages(self) -> None:
+        harness = Harness(
+            System(clipboard_installed=False),
+            clipboard_package="wl-clipboard",
+            install_system_packages=False,
+        )
+        async with harness.running():
+            assert harness.system.installs == [_CLIPBOARD_ARGV]
+            assert harness.done == 1

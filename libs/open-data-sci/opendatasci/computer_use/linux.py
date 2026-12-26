@@ -8,7 +8,6 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 from opendatasci.computer_use import _xdg
-from opendatasci.computer_use._portal import portal_screenshot
 from opendatasci.computer_use.base import App, BaseComputerUseManager, ComputerUseError, Window
 
 
@@ -56,6 +55,9 @@ class LinuxComputerUseManager(BaseComputerUseManager):
         )
 
     async def _capture(self, destination: Path, window_id: str | None) -> None:
+        # Imported here: D-Bus comes with the desktop extra.
+        from opendatasci.computer_use._portal import portal_screenshot
+
         uri = urlparse(await portal_screenshot())
         if uri.scheme != "file":
             raise ComputerUseError(f"The screenshot isn't a file: {uri.geturl()}")

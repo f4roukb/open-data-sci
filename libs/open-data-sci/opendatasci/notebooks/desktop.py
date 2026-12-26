@@ -2,7 +2,7 @@
 
 import asyncio
 from pathlib import Path
-from typing import override
+from typing import Sequence, override
 
 import nbformat
 from nbformat import NotebookNode
@@ -14,13 +14,15 @@ from opendatasci.sandbox.desktop import DesktopIPythonSandbox, sandbox_python
 from opendatasci.workspace.base import NOTEBOOKS_PATH, WorkspaceConflictError
 from opendatasci.workspace.desktop import DesktopWorkspace
 
+__all__ = ["DesktopIPythonNotebookManager"]
+
 
 class DesktopIPythonNotebookManager(BaseNotebookManager):
     """Notebooks in the workspace's ``opendatasci/notebooks/`` folder, which Jupyter,
     VS Code and other editors open as they are.
 
     Each notebook's cells run in its own :class:`DesktopIPythonSandbox`, in the
-    workspace and offline. Notebooks are saved with the workspace's conditional
+    workspace, reaching only the allowed domains. Notebooks are saved with the workspace's conditional
     writes (:meth:`DesktopWorkspace.write_file`), under the same lock as the
     agents' file tools.
 
@@ -30,6 +32,10 @@ class DesktopIPythonNotebookManager(BaseNotebookManager):
         python_env: The Python environment cells run with, which needs
             ``ipython``; they get the GPU/NPU (Linux) when it has a deep
             learning framework. ``None`` uses the host's own interpreter.
+        allowed_domains: Domains cells may reach (see
+            :class:`~opendatasci.sandbox.desktop.DesktopSandboxPolicy`).
+        session_temp_dir: The session's temp folder, whose tool results cells
+            may read. ``None`` gives each kernel a folder of its own.
 
     Raises:
         PythonEnvSetupError: When a cell first runs, if *python_env* is not
@@ -42,8 +48,12 @@ class DesktopIPythonNotebookManager(BaseNotebookManager):
         *,
         timeout: float | None = None,
         python_env: BasePythonEnv | None = None,
+        allowed_domains: Sequence[str] = (),
+        session_temp_dir: Path | None = None,
     ) -> None:
         super().__init__()
+        self._session_temp_dir = session_temp_dir
+        self._allowed_domains = list(allowed_domains)
         self._workspace_path = workspace_path
         self._folder = workspace_path / NOTEBOOKS_PATH
         self._workspace = DesktopWorkspace(workspace_path)
@@ -88,4 +98,6 @@ class DesktopIPythonNotebookManager(BaseNotebookManager):
             timeout=self._timeout,
             python_executable=python_executable,
             expose_accelerators=expose_accelerators,
+            allowed_domains=self._allowed_domains,
+            session_temp_dir=self._session_temp_dir,
         )

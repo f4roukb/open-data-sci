@@ -7,6 +7,7 @@ import json
 import logging
 import re
 from datetime import datetime
+from pathlib import Path
 from typing import Annotated, Any, Awaitable, Callable, ClassVar, override
 from uuid import UUID
 
@@ -17,21 +18,20 @@ from langchain_core.tools import BaseTool
 from pydantic import BaseModel, Field
 
 from opendatasci.agents.workers import WorkerAgent
-from opendatasci.communication.base import BaseCrossSessionCommunicationManager
+from opendatasci.communication.base import BaseCrossSessionCommunicationManager, new_agent_id
 from opendatasci.configs import OpenDataSciConfig
+from opendatasci.entities.subagents import TASK_TOOL_NAME
 from opendatasci.prompts.prompt_templates import WORKER_SYSTEM_PROMPT
 from opendatasci.sandbox.base import BaseStatelessSandboxFactory
 from opendatasci.skills import BaseSkillStore
 from opendatasci.tasks.base import (
-    BackgroundTaskManagerBase,
     BackgroundTaskRecord,
     BackgroundTaskStatus,
+    BaseBackgroundTaskManager,
     RunMode,
 )
-from opendatasci.tools.base import OpenDataSciBaseTool
-from opendatasci.tools.coding import create_coding_tools
-from opendatasci.tools.files import create_file_tools
-from opendatasci.tools.skills import create_skill_tools
+from opendatasci.tools.base import OpenDataSciBaseTool, ToolOutputQueue, desktop_tool_outputs_inbox
+from opendatasci.tools.shared import create_shared_tools
 from opendatasci.workspace.base import BaseWorkspace
 
 logger = logging.getLogger(__name__)
@@ -57,13 +57,15 @@ class TaskTool(OpenDataSciBaseTool):
         communication: str | None = None
         run_mode: RunMode = RunMode.FOREGROUND
 
-    TOOL_NAME: ClassVar[str] = "task"
+    TOOL_NAME: ClassVar[str] = TASK_TOOL_NAME
     name: str = TOOL_NAME
     description: str = """
 Spawn 1-3 independent workers to execute narrow, concrete subtasks.
 
 Workers are fully isolated: no shared state, no conversation history, no context from
 other subtasks. Each subtask runs to completion independently before results are collected.
+They can run commands, work with files, load skills and search the web, but not work in
+notebooks, install packages or ask the user anything: do that yourself before you delegate.
 
 # When to use this tool
 - For specific, orthogonal actions with a clearly defined outcome that can run concurrently:
@@ -115,8 +117,13 @@ Args:
     datasci_config: OpenDataSciConfig
     sandbox_factory: BaseStatelessSandboxFactory
     skill_store: BaseSkillStore
-    background_task_manager: BackgroundTaskManagerBase
+    background_task_manager: BaseBackgroundTaskManager
+    # The session's folder, where workers' tools save their results too
+    # (``None``: the session keeps nothing on this machine).
+    session_temp_dir: Path | None
     cross_session_manager: BaseCrossSessionCommunicationManager | None = None
+    # The MCP tools workers get, asked when each one starts.
+    mcp_tools: Callable[[], list[BaseTool]] = lambda: []
 
     @staticmethod
     def _worker_id(task_id: UUID) -> str:
@@ -133,8 +140,10 @@ Args:
         """Run a single worker subtask inside its own sandbox.
 
         *task_id* is the background task ID this worker is running under, or
-        ``None`` when running in the foreground.
+        ``None`` when running in the foreground, where ``worker_timeout_seconds``
+        limits it.
         """
+        timeout = self.datasci_config.worker_timeout_seconds if task_id is None else None
         initial_skill = None
         if subtask.skill is not None:
             initial_skill = await self.skill_store.load(subtask.skill)
@@ -179,14 +188,26 @@ Args:
         exc_info: BaseException | None = None
 
         async with self.sandbox_factory.create(
-            workspace=self.workspace.get_reference()
+            workspace=self.workspace.get_reference(), session_temp_dir=self.session_temp_dir
         ) as worker_sandbox:
-            tools: list[BaseTool] = [
-                *create_coding_tools(worker_sandbox),
-                *create_skill_tools(self.skill_store),
-                *create_file_tools(
-                    self.workspace, agent_messaging=self.cross_session_manager is not None
+            worker_id = self._worker_id(task_id) if task_id is not None else new_agent_id()
+            tool_outputs = ToolOutputQueue(
+                desktop_tool_outputs_inbox(self.session_temp_dir, worker_id)
+                if self.session_temp_dir is not None
+                else None
+            )
+            tools = [
+                *create_shared_tools(
+                    self.workspace,
+                    worker_sandbox,
+                    self.skill_store,
+                    tool_outputs,
+                    self.session_temp_dir,
+                    self.datasci_config,
+                    agent_messaging=self.cross_session_manager is not None,
+                    list_packages=True,
                 ),
+                *self.mcp_tools(),
             ]
 
             agent = WorkerAgent(
@@ -194,17 +215,24 @@ Args:
                 config=self.datasci_config,
                 # With messaging, the worker is an agent others can list and message.
                 cross_session_manager=self.cross_session_manager,
-                agent_id=self._worker_id(task_id) if task_id is not None else None,
+                agent_id=worker_id,
+                tool_outputs=tool_outputs,
             )
             emit("task_started", subtask.summary)
 
             try:
-                return await agent.ainvoke(
-                    subtask.subtask,
-                    WORKER_SYSTEM_PROMPT,
-                    on_event=emit,
-                    initial_active_skills=[initial_skill] if initial_skill is not None else [],
-                )
+                async with asyncio.timeout(timeout) as time_limit:
+                    return await agent.ainvoke(
+                        subtask.subtask,
+                        WORKER_SYSTEM_PROMPT,
+                        on_event=emit,
+                        initial_active_skills=[initial_skill] if initial_skill is not None else [],
+                    )
+            except TimeoutError as exc:
+                exc_info = exc
+                if not time_limit.expired():
+                    raise
+                return f"Error: worker stopped after {timeout:g} seconds, before it finished."
             except asyncio.CancelledError:
                 cancelled = True
                 raise
@@ -216,22 +244,16 @@ Args:
                 raise
             finally:
                 if not cancelled:
-                    success = exc_info is None
-                    emit("task_finished", subtask.summary, {"success": success})
-                    emit("task_done", subtask.summary, {"success": success})
+                    emit("task_done", subtask.summary, {"success": exc_info is None})
 
     async def _run_to_completion(
         self,
         subtasks: list[TaskDetails],
         outer_config: RunnableConfig,
     ) -> str:
-        timeout = self.datasci_config.worker_timeout_seconds
-        results = await asyncio.wait_for(
-            asyncio.gather(
-                *[self._arun_one(i, t, None, outer_config) for i, t in enumerate(subtasks)],
-                return_exceptions=True,
-            ),
-            timeout=timeout,
+        results = await asyncio.gather(
+            *[self._arun_one(i, t, None, outer_config) for i, t in enumerate(subtasks)],
+            return_exceptions=True,
         )
 
         sections: list[str] = []
@@ -298,9 +320,11 @@ def create_task_tools(
     workspace: BaseWorkspace,
     datasci_config: OpenDataSciConfig,
     sandbox_factory: BaseStatelessSandboxFactory,
-    background_task_manager: BackgroundTaskManagerBase,
+    background_task_manager: BaseBackgroundTaskManager,
     skill_store: BaseSkillStore,
+    session_temp_dir: Path | None,
     cross_session_manager: BaseCrossSessionCommunicationManager | None = None,
+    mcp_tools: Callable[[], list[BaseTool]] = lambda: [],
 ) -> list[BaseTool]:
     """Return the ``task`` tool — task creation only.
 
@@ -323,6 +347,10 @@ def create_task_tools(
                          then runs as an agent of its own (``agent_type`` "worker", ID the
                          first 8 hex digits of its task ID) that other agents — including
                          other workers — can list and message.
+        session_temp_dir: The session's temp folder (see
+                         :func:`~opendatasci.tools.factory.create_agent_tools`),
+                         which its workers share.
+        mcp_tools:       Returns the MCP tools workers get, asked when each one starts.
     """
     return [
         TaskTool(
@@ -331,7 +359,9 @@ def create_task_tools(
             sandbox_factory=sandbox_factory,
             skill_store=skill_store,
             background_task_manager=background_task_manager,
+            session_temp_dir=session_temp_dir,
             cross_session_manager=cross_session_manager,
+            mcp_tools=mcp_tools,
         )
     ]
 
@@ -386,7 +416,7 @@ Args:
 
     args_schema: type[BaseModel] = CallArgs
 
-    background_task_manager: BackgroundTaskManagerBase
+    background_task_manager: BaseBackgroundTaskManager
 
     @override
     async def _arun(self, task_id: UUID, **kwargs: Any) -> str:
@@ -424,7 +454,7 @@ Args:
 
     args_schema: type[BaseModel] = CallArgs
 
-    background_task_manager: BackgroundTaskManagerBase
+    background_task_manager: BaseBackgroundTaskManager
 
     @override
     async def _arun(
@@ -476,7 +506,7 @@ Args:
 
     args_schema: type[BaseModel] = CallArgs
 
-    background_task_manager: BackgroundTaskManagerBase
+    background_task_manager: BaseBackgroundTaskManager
 
     @override
     async def _arun(self, task_id: UUID, **kwargs: Any) -> str:
@@ -513,7 +543,7 @@ Args:
 
     args_schema: type[BaseModel] = CallArgs
 
-    background_task_manager: BackgroundTaskManagerBase
+    background_task_manager: BaseBackgroundTaskManager
 
     @override
     async def _arun(self, task_id: UUID, regex_patterns: list[str], **kwargs: Any) -> str:
@@ -532,7 +562,7 @@ Args:
 
 
 def create_task_management_tools(
-    background_task_manager: BackgroundTaskManagerBase,
+    background_task_manager: BaseBackgroundTaskManager,
 ) -> list[BaseTool]:
     """Return the ``check_task``, ``list_tasks``, ``stop_task``, and ``monitor_task`` tools.
 

@@ -8,7 +8,9 @@
 from opendatasci import Invocation, create_desktop_agent
 
 async with create_desktop_agent("data.csv") as agent:
-    async for event in agent.astream(Invocation.from_text("What is the average revenue by region?")):
+    async for event in agent.astream(
+        Invocation.from_text("What is the average revenue by region?")
+    ):
         if event.type == "token":
             print(event.content, end="", flush=True)
 ```
@@ -45,6 +47,7 @@ from pathlib import Path
 
 from opendatasci import Invocation, OpenDataSciConfig, create_desktop_agent
 
+
 async def analyse(csv_path: Path, config: OpenDataSciConfig) -> str:
     final = ""
     async with create_desktop_agent(str(csv_path), config=config) as agent:
@@ -55,6 +58,7 @@ async def analyse(csv_path: Path, config: OpenDataSciConfig) -> str:
                 raise RuntimeError(event.content)
     return final
 
+
 async def main() -> None:
     # No terminal, no prompts — every value the provider needs must be
     # supplied here or via the environment before this runs.
@@ -62,6 +66,7 @@ async def main() -> None:
     for path in Path("data").glob("*.csv"):
         report = await analyse(path, config)
         Path("reports", path.with_suffix(".report.txt").name).write_text(report)
+
 
 asyncio.run(main())
 ```

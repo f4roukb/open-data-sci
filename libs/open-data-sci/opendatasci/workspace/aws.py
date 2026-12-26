@@ -14,6 +14,8 @@ from opendatasci.workspace.base import (
     WorkspaceFile,
 )
 
+__all__ = ["S3Workspace"]
+
 # NoSuchKey: S3 answers an If-Match write to a missing key with 404.
 _CONFLICTS = ("PreconditionFailed", "ConditionalRequestConflict", "NoSuchKey")
 
