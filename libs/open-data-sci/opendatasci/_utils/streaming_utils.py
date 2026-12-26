@@ -4,6 +4,8 @@ _CONNECTION_EXC_NAMES = frozenset(
 _CONNECTION_KEYWORDS = frozenset(
     ["connection error", "connection refused", "name or service not known"]
 )
+_BUSY_STATUS_CODES = frozenset([429, 503, 529])
+_BUSY_KEYWORDS = frozenset(["overloaded", "rate limit", "rate_limit", "too many requests"])
 
 
 def format_stream_error(exc: Exception) -> str:
@@ -20,4 +22,11 @@ def format_stream_error(exc: Exception) -> str:
         kw in msg_lower for kw in ("authentication", "api_key", "invalid x-api-key", "unauthorized")
     ):
         return f"Authentication error — your API key may be invalid or expired. ({msg})"
+    if getattr(exc, "status_code", None) in _BUSY_STATUS_CODES or any(
+        kw in msg_lower for kw in _BUSY_KEYWORDS
+    ):
+        return (
+            "The model's provider is overloaded or is limiting your requests. "
+            f"Wait a moment, then send a message to carry on. ({msg})"
+        )
     return msg

@@ -930,6 +930,7 @@ class TestBackgroundTaskWatcher:
         assert len(batch) == 1
         assert batch[0].origin is MessageOrigin.TASK
         assert "done" in batch[0].content[0]["text"]
+        mock_ui.add_activity.assert_called_once_with("Following up on background work")
 
     async def test_no_chat_message_shown_for_raw_completion(
         self, loaded_controller: CLIController, mock_service: MagicMock, mock_ui: MagicMock
@@ -2268,6 +2269,9 @@ class TestAgentMessageDelivery:
         assert [item.origin for item in batch] == [MessageOrigin.AGENT]
         assert "done with notes.md" in batch[0].content[0]["text"]
         assert "other" in batch[0].content[0]["text"]
+        loaded_controller._ui.add_activity.assert_called_once_with(
+            "Reading a message from another agent"
+        )
 
     async def test_never_shown_in_the_chat_when_idle(
         self, loaded_controller: CLIController, mock_service: MagicMock

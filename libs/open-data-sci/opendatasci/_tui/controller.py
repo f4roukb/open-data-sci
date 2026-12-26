@@ -108,6 +108,13 @@ _SESSION_ONLY_FIELDS = frozenset({"skills_directory"})
 
 # How often the header's "running background tasks" line refreshes.
 _BACKGROUND_STATUS_POLL_SECONDS = 2
+
+# What the agent is doing as a new turn starts, by where its messages come from.
+_NEW_TURN_ACTIVITY = {
+    MessageOrigin.USER: "Thinking",
+    MessageOrigin.TASK: "Following up on background work",
+    MessageOrigin.AGENT: "Reading a message from another agent",
+}
 _AGENT_MESSAGES_POLL_SECONDS = 1
 # Sends what follows it once the agent has given its final answer.
 _WHEN_DONE = "/when-done"
@@ -513,8 +520,9 @@ class CLIController:
         can proceed).
         """
         assert self._service is not None
-        invocation = query if isinstance(query, list) else Invocation.from_text(query)
-        await self._run_turn(self._service.astream(invocation))
+        await self._run_new_turn(
+            query if isinstance(query, list) else [Invocation.from_text(query)]
+        )
         await self._drain_loop()
 
     async def resume_with_input(self, answer: str) -> None:
@@ -581,7 +589,7 @@ class CLIController:
             batch = await self._next_batch()
             if not batch:
                 return
-            await self._run_turn(self._service.astream(batch))
+            await self._run_new_turn(batch)
 
     async def _next_batch(self) -> list[Invocation]:
         """The messages for the next turn (see ``_drain_loop``), or ``[]``."""
@@ -696,6 +704,14 @@ class CLIController:
                 )
             )
         return batch
+
+    async def _run_new_turn(self, batch: list[Invocation]) -> None:
+        """Run a turn for *batch*, saying what it is about if not the user's messages."""
+        assert self._service is not None
+        self._paused_steps = {}
+        await self._run_turn(
+            self._service.astream(batch), activity=_NEW_TURN_ACTIVITY[batch[0].origin]
+        )
 
     async def _run_turn(
         self, stream: AsyncIterator[AgentStreamEvent], *, activity: str = "Thinking"

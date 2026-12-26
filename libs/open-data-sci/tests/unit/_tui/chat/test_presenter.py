@@ -501,6 +501,16 @@ class TestToolCallsHidden:
         await presenter.handle_token(TokenEvent(content="Hi"))
         assert screen.lines == ["Thought for 0s", "Hi", "Writing…"]
 
+    async def test_reasoning_keeps_the_activity_the_turn_started_with(self) -> None:
+        screen = _Screen()
+        presenter = _TurnPresenter(screen, activity="Reading a message")
+        presenter.handle_reasoning(_reasoning())
+        assert screen.lines == ["Reading a message…"]
+        await presenter.handle_token(TokenEvent(content="Hi"))
+        assert screen.lines == ["Thought for 0s", "Hi", "Writing…"]
+        presenter.handle_reasoning(_reasoning())
+        assert screen.lines == ["Thought for 0s", "Hi", "Thinking…"]
+
     async def test_each_steps_text_is_a_message_of_its_own(self) -> None:
         screen = _Screen()
         presenter = _TurnPresenter(screen)
@@ -551,6 +561,22 @@ class TestToolCallsHidden:
             )
         )
         assert screen.lines == ["Splitting + A + B…"]
+
+    async def test_scheduling_background_workers_never_shows_them_as_done(self) -> None:
+        screen = _Screen()
+        presenter = _TurnPresenter(screen)
+        await presenter.handle_tool_call(
+            ToolCallEvent(
+                tool="task",
+                tool_call_id="1",
+                args={"run_mode": "background"},
+                summary="Starting workers",
+                task_summaries=["A", "B"],
+            )
+        )
+        assert screen.lines == ["Starting workers…"]
+        presenter.handle_tool_result(_result("1"))
+        assert screen.lines == ["Thinking…"]
 
 
 class TestAfterAPause:

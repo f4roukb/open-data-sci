@@ -415,8 +415,8 @@ Args:
         if expected is None:
             return _not_read(name, cell_id)
         if request_approval and not await self.approval_manager.ask_for_approval(
-            f"Delete cell `{cell_id}` of {name}",
-            f"The agent wants to delete this cell of {name}:\n\n{expected}",
+            expected,
+            f"The agent wants to delete this cell of {name}.",
             heads_up="The cell's source and outputs will be lost.",
         ):
             return self._DECLINED_MESSAGE

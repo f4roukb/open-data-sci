@@ -135,8 +135,8 @@ class TestEditing:
             "The user declined to delete this cell: keep it, or ask the user what they want."
         )
         approval.ask_for_approval.assert_awaited_once_with(
-            f"Delete cell `{cell_id}` of a.ipynb",
-            "The agent wants to delete this cell of a.ipynb:\n\nx = 1",
+            "x = 1",
+            "The agent wants to delete this cell of a.ipynb.",
             heads_up="The cell's source and outputs will be lost.",
         )
         assert len((await manager.read_notebook("a")).cells) == 1

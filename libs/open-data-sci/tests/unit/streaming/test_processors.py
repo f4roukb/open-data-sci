@@ -46,6 +46,17 @@ class TestFormatStreamError:
         result = format_stream_error(exc)
         assert "Authentication error" in result
 
+    def test_busy_provider_by_status_code(self) -> None:
+        exc = RuntimeError("Error code: 529")
+        exc.status_code = 529  # type: ignore[attr-defined]
+        result = format_stream_error(exc)
+        assert "Wait a moment, then send a message to carry on" in result
+        assert "Error code: 529" in result
+
+    def test_busy_provider_by_keyword(self) -> None:
+        result = format_stream_error(RuntimeError("{'type': 'overloaded_error'}"))
+        assert "Wait a moment, then send a message to carry on" in result
+
     def test_generic_error_returns_message(self) -> None:
         exc = ValueError("something completely unexpected")
         result = format_stream_error(exc)
