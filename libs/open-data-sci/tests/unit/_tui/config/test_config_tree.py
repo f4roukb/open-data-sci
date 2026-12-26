@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+import opendatasci.models.local as local_models
 from opendatasci._tui.config.config_tree import (
     CREDENTIAL_FIELDS,
     FIELD_KINDS,
@@ -86,7 +87,7 @@ class TestConfigCoverage:
     def test_credentials_are_all_config_fields(self) -> None:
         assert CREDENTIAL_FIELDS <= set(OpenDataSciConfig.model_fields)
 
-    def test_credentials_are_what_onboarding_collects_plus_the_server_url(self) -> None:
+    def test_credentials_are_what_onboarding_collects(self) -> None:
         assert CREDENTIAL_FIELDS == {
             "anthropic_api_key",
             "openai_api_key",
@@ -97,6 +98,7 @@ class TestConfigCoverage:
             "google_cloud_project",
             "google_cloud_location",
             "llm_server_base_url",
+            "llm_server_api_key",
         }
 
     def test_initial_values_round_trip_through_coercion(self) -> None:
@@ -225,13 +227,25 @@ class TestSelfHostedServerUrl:
         root = build_config_tree()
         return next(child for child in root.children if child.key == "providers").children
 
-    @pytest.mark.parametrize("label", ["Ollama", "OpenAI-compatible server"])
-    def test_each_self_hosted_provider_lists_its_server_url(self, label: str) -> None:
+    @pytest.mark.parametrize(
+        ("label", "fields"),
+        [
+            ("Ollama", ["llm_server_base_url"]),
+            ("OpenAI-compatible server", ["llm_server_base_url", "llm_server_api_key"]),
+        ],
+    )
+    def test_each_self_hosted_provider_lists_its_server_settings(
+        self, label: str, fields: list[str]
+    ) -> None:
         rows = self._provider_rows()
         header = next(i for i, row in enumerate(rows) if row.header and row.label == label)
-        url_row = rows[header + 1]
-        assert url_row.label == "Server URL"
-        assert url_row.leaf is not None and url_row.leaf.field == "llm_server_base_url"
+        settings = rows[header + 1 : header + 1 + len(fields)]
+        assert [row.leaf.field for row in settings if row.leaf is not None] == fields
+        assert settings[0].label == "Server URL"
+
+    def test_the_server_api_key_is_masked_and_may_be_empty(self) -> None:
+        leaf = _leaves(build_config_tree())["llm_server_api_key"].leaf
+        assert leaf is not None and leaf.secret and leaf.allow_empty
 
     def test_the_server_url_has_no_section_of_its_own(self) -> None:
         assert "Local / self-hosted" not in [row.label for row in self._provider_rows()]
@@ -239,3 +253,45 @@ class TestSelfHostedServerUrl:
     def test_rows_have_distinct_keys(self) -> None:
         keys = [row.key for row in self._provider_rows()]
         assert len(keys) == len(set(keys))
+
+
+class TestServerModelOptions:
+    """A self-hosted server's models are the ones it lists."""
+
+    @pytest.fixture
+    def listed(self, monkeypatch):
+        seen: list[dict[str, str]] = []
+        models = {"value": ["m1", "m2"]}
+
+        def fake_list(settings):
+            seen.append(dict(settings))
+            return models["value"]
+
+        monkeypatch.setattr(local_models, "list_openai_compatible_models", fake_list)
+        return seen, models
+
+    def test_the_server_is_asked_with_the_staged_settings(self, listed) -> None:
+        seen, _ = listed
+        staged = {
+            "provider": "openai_compatible_server",
+            "llm_server_base_url": "http://box:8080/v1",
+            "llm_server_api_key": "tok",
+        }
+        options = build_model_leaf("model", "provider").options(staged)
+        assert [option.value for option in options] == ["m1", "m2"]
+        assert seen == [{"llm_server_base_url": "http://box:8080/v1", "llm_server_api_key": "tok"}]
+
+    def test_unset_settings_fall_back_to_their_defaults(self, listed) -> None:
+        seen, _ = listed
+        build_model_leaf("secondary_model", "secondary_provider").options(
+            {"secondary_provider": "openai_compatible_server", "llm_server_base_url": ""}
+        )
+        assert seen == [
+            {"llm_server_base_url": "http://localhost:8000/v1", "llm_server_api_key": ""}
+        ]
+
+    def test_the_name_is_typed_when_the_server_lists_none(self, listed) -> None:
+        _, models = listed
+        models["value"] = []
+        leaf = build_model_leaf("model", "provider")
+        assert leaf.options({"provider": "openai_compatible_server"}) == []

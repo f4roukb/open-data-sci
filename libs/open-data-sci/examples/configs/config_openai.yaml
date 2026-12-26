@@ -19,7 +19,7 @@ secondary_model: gpt-6-luna
 # Each falls back to the environment variable after it; prefer the variable to
 # a secret in this file.  Set here, a value overrides the variable.
 # anthropic_api_key: sk-ant-...      # ANTHROPIC_API_KEY
-# openai_api_key: sk-...             # OPENAI_API_KEY (also openai_compatible_server)
+# openai_api_key: sk-...             # OPENAI_API_KEY
 # google_api_key: AIza...            # GOOGLE_API_KEY (gemini)
 # azure_api_key: ...                 # AZURE_OPENAI_API_KEY (azure; or a service principal)
 # aws_region: us-east-1               # OPENDATASCI_AWS_REGION (bedrock); defaults to us-east-1
@@ -27,6 +27,7 @@ secondary_model: gpt-6-luna
 # google_cloud_project: my-gcp-project            # GOOGLE_CLOUD_PROJECT (vertexai)
 # google_cloud_location: us-central1              # GOOGLE_CLOUD_LOCATION (vertexai); defaults to us-central1
 # llm_server_base_url: http://localhost:11434     # OPENDATASCI_LLM_SERVER_BASE_URL (ollama, openai_compatible_server)
+# llm_server_api_key: ...                         # OPENDATASCI_LLM_SERVER_API_KEY (openai_compatible_server)
 
 # ── Agent identity ────────────────────────────────────────────────────────────
 name: Sai

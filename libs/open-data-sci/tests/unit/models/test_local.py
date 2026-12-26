@@ -3,13 +3,16 @@
 import sys
 from unittest.mock import MagicMock
 
+import httpx
 import pytest
 
+import opendatasci.models.local as local_module
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.entities.providers import SECONDARY_MAX_TOKENS
 from opendatasci.models.local import (
     create_ollama_model,
     create_openai_compatible_model,
+    list_openai_compatible_models,
 )
 
 
@@ -141,13 +144,26 @@ class TestCreateOpenAICompatiblePrimaryModel:
         create_openai_compatible_model(config)
         assert fake_chat_openai_compatible["api_key"].get_secret_value() == "EMPTY"
 
-    def test_api_key_from_config_preferred(self, fake_chat_openai_compatible, monkeypatch) -> None:
-        monkeypatch.setenv("OPENAI_API_KEY", "env-key")
+    def test_api_key_is_the_servers_own(self, fake_chat_openai_compatible) -> None:
         config = OpenDataSciConfig(
-            provider="openai_compatible_server", openai_api_key="my-server-token"
+            provider="openai_compatible_server", llm_server_api_key="my-server-token"
         )  # type: ignore[arg-type]
         create_openai_compatible_model(config)
         assert fake_chat_openai_compatible["api_key"].get_secret_value() == "my-server-token"
+
+    def test_api_key_from_env_var(self, fake_chat_openai_compatible, monkeypatch) -> None:
+        monkeypatch.setenv("OPENDATASCI_LLM_SERVER_API_KEY", "env-token")
+        config = OpenDataSciConfig(provider="openai_compatible_server")  # type: ignore[arg-type]
+        create_openai_compatible_model(config)
+        assert fake_chat_openai_compatible["api_key"].get_secret_value() == "env-token"
+
+    def test_the_openai_key_is_never_sent_to_the_server(
+        self, fake_chat_openai_compatible, monkeypatch
+    ) -> None:
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-real-openai-key")
+        config = OpenDataSciConfig(provider="openai_compatible_server")  # type: ignore[arg-type]
+        create_openai_compatible_model(config)
+        assert fake_chat_openai_compatible["api_key"].get_secret_value() == "EMPTY"
 
 
 class TestCreateOpenAICompatibleSecondaryModel:
@@ -176,3 +192,57 @@ class TestCreateOpenAICompatibleSecondaryModel:
             OpenDataSciConfig(provider="openai_compatible_server"), secondary=True
         )  # type: ignore[arg-type]
         assert fake_chat_openai_compatible["base_url"] == "http://localhost:8000/v1"
+
+
+class TestListOpenAICompatibleModels:
+    """The models a server lists at ``<base URL>/models``."""
+
+    @pytest.fixture
+    def get(self, monkeypatch):
+        calls: list[dict] = []
+        response = {"value": httpx.Response(200, json={"data": [{"id": "b"}, {"id": "a"}]})}
+
+        def fake_get(url, **kwargs):
+            calls.append({"url": url, **kwargs})
+            outcome = response["value"]
+            if isinstance(outcome, Exception):
+                raise outcome
+            outcome.request = httpx.Request("GET", url)
+            return outcome
+
+        monkeypatch.setattr(local_module.httpx, "get", fake_get)
+        return calls, response
+
+    def test_lists_the_served_models_sorted(self, get) -> None:
+        calls, _ = get
+        models = list_openai_compatible_models({"llm_server_base_url": "http://box:8080/v1/"})
+        assert models == ["a", "b"]
+        assert calls[0]["url"] == "http://box:8080/v1/models"
+        assert "Authorization" not in calls[0]["headers"]
+
+    def test_defaults_to_localhost(self, get) -> None:
+        calls, _ = get
+        list_openai_compatible_models({})
+        assert calls[0]["url"] == "http://localhost:8000/v1/models"
+
+    def test_sends_the_server_api_key(self, get) -> None:
+        calls, _ = get
+        list_openai_compatible_models(
+            {"llm_server_base_url": "http://box/v1", "llm_server_api_key": "tok"}
+        )
+        assert calls[0]["headers"]["Authorization"] == "Bearer tok"
+
+    @pytest.mark.parametrize(
+        "outcome",
+        [
+            httpx.ConnectError("refused"),
+            httpx.Response(401, json={"error": "unauthorized"}),
+            httpx.Response(200, text="not json"),
+            httpx.Response(200, json={"unexpected": True}),
+            httpx.Response(200, json={"data": [{"name": "no id"}]}),
+        ],
+    )
+    def test_nothing_when_the_server_cannot_say(self, get, outcome) -> None:
+        _, response = get
+        response["value"] = outcome
+        assert list_openai_compatible_models({"llm_server_base_url": "http://box/v1"}) == []

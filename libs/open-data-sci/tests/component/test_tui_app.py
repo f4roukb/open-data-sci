@@ -570,6 +570,53 @@ class TestSetupWizard:
             assert leaf.validate("localhost:8080") is not None
             assert leaf.validate("http://localhost:8080/v1") is None
 
+    async def test_the_server_is_set_up_before_its_model_is_picked(
+        self, tmp_path, datasci_config
+    ) -> None:
+        setup = _Setup(
+            tmp_path, datasci_config, missing_selection=["provider", "model"], secrets=_ANTHROPIC
+        )
+        async with setup.running():
+            assert setup.titles(setup.staged(provider="openai_compatible_server")) == [
+                "Provider",
+                "OpenAI-compatible server URL",
+                "OpenAI-compatible server API key",
+                "Model",
+            ]
+
+    async def test_the_server_api_key_may_be_left_empty(self, tmp_path, datasci_config) -> None:
+        setup = _Setup(tmp_path, datasci_config, missing_selection=["provider"], secrets=_ANTHROPIC)
+        async with setup.running():
+            steps = dict(setup.app._wizard_steps(setup.staged(provider="openai_compatible_server")))
+            leaf = steps["OpenAI-compatible server API key"]
+            assert leaf.secret and leaf.allow_empty
+
+            staged = setup.staged(
+                provider="openai_compatible_server",
+                llm_server_base_url="http://localhost:8080/v1",
+                llm_server_api_key="",
+            )
+            _settings, secrets = setup.app._choices_to_save(staged)
+            assert secrets == {"llm_server_base_url": "http://localhost:8080/v1"}
+
+    async def test_a_shared_server_is_asked_about_once(self, tmp_path, datasci_config) -> None:
+        setup = _Setup(
+            tmp_path,
+            datasci_config,
+            missing_selection=["provider", "secondary_provider"],
+            secrets=_ANTHROPIC,
+        )
+        async with setup.running():
+            staged = setup.staged(
+                provider="openai_compatible_server", secondary_provider="openai_compatible_server"
+            )
+            assert setup.titles(staged) == [
+                "Provider",
+                "OpenAI-compatible server URL",
+                "OpenAI-compatible server API key",
+                "Secondary provider",
+            ]
+
     async def test_a_saved_server_url_is_not_asked_again(self, tmp_path, datasci_config) -> None:
         secrets = {**_ANTHROPIC, "llm_server_base_url": "http://localhost:8080/v1"}
         setup = _Setup(tmp_path, datasci_config, missing_selection=["provider"], secrets=secrets)

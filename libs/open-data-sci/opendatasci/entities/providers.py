@@ -42,6 +42,9 @@ class RequiredField:
     # If every one of these env vars is set, the provider authenticates another
     # way (e.g. Azure service principal) and doesn't need this field.
     skip_if_env: tuple[str, ...] = ()
+    # May be left empty.  Asked for only along with the provider's other settings,
+    # never on its own.
+    optional: bool = False
 
 
 @dataclass(frozen=True)
@@ -62,6 +65,9 @@ class ProviderSpec:
     required_fields: tuple[RequiredField, ...] = ()
     # Whether users pick from known models, rather than type what their server has.
     has_catalog: bool = True
+    # "module:function" listing the models a server has, called with the values
+    # of ``required_fields`` (defaults filled in); ``[]`` when it can't tell.
+    model_lister: str | None = None
 
 
 _ANTHROPIC_KEY = RequiredField("anthropic_api_key", "Anthropic API key", "API key", secret=True)
@@ -114,6 +120,13 @@ _OPENAI_COMPATIBLE_URL = RequiredField(
     is_url=True,
     default=OPENAI_COMPATIBLE_DEFAULT_BASE_URL,
     placeholder=f"Empty: {OPENAI_COMPATIBLE_DEFAULT_BASE_URL}",
+)
+_OPENAI_COMPATIBLE_KEY = RequiredField(
+    "llm_server_api_key",
+    "OpenAI-compatible server API key",
+    "API key",
+    secret=True,
+    optional=True,
 )
 
 PROVIDER_SPECS: MappingProxyType[Provider, ProviderSpec] = MappingProxyType(
@@ -183,8 +196,9 @@ PROVIDER_SPECS: MappingProxyType[Provider, ProviderSpec] = MappingProxyType(
             default_secondary_model="Qwen/Qwen3.5-4B",
             extra=None,
             constructor="opendatasci.models.local:create_openai_compatible_model",
-            required_fields=(_OPENAI_COMPATIBLE_URL,),
+            required_fields=(_OPENAI_COMPATIBLE_URL, _OPENAI_COMPATIBLE_KEY),
             has_catalog=False,
+            model_lister="opendatasci.models.local:list_openai_compatible_models",
         ),
     }
 )

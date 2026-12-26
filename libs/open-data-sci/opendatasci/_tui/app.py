@@ -214,49 +214,59 @@ class OpenDataSciApp(App[None]):
             )
         )
 
-    def _selection_steps(self) -> list[tuple[str, ConfigLeaf]]:
-        """The theme and whichever provider/model fields weren't already
-        resolved via --config/env/persisted settings (see
-        ``compute_missing_selection_fields``)."""
-        steps: list[tuple[str, ConfigLeaf]] = []
-        if "theme" in self._missing_selection:
-            steps.append(("Theme", build_theme_leaf()))
-        if "provider" in self._missing_selection:
-            steps.append(("Provider", build_provider_leaf("provider", "model")))
-        if "model" in self._missing_selection:
-            steps.append(("Model", build_model_leaf("model", "provider")))
-        if "secondary_provider" in self._missing_selection:
-            steps.append(
-                ("Secondary provider", build_provider_leaf("secondary_provider", "secondary_model"))
-            )
-        if "secondary_model" in self._missing_selection:
-            steps.append(
-                ("Secondary model", build_model_leaf("secondary_model", "secondary_provider"))
-            )
-        return steps
-
     def _credential_fields(self, staged: dict[str, str]) -> list[RequiredField]:
         """The API keys and settings the chosen providers need that aren't known yet."""
         providers = [Provider(staged["provider"]), Provider(staged["secondary_provider"])]
         return compute_missing_fields(providers, {}, self._secrets)
 
     def _wizard_steps(self, staged: dict[str, str]) -> list[tuple[str, ConfigLeaf]]:
-        steps = self._selection_steps()
-        steps += [
-            (field.label, build_onboarding_leaf(field)) for field in self._credential_fields(staged)
-        ]
+        """The theme, whichever provider/model choices weren't already made (see
+        ``compute_missing_selection_fields``), and what the chosen providers need.
+        A provider's settings come before its model, which its server may list."""
+        missing = self._missing_selection
+        asked: set[str] = set()
+
+        def settings_of(provider_field: str) -> list[tuple[str, ConfigLeaf]]:
+            fields = [
+                field
+                for field in compute_missing_fields(
+                    [Provider(staged[provider_field])], {}, self._secrets
+                )
+                if field.field not in asked
+            ]
+            asked.update(field.field for field in fields)
+            return [(field.label, build_onboarding_leaf(field)) for field in fields]
+
+        steps: list[tuple[str, ConfigLeaf]] = []
+        if "theme" in missing:
+            steps.append(("Theme", build_theme_leaf()))
+        if "provider" in missing:
+            steps.append(("Provider", build_provider_leaf("provider", "model")))
+        steps += settings_of("provider")
+        if "model" in missing:
+            steps.append(("Model", build_model_leaf("model", "provider")))
+        if "secondary_provider" in missing:
+            steps.append(
+                ("Secondary provider", build_provider_leaf("secondary_provider", "secondary_model"))
+            )
+        steps += settings_of("secondary_provider")
+        if "secondary_model" in missing:
+            steps.append(
+                ("Secondary model", build_model_leaf("secondary_model", "secondary_provider"))
+            )
         if self._ask_deep_learning:
             steps.append(("Deep learning", _DEEP_LEARNING_LEAF))
         return steps
 
     def _choices_to_save(self, staged: dict[str, str]) -> tuple[dict[str, object], dict[str, str]]:
         """The settings and the secrets the wizard asked for, as they will be saved."""
-        secret_fields = {field.field for field in self._credential_fields(staged)}
+        secret_fields = {field.field: field for field in self._credential_fields(staged)}
         settings: dict[str, object] = {}
         secrets: dict[str, str] = {}
         for _title, leaf in self._wizard_steps(staged):
             if leaf.field in secret_fields:
-                secrets[leaf.field] = staged[leaf.field]
+                if staged[leaf.field] or not secret_fields[leaf.field].optional:
+                    secrets[leaf.field] = staged[leaf.field]
             elif leaf.field == "deep_learning":
                 settings[leaf.field] = staged[leaf.field] == "true"
             else:

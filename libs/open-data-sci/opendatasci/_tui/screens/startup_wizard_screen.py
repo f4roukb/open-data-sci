@@ -204,9 +204,11 @@ class StartupWizardScreen(ModalScreen[None]):
     def _on_text_submitted(self, event: Input.Submitted) -> None:
         event.stop()
         value = event.value.strip()
-        if not value:
-            return
         leaf = self._steps(self._staged)[self._index][1]
+        if not value:
+            if leaf.allow_empty:
+                self._choose("")
+            return
         error = leaf.validate(value) if leaf.validate is not None else None
         if error is not None:
             # The step stays open to fix the value.

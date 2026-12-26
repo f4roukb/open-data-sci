@@ -230,3 +230,13 @@ async def test_an_invalid_value_is_refused_with_the_reason() -> None:
         await pilot.press("enter", "enter")
 
         assert harness.confirmed[0]["url"] == "http://gpu-box:8080/v1"
+
+
+async def test_an_optional_value_may_be_left_empty() -> None:
+    optional = ConfigLeaf(field="token", secret=True, allow_empty=True)
+    harness = Harness(steps=lambda staged: [("Token", optional)])
+    async with harness.app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("enter", "enter")
+
+        assert harness.confirmed[0]["token"] == ""

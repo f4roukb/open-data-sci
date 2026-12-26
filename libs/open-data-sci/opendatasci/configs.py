@@ -166,8 +166,7 @@ class OpenDataSciConfig(_Settings):
                          summarisation.  Falls back to a sensible default per
                          provider when not set.
         anthropic_api_key: API key for Anthropic (``ANTHROPIC_API_KEY``).
-        openai_api_key:    API key for OpenAI and OpenAI-compatible servers
-                           (``OPENAI_API_KEY``).
+        openai_api_key:    API key for OpenAI (``OPENAI_API_KEY``).
         google_api_key:    API key for Google Gemini (``GOOGLE_API_KEY``).
         azure_api_key:     API key for Azure OpenAI (``AZURE_OPENAI_API_KEY``).
                            Omit when using service-principal auth instead.
@@ -184,6 +183,10 @@ class OpenDataSciConfig(_Settings):
                            falls back to ``http://localhost:11434`` and
                            ``http://localhost:8000/v1`` respectively when
                            not set.
+        llm_server_api_key: API key for an OpenAI-compatible server started
+                           with one (e.g. vLLM's ``--api-key``).  Optional;
+                           never taken from ``openai_api_key``, so an OpenAI
+                           key is not sent to a self-hosted server.
         name:            Display name of the agent.  Defaults to ``"Sai"``.
         skills_directory: Path to a directory of custom skills in the
                          Agent Skills format, one ``<name>/SKILL.md`` folder
@@ -260,6 +263,7 @@ class OpenDataSciConfig(_Settings):
 
     # ── Self-hosted endpoint (Ollama / OpenAI-compatible server) ──────────────
     llm_server_base_url: str | None = Field(default=None)
+    llm_server_api_key: SecretStr | None = Field(default=None)
 
     # ── Agent Customization ───────────────────────────────────────────────────────
     name: str = Field(default="Sai")

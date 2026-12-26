@@ -7,6 +7,7 @@ unit-testable without a running app.
 """
 
 from dataclasses import dataclass, field
+from importlib import import_module
 from pathlib import Path
 from typing import Callable, Literal, Mapping
 
@@ -165,12 +166,26 @@ def _staged_spec(provider_value: str) -> ProviderSpec | None:
 def _model_options_for(provider_field: str) -> Callable[[dict[str, str]], list[ConfigOption]]:
     def resolve(staged: dict[str, str]) -> list[ConfigOption]:
         spec = _staged_spec(staged.get(provider_field, ""))
-        if spec is None or not spec.has_catalog:
+        if spec is None:
+            return []
+        if spec.model_lister is not None:
+            settings = {
+                rf.field: staged.get(rf.field) or rf.default or "" for rf in spec.required_fields
+            }
+            return [ConfigOption(model, model) for model in _load(spec.model_lister)(settings)]
+        if not spec.has_catalog:
             return []
         models = sorted({spec.default_model, spec.default_secondary_model})
         return [ConfigOption(model, model) for model in models]
 
     return resolve
+
+
+def _load(target: str) -> Callable[[dict[str, str]], list[str]]:
+    """The function a spec names as ``"module:function"``."""
+    module, function = target.split(":")
+    loaded: Callable[[dict[str, str]], list[str]] = getattr(import_module(module), function)
+    return loaded
 
 
 def _default_model_for(provider_value: str) -> str:
@@ -229,7 +244,8 @@ def build_provider_leaf(field_name: str, linked_field: str) -> ConfigLeaf:
 
 def build_model_leaf(field_name: str, provider_field: str) -> ConfigLeaf:
     """A model picker for *field_name*, offering the catalog of the provider
-    staged in *provider_field* (free text when it has none)."""
+    staged in *provider_field*, or the models its server lists (free text when
+    there are none)."""
     return ConfigLeaf(
         field=field_name,
         options_provider=_model_options_for(provider_field),
@@ -285,6 +301,7 @@ def build_onboarding_leaf(field: RequiredField) -> ConfigLeaf:
         secret=field.secret,
         text_placeholder=field.label,
         text_default=field.default or "",
+        allow_empty=field.optional,
         validate=_validate_url if field.is_url else None,
     )
 

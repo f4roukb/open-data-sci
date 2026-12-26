@@ -148,7 +148,7 @@ class TestOpenAICompatibleFactory:
         config = compat_config.model_copy(
             update={
                 "llm_server_base_url": "http://gpu-box:9000/v1",
-                "openai_api_key": SecretStr("k"),
+                "llm_server_api_key": SecretStr("k"),
             }
         )
         model = local_models.create_openai_compatible_model(config)

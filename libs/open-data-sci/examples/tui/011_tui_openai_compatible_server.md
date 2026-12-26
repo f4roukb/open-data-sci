@@ -56,6 +56,14 @@ pointing at a different OpenAI-compatible server entirely:
 export OPENDATASCI_LLM_SERVER_BASE_URL=http://localhost:9000/v1   # non-default port
 ```
 
+If you started the server with an API key (`vllm serve ... --api-key <key>`), set
+`OPENDATASCI_LLM_SERVER_API_KEY` to it. Your `OPENAI_API_KEY` is never sent to the
+server.
+
+Without a config file, the first-run wizard asks for the server URL and its
+optional API key, then offers the models the server lists. `/config` → Providers →
+OpenAI-compatible server changes them later.
+
 ### 3 — Download models from Hugging Face
 
 Some models require accepting a licence on the Hugging Face hub before

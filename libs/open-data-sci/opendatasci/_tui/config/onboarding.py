@@ -59,17 +59,22 @@ def compute_missing_fields(
     seen: set[str] = set()
     missing: list[RequiredField] = []
     for provider in providers:
-        for rf in PROVIDER_SPECS[provider].required_fields:
-            if rf.field in seen:
-                continue
-            seen.add(rf.field)
-            if has_other_auth(rf):
-                continue
-            if kwargs.get(rf.field):
-                continue
-            if os.environ.get(OpenDataSciConfig.env_name(rf.field)):
-                continue
-            if global_cfg.get(rf.field):
-                continue
-            missing.append(rf)
+        unset = [
+            rf
+            for rf in PROVIDER_SPECS[provider].required_fields
+            if rf.field not in seen and not _is_set(rf, kwargs, global_cfg)
+        ]
+        seen.update(rf.field for rf in PROVIDER_SPECS[provider].required_fields)
+        # Optional settings come along with the others, never on their own.
+        if any(not rf.optional for rf in unset):
+            missing += unset
     return missing
+
+
+def _is_set(rf: RequiredField, kwargs: dict[str, object], global_cfg: dict[str, object]) -> bool:
+    return bool(
+        has_other_auth(rf)
+        or kwargs.get(rf.field)
+        or os.environ.get(OpenDataSciConfig.env_name(rf.field))
+        or global_cfg.get(rf.field)
+    )

@@ -30,11 +30,16 @@ secondary_model: Qwen/Qwen3.5-4B
 # Uncomment if your server is not on the default port or host.
 # llm_server_base_url: http://localhost:8000/v1
 
+# ── Server API key ────────────────────────────────────────────────────────────
+# Only for a server started with one (e.g. vLLM's --api-key).  Falls back to
+# OPENDATASCI_LLM_SERVER_API_KEY; your OpenAI key is never sent to the server.
+# llm_server_api_key: ...
+
 # ── Provider credentials & endpoints ──────────────────────────────────────────
 # Each falls back to the environment variable after it; prefer the variable to
 # a secret in this file.  Set here, a value overrides the variable.
 # anthropic_api_key: sk-ant-...      # ANTHROPIC_API_KEY
-# openai_api_key: sk-...             # OPENAI_API_KEY (also openai_compatible_server)
+# openai_api_key: sk-...             # OPENAI_API_KEY
 # google_api_key: AIza...            # GOOGLE_API_KEY (gemini)
 # azure_api_key: ...                 # AZURE_OPENAI_API_KEY (azure; or a service principal)
 # aws_region: us-east-1               # OPENDATASCI_AWS_REGION (bedrock); defaults to us-east-1

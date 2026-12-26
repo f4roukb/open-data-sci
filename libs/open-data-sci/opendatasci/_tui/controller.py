@@ -1085,7 +1085,12 @@ class CLIController:
                 continue
             provider = getattr(new_cfg, field)
             for key in PROVIDER_SPECS[provider].required_fields:
-                if key.secret and not getattr(new_cfg, key.field) and not has_other_auth(key):
+                if (
+                    key.secret
+                    and not key.optional
+                    and not getattr(new_cfg, key.field)
+                    and not has_other_auth(key)
+                ):
                     return format_missing_api_key_message(provider, key.field)
 
         error = await self._rebuild_agent(new_cfg, mcp_servers)

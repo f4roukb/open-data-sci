@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 
 - The startup wizard asks for the server URL when you pick an OpenAI-compatible server or Ollama, starting at the server's usual localhost address and refusing anything that isn't an `http(s)://` URL. `/config` → Providers shows the same Server URL under each of the two providers, in place of the separate "Local / self-hosted" section.
+- For an OpenAI-compatible server, the startup wizard also asks for an optional API key (`llm_server_api_key`, `OPENDATASCI_LLM_SERVER_API_KEY`), then offers the models the server lists at `/v1/models` (typed in when it lists none). `/config` offers the same list.
 - Inboxes (`opendatasci.inboxes`): `BaseInbox[T]`, where messages for one reader wait until read, `MemoryInbox` and `DesktopInbox` (one file per message, deleted when read). Background task managers take an `updates_inbox`, and `ToolOutputQueue` an inbox; on the desktop both are kept in the session's temp folder (`inbox/task_updates/`, `inbox/tool_outputs/<agent_id>/`), so they outlive the agent and the process.
 - `query_database` tool: on the desktop, the agent queries your databases (`desktop.database_connections`, name → SQLAlchemy URL) outside the sandbox and gets results as Parquet in the workspace; it never sees the credentials.
 - Managed `uv` Python environment for desktop runs, built on first launch with the core data science stack and optional deep-learning frameworks (`desktop.deep_learning` config, off by default).
@@ -51,6 +52,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **BREAKING:** an OpenAI-compatible server no longer gets `openai_api_key` (`OPENAI_API_KEY`): it gets `llm_server_api_key` (`OPENDATASCI_LLM_SERVER_API_KEY`), so your OpenAI key is never sent to a self-hosted server. If your server needs a key, set the new one.
 - **BREAKING:** `BaseBackgroundTaskManager` is now only the interface. The one implementation, `BackgroundTaskManager` (`opendatasci.tasks`), is the same on the desktop and in the cloud: it runs tasks in-process and keeps their records, monitors and updates in the `BaseBackgroundTaskDetailsStore` it is given, beside its `updates_inbox`. `DesktopBackgroundTaskManager(output_root=...)` becomes `BackgroundTaskManager(DesktopBackgroundTaskDetailsStore(output_root=...))`, and `DynamoDBBackgroundTaskManager(...)` becomes `BackgroundTaskManager(DynamoDBBackgroundTaskDetailsStore(...))`, with the same arguments but `updates_inbox`, which goes to the manager.
 - **BREAKING:** `BaseBackgroundTaskManager.has_task_updates()` is async.
 - Each desktop session keeps its temporary data in its own folder, `<tmp>/opendatasci-<session_id>/`, which any process carrying the session on uses too, so `/resume` no longer copies the conversation (`import_desktop_conversation()` is gone, **BREAKING**). Session IDs of a local workspace must be plain names (letters, digits, `_`, `-`). What sessions share, agent messaging, moved to `<tmp>/opendatasci-<uid>/cross_session/messaging/`. Sandboxed code can't read the other sessions' folders that exist when a command starts.
