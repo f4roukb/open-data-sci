@@ -81,8 +81,13 @@ class TestCreateBedrockSecondaryModel:
             secondary=True,
         )
         assert model.additional_model_request_fields == {
-            "thinking": {"type": "adaptive", "display": "omitted"},
+            "thinking": {
+                "type": "adaptive",
+                "display": "omitted",
+                "block_binding": {"prefix_mismatch_behavior": "drop_block"},
+            },
             "output_config": {"effort": "medium"},
+            "anthropic_beta": ["thinking-binding-controls-2026-08-01"],
         }
 
     def test_max_tokens_leaves_room_for_thinking(self) -> None:

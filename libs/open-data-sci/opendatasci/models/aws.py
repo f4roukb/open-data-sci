@@ -6,7 +6,7 @@ from langchain_core.outputs import ChatGenerationChunk
 
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.entities.providers import SECONDARY_MAX_TOKENS
-from opendatasci.models.anthropic import ADAPTIVE_THINKING_NO_DISPLAY
+from opendatasci.models.anthropic import ADAPTIVE_THINKING_NO_DISPLAY, THINKING_BINDING_BETA
 
 _BedrockBase: type[BaseChatModel] | None
 try:
@@ -61,6 +61,7 @@ def create_bedrock_model(config: OpenDataSciConfig, *, secondary: bool = False) 
         additional_model_request_fields={
             "thinking": ADAPTIVE_THINKING_NO_DISPLAY,
             "output_config": {"effort": "medium"},
+            "anthropic_beta": [THINKING_BINDING_BETA],
         },
         # langchain-aws's set_disable_streaming validator only recognises
         # "claude-3" model IDs as streaming-capable, so current Claude IDs

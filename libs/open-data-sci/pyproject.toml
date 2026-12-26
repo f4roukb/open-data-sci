@@ -70,7 +70,7 @@ a2a = [
 ]
 # LLM providers
 anthropic = [
-    "langchain-anthropic>=1.9.1,<2.0.0",
+    "langchain-anthropic>=1.9.3,<2.0.0",
 ]
 gemini = [
     "langchain-google-genai>=4.4.3,<5.0.0",

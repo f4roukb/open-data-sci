@@ -17,11 +17,10 @@ from textual.binding import Binding
 from textual.containers import Horizontal, ScrollableContainer, Vertical
 from textual.css.query import NoMatches
 from textual.message import Message
-from textual.suggester import Suggester
 from textual.timer import Timer
 from textual.widget import Widget
-from textual.widgets import Input, Static
 from textual.widgets import Markdown as TUIMarkdown
+from textual.widgets import Static, TextArea
 from textual.widgets.markdown import MarkdownStream
 
 try:
@@ -523,31 +522,27 @@ class _InputHistory:
         return self._history[-(self._index + 1)]
 
 
-class _CommandArgumentHints(Suggester):
-    """Shows what a command takes after it (e.g. "/compact what should I
-    remember?") until the user starts typing it."""
-
-    def __init__(self) -> None:
-        super().__init__(use_cache=False, case_sensitive=True)
-
-    async def get_suggestion(self, value: str) -> str | None:
-        hint = SLASH_COMMAND_ARGUMENT_HINTS.get(value.rstrip(" "))
-        if hint is None or value.count(" ") > 1:
-            return None
-        return f"{value.rstrip(' ')} {hint}"
+def _command_argument_hint(value: str) -> str:
+    """What to show after *value* when it is a command that takes text (e.g.
+    "/compact"), until the user starts typing that text; empty otherwise."""
+    command = value.rstrip(" ")
+    hint = SLASH_COMMAND_ARGUMENT_HINTS.get(command)
+    if hint is None or value.count(" ") > 1:
+        return ""
+    return hint if value != command else f" {hint}"
 
 
-class SmartInput(Input):
-    """Input widget that converts multi-line paste events into a typed Pasted message.
+class SmartInput(TextArea):
+    """The message box: text wraps, and the box grows to show all of it.
 
-    Single-line pastes pass through to the default Input handler unchanged.
-    Multi-line pastes (text containing a newline) are intercepted and posted
-    as ``SmartInput.Pasted`` so the controller can store them as a
-    ``PasteAttachment`` and display a compact pill in the UI.
+    Enter posts :class:`Submitted`. Pastes of several lines are posted as
+    :class:`Pasted`, so the controller can store them as a ``PasteAttachment``
+    and display a compact pill in the UI; others are inserted.
 
     Tab is intercepted here (at the focused-widget level) so it fires before
     the Screen's default ``focus_next`` binding, enabling completion cycling.
-    Up/Down navigate the submission history when no completion popup is active.
+    Up/Down are posted as :class:`VerticalMove`: they cycle the completion popup,
+    move through the wrapped text or navigate the submission history.
     After a command that takes text (``/compact``, ``/when-done``), a dimmed hint
     says what to type.
     """
@@ -555,6 +550,13 @@ class SmartInput(Input):
     BINDINGS = [
         Binding("tab", "tab_complete_forward", show=False),
     ]
+
+    class Submitted(Message):
+        """Posted when Enter is pressed."""
+
+        def __init__(self, value: str) -> None:
+            self.value = value
+            super().__init__()
 
     class Pasted(Message):
         """Posted when the user pastes multi-line text into the input."""
@@ -570,14 +572,81 @@ class SmartInput(Input):
             self._direction = direction
             super().__init__()
 
-    def __init__(self, *args: object, **kwargs: object) -> None:
-        super().__init__(*args, suggester=_CommandArgumentHints(), **kwargs)  # type: ignore[arg-type]
+    class VerticalMove(Message):
+        """Posted when Up (*direction* -1) or Down (+1) is pressed."""
+
+        def __init__(self, direction: int) -> None:
+            self.direction = direction
+            super().__init__()
+
+    def __init__(self, *, placeholder: str = "", id: str | None = None) -> None:
+        super().__init__(placeholder=placeholder, id=id, highlight_cursor_line=False)
         self._input_history = _InputHistory()
+        self._highlighter = CommandHighlighter()
+
+    @property
+    def value(self) -> str:
+        """The text typed. Setting it moves the cursor to the end."""
+        return self.text
+
+    @value.setter
+    def value(self, value: str) -> None:
+        self.text = value
+        self.cursor_position = len(value)
+
+    @property
+    def cursor_position(self) -> int:
+        """The cursor's index in :attr:`value`."""
+        return len(self.get_text_range((0, 0), self.cursor_location))
+
+    @cursor_position.setter
+    def cursor_position(self, index: int) -> None:
+        before = self.value[:index]
+        self.cursor_location = (before.count("\n"), len(before) - before.rfind("\n") - 1)
+
+    def get_line(self, line_index: int) -> Text:
+        line = super().get_line(line_index)
+        if line_index == 0:
+            self._highlighter.highlight(line)
+        return line
+
+    def update_suggestion(self) -> None:
+        # Shown at the cursor, so only when that is where the text ends.
+        self.suggestion = _command_argument_hint(self.value) if self.cursor_at_end_of_text else ""
+
+    def on_text_area_selection_changed(self) -> None:
+        self.update_suggestion()
 
     def action_cursor_right(self, select: bool = False) -> None:
         # The only suggestions are hints of what to type, not text to accept.
-        if select or not self.cursor_at_end:
+        if select or not self.cursor_at_end_of_text:
             super().action_cursor_right(select)
+
+    def action_cursor_up(self, select: bool = False) -> None:
+        if select:
+            super().action_cursor_up(select)
+        else:
+            self.post_message(self.VerticalMove(-1))
+
+    def action_cursor_down(self, select: bool = False) -> None:
+        if select:
+            super().action_cursor_down(select)
+        else:
+            self.post_message(self.VerticalMove(1))
+
+    def move_cursor_row(self, direction: int) -> bool:
+        """Move the cursor a row up (*direction* -1) or down (+1) in the wrapped text.
+
+        Returns False, without moving it, when there is no such row.
+        """
+        row = self.wrapped_document.location_to_offset(self.cursor_location).y + direction
+        if not 0 <= row < self.wrapped_document.height:
+            return False
+        if direction < 0:
+            super().action_cursor_up()
+        else:
+            super().action_cursor_down()
+        return True
 
     def push_history(self, text: str) -> None:
         """Store a submitted text in history."""
@@ -592,21 +661,34 @@ class SmartInput(Input):
         if result is None:
             return False
         self.value = result
-        self.cursor_position = len(result)
         return True
+
+    async def _on_key(self, event: events.Key) -> None:
+        # Not a binding: TextArea's own handler, called next unless the default
+        # is prevented, inserts a new line before bindings are looked up.
+        if event.key == "enter":
+            event.stop()
+            event.prevent_default()
+            self.post_message(self.Submitted(self.value))
 
     def action_tab_complete_forward(self) -> None:
         self.post_message(self.TabComplete(direction=1))
 
     def action_paste(self) -> None:
         # Ctrl+V pastes like the terminal's own paste: several lines become an attachment.
-        self._on_paste(events.Paste(self.app.clipboard))
-
-    def _on_paste(self, event: events.Paste) -> None:
-        if "\n" in event.text:
-            self.post_message(self.Pasted(event.text))
+        text = self.app.clipboard
+        if "\n" in text:
+            self.post_message(self.Pasted(text))
         else:
-            super()._on_paste(event)
+            super().action_paste()
+
+    async def _on_paste(self, event: events.Paste) -> None:
+        # Textual calls TextArea's own handler next, which inserts the text,
+        # unless the default is prevented. Stopped, or the app pastes it again.
+        event.stop()
+        if "\n" in event.text:
+            event.prevent_default()
+            self.post_message(self.Pasted(event.text))
 
 
 class AttachmentBar(Static):
@@ -749,7 +831,7 @@ class WorkspacePanel(Widget):
         self.remove_class("active")
         self._files = []
         try:
-            self.app.query_one("#user-input", Input).focus()
+            self.app.query_one("#user-input", SmartInput).focus()
         except NoMatches:
             logger.debug("action_close_panel: #user-input not found, skipping focus")
 
@@ -1021,7 +1103,6 @@ class ChatPane(Widget):
             yield SmartInput(
                 placeholder="Ask anything… (/ for commands, @ to attach files)",
                 id="user-input",
-                highlighter=CommandHighlighter(),
             )
         with Horizontal(id="status-bar"):
             yield TipsBar()

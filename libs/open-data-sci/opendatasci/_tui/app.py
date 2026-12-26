@@ -14,7 +14,7 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal
 from textual.timer import Timer
-from textual.widgets import Footer, Input
+from textual.widgets import Footer
 
 from opendatasci._tui import clipboard as system_clipboard
 from opendatasci._tui import tips as _tips
@@ -171,7 +171,7 @@ class OpenDataSciApp(App[None]):
     async def on_mount(self) -> None:
         self._quit_requested = False
         self._quit_timer: Timer | None = None
-        self.query_one("#user-input", Input).focus()
+        self.query_one("#user-input", SmartInput).focus()
         await self._prepare_setup()
         staged = self._initial_staged
         if self._install_packages or self._build_python_env or self._wizard_steps(staged):
@@ -341,7 +341,7 @@ class OpenDataSciApp(App[None]):
         )
         if "deep_learning" in settings:
             self._controller.set_deep_learning(staged["deep_learning"] == "true")
-        self.query_one("#user-input", Input).focus()
+        self.query_one("#user-input", SmartInput).focus()
         self._boot()
 
     async def on_unmount(self) -> None:
@@ -446,16 +446,16 @@ class OpenDataSciApp(App[None]):
         self.workers.cancel_group(self, "agent")
 
     def set_input_placeholder(self, text: str) -> None:
-        self.query_one("#user-input", Input).placeholder = text
+        self.query_one("#user-input", SmartInput).placeholder = text
 
     def add_input_class(self, cls: str) -> None:
-        self.query_one("#user-input", Input).add_class(cls)
+        self.query_one("#user-input", SmartInput).add_class(cls)
 
     def remove_input_class(self, cls: str) -> None:
-        self.query_one("#user-input", Input).remove_class(cls)
+        self.query_one("#user-input", SmartInput).remove_class(cls)
 
     def set_input_value(self, value: str, cursor: int | None = None) -> None:
-        inp = self.query_one("#user-input", Input)
+        inp = self.query_one("#user-input", SmartInput)
         inp.value = value
         if cursor is not None:
             inp.cursor_position = cursor
@@ -497,12 +497,12 @@ class OpenDataSciApp(App[None]):
     def on_paste_attachment(self, event: SmartInput.Pasted) -> None:
         self._controller.on_paste(event._text)
 
-    @on(Input.Changed, "#user-input")
-    def on_input_changed(self, event: Input.Changed) -> None:
-        self._controller.on_input_changed(event.value)
+    @on(SmartInput.Changed, "#user-input")
+    def on_input_changed(self, event: SmartInput.Changed) -> None:
+        self._controller.on_input_changed(event.text_area.text)
 
-    @on(Input.Submitted, "#user-input")
-    async def on_submit(self, event: Input.Submitted) -> None:
+    @on(SmartInput.Submitted)
+    async def on_submit(self, event: SmartInput.Submitted) -> None:
         if self._controller.accept_completion():
             # A completion popup was active: Enter confirms the selection
             # (already written into the input text) instead of sending it.
@@ -510,7 +510,7 @@ class OpenDataSciApp(App[None]):
         raw = event.value.strip()
         if raw:
             self.query_one("#user-input", SmartInput).push_history(raw)
-        self.query_one("#user-input", Input).value = ""
+        self.query_one("#user-input", SmartInput).value = ""
         action, query = await self._controller.on_submit(raw)
         if action is SubmitAction.RUN:
             self._run_agent(query)
@@ -521,27 +521,17 @@ class OpenDataSciApp(App[None]):
 
     @on(CommandApprovalPrompt.Decision)
     async def on_approval_decision(self, event: CommandApprovalPrompt.Decision) -> None:
-        self.query_one("#user-input", Input).focus()
+        self.query_one("#user-input", SmartInput).focus()
         self._resume_with_approval(event.approved)
 
-    @on(events.Key)
-    def on_input_key(self, event: events.Key) -> None:
-        if event.key not in {"up", "down"}:
-            return
-        inp = self.query_one("#user-input", Input)
-        if self.focused is not inp:
-            return
-        direction = 1 if event.key == "down" else -1
+    @on(SmartInput.VerticalMove)
+    def on_input_vertical_move(self, event: SmartInput.VerticalMove) -> None:
+        inp = self.query_one("#user-input", SmartInput)
         if self._controller.has_completion_matches:
-            if self._controller.cycle_completion(inp.value, direction=direction):
-                event.stop()
-                event.prevent_default()
-        else:
-            self._controller.suppress_next_input_change()  # value update fires Input.Changed
-            if self.query_one("#user-input", SmartInput).navigate_history(direction):
-                event.stop()
-                event.prevent_default()
-            else:
+            self._controller.cycle_completion(inp.value, direction=event.direction)
+        elif not inp.move_cursor_row(event.direction):
+            self._controller.suppress_next_input_change()  # value update fires SmartInput.Changed
+            if not inp.navigate_history(event.direction):
                 self._controller.cancel_input_change_suppression()
 
     # ── @work wrappers ────────────────────────────────────────────────────────
@@ -608,11 +598,11 @@ class OpenDataSciApp(App[None]):
         elif not had_completion and not had_paste and self._controller.agent_running:
             # A bare Esc during a turn stops the agent, mirroring Ctrl+C.
             await self._controller.stop_agent()
-        self.query_one("#user-input", Input).focus()
+        self.query_one("#user-input", SmartInput).focus()
 
     @on(SmartInput.TabComplete)
     def on_smart_input_tab_complete(self, event: SmartInput.TabComplete) -> None:
-        inp = self.query_one("#user-input", Input)
+        inp = self.query_one("#user-input", SmartInput)
         if not self._controller.cycle_completion(inp.value, direction=event._direction):
             self.action_focus_next()
 

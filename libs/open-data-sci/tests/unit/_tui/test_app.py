@@ -1,12 +1,13 @@
 """Unit tests for opendatasci._tui.app."""
 
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from opendatasci._tui.adapter import SubmitAction
 from opendatasci._tui.app import OpenDataSciApp, _display_path, main
+from opendatasci._tui.chat.widgets import SmartInput
 from opendatasci.configs import OpenDataSciConfig
 
 # ---------------------------------------------------------------------------
@@ -45,8 +46,8 @@ class TestMainArgparse:
     def test_default_provider_is_anthropic(self) -> None:
         assert self._agent_config(["data.csv"]).provider == "anthropic"
 
-    def test_default_model_anthropic_is_claude_sonnet(self) -> None:
-        assert self._agent_config(["data.csv"]).model == "claude-sonnet-5-5"
+    def test_default_model_anthropic_is_claude_opus(self) -> None:
+        assert self._agent_config(["data.csv"]).model == "claude-opus-5-6"
 
     def test_region_flag_is_removed(self) -> None:
         """--region is no longer a valid flag; aws_region defaults via OpenDataSciConfig."""
@@ -252,63 +253,48 @@ class TestOnSubmitHistory:
 # ---------------------------------------------------------------------------
 
 
-class TestOnInputKeyHistory:
-    def _app(self) -> tuple[OpenDataSciApp, MagicMock]:
-        return _make_app()
+class TestOnInputVerticalMove:
+    def _app(
+        self, *, completing: bool = False, moves_row: bool = False, navigates: bool = True
+    ) -> tuple[OpenDataSciApp, MagicMock]:
+        app, mock_input = _make_app()
+        app._controller.has_completion_matches = completing
+        mock_input.move_cursor_row.return_value = moves_row
+        mock_input.navigate_history.return_value = navigates
+        return app, mock_input
 
-    def test_up_navigates_history_when_no_completions(self) -> None:
+    @pytest.mark.parametrize("direction", [-1, 1])
+    def test_navigates_history_at_the_edge_of_the_text(self, direction: int) -> None:
         app, mock_input = self._app()
-        app._controller.has_completion_matches = False
-        mock_input.navigate_history.return_value = True
-        event = MagicMock()
-        event.key = "up"
 
-        with patch.object(type(app), "focused", new_callable=PropertyMock, return_value=mock_input):
-            app.on_input_key(event)
+        app.on_input_vertical_move(SmartInput.VerticalMove(direction))
 
-        mock_input.navigate_history.assert_called_once_with(-1)
-        event.stop.assert_called_once()
-        event.prevent_default.assert_called_once()
+        mock_input.navigate_history.assert_called_once_with(direction)
         app._controller.suppress_next_input_change.assert_called_once()
         app._controller.cancel_input_change_suppression.assert_not_called()
 
-    def test_down_navigates_history_when_no_completions(self) -> None:
-        app, mock_input = self._app()
-        app._controller.has_completion_matches = False
-        mock_input.navigate_history.return_value = True
-        event = MagicMock()
-        event.key = "down"
+    def test_moving_within_the_text_leaves_history_alone(self) -> None:
+        app, mock_input = self._app(moves_row=True)
 
-        with patch.object(type(app), "focused", new_callable=PropertyMock, return_value=mock_input):
-            app.on_input_key(event)
-
-        mock_input.navigate_history.assert_called_once_with(1)
-        event.stop.assert_called_once()
-
-    def test_completion_takes_precedence_over_history(self) -> None:
-        app, mock_input = self._app()
-        app._controller.has_completion_matches = True
-        app._controller.cycle_completion.return_value = True
-        event = MagicMock()
-        event.key = "up"
-
-        with patch.object(type(app), "focused", new_callable=PropertyMock, return_value=mock_input):
-            app.on_input_key(event)
+        app.on_input_vertical_move(SmartInput.VerticalMove(-1))
 
         mock_input.navigate_history.assert_not_called()
+        app._controller.suppress_next_input_change.assert_not_called()
+
+    def test_completion_takes_precedence(self) -> None:
+        app, mock_input = self._app(completing=True)
+
+        app.on_input_vertical_move(SmartInput.VerticalMove(-1))
+
         app._controller.cycle_completion.assert_called_once()
+        mock_input.move_cursor_row.assert_not_called()
+        mock_input.navigate_history.assert_not_called()
 
-    def test_event_not_consumed_and_completing_reset_when_navigation_fails(self) -> None:
-        app, mock_input = self._app()
-        app._controller.has_completion_matches = False
-        mock_input.navigate_history.return_value = False
-        event = MagicMock()
-        event.key = "up"
+    def test_completing_is_reset_when_navigation_fails(self) -> None:
+        app, _ = self._app(navigates=False)
 
-        with patch.object(type(app), "focused", new_callable=PropertyMock, return_value=mock_input):
-            app.on_input_key(event)
+        app.on_input_vertical_move(SmartInput.VerticalMove(-1))
 
-        event.stop.assert_not_called()
         app._controller.suppress_next_input_change.assert_called_once()
         app._controller.cancel_input_change_suppression.assert_called_once()
 

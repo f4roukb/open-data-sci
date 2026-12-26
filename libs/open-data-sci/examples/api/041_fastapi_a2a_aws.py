@@ -62,7 +62,7 @@ ddb = boto3.client("dynamodb")
 
 config = OpenDataSciConfig(
     provider="bedrock",
-    model="us.anthropic.claude-sonnet-5-5",
+    model="us.anthropic.claude-opus-5-6",
     secondary_provider="bedrock",
     secondary_model="us.anthropic.claude-haiku-5-5",
 )

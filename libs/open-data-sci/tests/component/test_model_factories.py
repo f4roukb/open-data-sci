@@ -317,8 +317,13 @@ class TestBedrockFactory:
         assert "temperature" not in model.kwargs
         assert model.kwargs["max_tokens"] == 16000
         assert model.kwargs["additional_model_request_fields"] == {
-            "thinking": {"type": "adaptive", "display": "omitted"},
+            "thinking": {
+                "type": "adaptive",
+                "display": "omitted",
+                "block_binding": {"prefix_mismatch_behavior": "drop_block"},
+            },
             "output_config": {"effort": "medium"},
+            "anthropic_beta": ["thinking-binding-controls-2026-08-01"],
         }
         assert model.kwargs["disable_streaming"] is False
 
@@ -328,8 +333,13 @@ class TestBedrockFactory:
         assert "temperature" not in model.kwargs
         assert model.kwargs["max_tokens"] == 4000
         assert model.kwargs["additional_model_request_fields"] == {
-            "thinking": {"type": "adaptive", "display": "omitted"},
+            "thinking": {
+                "type": "adaptive",
+                "display": "omitted",
+                "block_binding": {"prefix_mismatch_behavior": "drop_block"},
+            },
             "output_config": {"effort": "medium"},
+            "anthropic_beta": ["thinking-binding-controls-2026-08-01"],
         }
 
     def test_stream_strips_list_valued_usage_fields(

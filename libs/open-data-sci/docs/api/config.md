@@ -12,7 +12,7 @@
 ```python
 from opendatasci import OpenDataSciConfig
 
-# Defaults — uses Anthropic with claude-sonnet-5-5
+# Defaults — uses Anthropic with claude-opus-5-6
 config = OpenDataSciConfig()
 
 # OpenAI
@@ -114,9 +114,9 @@ config = OpenDataSciConfig(desktop=DesktopConfig(code_exec_timeout=600, deep_lea
 
 | Provider | Primary model | Secondary model |
 |----------|--------------|-----------------|
-| `anthropic` | `claude-sonnet-5-5` | `claude-haiku-5-5` |
+| `anthropic` | `claude-opus-5-6` | `claude-haiku-5-5` |
 | `openai` | `gpt-6.2-sol` | `gpt-6-luna` |
-| `bedrock` | `us.anthropic.claude-sonnet-5-5` | `us.anthropic.claude-haiku-5-5` |
+| `bedrock` | `us.anthropic.claude-opus-5-6` | `us.anthropic.claude-haiku-5-5` |
 | `gemini` | `gemini-4-hydrogen` | `gemini-3.5-flash-lite` |
 | `vertexai` | `gemini-4-hydrogen` | `gemini-3.5-flash-lite` |
 | `azure` | `gpt-6.2-sol` | `gpt-6-luna` |
@@ -130,7 +130,7 @@ config = OpenDataSciConfig(desktop=DesktopConfig(code_exec_timeout=600, deep_lea
 ```yaml
 # opendatasci_config.yaml
 provider: anthropic
-model: claude-sonnet-5-5
+model: claude-opus-5-6
 
 secondary_provider: openai
 secondary_model: gpt-6-luna

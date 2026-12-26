@@ -195,6 +195,33 @@ class TestFindMaybeSensitivePaths:
         assert not any(fs_utils._is_within(path, str(env.resolve())) for path in denied)
         assert os.path.realpath(str(secrets)) in denied
 
+    def test_the_interpreter_a_python_env_was_created_from_stays_readable(
+        self, _fake_home: Path
+    ) -> None:
+        # uv links the environment's python to a folder that is itself a link:
+        # default/bin/python -> cpython-3.12/bin/python3.12, cpython-3.12 -> cpython-3.12.1.
+        # The host runs on another interpreter.
+        installs = _fake_home / ".local" / "share" / "uv" / "python"
+        base = installs / "cpython-3.12.1"
+        (base / "bin").mkdir(parents=True)
+        (base / "bin" / "python3.12").touch()
+        minor = installs / "cpython-3.12"
+        minor.symlink_to(base)
+        other = installs / "cpython-3.13.0"
+        other.mkdir()
+        keyrings = _fake_home / ".local" / "share" / "keyrings"
+        keyrings.mkdir()
+        env_bin = _fake_home / ".opendatasci" / "pyenvs" / "default" / "bin"
+        env_bin.mkdir(parents=True)
+        (env_bin / "python").symlink_to(minor / "bin" / "python3.12")
+
+        denied = find_maybe_sensitive_paths(env_bin / "python")
+
+        for needed in (env_bin / "python", minor, base / "bin" / "python3.12"):
+            assert not any(fs_utils._is_within(path, str(needed)) for path in denied), needed
+        assert str(other) in denied
+        assert str(keyrings) in denied
+
     def test_folders_given_as_readable_stay_readable_under_a_dotdir(self, _fake_home: Path) -> None:
         # The sandbox's own caches live in ~/.opendatasci/cache, next to secrets.
         cache = _fake_home / ".opendatasci" / "cache"

@@ -1447,57 +1447,31 @@ def _make_smart_input() -> SmartInput:
 
 
 class TestSmartInputPaste:
-    def test_multiline_paste_posts_pasted_message(self) -> None:
+    @pytest.mark.parametrize("text", ["line1\nline2\nline3", "def foo():\n    return 42\n"])
+    async def test_multiline_paste_posts_the_full_text_instead_of_inserting_it(
+        self, text: str
+    ) -> None:
         inp = _make_smart_input()
         posted: list = []
         inp.post_message = MagicMock(side_effect=posted.append)
+        event = textual_events.Paste(text)
 
-        mock_event = MagicMock(spec=textual_events.Paste)
-        mock_event.text = "line1\nline2\nline3"
+        await inp._on_paste(event)
 
-        with patch.object(SmartInput.__bases__[0], "_on_paste") as super_paste:
-            inp._on_paste(mock_event)
+        assert event._no_default_action  # TextArea's own handler would insert it
+        assert [type(m) for m in posted] == [SmartInput.Pasted]
+        assert posted[0]._text == text
 
-        super_paste.assert_not_called()
-        assert len(posted) == 1
-        assert isinstance(posted[0], SmartInput.Pasted)
-        assert posted[0]._text == "line1\nline2\nline3"
-
-    def test_single_line_paste_falls_through_to_super(self) -> None:
+    @pytest.mark.parametrize("text", ["single line paste", ""])
+    async def test_single_line_paste_is_left_to_the_text_area(self, text: str) -> None:
         inp = _make_smart_input()
+        inp.post_message = MagicMock()
+        event = textual_events.Paste(text)
 
-        mock_event = MagicMock(spec=textual_events.Paste)
-        mock_event.text = "single line paste"
+        await inp._on_paste(event)
 
-        with patch.object(SmartInput.__bases__[0], "_on_paste") as super_paste:
-            inp._on_paste(mock_event)
-
-        super_paste.assert_called_once_with(mock_event)
-
-    def test_empty_paste_falls_through_to_super(self) -> None:
-        inp = _make_smart_input()
-
-        mock_event = MagicMock(spec=textual_events.Paste)
-        mock_event.text = ""
-
-        with patch.object(SmartInput.__bases__[0], "_on_paste") as super_paste:
-            inp._on_paste(mock_event)
-
-        super_paste.assert_called_once_with(mock_event)
-
-    def test_pasted_message_carries_full_text(self) -> None:
-        inp = _make_smart_input()
-        posted: list = []
-        inp.post_message = MagicMock(side_effect=posted.append)
-
-        code = "def foo():\n    return 42\n"
-        mock_event = MagicMock(spec=textual_events.Paste)
-        mock_event.text = code
-
-        with patch.object(SmartInput.__bases__[0], "_on_paste"):
-            inp._on_paste(mock_event)
-
-        assert posted[0]._text == code
+        assert not event._no_default_action
+        inp.post_message.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

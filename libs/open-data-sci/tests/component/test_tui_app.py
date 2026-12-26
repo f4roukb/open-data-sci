@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from textual.app import App
 from textual.screen import Screen
-from textual.widgets import Input, Static
+from textual.widgets import Static
 
 import opendatasci._tui.app as app_module
 from opendatasci._tui.adapter import SubmitAction
@@ -80,7 +80,7 @@ def _skip_wizard_on_mount(self) -> None:
     """
     self._quit_requested = False
     self._quit_timer = None
-    self.query_one("#user-input", Input).focus()
+    self.query_one("#user-input", SmartInput).focus()
     self._boot()
 
 
@@ -106,7 +106,7 @@ class TestAppShell:
         app, pilot, stub = running_app
         assert app.query_one(AppHeader) is not None
         assert app.query_one(ChatPane) is not None
-        assert app.focused is app.query_one("#user-input", Input)
+        assert app.focused is app.query_one("#user-input", SmartInput)
         stub.boot.assert_awaited_once()
 
     async def test_css_variables_expose_theme_palette(self, running_app) -> None:
@@ -271,7 +271,7 @@ class TestAppShell:
 
     async def test_adapter_input_and_header_helpers(self, running_app) -> None:
         app, pilot, _ = running_app
-        inp = app.query_one("#user-input", Input)
+        inp = app.query_one("#user-input", SmartInput)
 
         app.set_input_placeholder("waiting…")
         assert inp.placeholder == "waiting…"
@@ -349,7 +349,7 @@ class TestAppShell:
         await pilot.pause()
 
         stub.resume_with_approval.assert_awaited_once_with(True)
-        assert app.focused is app.query_one("#user-input", Input)
+        assert app.focused is app.query_one("#user-input", SmartInput)
 
 
 class TestQuitSemantics:
@@ -400,7 +400,7 @@ class TestKeyRouting:
         app, pilot, stub = running_app
         stub.has_completion_matches = True
         stub.cycle_completion = MagicMock(return_value=True)
-        app.query_one("#user-input", Input).value = "@sal"
+        app.query_one("#user-input", SmartInput).value = "@sal"
         await pilot.pause()
         await pilot.press("down")
         stub.cycle_completion.assert_called_with("@sal", direction=1)
@@ -411,6 +411,18 @@ class TestKeyRouting:
         app, pilot, stub = running_app
         inp = app.query_one("#user-input", SmartInput)
         inp.push_history("previous command")
+        await pilot.press("up")
+        assert inp.value == "previous command"
+
+    async def test_up_moves_through_wrapped_text_before_history(self, running_app) -> None:
+        app, pilot, stub = running_app
+        inp = app.query_one("#user-input", SmartInput)
+        inp.push_history("previous command")
+        text = "a" * (inp.size.width + 5)  # two rows
+        inp.value = text
+        await pilot.pause()
+        await pilot.press("up")
+        assert inp.value == text
         await pilot.press("up")
         assert inp.value == "previous command"
 

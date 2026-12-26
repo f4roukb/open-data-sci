@@ -27,13 +27,27 @@ def _options(provider: Provider) -> list[str]:
 
 class TestModelPicker:
     @pytest.mark.parametrize("provider", [Provider.ANTHROPIC, Provider.BEDROCK, Provider.OPENAI])
-    def test_offers_primary_and_secondary_defaults(self, provider: Provider) -> None:
+    def test_offers_the_defaults_and_the_providers_other_models(self, provider: Provider) -> None:
+        spec = PROVIDER_SPECS[provider]
         assert _options(provider) == sorted(
-            {
-                PROVIDER_SPECS[provider].default_model,
-                PROVIDER_SPECS[provider].default_secondary_model,
-            }
+            {spec.default_model, spec.default_secondary_model, *spec.other_models}
         )
+
+    @pytest.mark.parametrize(
+        ("provider", "prefix"), [(Provider.ANTHROPIC, ""), (Provider.BEDROCK, "us.anthropic.")]
+    )
+    def test_offers_every_supported_claude_model(self, provider: Provider, prefix: str) -> None:
+        assert _options(provider) == [
+            f"{prefix}claude-haiku-5-5",
+            f"{prefix}claude-opus-5-5",
+            f"{prefix}claude-opus-5-6",
+            f"{prefix}claude-sonnet-5-5",
+            f"{prefix}claude-sonnet-5-6",
+        ]
+
+    @pytest.mark.parametrize("provider", [Provider.ANTHROPIC, Provider.BEDROCK])
+    def test_claude_defaults_to_opus(self, provider: Provider) -> None:
+        assert PROVIDER_SPECS[provider].default_model.endswith("claude-opus-5-6")
 
     def test_unknown_provider_has_no_options(self) -> None:
         leaf = build_model_leaf("model", "provider")

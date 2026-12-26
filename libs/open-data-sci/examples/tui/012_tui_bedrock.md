@@ -83,10 +83,11 @@ region (`us.`, `eu.`) or `global.` for global routing. Always use the prefixed f
 
 | Profile | Model ID |
 |---------|----------|
-| US | `us.anthropic.claude-sonnet-5-5` |
+| US | `us.anthropic.claude-opus-5-6` |
+| US | `us.anthropic.claude-sonnet-5-6` |
 | US | `us.anthropic.claude-haiku-5-5` |
-| EU | `eu.anthropic.claude-sonnet-5-5` |
-| Global | `global.anthropic.claude-sonnet-5-5` |
+| EU | `eu.anthropic.claude-opus-5-5` |
+| Global | `global.anthropic.claude-opus-5-6` |
 
 ---
 

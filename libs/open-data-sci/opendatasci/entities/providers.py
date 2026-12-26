@@ -67,6 +67,8 @@ class ProviderSpec:
     # don't cache prompt prefixes by themselves.
     prompt_cacher: str | None = None
     required_fields: tuple[RequiredField, ...] = ()
+    # Models users can pick besides the defaults.
+    other_models: tuple[str, ...] = ()
     # Whether users pick from known models, rather than type what their server has.
     has_catalog: bool = True
     # "module:function" listing the models a server has, called with the values
@@ -138,8 +140,9 @@ PROVIDER_SPECS: MappingProxyType[Provider, ProviderSpec] = MappingProxyType(
     {
         Provider.ANTHROPIC: ProviderSpec(
             label="Anthropic",
-            default_model="claude-sonnet-5-5",
+            default_model="claude-opus-5-6",
             default_secondary_model="claude-haiku-5-5",
+            other_models=("claude-sonnet-5-6", "claude-opus-5-5", "claude-sonnet-5-5"),
             extra="anthropic",
             constructor="opendatasci.models.anthropic:create_anthropic_model",
             prompt_cacher="opendatasci.models.anthropic:cached_system_prompt",
@@ -155,8 +158,13 @@ PROVIDER_SPECS: MappingProxyType[Provider, ProviderSpec] = MappingProxyType(
         ),
         Provider.BEDROCK: ProviderSpec(
             label="AWS Bedrock",
-            default_model="us.anthropic.claude-sonnet-5-5",
+            default_model="us.anthropic.claude-opus-5-6",
             default_secondary_model="us.anthropic.claude-haiku-5-5",
+            other_models=(
+                "us.anthropic.claude-sonnet-5-6",
+                "us.anthropic.claude-opus-5-5",
+                "us.anthropic.claude-sonnet-5-5",
+            ),
             extra="aws",
             constructor="opendatasci.models.aws:create_bedrock_model",
             prompt_cacher="opendatasci.models.aws:cached_system_prompt",

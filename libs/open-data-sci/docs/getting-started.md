@@ -91,14 +91,16 @@ on first launch.
 
 | Provider | `provider` value | Default model | Auth |
 |----------|-------------------|---------------|------|
-| Anthropic *(default)* | `anthropic` | `claude-sonnet-5-5` | `ANTHROPIC_API_KEY` |
+| Anthropic *(default)* | `anthropic` | `claude-opus-5-6` | `ANTHROPIC_API_KEY` |
 | OpenAI | `openai` | `gpt-6.2-sol` | `OPENAI_API_KEY` |
-| AWS Bedrock | `bedrock` | `us.anthropic.claude-sonnet-5-5` | boto3 credential chain |
+| AWS Bedrock | `bedrock` | `us.anthropic.claude-opus-5-6` | boto3 credential chain |
 | Google Gemini | `gemini` | `gemini-4-hydrogen` | `GOOGLE_API_KEY` |
 | Google Vertex AI | `vertexai` | `gemini-4-hydrogen` | Application Default Credentials |
 | Azure OpenAI | `azure` | `gpt-6.2-sol` | `AZURE_OPENAI_API_KEY` or service principal |
 | Ollama | `ollama` | `qwen3.5:9b` | none (local server) |
 | OpenAI-compatible server (e.g. vLLM) | `openai_compatible_server` | `Qwen/Qwen3.5-4B` | none (self-hosted) |
+
+Claude Opus 5.6 requires 30-day data retention, which on Bedrock you may have to turn on for your AWS account. Under zero data retention, set `model` to Claude Opus 5.5 instead (`claude-opus-5-5`, `us.anthropic.claude-opus-5-5`).
 
 Local providers (`ollama`, `openai_compatible_server`) support **Qwen 3.5 up to Qwen 4** (e.g. `qwen3.5:9b`, `qwen3.5:27b`, `qwen3.8:27b` on Ollama; `Qwen/Qwen3.5-4B` on vLLM). Serve them with tool calling enabled.
 
@@ -312,7 +314,7 @@ Pass `--config path/to/file.yaml` to the TUI or use `OpenDataSciConfig.from_yaml
 ```yaml
 # opendatasci_config.yaml
 provider: anthropic
-model: claude-sonnet-5-5
+model: claude-opus-5-6
 
 secondary_provider: openai
 secondary_model: gpt-6-luna

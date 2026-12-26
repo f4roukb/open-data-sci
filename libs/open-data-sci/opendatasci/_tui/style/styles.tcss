@@ -94,7 +94,9 @@ ChatPane {
     color: $ods-text-primary;
     padding: 0 1;
     width: 100%;
-    height: 3;
+    /* Grows with the text, leaving room for the conversation. */
+    height: auto;
+    max-height: 50vh;
 }
 
 #user-input:focus {

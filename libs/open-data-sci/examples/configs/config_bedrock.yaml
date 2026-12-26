@@ -17,7 +17,7 @@
 # ── Primary model ─────────────────────────────────────────────────────────────
 # Cross-region inference requires the regional prefix (us., eu., ap.).
 provider: bedrock
-model: us.anthropic.claude-sonnet-5-5
+model: us.anthropic.claude-opus-5-6
 
 # ── Secondary (auxiliary) model ───────────────────────────────────────────────
 secondary_provider: bedrock

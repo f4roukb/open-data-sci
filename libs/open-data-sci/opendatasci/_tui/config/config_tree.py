@@ -189,7 +189,7 @@ def _model_options_for(provider_field: str) -> Callable[[dict[str, str]], list[C
             return [ConfigOption(model, model) for model in _load(spec.model_lister)(settings)]
         if not spec.has_catalog:
             return []
-        models = sorted({spec.default_model, spec.default_secondary_model})
+        models = sorted({spec.default_model, spec.default_secondary_model, *spec.other_models})
         return [ConfigOption(model, model) for model in models]
 
     return resolve

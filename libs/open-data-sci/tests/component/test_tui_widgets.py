@@ -19,7 +19,7 @@ import pytest
 from rich.text import Text
 from textual import events
 from textual.app import App, ComposeResult
-from textual.widgets import Input, Static
+from textual.widgets import Static
 from textual.widgets import Markdown as TUIMarkdown
 
 import opendatasci._tui as _tui_pkg
@@ -550,7 +550,7 @@ class TestSmartInput:
         app, pilot, pane = harness
         inp = app.query_one("#user-input", SmartInput)
         inp.focus()
-        inp._on_paste(events.Paste("line one\nline two"))
+        inp.post_message(events.Paste("line one\nline two"))
         await pilot.pause()
         assert app.pasted == ["line one\nline two"]
         assert inp.value == ""  # multi-line paste never lands in the input
@@ -560,7 +560,7 @@ class TestSmartInput:
         inp = app.query_one("#user-input", SmartInput)
         inp.focus()
         await pilot.pause()
-        inp._on_paste(events.Paste("just one line"))
+        inp.post_message(events.Paste("just one line"))
         await pilot.pause()
         assert app.pasted == []
         assert inp.value == "just one line"
@@ -616,6 +616,50 @@ class TestSmartInput:
         await pilot.pause()
         await pilot.pause()
         assert "what to do next?" not in inp.render_line(0).text
+
+    async def test_long_text_wraps_and_the_box_grows_to_show_it_all(self, harness) -> None:
+        app, pilot, pane = harness
+        inp = app.query_one("#user-input", SmartInput)
+        await pilot.pause()
+        assert inp.size.height == 1
+
+        words = [f"word{i}" for i in range(60)]
+        inp.value = " ".join(words)
+        await pilot.pause()
+        shown = " ".join(inp.render_line(y).text for y in range(inp.size.height))
+        assert inp.size.height > 1
+        assert shown.split() == words
+
+        inp.value = ""
+        await pilot.pause()
+        assert inp.size.height == 1
+
+    async def test_typing_past_the_edge_grows_the_box(self, harness) -> None:
+        app, pilot, pane = harness
+        inp = app.query_one("#user-input", SmartInput)
+        inp.focus()
+        inp.value = "a" * (inp.size.width - 1)
+        await pilot.pause()
+        before = inp.size.height
+        await pilot.press("b", "c", "d")
+        await pilot.pause()
+        assert inp.size.height == before + 1
+
+    async def test_the_box_leaves_room_for_the_conversation(self, harness) -> None:
+        app, pilot, pane = harness
+        inp = app.query_one("#user-input", SmartInput)
+        inp.value = "word " * 2000
+        await pilot.pause()
+        assert inp.outer_size.height == app.size.height // 2
+        assert app.query_one("#messages").size.height > 0
+        # What doesn't fit scrolls, following the cursor.
+        assert inp.scroll_offset.y == inp.max_scroll_y
+
+    async def test_a_command_is_highlighted(self, harness) -> None:
+        app, pilot, pane = harness
+        inp = app.query_one("#user-input", SmartInput)
+        inp.value = "/compact now"
+        assert [(s.start, s.end) for s in inp.get_line(0).spans] == [(0, len("/compact"))]
 
     async def test_history_navigation_round_trip(self, harness) -> None:
         app, pilot, pane = harness
@@ -784,7 +828,7 @@ class TestWorkspacePanel:
         panel = app.query_one(WorkspacePanel)
         assert not panel.has_class("active")
         assert panel._files == []
-        assert app.focused is app.query_one("#user-input", Input)
+        assert app.focused is app.query_one("#user-input", SmartInput)
 
 
 # ---------------------------------------------------------------------------

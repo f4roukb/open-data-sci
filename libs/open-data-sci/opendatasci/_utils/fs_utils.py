@@ -18,6 +18,25 @@ def _interpreter_startup_paths() -> list[str]:
     return [sys.prefix, sys.base_prefix, os.path.dirname(sys.executable)]
 
 
+def _links_followed(path: str) -> list[str]:
+    """Every symbolic link followed to resolve *path*, its folders included, each
+    as a path free of links but for its last part."""
+    links: list[str] = []
+    current = os.sep
+    pending = path.split(os.sep)[::-1]
+    while pending and len(links) < 40:  # the kernel's own limit, against loops
+        step = os.path.normpath(os.path.join(current, pending.pop()))
+        if not os.path.islink(step):
+            current = step
+            continue
+        links.append(step)
+        target = os.readlink(step)
+        if os.path.isabs(target):
+            current = os.sep
+        pending.extend(target.split(os.sep)[::-1])
+    return links
+
+
 def _is_within(parent: str, path: str) -> bool:
     """True if *path* is *parent* itself or lives somewhere underneath it."""
     return path == parent or path.startswith(parent + os.sep)
@@ -75,8 +94,9 @@ def find_maybe_sensitive_paths(
     under e.g. ``~/.local`` or ``~/.pyenv``), nor the virtual environment of
     *python_executable* (``<env>/bin/python``), the interpreter the sandbox
     runs instead of the host's, such as the desktop Python environment in
-    ``~/.opendatasci``, nor the existing folders in *readable*, such as the
-    sandbox's own caches (:func:`sandbox_cache_dir`).
+    ``~/.opendatasci``, nor the installation that environment was created from
+    and the links leading to it, nor the existing folders in *readable*, such as
+    the sandbox's own caches (:func:`sandbox_cache_dir`).
     """
     home = os.path.realpath(os.path.expanduser("~"))
     candidate_paths: list[str] = []
@@ -92,10 +112,15 @@ def find_maybe_sensitive_paths(
     candidate_paths.append(os.path.join(home, "Library", "HTTPStorages"))
 
     startup_paths = _interpreter_startup_paths()
+    links: list[str] = []
     if python_executable is not None:
         startup_paths.append(str(Path(python_executable).parent.parent))
+        # A virtual environment's python is a link to the interpreter it was
+        # created from, not necessarily the one the host runs on.
+        startup_paths.append(str(Path(os.path.realpath(python_executable)).parent.parent))
+        links = _links_followed(os.path.abspath(python_executable))
     startup_paths.extend(str(path) for path in readable)
-    interpreter_paths = [os.path.realpath(path) for path in startup_paths]
+    interpreter_paths = [*(os.path.realpath(path) for path in startup_paths), *links]
 
     maybe_sensitive_paths: list[str] = []
     for candidate in candidate_paths:

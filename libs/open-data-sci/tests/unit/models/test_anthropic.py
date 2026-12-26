@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from anthropic.types import RefusalStopDetails
 from langchain_anthropic import ChatAnthropic
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.models.anthropic import (
@@ -14,7 +15,11 @@ from opendatasci.models.anthropic import (
     create_anthropic_model,
 )
 
-_NO_DISPLAY_THINKING = {"type": "adaptive", "display": "omitted"}
+_NO_DISPLAY_THINKING = {
+    "type": "adaptive",
+    "display": "omitted",
+    "block_binding": {"prefix_mismatch_behavior": "drop_block"},
+}
 
 
 @pytest.fixture
@@ -92,6 +97,32 @@ class TestCreateAnthropicSecondaryModel:
     def test_max_tokens_leaves_room_for_thinking(self, fake_chat_anthropic) -> None:
         create_anthropic_model(OpenDataSciConfig(provider="anthropic"), secondary=True)  # type: ignore[arg-type]
         assert fake_chat_anthropic["max_tokens"] == 4000
+
+
+class TestClaude56Requests:
+    """What the real langchain-anthropic sends for the 5.6 models."""
+
+    @pytest.mark.parametrize("model", ["claude-opus-5-6", "claude-sonnet-5-6"])
+    def test_edited_history_drops_thinking_rather_than_failing(self, model: str) -> None:
+        # The history the agent sends changes (modes, summaries, compaction), which
+        # these models reject with a 400 unless asked to drop the thinking after it.
+        llm = create_anthropic_model(
+            OpenDataSciConfig(provider="anthropic", model=model, anthropic_api_key="k")  # type: ignore[arg-type]
+        )
+        payload = llm._get_request_payload([HumanMessage("hi")])  # type: ignore[attr-defined]
+        assert payload["thinking"]["block_binding"] == {"prefix_mismatch_behavior": "drop_block"}
+        assert "thinking-binding-controls-2026-08-01" in payload["betas"]
+
+    @pytest.mark.parametrize("model", ["claude-opus-5-6", "claude-sonnet-5-6"])
+    def test_a_compacted_turn_can_be_sent(self, model: str) -> None:
+        # AgentLoopCompactor puts a system message in the middle of the turn.
+        llm = create_anthropic_model(
+            OpenDataSciConfig(provider="anthropic", model=model, anthropic_api_key="k")  # type: ignore[arg-type]
+        )
+        payload = llm._get_request_payload(  # type: ignore[attr-defined]
+            [SystemMessage("base"), HumanMessage("q"), SystemMessage("compacted"), AIMessage("a")]
+        )
+        assert [m["role"] for m in payload["messages"]] == ["user", "system", "assistant"]
 
 
 class TestCachedSystemPrompt:

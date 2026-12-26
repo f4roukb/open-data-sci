@@ -116,7 +116,7 @@ For a reusable configuration across projects, create a YAML file and pass it wit
 ```yaml
 # datasci.yaml
 provider: anthropic
-model: claude-sonnet-5-5
+model: claude-opus-5-6
 secondary_provider: openai
 secondary_model: gpt-6-luna
 ```
@@ -350,14 +350,16 @@ OpenDataSci supports every major LLM provider. Pass `provider`/`model` in your `
 
 | Provider | Value | [Extra](#extras) | Default model |
 |----------|-------|------------------|---------------|
-| Anthropic *(default)* | `anthropic` | `anthropic` | `claude-sonnet-5-5` |
+| Anthropic *(default)* | `anthropic` | `anthropic` | `claude-opus-5-6` |
 | OpenAI | `openai` | none | `gpt-6.2-sol` |
 | OpenAI-compatible server (e.g. vLLM) | `openai_compatible_server` | none | `Qwen/Qwen3.5-4B` |
-| AWS Bedrock | `bedrock` | `aws` | `us.anthropic.claude-sonnet-5-5` |
+| AWS Bedrock | `bedrock` | `aws` | `us.anthropic.claude-opus-5-6` |
 | Google Gemini | `gemini` | `gemini` | `gemini-4-hydrogen` |
 | Google Vertex AI | `vertexai` | `gcp` | `gemini-4-hydrogen` |
 | Azure OpenAI | `azure` | `azure` | `gpt-6.2-sol` |
 | Ollama | `ollama` | `ollama` | `qwen3.5:9b` |
+
+Claude Opus 5.6 requires 30-day data retention, which on Bedrock you may have to turn on for your AWS account. Under zero data retention, set `model` to Claude Opus 5.5 instead (`claude-opus-5-5`, `us.anthropic.claude-opus-5-5`).
 
 Local providers (`ollama`, `openai_compatible_server`) support **Qwen 3.5 up to Qwen 4** (e.g. `qwen3.5:9b`, `qwen3.5:27b`, `qwen3.8:27b` on Ollama; `Qwen/Qwen3.5-4B` on vLLM). Serve them with tool calling enabled.
 

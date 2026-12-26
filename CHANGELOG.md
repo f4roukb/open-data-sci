@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- Claude Opus 5.6 and Sonnet 5.6 on Anthropic and AWS Bedrock. `/config` and the startup wizard offer them, Opus 5.5 and Sonnet 5.5 along with the defaults. Opus 5.6 requires 30-day data retention: under zero data retention, use `claude-opus-5-5`.
 - Copy and paste work in terminals that ignore the terminal's way of copying (GNOME's, built on VTE): copying also goes through the desktop's clipboard tool (`wl-copy`, `xclip` or `pbcopy`) and says "Copied", and Ctrl+V pastes from the system clipboard instead of only what was copied in OpenDataSci. When the tool is missing, the setup installs it (`wl-clipboard` on Wayland, `xclip` on X11) along with the rest, as a step you can skip; it never opens the setup by itself.
 - AutoML: the agent may install FLAML, mljar-supervised and statsforecast, the `python-environment` skill documents them with their docs, and a new `automl` skill covers when to run a search, running it, validating it without leakage and checking what it found.
 - The startup wizard asks for the server URL when you pick an OpenAI-compatible server or Ollama, starting at the server's usual localhost address and refusing anything that isn't an `http(s)://` URL. `/config` → Providers shows the same Server URL under each of the two providers, in place of the separate "Local / self-hosted" section.
@@ -61,7 +62,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `disabled_tools` now applies to workers too.
 - A skill the agent loads is a `SkillMessage` in the conversation, after the step that loaded it, rather than part of the system prompt, so loading one mid-turn keeps the prompt cache. Turn summaries past 10 are dropped 5 at a time rather than one a turn, for the same reason. **BREAKING:** `create_agent_tools`, `create_skill_tools` and `create_mode_tools` take a `ToolOutputQueue`; with `Agent(tools=...)`, pass the agent the same one (`Agent(tool_outputs=...)`). `SystemContextBuilder.build` no longer takes skills, and `skill_system_messages` is gone.
 - Every API that can wait on storage, a process or the network is now async, and the implementations no longer block the event loop: the agent reads and writes its checkpoints only asynchronously, which an async checkpointer such as DynamoDB needs, and desktop file access runs off the loop. **BREAKING:** await `Agent.is_user_input_required()` and `Agent.is_approval_required()` (and `OpenDataSciTuiService.is_user_input_required()`); implementations of `BaseCrossSessionCommunicationManager.has_messages`, `BasePythonEnv.is_ready` and `BasePythonEnv.installed_packages`, and `BaseNotebookManager._new_kernel`, are now `async def`. `ToolOutputQueue.put` and `pull` are async.
-- Default models moved to the latest generation (Claude Sonnet/Haiku 5.5, `gpt-6.2-sol`, `gemini-4-hydrogen`), and `autocompaction_threshold` is now `250000`.
+- Default models moved to the latest generation (Claude Opus 5.6 and Haiku 5.5, `gpt-6.2-sol`, `gemini-4-hydrogen`), and `autocompaction_threshold` is now `250000`.
 - Claude models always use adaptive thinking at `medium` effort, and Claude reasoning text is no longer returned.
 - Azure OpenAI uses the v1 API, and service-principal auth now works.
 - Skills follow the open [Agent Skills](https://agentskills.io/specification) format. **BREAKING:** convert custom skills to `<name>/SKILL.md` folders; `BaseSkillStore` is now async.
@@ -107,6 +108,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- The message box wraps long text and grows to show it, up to half the screen, instead of scrolling it sideways. Up and Down move through the wrapped text before browsing the history.
+- Sandboxed code can run the managed Python environment when OpenDataSci itself runs on another Python than the one the environment was created from, or on one `uv` installed.
 - An agent whose workspace isn't on this machine (the cloud) no longer leaves an empty temp folder on it for each session.
 - Switching provider in `/config` asks for an API key only where one is needed: not for an OpenAI-compatible server, nor for Azure with a service principal.
 - The agent only sees, and only hears of, the modes it can use: a mode's exit tool shows only in that mode, and a resumed conversation leaves a mode the agent no longer has.
