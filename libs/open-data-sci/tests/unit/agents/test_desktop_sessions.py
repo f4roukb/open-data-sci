@@ -2,6 +2,8 @@
 
 import json
 from collections.abc import Iterator
+from dataclasses import fields
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -15,7 +17,23 @@ from opendatasci.agents.desktop_sessions import (
     open_desktop_checkpointer,
 )
 from opendatasci.agents.states import AgentState
-from opendatasci.memory.messages import AgentMessage, UserMessage
+from opendatasci.configs import OpenDataSciConfig
+from opendatasci.entities.modes import AgentMode, OpenDataSciMode
+from opendatasci.entities.skills import Skill, SkillFile
+from opendatasci.memory.chat_memory import ChatHistoryCompaction, ChatTurnSummary
+from opendatasci.memory.messages import (
+    AgentMessage,
+    AgentToAgentMessage,
+    CompactionMessage,
+    PlanMessage,
+    SkillMessage,
+    SummaryMessage,
+    TaskMessage,
+    ToolOutputMessage,
+    UserMessage,
+    _TaggedHumanMessage,
+)
+from opendatasci.memory.plans import Plan
 
 
 @pytest.fixture(autouse=True)
@@ -77,6 +95,54 @@ class TestOpenDesktopCheckpointer:
         await _save(own, tmp / "data", "s1", "hello")
         async with open_desktop_checkpointer(tmp / "data", "s1") as saver:
             assert await saver.aget_tuple({"configurable": {"thread_id": "s1"}}) is not None
+
+    async def test_reads_back_all_a_conversation_contains(self, tmp: Path) -> None:
+        now = datetime.now(timezone.utc)
+        text = to_text_content_blocks("hi")
+        skill = Skill(name="s", content="c", modes=frozenset(OpenDataSciMode))
+        messages = [
+            AgentMessage(content="hi"),
+            AgentToAgentMessage(content=text),
+            CompactionMessage(content=text),
+            PlanMessage(content=text),
+            SkillMessage.of(skill),
+            SummaryMessage(content=text, turn_start_timestamp=now, turn_end_timestamp=now),
+            TaskMessage(content=text),
+            ToolOutputMessage(content=text),
+            UserMessage(content=text),
+        ]
+        subtypes = set(_TaggedHumanMessage.__subclasses__())
+        assert subtypes <= {type(m) for m in messages}, "add the new message to this test"
+        state = {
+            "messages": messages,
+            "turn_summaries": [
+                ChatTurnSummary(
+                    turn_start_timestamp=now,
+                    turn_end_timestamp=now,
+                    user_message="q",
+                    step_batches=[],
+                    agent_response="a",
+                )
+            ],
+            "chat_history_compaction": ChatHistoryCompaction(
+                compacted_at=now, timespan=(now, now), content="c"
+            ),
+            "active_skills": [skill],
+            "active_skill_files": [SkillFile(skill="s", path="p", content="c")],
+            "mode": AgentMode.PLAN,
+            "plan": Plan(content="p"),
+        }
+        assert set(state) == {f.name for f in fields(AgentState)} - {"interrupts"}
+        async with open_desktop_checkpointer(tmp / "data", "s1") as saver:
+            read = saver.serde.loads_typed(saver.serde.dumps_typed(state))
+        assert read == state
+        assert [type(m) for m in read["messages"]] == [type(m) for m in messages]
+
+    async def test_reads_back_nothing_else(self, tmp: Path) -> None:
+        """A type of another library, which LangGraph will refuse unless registered."""
+        async with open_desktop_checkpointer(tmp / "data", "s1") as saver:
+            saved = saver.serde.dumps_typed(OpenDataSciConfig())
+            assert not isinstance(saver.serde.loads_typed(saved), OpenDataSciConfig)
 
 
 class TestListDesktopConversations:

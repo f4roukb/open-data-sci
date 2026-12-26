@@ -8,13 +8,48 @@ from langgraph.types import Interrupt
 
 from opendatasci._utils.message_utils import is_final_ai_message
 from opendatasci.agents.chat_history import CHAT_MAX_TURN_SUMMARIES as MAX_TURN_SUMMARIES
-from opendatasci.entities.modes import AgentMode
+from opendatasci.entities.modes import AgentMode, OpenDataSciMode
 from opendatasci.entities.skills import Skill, SkillFile
 from opendatasci.memory.chat_memory import (
     ChatHistoryCompaction,
     ChatTurnSummary,
 )
+from opendatasci.memory.messages import (
+    AgentMessage,
+    AgentToAgentMessage,
+    CompactionMessage,
+    MessageOrigin,
+    PlanMessage,
+    SkillMessage,
+    SummaryMessage,
+    TaskMessage,
+    ToolOutputMessage,
+    UserMessage,
+)
 from opendatasci.memory.plans import Plan
+
+STATE_TYPES: tuple[type, ...] = (
+    AgentMessage,
+    AgentToAgentMessage,
+    CompactionMessage,
+    PlanMessage,
+    SkillMessage,
+    SummaryMessage,
+    TaskMessage,
+    ToolOutputMessage,
+    UserMessage,
+    MessageOrigin,
+    ChatTurnSummary,
+    ChatHistoryCompaction,
+    Skill,
+    SkillFile,
+    AgentMode,
+    OpenDataSciMode,
+    Plan,
+)
+"""The types of OpenDataSci a saved state contains. A checkpointer reads them back
+with ``JsonPlusSerializer(allowed_msgpack_modules=STATE_TYPES)`` as its serializer;
+LangGraph warns about unregistered ones, and will refuse them."""
 
 
 def _reduce_turn_summaries(

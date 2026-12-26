@@ -11,16 +11,19 @@ it on from there.
 import getpass
 import json
 import logging
-from contextlib import AbstractAsyncContextManager
+from collections.abc import AsyncIterator
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from opendatasci._utils.fs_utils import session_temp_dir, sessions_temp_dirs
 from opendatasci._utils.message_utils import get_message_text_content
 from opendatasci._utils.pydantic_utils import FrozenStrictBaseModel
+from opendatasci.agents.states import STATE_TYPES
 
 __all__ = [
     "DesktopConversation",
@@ -70,7 +73,14 @@ def open_desktop_checkpointer(
     folder.mkdir(parents=True, exist_ok=True)
     info = {"workspace": str(workspace_dir)}
     (folder / f"{session_id}.json").write_text(json.dumps(info), encoding="utf-8")
-    return AsyncSqliteSaver.from_conn_string(str(folder / f"{session_id}.sqlite"))
+    return _open_saver(folder / f"{session_id}.sqlite")
+
+
+@asynccontextmanager
+async def _open_saver(database: Path) -> AsyncIterator[AsyncSqliteSaver]:
+    async with AsyncSqliteSaver.from_conn_string(str(database)) as saver:
+        saver.serde = JsonPlusSerializer(allowed_msgpack_modules=STATE_TYPES)
+        yield saver
 
 
 def _first_message(values: dict[str, Any]) -> str:
@@ -88,7 +98,7 @@ async def _read_conversation(info_path: Path) -> DesktopConversation | None:
     database = info_path.with_suffix(".sqlite")
     if not database.is_file():
         return None
-    async with AsyncSqliteSaver.from_conn_string(str(database)) as saver:
+    async with _open_saver(database) as saver:
         latest = None
         async for checkpoint in saver.alist(None, limit=1):
             latest = checkpoint

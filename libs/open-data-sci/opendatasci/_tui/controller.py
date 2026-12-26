@@ -283,8 +283,9 @@ class CLIController:
     # ── Lifecycle ─────────────────────────────────────────────────────────────
 
     async def close(self) -> None:
-        """Close the agent and stop watching it."""
+        """Stop the running turn, which is then saved, and close the agent."""
         self._stop_watchers()
+        await self._cancel_turn()
         await self._exit_stack.aclose()
 
     def _start_watchers(self) -> None:

@@ -236,7 +236,8 @@ class Agent(BaseOpenDataSciAgent):
             with several replicas needs one they all share.  One with a
             connection to open (e.g. ``AsyncSqliteSaver.from_conn_string(...)``)
             can be given as an async context manager: it's opened with the
-            agent and closed after it.
+            agent and closed after it.  Give it a serializer that knows
+            :data:`~opendatasci.agents.states.STATE_TYPES`.
         config: LLM provider and model settings.  Defaults to
             :class:`OpenDataSciConfig` with its built-in defaults.
         tools: Full set of tools available to the agent.  Plan mode and

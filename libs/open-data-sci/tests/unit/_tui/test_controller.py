@@ -1431,6 +1431,33 @@ class TestLifecycle:
         await loaded_controller.close()
         close_agent.assert_awaited_once()
 
+    async def test_close_ends_the_running_turn_before_closing_the_agent(
+        self, loaded_controller: CLIController, mock_service: MagicMock
+    ) -> None:
+        log: list[str] = []
+        started = asyncio.Event()
+
+        async def turn(_batch):
+            started.set()
+            try:
+                await asyncio.Event().wait()
+                yield
+            finally:
+                await asyncio.sleep(0.01)  # saves the conversation
+                log.append("turn saved")
+
+        mock_service.astream = turn
+
+        async def close_agent() -> None:
+            log.append("agent closed")
+
+        loaded_controller._exit_stack.push_async_callback(close_agent)
+        running = asyncio.create_task(loaded_controller.run_agent("train"))
+        await started.wait()
+        await loaded_controller.close()
+        assert log == ["turn saved", "agent closed"]
+        assert running.done()
+
     def test_awaiting_choice_property(self, controller: CLIController) -> None:
         assert controller.awaiting_choice is False
         controller._awaiting_choice = True
