@@ -167,4 +167,4 @@ manual decision with the mechanical parts automated.
 
 ## License
 
-By contributing, you agree that your contributions will be licensed under the same [Apache License 2.0](LICENSE) that covers this project.
+By contributing, you agree that your contributions will be licensed under the same [MIT License](LICENSE) that covers this project.
