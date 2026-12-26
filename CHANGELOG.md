@@ -73,6 +73,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **BREAKING:** `OpenDataSciConfig` keeps API keys and the values of `desktop.database_connections` and `fetch_url_credentials` as `SecretStr`: read them with `get_secret_value()`. You still give them as plain strings.
 - **BREAKING:** `OpenDataSciConfig` refuses unknown arguments and unknown `OPENDATASCI_` names in `.env`; `from_yaml` warns about unknown keys.
 - **BREAKING:** `secondary_provider` defaults to `provider` instead of Anthropic.
+- **BREAKING:** AWS Bedrock requires `aws_region` (`OPENDATASCI_AWS_REGION`), which no longer defaults to `us-east-1`, so data is never sent to the US unasked. The startup wizard asks for the US or the EU. In an EU region the default models are `eu.anthropic.claude-opus-5-5` and `eu.anthropic.claude-haiku-5-5` (Bedrock has no EU profile for Opus 5.6 and Sonnet 5.6), and the pickers offer only `eu.` models. Changing the region in `/config` switches the models with it.
 - **BREAKING:** a stream event's `type` is a field, no longer a class attribute (`TokenEvent.type`); `event.type` works as before.
 - **BREAKING:** `ToolCallEvent.args` holds the tool's arguments as a dict, replacing the text in `content`. `SubagentEvent.event_type` is `task_started`, `task_tool_call` or `task_tool_result`: `task_finished` is gone, as `TaskDoneEvent` already tells when a worker ends.
 - The host no longer installs the data science libraries; the agent's environment provides them.
@@ -108,6 +109,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- The agent's messages no longer include raw JSON such as `{"description": …, "has_negative_impact": …}`: what the secondary model writes for OpenDataSci itself (command assessments, conversation summaries) stays out of the agent's stream.
 - The message box wraps long text and grows to show it, up to half the screen, instead of scrolling it sideways. Up and Down move through the wrapped text before browsing the history.
 - Sandboxed code can run the managed Python environment when OpenDataSci itself runs on another Python than the one the environment was created from, or on one `uv` installed.
 - An agent whose workspace isn't on this machine (the cloud) no longer leaves an empty temp folder on it for each session.
@@ -168,7 +170,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Sandboxed code can use the host GPU or NPU when deep-learning packages are installed, with a one-time warning.
 - The sandbox denies read access to all top-level dotfiles under `$HOME` and to macOS keychains and cookies.
 - `fetch_url` can fetch any http(s) URL, and the `extra_web_domains` and `override_web_domains` settings are gone.
-- Simpler TUI: shorter header, no decorative emoji, a single braille spinner, and a more compact approval prompt.
+- Simpler TUI: shorter header (without the model and the number of files), no decorative emoji, a single braille spinner, and a more compact approval prompt.
 - **BREAKING:** `[jax]` extra renamed to `[deep-learning]`, which now also installs PyTorch and Transformers.
 - **BREAKING:** `enter_plan_mode` and `enter_self_review_mode` merged into `switch_agentic_mode`.
 - **BREAKING:** `spawn_workers` is now `task`, with `WorkerTask` → `TaskTool.TaskDetails`, `BaseTaskManager` → `BaseBackgroundTaskManager`, and renamed factory functions and store keyword arguments (`context_store`, `skill_store`).
