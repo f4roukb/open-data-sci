@@ -5,6 +5,8 @@ their row: Enter sets the value, Escape puts the original back. Nothing is
 applied until the panel is left and the user picks "Save changes".
 """
 
+from unittest.mock import AsyncMock
+
 from textual.app import App
 from textual.screen import Screen
 from textual.widgets import Input, ListItem, OptionList, Static
@@ -14,6 +16,7 @@ from opendatasci._tui.screens.config_screen import ConfigScreen
 from opendatasci._tui.style import theme
 from opendatasci.entities.mcp import MCPServerSpec
 from opendatasci.entities.modes import AgentMode
+from opendatasci.entities.providers import ModelListUnavailableError
 
 
 class Host(App[None]):
@@ -411,3 +414,30 @@ class TestServerAgenticModes:
             await pilot.pause()
             await _press(pilot, "enter", *["down"] * 6, "enter")
             assert h.options() == ["+ Load from config file", "+ Add manually"]
+
+
+class TestUnlistedChoices:
+    async def test_a_choice_whose_list_cannot_be_had_says_why(self) -> None:
+        def unlisted(staged: dict[str, str]) -> list[ConfigOption]:
+            raise ModelListUnavailableError("Nothing answers at http://localhost:8000/v1")
+
+        tree = ConfigNode(
+            key="root",
+            label="Configure",
+            children=[
+                ConfigNode(
+                    key="model",
+                    label="Model",
+                    leaf=ConfigLeaf(field="model", options_provider=unlisted),
+                )
+            ],
+        )
+        screen = ConfigScreen(tree, {"model": "old"}, [], AsyncMock(return_value=None))
+        app = Host(screen)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await _press(pilot, "enter")
+
+            assert screen.query(Input)  # typed in its row
+            breadcrumb = str(screen.query_one("#config-breadcrumb", Static).render())
+            assert "Nothing answers at http://localhost:8000/v1" in breadcrumb

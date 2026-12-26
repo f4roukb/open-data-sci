@@ -14,6 +14,7 @@ from textual.widgets import Input, OptionList, Static
 from opendatasci._tui.config.config_tree import ConfigLeaf, ConfigOption
 from opendatasci._tui.screens.startup_wizard_screen import StartupWizardScreen
 from opendatasci._tui.style import theme
+from opendatasci.entities.providers import ModelListUnavailableError
 
 
 class Host(App[None]):
@@ -240,3 +241,53 @@ async def test_an_optional_value_may_be_left_empty() -> None:
         await pilot.press("enter", "enter")
 
         assert harness.confirmed[0]["token"] == ""
+
+
+async def test_two_text_steps_in_a_row() -> None:
+    optional = ConfigLeaf(field="token", secret=True, allow_empty=True)
+    harness = Harness(steps=lambda staged: [("Server URL", _URL), ("Token", optional)])
+    async with harness.app.run_test() as pilot:
+        await pilot.pause()
+        harness.screen.query_one(Input).value = "nope"
+        await pilot.press("enter")  # refused: the error shows
+        harness.screen.query_one(Input).value = "http://box/v1"
+        await pilot.press("enter")
+        await pilot.pause()
+
+        assert "Token" in harness.title()
+        assert static_text(harness.screen, "#wizard-error") == ""  # cleared for the new step
+
+        await pilot.press("enter", "enter")
+
+        assert harness.confirmed[0] == {
+            "provider": "a",
+            "model": "m1",
+            "url": "http://box/v1",
+            "token": "",
+        }
+
+
+def _unlisted(staged: dict[str, str]) -> list[ConfigOption]:
+    raise ModelListUnavailableError("Nothing answers at http://localhost:8000/v1")
+
+
+async def test_a_list_that_cannot_be_had_says_why_and_takes_a_typed_value() -> None:
+    model = ConfigLeaf(field="model", options_provider=_unlisted)
+    harness = Harness(steps=lambda staged: [("Server URL", _URL), ("Model", model)])
+    async with harness.app.run_test() as pilot:
+        await pilot.pause()
+        assert static_text(harness.screen, "#wizard-notice") == ""
+
+        await pilot.press("enter")  # the URL as it is
+        await pilot.pause()
+
+        notice = static_text(harness.screen, "#wizard-notice")
+        assert "Nothing answers at http://localhost:8000/v1" in notice
+        assert "Shift+Tab" in notice
+        harness.screen.query(Input).last().value = "my-model"
+        await pilot.press("enter")
+        await pilot.pause()
+
+        assert static_text(harness.screen, "#wizard-notice") == ""  # gone on the next page
+        await pilot.press("enter")
+        assert harness.confirmed[0]["model"] == "my-model"

@@ -72,6 +72,14 @@ class StartupWizardScreen(ModalScreen[None]):
     StartupWizardScreen #wizard-body {{
         padding: 1 3;
     }}
+    StartupWizardScreen #wizard-notice {{
+        padding: 1 3 0 3;
+        height: auto;
+    }}
+    StartupWizardScreen #wizard-error {{
+        padding: 0 3 1 3;
+        height: auto;
+    }}
     StartupWizardScreen OptionList {{
         height: auto;
         max-height: 14;
@@ -99,7 +107,11 @@ class StartupWizardScreen(ModalScreen[None]):
     def compose(self) -> ComposeResult:
         with Vertical():
             yield Static(id="wizard-title")
+            # Why a list couldn't be offered; outside the body, like the error line.
+            yield Static(id="wizard-notice")
             yield Vertical(id="wizard-body")
+            # Outside the body: the body's old widgets are removed only later.
+            yield Static(id="wizard-error")
 
     def on_mount(self) -> None:
         self._render_page()
@@ -117,12 +129,25 @@ class StartupWizardScreen(ModalScreen[None]):
             f"[bold {theme['accent']}]{escape(title)}[/bold {theme['accent']}]"
             f"  [{theme['accent']}]{dots}[/{theme['accent']}]\n\n{hints(*chips)}"
         )
+        self._show_error("")
+        self._show_notice("")
         body = self.query_one("#wizard-body", Vertical)
         body.remove_children()
         if self._at_summary:
             self._render_summary(body)
         else:
             self._render_step(body, steps[self._index][1])
+
+    def _show_notice(self, notice: str) -> None:
+        line = self.query_one("#wizard-notice", Static)
+        line.update(f"[{theme['warning']}]{escape(notice)}[/{theme['warning']}]" if notice else "")
+        line.display = bool(notice)
+
+    def _show_error(self, error: str) -> None:
+        """Show why a value was refused; an empty *error* hides the line."""
+        line = self.query_one("#wizard-error", Static)
+        line.update(f"[{theme['error']}]{escape(error)}[/{theme['error']}]" if error else "")
+        line.display = bool(error)
 
     def _render_summary(self, body: Vertical) -> None:
         lines = "\n".join(f"• {escape(line)}" for line in self._summary(self._staged))
@@ -139,15 +164,17 @@ class StartupWizardScreen(ModalScreen[None]):
         option_list.focus()
 
     def _render_step(self, body: Vertical, leaf: ConfigLeaf) -> None:
-        choices = leaf.options(self._staged)
+        choices, reason = leaf.options_and_reason(self._staged)
         if not choices:
+            if reason is not None:
+                back = " (Shift+Tab goes back)" if self._index > 0 else ""
+                self._show_notice(f"{reason}, so type it in{back}.")
             text_input = Input(
                 value=self._staged.get(leaf.field) or leaf.text_default,
                 placeholder=leaf.text_placeholder,
                 password=leaf.secret,
             )
             body.mount(text_input)
-            body.mount(Static(id="wizard-error"))
             text_input.focus()
             return
         current = self._staged.get(leaf.field)
@@ -212,8 +239,6 @@ class StartupWizardScreen(ModalScreen[None]):
         error = leaf.validate(value) if leaf.validate is not None else None
         if error is not None:
             # The step stays open to fix the value.
-            self.query_one("#wizard-error", Static).update(
-                f"[{theme['error']}]{escape(error)}[/{theme['error']}]"
-            )
+            self._show_error(error)
             return
         self._choose(value)

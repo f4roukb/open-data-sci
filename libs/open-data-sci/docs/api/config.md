@@ -63,7 +63,7 @@ config = OpenDataSciConfig.from_yaml("opendatasci_config.yaml")
 | `google_cloud_location` | `GOOGLE_CLOUD_LOCATION` | Vertex AI region |
 | `azure_endpoint` | `AZURE_OPENAI_ENDPOINT` | Azure OpenAI resource endpoint URL. Requests use the v1 GA API (`{endpoint}/openai/v1/`), which takes no dated api-version |
 | `llm_server_base_url` | `OPENDATASCI_LLM_SERVER_BASE_URL` | Custom endpoint for Ollama / OpenAI-compatible server. Field default is `None`; if unset, falls back at runtime to `http://localhost:11434` for `ollama` and `http://localhost:8000/v1` for `openai_compatible_server` |
-| `llm_server_api_key` | `OPENDATASCI_LLM_SERVER_API_KEY` | API key for an `openai_compatible_server` started with one (e.g. vLLM's `--api-key`). Default `None`, sent as `EMPTY`; `openai_api_key` is never sent to the server |
+| `llm_server_api_key` | `OPENDATASCI_LLM_SERVER_API_KEY` | API key for an `openai_compatible_server` started with one (e.g. vLLM's `--api-key`). Default `None`, sent as `EMPTY` |
 
 ### Agent behaviour
 

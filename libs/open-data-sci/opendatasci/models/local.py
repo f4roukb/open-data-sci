@@ -9,6 +9,7 @@ from opendatasci.entities.providers import (
     OLLAMA_DEFAULT_BASE_URL,
     OPENAI_COMPATIBLE_DEFAULT_BASE_URL,
     SECONDARY_MAX_TOKENS,
+    ModelListUnavailableError,
 )
 
 
@@ -47,8 +48,11 @@ def list_openai_compatible_models(settings: Mapping[str, str]) -> list[str]:
     """The models an OpenAI-compatible server serves, from its ``/models`` endpoint.
 
     *settings* holds ``llm_server_base_url`` and ``llm_server_api_key``, either
-    possibly empty.  Returns ``[]`` when the server can't be reached or doesn't
-    answer in the OpenAI format, so the user types the name instead.
+    possibly empty.
+
+    Raises:
+        ModelListUnavailableError: The server can't be reached or doesn't answer in
+            the OpenAI format; the message says which, for the user.
     """
     base_url = settings.get("llm_server_base_url") or OPENAI_COMPATIBLE_DEFAULT_BASE_URL
     api_key = settings.get("llm_server_api_key")
@@ -57,7 +61,17 @@ def list_openai_compatible_models(settings: Mapping[str, str]) -> list[str]:
         response = httpx.get(
             f"{base_url.rstrip('/')}/models", headers=headers, timeout=_LIST_TIMEOUT_SECONDS
         )
-        response.raise_for_status()
+    except httpx.TimeoutException as exc:
+        raise ModelListUnavailableError(
+            f"{base_url} didn't answer within {_LIST_TIMEOUT_SECONDS:g} seconds"
+        ) from exc
+    except httpx.HTTPError as exc:
+        raise ModelListUnavailableError(f"Nothing answers at {base_url}") from exc
+    if response.status_code in (401, 403):
+        raise ModelListUnavailableError(f"{base_url} refused the API key")
+    if response.is_error:
+        raise ModelListUnavailableError(f"{base_url} answered {response.status_code}")
+    try:
         return sorted({str(model["id"]) for model in response.json()["data"]})
-    except (httpx.HTTPError, ValueError, KeyError, TypeError):
-        return []
+    except (ValueError, KeyError, TypeError) as exc:
+        raise ModelListUnavailableError(f"{base_url} didn't answer with a model list") from exc

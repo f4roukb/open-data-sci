@@ -32,7 +32,7 @@ secondary_model: Qwen/Qwen3.5-4B
 
 # ── Server API key ────────────────────────────────────────────────────────────
 # Only for a server started with one (e.g. vLLM's --api-key).  Falls back to
-# OPENDATASCI_LLM_SERVER_API_KEY; your OpenAI key is never sent to the server.
+# OPENDATASCI_LLM_SERVER_API_KEY.
 # llm_server_api_key: ...
 
 # ── Provider credentials & endpoints ──────────────────────────────────────────

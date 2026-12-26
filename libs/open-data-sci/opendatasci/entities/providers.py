@@ -15,6 +15,10 @@ SECONDARY_MAX_TOKENS = 4000
 count their thinking too."""
 
 
+class ModelListUnavailableError(Exception):
+    """A server's models could not be listed; the message says why, for the user."""
+
+
 class Provider(StrEnum):
     ANTHROPIC = auto()
     OPENAI = auto()
@@ -66,7 +70,8 @@ class ProviderSpec:
     # Whether users pick from known models, rather than type what their server has.
     has_catalog: bool = True
     # "module:function" listing the models a server has, called with the values
-    # of ``required_fields`` (defaults filled in); ``[]`` when it can't tell.
+    # of ``required_fields`` (defaults filled in).  Raises ``ModelListUnavailableError``
+    # when the server can't say.
     model_lister: str | None = None
 
 

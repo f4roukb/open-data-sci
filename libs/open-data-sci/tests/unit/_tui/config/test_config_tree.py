@@ -16,7 +16,7 @@ from opendatasci._tui.config.config_tree import (
 )
 from opendatasci._tui.controller import updated_config
 from opendatasci.configs import DESKTOP_SETTINGS, OpenDataSciConfig
-from opendatasci.entities.providers import PROVIDER_SPECS, Provider
+from opendatasci.entities.providers import PROVIDER_SPECS, ModelListUnavailableError, Provider
 
 
 def _options(provider: Provider) -> list[str]:
@@ -295,3 +295,24 @@ class TestServerModelOptions:
         models["value"] = []
         leaf = build_model_leaf("model", "provider")
         assert leaf.options({"provider": "openai_compatible_server"}) == []
+
+    def test_the_reason_comes_with_no_options_when_the_server_cannot_list(
+        self, monkeypatch
+    ) -> None:
+        def unreachable(settings):
+            raise ModelListUnavailableError("Nothing answers at http://localhost:8000/v1")
+
+        monkeypatch.setattr(local_models, "list_openai_compatible_models", unreachable)
+        leaf = build_model_leaf("model", "provider")
+        staged = {"provider": "openai_compatible_server"}
+        assert leaf.options_and_reason(staged) == (
+            [],
+            "Nothing answers at http://localhost:8000/v1",
+        )
+        assert leaf.options(staged) == []
+
+    def test_a_catalog_has_no_reason(self) -> None:
+        options, reason = build_model_leaf("model", "provider").options_and_reason(
+            {"provider": "anthropic"}
+        )
+        assert options and reason is None

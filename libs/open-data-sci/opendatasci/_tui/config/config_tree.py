@@ -16,7 +16,13 @@ from pydantic import SecretStr
 from opendatasci._tui import tips as _tips
 from opendatasci._tui.style import theme as _theme
 from opendatasci.configs import DESKTOP_SETTINGS, OpenDataSciConfig
-from opendatasci.entities.providers import PROVIDER_SPECS, Provider, ProviderSpec, RequiredField
+from opendatasci.entities.providers import (
+    PROVIDER_SPECS,
+    ModelListUnavailableError,
+    Provider,
+    ProviderSpec,
+    RequiredField,
+)
 
 # Staged-value key of a tool's Enabled row: TOOL_FIELD_PREFIX + tool name.
 TOOL_FIELD_PREFIX = "tool:"
@@ -130,11 +136,19 @@ class ConfigLeaf:
         An empty result means "no catalog" — the caller should fall back to
         a free-text input instead of a list.
         """
+        return self.options_and_reason(staged)[0]
+
+    def options_and_reason(self, staged: dict[str, str]) -> tuple[list[ConfigOption], str | None]:
+        """:meth:`options`, and why there are none when they couldn't be had
+        (e.g. a server that doesn't answer), for the user."""
         if self.static_options is not None:
-            return self.static_options
-        if self.options_provider is not None:
-            return self.options_provider(staged)
-        return []
+            return self.static_options, None
+        if self.options_provider is None:
+            return [], None
+        try:
+            return self.options_provider(staged), None
+        except ModelListUnavailableError as exc:
+            return [], str(exc)
 
 
 @dataclass(frozen=True)

@@ -399,7 +399,7 @@ Create `.opendatasci/skills/` in your workspace and add skill folders in the ope
 | `GOOGLE_CLOUD_PROJECT` | GCP project ID (Vertex AI) |
 | `GOOGLE_CLOUD_LOCATION` | Vertex AI region |
 | `OPENDATASCI_LLM_SERVER_BASE_URL` | Custom endpoint (Ollama / OpenAI-compatible server) |
-| `OPENDATASCI_LLM_SERVER_API_KEY` | API key for an `openai_compatible_server` started with one (e.g. vLLM's `--api-key`); your OpenAI key is never sent to it |
+| `OPENDATASCI_LLM_SERVER_API_KEY` | API key for an `openai_compatible_server` started with one (e.g. vLLM's `--api-key`) |
 | `OPENDATASCI_NAME` | Display name for the agent (default: `Sai`) |
 | `OPENDATASCI_MCP_SERVERS` | MCP servers the agent may connect to |
 | `OPENDATASCI_DATABASE_CONNECTIONS` | Databases a desktop agent may query, as JSON `{"name": "sqlalchemy-url"}` |

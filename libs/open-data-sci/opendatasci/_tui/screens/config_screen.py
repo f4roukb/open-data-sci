@@ -962,11 +962,12 @@ class ConfigScreen(ModalScreen[None]):
         assert isinstance(row, _Row)
         self._cursor_by_path[self._path_key()] = event.list_view.index or 0
         leaf = row.node.leaf
-        if (
-            leaf is None
-            or leaf.kind == "mcp_servers"
-            or (leaf.kind == "choice" and leaf.options(self._staged))
-        ):
+        choices, reason = (
+            leaf.options_and_reason(self._staged)
+            if leaf is not None and leaf.kind == "choice"
+            else ([], None)
+        )
+        if leaf is None or leaf.kind == "mcp_servers" or choices:
             self._path.append(row.node)
             await self._render_level()
         elif leaf.kind == "toggle":
@@ -975,6 +976,9 @@ class ConfigScreen(ModalScreen[None]):
             row.show(self._child_label(row.node))
         else:
             await self._start_edit(row, leaf)
+            if reason is not None:
+                self._error = f"{reason}, so type it in"
+                self._breadcrumb_text()
 
     async def _start_edit(self, row: _Row, leaf: ConfigLeaf) -> None:
         """Edit *row*'s value in the row itself."""

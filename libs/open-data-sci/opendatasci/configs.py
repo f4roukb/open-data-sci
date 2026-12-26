@@ -184,9 +184,7 @@ class OpenDataSciConfig(_Settings):
                            ``http://localhost:8000/v1`` respectively when
                            not set.
         llm_server_api_key: API key for an OpenAI-compatible server started
-                           with one (e.g. vLLM's ``--api-key``).  Optional;
-                           never taken from ``openai_api_key``, so an OpenAI
-                           key is not sent to a self-hosted server.
+                           with one (e.g. vLLM's ``--api-key``).  Optional.
         name:            Display name of the agent.  Defaults to ``"Sai"``.
         skills_directory: Path to a directory of custom skills in the
                          Agent Skills format, one ``<name>/SKILL.md`` folder

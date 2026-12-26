@@ -57,8 +57,7 @@ export OPENDATASCI_LLM_SERVER_BASE_URL=http://localhost:9000/v1   # non-default 
 ```
 
 If you started the server with an API key (`vllm serve ... --api-key <key>`), set
-`OPENDATASCI_LLM_SERVER_API_KEY` to it. Your `OPENAI_API_KEY` is never sent to the
-server.
+`OPENDATASCI_LLM_SERVER_API_KEY` to it.
 
 Without a config file, the first-run wizard asks for the server URL and its
 optional API key, then offers the models the server lists. `/config` → Providers →

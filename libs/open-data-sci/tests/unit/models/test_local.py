@@ -8,7 +8,7 @@ import pytest
 
 import opendatasci.models.local as local_module
 from opendatasci.configs import OpenDataSciConfig
-from opendatasci.entities.providers import SECONDARY_MAX_TOKENS
+from opendatasci.entities.providers import SECONDARY_MAX_TOKENS, ModelListUnavailableError
 from opendatasci.models.local import (
     create_ollama_model,
     create_openai_compatible_model,
@@ -232,17 +232,30 @@ class TestListOpenAICompatibleModels:
         )
         assert calls[0]["headers"]["Authorization"] == "Bearer tok"
 
+    def test_a_server_listing_nothing_gives_nothing(self, get) -> None:
+        _, response = get
+        response["value"] = httpx.Response(200, json={"data": []})
+        assert list_openai_compatible_models({"llm_server_base_url": "http://box/v1"}) == []
+
     @pytest.mark.parametrize(
-        "outcome",
+        ("outcome", "reason"),
         [
-            httpx.ConnectError("refused"),
-            httpx.Response(401, json={"error": "unauthorized"}),
-            httpx.Response(200, text="not json"),
-            httpx.Response(200, json={"unexpected": True}),
-            httpx.Response(200, json={"data": [{"name": "no id"}]}),
+            (httpx.ConnectError("refused"), "Nothing answers at http://box/v1"),
+            (httpx.ReadTimeout("slow"), "http://box/v1 didn't answer within 3 seconds"),
+            (httpx.Response(401, json={}), "http://box/v1 refused the API key"),
+            (httpx.Response(403, json={}), "http://box/v1 refused the API key"),
+            (httpx.Response(404, json={}), "http://box/v1 answered 404"),
+            (httpx.Response(200, text="not json"), "http://box/v1 didn't answer with a model list"),
+            (httpx.Response(200, json={"x": 1}), "http://box/v1 didn't answer with a model list"),
+            (
+                httpx.Response(200, json={"data": [{"name": "no id"}]}),
+                "http://box/v1 didn't answer with a model list",
+            ),
         ],
     )
-    def test_nothing_when_the_server_cannot_say(self, get, outcome) -> None:
+    def test_says_why_when_the_server_cannot_say(self, get, outcome, reason) -> None:
         _, response = get
         response["value"] = outcome
-        assert list_openai_compatible_models({"llm_server_base_url": "http://box/v1"}) == []
+        with pytest.raises(ModelListUnavailableError) as raised:
+            list_openai_compatible_models({"llm_server_base_url": "http://box/v1"})
+        assert str(raised.value) == reason
