@@ -119,6 +119,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A message, skill or screenshot reaching the agent during a turn no longer makes it skip compacting a too long turn at that step.
 - TUI: an answered approval shrinks to the command and "✓ Approved" or "✗ Declined", and the header counts the background tasks running.
 - `/resume` also shows the agent's updates of an unfinished turn (`Transcript`'s last `agent_response`), and "Waiting for you" when it is paused on you.
+- Quitting while the agent works keeps the unfinished turn, so `/resume` shows it; it used to be lost. Checkpointers can register the types a conversation contains (`opendatasci.agents.states.STATE_TYPES`), as the desktop one does, since LangGraph will refuse to load unregistered ones.
 - TUI: workers started in the background are no longer shown as done as soon as they start, the live line says why the agent starts working by itself (background work, or a message from another agent), and an overloaded provider or a rate limit is explained, with what to do next.
 - The agent's messages no longer include raw JSON such as `{"description": …, "has_negative_impact": …}`: what the secondary model writes for OpenDataSci itself (command assessments, conversation summaries) stays out of the agent's stream.
 - The message box wraps long text and grows to show it, up to half the screen, instead of scrolling it sideways. Up and Down move through the wrapped text before browsing the history.

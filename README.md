@@ -30,7 +30,7 @@ opendatasci data.csv
 A setup wizard handles the rest. For another provider, see [Extras](libs/open-data-sci/README.md#extras).
 
 <div align="center">
-  <img src="resources/demo/run-open-data-sci-fast.gif" alt="OpenDataSci demo" width="95%" />
+  <img src="resources/demo/opendatasci.webp" alt="OpenDataSci demo" width="95%" />
 </div>
 
 ---
