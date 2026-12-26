@@ -3,7 +3,7 @@ its SQLite checkpoints on disk, and a scripted LLM."""
 
 import asyncio
 from collections.abc import AsyncIterator, Sequence
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -16,9 +16,10 @@ from opendatasci.agents.desktop_sessions import (
     list_desktop_conversations,
     open_desktop_checkpointer,
 )
+from opendatasci.agents.interrupts import ApprovalRequest, ask_user
 from opendatasci.context.desktop import DesktopContextStore
 from opendatasci.skills.desktop import DesktopSkillStore
-from opendatasci.streaming import InputRequiredEvent, ResponseEvent
+from opendatasci.streaming import ApprovalRequiredEvent, InputRequiredEvent, ResponseEvent
 from opendatasci.tasks.desktop import DesktopBackgroundTaskDetailsStore
 from opendatasci.tasks.manager import BackgroundTaskManager
 from opendatasci.tools.user_interaction import AskUserMcqTool
@@ -154,3 +155,56 @@ async def test_a_turn_stopped_in_a_tool_is_remembered(
     if restarted:
         async with _desktop_agent(workspace, mock_sandbox, after, [train]) as agent:
             await carry_on(agent)
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+async def test_each_approval_of_a_step_reaches_its_own_tool(
+    workspace: Path, mock_sandbox: object, restarted: bool
+) -> None:
+    ran: list[str] = []
+    # The second tool asks before the first the second time around, as an
+    # approval first has a model describe the command, which takes a while or not.
+    delays = {"delete_a": iter([0.0, 0.05, 0.05]), "delete_b": iter([0.05, 0.0, 0.0])}
+
+    def guarded(name: str) -> BaseTool:
+        async def run(summary: str) -> str:
+            """Delete something."""
+            await asyncio.sleep(next(delays[name]))
+            if not ask_user(ApprovalRequest(command=name, description=name)):
+                return "declined"
+            ran.append(name)
+            return "deleted"
+
+        return tool(name)(run)
+
+    @tool
+    async def install(summary: str) -> str:
+        """Install something."""
+        ran.append("install")
+        return "installed"
+
+    tools = [install, guarded("delete_a"), guarded("delete_b")]
+    step = AIMessage(
+        content="",
+        tool_calls=[{"name": t.name, "args": {"summary": t.name}, "id": t.name} for t in tools],
+    )
+
+    async with AsyncExitStack() as stack:
+        agent = await stack.enter_async_context(
+            _desktop_agent(workspace, mock_sandbox, [step, AIMessage(content="done")], tools)
+        )
+        events = await _events(agent.astream(Invocation.from_text("clean up")))
+        assert events[-1] == ApprovalRequiredEvent(command="delete_a", description="delete_a")
+
+        events = await _events(agent.resume_with_approval(True))
+        assert events[-1] == ApprovalRequiredEvent(command="delete_b", description="delete_b")
+        assert ran == ["install", "delete_a"]
+
+        if restarted:
+            await stack.aclose()
+            agent = await stack.enter_async_context(
+                _desktop_agent(workspace, mock_sandbox, [AIMessage(content="done")], tools)
+            )
+        events = await _events(agent.resume_with_approval(False))
+        assert events[-1] == ResponseEvent(content="done")
+        assert ran == ["install", "delete_a"]

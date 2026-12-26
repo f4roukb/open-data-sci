@@ -220,7 +220,11 @@ Switching provider or model from `/config` rebuilds the agent in the background,
 
 Each conversation is saved in the session's temporary folder whenever the agent answers or asks you something, so `/resume` can pick it up after you quit, even if the agent was waiting on your answer. The list covers the workspace's conversations since the machine last restarted; resuming one copies it, and the original stays as it was.
 
-Sending a message while the agent is still working doesn't reject it — it's pinned above the input box as a queued message and run automatically, in order, once the agent finishes (unless the agent is waiting on your answer to a question). Use `/cancel-message` or `/cancel-all-messages` to discard queued messages instead of waiting for them to run.
+Sending a message while the agent is starting, working or waiting for your approval doesn't reject it — it's pinned above the input box, in grey, and sent once the agent is free (while it asks you a question, what you type is the answer, except a message you had already started). Use `/cancel-message` or `/cancel-all-messages` to discard queued messages instead of waiting for them to run.
+
+Stopping the agent (`Escape`) keeps what it was asked and what it did so far, so you can carry on from there; messages you had queued are then sent at once.
+
+When the agent asks for approval, it shows the command. **No** is preselected; press `↑` then `Enter` to approve. If you're in the middle of typing, the keyboard stays with your message until you press `Tab` or send it.
 
 To say what the agent should do *after* it has finished, use `/when-done`: the message waits until the agent has given its final answer, after anything else queued and any background-task updates, even if the agent asks you something first. Several `/when-done` messages run one after the other, each once the agent has answered the previous one. If a turn ends in an error or you stop it, they wait for the next answer.
 

@@ -15,7 +15,6 @@ def _make_mock_agent() -> MagicMock:
     agent = MagicMock()
     agent.clear_chat_history = AsyncMock()
     agent.compact_chat_history = AsyncMock(return_value="(no conversation to compact)")
-    agent.rewind_turn = AsyncMock()
 
     return agent
 
@@ -146,18 +145,6 @@ class TestOpenDataSciServiceClearContext:
         svc, agent = _make_service()
         await svc.clear_context()
         agent.clear_chat_history.assert_awaited_once()
-
-
-# ---------------------------------------------------------------------------
-# rewind_turn
-# ---------------------------------------------------------------------------
-
-
-class TestOpenDataSciServiceRewindTurn:
-    async def test_rewind_turn_delegates_to_agent(self) -> None:
-        svc, agent = _make_service()
-        await svc.rewind_turn()
-        agent.rewind_turn.assert_awaited_once()
 
 
 # ---------------------------------------------------------------------------

@@ -1,8 +1,6 @@
 """Unit tests for opendatasci._tui.chat.widgets — pure logic only (no Textual app context)."""
 
 import asyncio
-import time
-from collections.abc import Callable
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 import pytest
@@ -11,8 +9,10 @@ from textual import events as textual_events
 from textual.widgets import Markdown as TUIMarkdown
 from textual.widgets import Static
 
+from opendatasci._tui.chat.file_refs import _build_user_display, _FileRef
 from opendatasci._tui.chat.models import SPINNER, SPINNER_INTERVAL
 from opendatasci._tui.chat.widgets import (
+    ActivityLine,
     AppHeader,
     AttachmentBar,
     ChatPane,
@@ -23,14 +23,13 @@ from opendatasci._tui.chat.widgets import (
     MessagesContainer,
     PendingMessageBubble,
     PendingMessagePanel,
-    ProgressIndicator,
     SmartInput,
-    ThinkingBlock,
     ToolCallBlock,
     TurnStatusBar,
     WorkspacePanel,
     _InputHistory,
     _scroll_is_at_bottom,
+    format_duration,
 )
 
 # ---------------------------------------------------------------------------
@@ -114,33 +113,12 @@ class TestCommandHighlighter:
         assert t._spans == []
 
 
-# ---------------------------------------------------------------------------
-# TurnStatusBar._fmt
-# ---------------------------------------------------------------------------
-
-
-class TestTurnStatusBarFmt:
-    """Test time formatting without instantiating the full Textual widget."""
-
-    @pytest.fixture
-    def fmt(self) -> Callable[[int], str]:
-        bar = TurnStatusBar.__new__(TurnStatusBar)
-        return bar._fmt
-
-    def test_sub_minute_shows_seconds(self, fmt) -> None:
-        assert fmt(30) == "30s"
-
-    def test_zero_seconds(self, fmt) -> None:
-        assert fmt(0) == "0s"
-
-    def test_exact_minute_no_seconds(self, fmt) -> None:
-        assert fmt(60) == "1min"
-
-    def test_over_minute_shows_minutes_and_seconds(self, fmt) -> None:
-        assert fmt(90) == "1min 30s"
-
-    def test_two_minutes(self, fmt) -> None:
-        assert fmt(120) == "2min"
+@pytest.mark.parametrize(
+    ("seconds", "text"),
+    [(0, "0s"), (30, "30s"), (60, "1min"), (90, "1min 30s"), (120, "2min")],
+)
+def test_format_duration(seconds: int, text: str) -> None:
+    assert format_duration(seconds) == text
 
 
 # ---------------------------------------------------------------------------
@@ -221,81 +199,6 @@ class TestTurnStatusBarContextSuffix:
 
 
 # ---------------------------------------------------------------------------
-# TurnStatusBar.update_context
-# ---------------------------------------------------------------------------
-
-
-class TestTurnStatusBarUpdateContext:
-    """Test update_context without a Textual event loop."""
-
-    def _bar(self) -> TurnStatusBar:
-        t = TurnStatusBar.__new__(TurnStatusBar)
-        t._stopped = False
-        t._mounted = True
-        t._start = 0.0
-        t._interval = None
-        t._context_tokens = None
-        t._cached_tokens = None
-        return t
-
-    def test_update_context_sets_values(self) -> None:
-        t = self._bar()
-        t.update = MagicMock()
-        t.update_context(6500, 2925)
-        assert t._context_tokens == 6500
-        assert t._cached_tokens == 2925
-
-    def test_update_context_triggers_redraw(self) -> None:
-        t = self._bar()
-        t.update = MagicMock()
-        t.update_context(6500, 2925)
-        t.update.assert_called_once()
-        rendered = t.update.call_args[0][0]
-        assert "Context:" in rendered
-        assert "(45.0% cached)" in rendered
-
-    def test_update_context_clamps_cached_over_context(self) -> None:
-        # Reproduces the Anthropic streaming case where langchain_anthropic
-        # sums usage across message_start/message_delta chunks, so cache_read
-        # can come back larger than input+output tokens for the same call.
-        t = self._bar()
-        t.update = MagicMock()
-        t.update_context(70, 9000)
-        rendered = t.update.call_args[0][0]
-        assert "(99.9% cached)" in rendered
-
-    def test_update_context_none_cached_renders_without_parens(self) -> None:
-        # None means the API doesn't provide cache metrics
-        t = self._bar()
-        t.update = MagicMock()
-        t.update_context(4000, None)
-        rendered = t.update.call_args[0][0]
-        assert "Context: 4.0k" in rendered
-        assert "cached" not in rendered
-
-    def test_update_context_none_tokens_hides_context_size(self) -> None:
-        t = self._bar()
-        t.update = MagicMock()
-        t.update_context(None, None)
-        rendered = t.update.call_args[0][0]
-        assert "Context size" not in rendered
-
-    def test_update_context_noop_when_stopped(self) -> None:
-        t = self._bar()
-        t._stopped = True
-        t.update = MagicMock()
-        t.update_context(6500, None)
-        t.update.assert_not_called()
-
-    def test_update_context_noop_when_not_mounted(self) -> None:
-        t = self._bar()
-        t._mounted = False
-        t.update = MagicMock()
-        t.update_context(6500, None)
-        t.update.assert_not_called()
-
-
-# ---------------------------------------------------------------------------
 # ToolCallBlock — state machine (no DOM)
 # ---------------------------------------------------------------------------
 
@@ -310,16 +213,15 @@ def _make_block(
 
 
 class TestToolCallBlockState:
-    def test_is_running_true_initially(self) -> None:
+    def test_is_not_done_initially(self) -> None:
         block = _make_block()
-        assert block.is_running() is True
+        assert block._done is False
 
-    def test_set_done_marks_not_running(self) -> None:
+    def test_set_done_marks_done(self) -> None:
         block = _make_block()
         with patch.object(block, "_refresh"):
             block.set_done()
         assert block._done is True
-        assert block.is_running() is False
 
     def test_upgrade_updates_label_and_summary(self) -> None:
         block = _make_block(label="old", summary="")
@@ -441,10 +343,10 @@ class TestToolCallBlockMarkup:
         markup = block._task_status_markup("worker", "error")
         assert "✗" in markup
 
-    def test_task_status_markup_done_no_checkmark(self) -> None:
+    def test_task_status_markup_done_contains_checkmark(self) -> None:
         block = _make_block()
         markup = block._task_status_markup("worker", "done")
-        assert "✓" not in markup
+        assert "✓" in markup
         assert "worker" in markup
         assert "[bold" in markup  # still styled
 
@@ -644,12 +546,13 @@ class TestToolCallBlockCommunicationOnly:
         lines = self._rendered_lines(block)
         assert lines == ["Checking dataset notes."]
 
-    def test_error_shows_x_glyph_on_narration(self) -> None:
+    def test_a_failure_is_named_below_the_narration(self) -> None:
         block = _make_block(communication="Checking dataset notes.", label="", summary="")
-        block._done = True
-        block._error = True
+        with patch.object(block, "_refresh"):
+            block.upgrade("Reading notes", "")
+            block.set_error()
         lines = self._rendered_lines(block)
-        assert lines == ["✗ Checking dataset notes."]
+        assert lines == ["Checking dataset notes.", "", "✗ Reading notes: failed"]
 
     def test_upgrade_to_real_label_restores_two_part_layout(self) -> None:
         block = _make_block(communication="Checking dataset notes.", label="", summary="")
@@ -682,14 +585,14 @@ class TestBlocksHaveContentWhenCreated:
         block = ToolCallBlock("Checking dataset notes.", "", "")
         assert "Checking dataset notes." in str(block.content)
 
-    def test_a_thinking_block_starts_with_its_label(self) -> None:
-        assert "Thinking" in str(ThinkingBlock().content)
+    def test_an_activity_line_starts_with_its_label(self) -> None:
+        assert "Thinking" in str(ActivityLine("Thinking").content)
 
 
 class TestToolCallBlockWorkerRowRendering:
     """Worker block renders a subtree:
 
-        Parallelizing
+        2 workers
           └─ ⣾ Worker 1 — …
           └─ ⣾ Worker 2 — …
 
@@ -710,8 +613,8 @@ class TestToolCallBlockWorkerRowRendering:
         block = _make_block(communication="", task_summaries=["w1"])
         lines = self._rendered_lines(block)
         # While workers run, the spinner is prepended to the header by
-        # _status_markup; expected layout is "{spin} Parallelizing".
-        assert "Parallelizing" in lines[0]
+        # _status_markup; expected layout is "{spin} 1 worker".
+        assert "1 worker" in lines[0]
         assert not lines[0].rstrip().endswith(":")
 
     def test_header_done_state_has_no_trailing_colon(self) -> None:
@@ -719,7 +622,7 @@ class TestToolCallBlockWorkerRowRendering:
         block._task_statuses[0] = "done"
         lines = self._rendered_lines(block)
         # All workers terminal → header rendered in the done style (no spinner).
-        assert lines[0] == "Parallelizing"
+        assert lines[0] == "1 worker"
 
     def test_running_worker_row_has_indented_tree_prefix_before_spinner(self) -> None:
         block = _make_block(communication="", task_summaries=["w1"])
@@ -731,8 +634,8 @@ class TestToolCallBlockWorkerRowRendering:
         block = _make_block(communication="", task_summaries=["w1"])
         block._task_statuses[0] = "done"
         lines = self._rendered_lines(block)
-        # No spinner in done state — prefix still leads, then the row text.
-        assert lines[1] == f"{self.WORKER_UPDATE_BRANCH}Worker 1 — w1"
+        # A tick in done state — prefix still leads, then the row text.
+        assert lines[1] == f"{self.WORKER_UPDATE_BRANCH}✓ Worker 1 — w1"
 
     def test_error_worker_row_preserves_tree_prefix_before_x_glyph(self) -> None:
         block = _make_block(communication="", task_summaries=["w1"])
@@ -768,14 +671,10 @@ def _make_bubble(role: str, content: str = "") -> MessageBubble:
 # ---------------------------------------------------------------------------
 
 
-def _make_prompt(description: str = "Run script", heads_up: str = "") -> CommandApprovalPrompt:
-    """Instantiate CommandApprovalPrompt bypassing Textual Widget.__init__."""
-    prompt = CommandApprovalPrompt.__new__(CommandApprovalPrompt)
-    prompt._description = description
-    prompt._heads_up = heads_up
-    prompt._selected = 0
-    prompt._resolved = False
-    return prompt
+def _make_prompt(
+    description: str = "Run script", heads_up: str = "", command: str = "python run.py"
+) -> CommandApprovalPrompt:
+    return CommandApprovalPrompt(command, description, heads_up)
 
 
 def _prompt_rendered_lines(prompt: CommandApprovalPrompt) -> list[str]:
@@ -790,19 +689,20 @@ def _prompt_rendered_lines(prompt: CommandApprovalPrompt) -> list[str]:
 
 
 class TestCommandApprovalPromptRefreshContent:
-    """Compact layout: header+description share a line, no blank-line padding.
+    """Compact layout: the command first, no blank-line padding.
 
     Unresolved:              Resolved:
+        <command>                               <command>
         Approval required — <description>      Approval required — <description>
         <heads_up>                              <heads_up>
-        ▸ Yes                                   ✓ Yes
-          No
+          Yes                                   ✓ Yes
+        ▸ No
         ↑↓ select  Enter confirm  Esc decline
     """
 
-    def test_header_and_description_share_first_line(self) -> None:
+    def test_the_command_then_what_it_does(self) -> None:
         lines = _prompt_rendered_lines(_make_prompt(description="Deletes temporary files"))
-        assert lines[0] == "Approval required — Deletes temporary files"
+        assert lines[:2] == ["python run.py", "Approval required — Deletes temporary files"]
 
     def test_no_blank_lines_in_unresolved_layout(self) -> None:
         lines = _prompt_rendered_lines(_make_prompt(heads_up="Files are gone for good"))
@@ -816,8 +716,14 @@ class TestCommandApprovalPromptRefreshContent:
     def test_heads_up_omitted_when_empty(self) -> None:
         lines = _prompt_rendered_lines(_make_prompt(heads_up=""))
         assert not any("⚠" in line for line in lines)
-        # Header line, then straight to Yes/No — no empty heads-up line either.
-        assert lines[1].strip().lstrip("▸").strip() in ("Yes", "No")
+        # Header line, the command, then Yes/No — no empty heads-up line either.
+        assert lines == [
+            "python run.py",
+            "Approval required — Run script",
+            "  Yes",
+            "▸ No",
+            "Tab to answer",
+        ]
 
     def test_selected_option_marked_with_arrow(self) -> None:
         prompt = _make_prompt()
@@ -831,9 +737,13 @@ class TestCommandApprovalPromptRefreshContent:
         lines = _prompt_rendered_lines(prompt)
         assert any(line.startswith("▸ No") for line in lines)
 
-    def test_hint_line_present_while_unresolved(self) -> None:
-        lines = _prompt_rendered_lines(_make_prompt())
-        assert any("Enter confirm" in line for line in lines)
+    def test_a_long_command_is_whole_until_answered_then_cut(self) -> None:
+        steps = [f"step{i}()" for i in range(13)]
+        prompt = _make_prompt(command="\n".join(steps))
+        assert _prompt_rendered_lines(prompt)[:13] == steps
+
+        prompt._resolved = True
+        assert _prompt_rendered_lines(prompt)[:11] == [*steps[:10], "… 3 more lines"]
 
     def test_resolved_yes_shows_only_check_marked_choice(self) -> None:
         prompt = _make_prompt()
@@ -844,12 +754,12 @@ class TestCommandApprovalPromptRefreshContent:
         assert not any("No" in line for line in lines)
         assert not any("Enter confirm" in line for line in lines)
 
-    def test_resolved_layout_has_exactly_two_lines_without_heads_up(self) -> None:
+    def test_resolved_layout_without_heads_up(self) -> None:
         prompt = _make_prompt(description="Do the thing")
         prompt._selected = 0
         prompt._resolved = True
         lines = _prompt_rendered_lines(prompt)
-        assert lines == ["Approval required — Do the thing", "✓ Yes"]
+        assert lines == ["python run.py", "Approval required — Do the thing", "✓ Yes"]
 
     def test_no_emoji_anywhere_in_output(self) -> None:
         lines = _prompt_rendered_lines(
@@ -1119,121 +1029,6 @@ class TestMessageBubbleFinish:
         with patch.object(bubble, "_refresh_content") as refresh:
             await bubble.finish()
         refresh.assert_called_once()
-
-
-# ---------------------------------------------------------------------------
-# ThinkingBlock
-# ---------------------------------------------------------------------------
-
-
-class TestThinkingBlock:
-    def _make_block(self) -> ThinkingBlock:
-        block = ThinkingBlock()
-        block.update = MagicMock()  # type: ignore[assignment]
-        return block
-
-    def test_finish_stops_spin_timer(self) -> None:
-        block = self._make_block()
-        timer = MagicMock()
-        block._spin_timer = timer
-        block.finish("Thought for 3s")
-        timer.stop.assert_called_once()
-        assert block._spin_timer is None
-
-    def test_finish_noop_when_timer_already_none(self) -> None:
-        block = self._make_block()
-        block._spin_timer = None
-        block.finish("Thought for 0s")  # must not raise
-
-    def test_finish_updates_display_with_summary(self) -> None:
-        block = self._make_block()
-        block._spin_timer = None
-        block.finish("Thought for 5s")
-        rendered: Text = block.update.call_args[0][0]
-        assert "Thought for 5s" in rendered.plain
-
-    def test_finish_uses_text_muted_color(self) -> None:
-        from opendatasci._tui.style import theme as _theme
-
-        block = self._make_block()
-        block._spin_timer = None
-        block.finish("Thought for 2s")
-        rendered: Text = block.update.call_args[0][0]
-        muted_color = _theme.active["text_muted"]
-        assert any(muted_color in str(span.style) for span in rendered._spans)
-
-    def test_finish_does_not_remove_widget(self) -> None:
-        block = self._make_block()
-        block.remove = MagicMock()  # type: ignore[assignment]
-        block._spin_timer = None
-        block.finish("Thought for 1s")
-        block.remove.assert_not_called()
-
-    def test_on_mount_uses_shared_spinner_interval(self) -> None:
-        # Must use the same SPINNER_INTERVAL as ToolCallBlock, not a private
-        # literal, so the two "in progress" indicators never drift apart again.
-        block = self._make_block()
-        block.set_interval = MagicMock(return_value=MagicMock())  # type: ignore[assignment]
-        block.on_mount()
-        block.set_interval.assert_called_once_with(SPINNER_INTERVAL, block._tick)
-
-    def test_tick_cycles_through_shared_spinner_frames(self) -> None:
-        block = self._make_block()
-        assert block._spin_idx == 0
-        block._tick()
-        assert block._spin_idx == 1
-        rendered: Text = block.update.call_args[0][0]
-        assert rendered.plain.startswith(f"{SPINNER[1]} Thinking")
-
-    def test_tick_wraps_around_after_last_frame(self) -> None:
-        block = self._make_block()
-        block._spin_idx = len(SPINNER) - 1
-        block._tick()
-        assert block._spin_idx == 0
-
-    def test_display_has_no_emoji(self) -> None:
-        block = self._make_block()
-        block._update_display()
-        rendered: Text = block.update.call_args[0][0]
-        assert "💭" not in rendered.plain
-        assert rendered.plain == f"{SPINNER[0]} Thinking"
-
-
-# ---------------------------------------------------------------------------
-# ProgressIndicator
-# ---------------------------------------------------------------------------
-
-
-class TestProgressIndicator:
-    def _make(self) -> ProgressIndicator:
-        indicator = ProgressIndicator("Compacting")
-        indicator.update = MagicMock()  # type: ignore[assignment]
-        return indicator
-
-    def test_starts_with_one_dot(self) -> None:
-        assert str(ProgressIndicator("Compacting").content).endswith("Compacting.")
-
-    def test_dots_cycle_one_two_three(self) -> None:
-        indicator = self._make()
-        seen = []
-        for _ in range(4):
-            indicator._tick()
-            seen.append(indicator.update.call_args[0][0].plain)
-        assert seen == ["Compacting..", "Compacting...", "Compacting.", "Compacting.."]
-
-    def test_uses_text_muted_color(self) -> None:
-        from opendatasci._tui.style import theme as _theme
-
-        indicator = self._make()
-        indicator._tick()
-        rendered: Text = indicator.update.call_args[0][0]
-        assert any(_theme.active["text_muted"] in str(span.style) for span in rendered._spans)
-
-    def test_dismiss_removes_it(self) -> None:
-        indicator = self._make()
-        indicator.remove = MagicMock()  # type: ignore[assignment]
-        indicator.dismiss()
-        indicator.remove.assert_called_once()
 
 
 class TestPendingMessageBubbleColors:
@@ -1806,39 +1601,14 @@ class TestWorkspacePanelNavigation:
 
 
 # ---------------------------------------------------------------------------
-# PendingMessageBubble — on_mount markup
+# PendingMessageBubble
 # ---------------------------------------------------------------------------
 
 
-class TestPendingMessageBubbleMount:
-    def test_on_mount_calls_update(self) -> None:
-        bubble = PendingMessageBubble("my pending query")
-        bubble.update = MagicMock()
-        bubble.on_mount()
-        bubble.update.assert_called_once()
-
-    def test_on_mount_renders_bare_text(self) -> None:
-        # No "Queued" label: the grey border/background already
-        # signals queued state, so the text is shown as-is.
-        bubble = PendingMessageBubble("my pending query")
-        bubble.update = MagicMock()
-        bubble.on_mount()
-        rendered: Text = bubble.update.call_args[0][0]
-        assert rendered.plain == "my pending query"
-
-    def test_on_mount_includes_message_text(self) -> None:
-        bubble = PendingMessageBubble("analyse this dataset")
-        bubble.update = MagicMock()
-        bubble.on_mount()
-        rendered: Text = bubble.update.call_args[0][0]
-        assert "analyse this dataset" in rendered.plain
-
-    def test_on_mount_renders_no_emoji(self) -> None:
-        bubble = PendingMessageBubble("query")
-        bubble.update = MagicMock()
-        bubble.on_mount()
-        rendered: Text = bubble.update.call_args[0][0]
-        assert "⏳" not in rendered.plain
+class TestPendingMessageBubble:
+    def test_it_reads_like_the_message_will_once_sent(self) -> None:
+        display = _build_user_display("compare [a] and b", [_FileRef("sales.csv")])
+        assert str(PendingMessageBubble(display).content) == "[sales.csv]\ncompare [a] and b"
 
 
 # ---------------------------------------------------------------------------
@@ -1878,117 +1648,6 @@ class TestPendingMessagePanelAddPending:
             result = panel.add_pending("msg")
 
         assert result is sentinel
-
-
-# ---------------------------------------------------------------------------
-# TurnStatusBar.stop — time label and interval teardown
-# ---------------------------------------------------------------------------
-
-
-class TestTurnStatusBarStop:
-    def _bar(self) -> TurnStatusBar:
-        t = TurnStatusBar.__new__(TurnStatusBar)
-        t._stopped = False
-        t._mounted = True
-        t._start = time.monotonic()
-        t._interval = MagicMock()
-        t._context_tokens = None
-        t._cached_tokens = None
-        return t
-
-    def test_stop_sets_stopped_flag(self) -> None:
-        t = self._bar()
-        t.update = MagicMock()
-        t.stop()
-        assert t._stopped is True
-
-    def test_stop_calls_interval_stop(self) -> None:
-        t = self._bar()
-        t.update = MagicMock()
-        t.stop()
-        t._interval.stop.assert_called_once()
-
-    def test_stop_updates_label_to_scienced_for(self) -> None:
-        t = self._bar()
-        t.update = MagicMock()
-        t.stop()
-        rendered: str = t.update.call_args[0][0]
-        assert "Scienced for" in rendered
-
-    def test_stop_noop_when_already_stopped(self) -> None:
-        t = self._bar()
-        t._stopped = True
-        t.update = MagicMock()
-        t.stop()
-        t.update.assert_not_called()
-        t._interval.stop.assert_not_called()
-
-    def test_stop_noop_when_not_mounted(self) -> None:
-        t = self._bar()
-        t._mounted = False
-        t.update = MagicMock()
-        t.stop()
-        t.update.assert_not_called()
-
-    def test_stop_with_context_tokens_includes_context_in_label(self) -> None:
-        t = self._bar()
-        t._context_tokens = 5000
-        t.update = MagicMock()
-        t.stop()
-        rendered: str = t.update.call_args[0][0]
-        assert "Context:" in rendered
-
-    def test_stop_interval_none_does_not_raise(self) -> None:
-        t = self._bar()
-        t._interval = None
-        t.update = MagicMock()
-        t.stop()  # must not raise
-
-
-# ---------------------------------------------------------------------------
-# TurnStatusBar.on_unmount — prevents double-stop
-# ---------------------------------------------------------------------------
-
-
-class TestTurnStatusBarOnUnmount:
-    def test_on_unmount_stops_interval_when_mounted_and_not_yet_stopped(self) -> None:
-        t = TurnStatusBar.__new__(TurnStatusBar)
-        t._mounted = True
-        t._stopped = False
-        t._interval = MagicMock()
-        t.on_unmount()
-        assert t._stopped is True
-        t._interval.stop.assert_called_once()
-
-    def test_on_unmount_noop_when_already_stopped(self) -> None:
-        t = TurnStatusBar.__new__(TurnStatusBar)
-        t._mounted = True
-        t._stopped = True
-        t._interval = MagicMock()
-        t.on_unmount()
-        t._interval.stop.assert_not_called()
-
-    def test_on_unmount_noop_when_never_mounted(self) -> None:
-        t = TurnStatusBar.__new__(TurnStatusBar)
-        t._mounted = False
-        t._stopped = False
-        t._interval = MagicMock()
-        t.on_unmount()
-        t._interval.stop.assert_not_called()
-
-    def test_on_unmount_after_stop_is_idempotent(self) -> None:
-        t = TurnStatusBar.__new__(TurnStatusBar)
-        t._mounted = True
-        t._stopped = False
-        t._start = time.monotonic()
-        t._interval = MagicMock()
-        t._context_tokens = None
-        t._cached_tokens = None
-        t.update = MagicMock()
-        t.stop()  # first stop
-        t._interval.reset_mock()
-        t.on_unmount()  # unmount must not double-stop
-        t._interval.stop.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

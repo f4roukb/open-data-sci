@@ -21,15 +21,14 @@ from opendatasci._tui import tips as _tips
 from opendatasci._tui.adapter import SubmitAction
 from opendatasci._tui.chat.path_links import reveal_in_file_manager
 from opendatasci._tui.chat.widgets import (
+    ActivityLine,
     AppHeader,
     ChatPane,
     CommandApprovalPrompt,
     CompletionPopup,
     MessageBubble,
     PendingMessageBubble,
-    ProgressIndicator,
     SmartInput,
-    ThinkingBlock,
     TipsBar,
     ToolCallBlock,
     TurnStatusBar,
@@ -379,11 +378,8 @@ class OpenDataSciApp(App[None]):
     def add_task_block(self, communication: str, task_summaries: list[str]) -> ToolCallBlock:
         return self.query_one(ChatPane).add_task_block(communication, task_summaries)
 
-    def add_thinking_block(self) -> ThinkingBlock:
-        return self.query_one(ChatPane).add_thinking_block()
-
-    def add_progress_indicator(self, label: str) -> ProgressIndicator:
-        return self.query_one(ChatPane).add_progress_indicator(label)
+    def add_activity(self, label: str) -> ActivityLine:
+        return self.query_one(ChatPane).add_activity(label)
 
     def clear_messages(self) -> None:
         self.query_one(ChatPane).clear_messages()
@@ -416,8 +412,8 @@ class OpenDataSciApp(App[None]):
     def show_workspace_panel(self, files: list[str]) -> None:
         self.query_one(ChatPane).show_workspace_panel(files)
 
-    def show_approval_prompt(self, description: str, heads_up: str) -> None:
-        self.query_one(ChatPane).show_approval_prompt(description, heads_up)
+    def show_approval_prompt(self, command: str, description: str, heads_up: str) -> None:
+        self.query_one(ChatPane).show_approval_prompt(command, description, heads_up)
 
     def show_attachment(self, label: str) -> None:
         self.query_one(ChatPane).show_attachment(label)
@@ -519,8 +515,12 @@ class OpenDataSciApp(App[None]):
             self._run_agent(query)
         elif action is SubmitAction.RESUME_INPUT:
             self._resume_with_input(query)
+        elif action is SubmitAction.COMPACT:
+            self._compact(query)
         elif action is SubmitAction.QUIT:
             self.exit()
+        elif self._controller.awaiting_approval:
+            self.query_one(ChatPane).focus_approval_prompt()
 
     @on(CommandApprovalPrompt.Decision)
     async def on_approval_decision(self, event: CommandApprovalPrompt.Decision) -> None:
@@ -555,9 +555,13 @@ class OpenDataSciApp(App[None]):
     async def _resume_with_approval(self, approved: bool) -> None:
         await self._controller.resume_with_approval(approved)
 
-    @work
-    async def _compact(self) -> None:
-        await self._controller.compact()
+    @work(exclusive=True, group="agent", exit_on_error=False)
+    async def _send_queued(self) -> None:
+        await self._controller.send_queued()
+
+    @work(exclusive=True, group="agent", exit_on_error=False)
+    async def _compact(self, instructions: str) -> None:
+        await self._controller.compact(instructions)
 
     # ── Action handlers ───────────────────────────────────────────────────────
 
@@ -568,7 +572,7 @@ class OpenDataSciApp(App[None]):
         if self._controller.agent_running:
             # While a turn is running, Ctrl+C means "stop the agent" (same as
             # /stop). Quitting remains a deliberate double-press while idle.
-            await self._controller.stop_agent()
+            await self._stop_agent()
             return
         if self._quit_requested:
             self.exit()
@@ -579,15 +583,16 @@ class OpenDataSciApp(App[None]):
             self._quit_timer.stop()
         self._quit_timer = self.set_timer(3, self._reset_quit_request)
 
+    async def _stop_agent(self) -> None:
+        await self._controller.stop_agent()
+        self._send_queued()
+
     def _reset_quit_request(self) -> None:
         self._quit_requested = False
         self._quit_timer = None
 
     async def action_clear_conv(self) -> None:
         await self._controller.clear_conv()
-
-    def action_compact(self) -> None:
-        self._compact()
 
     async def action_focus_input(self) -> None:
         had_completion = self._controller.has_completion_matches
@@ -600,13 +605,17 @@ class OpenDataSciApp(App[None]):
                 self._resume_with_input(resume_input)
         elif not had_completion and not had_paste and self._controller.agent_running:
             # A bare Esc during a turn stops the agent, mirroring Ctrl+C.
-            await self._controller.stop_agent()
+            await self._stop_agent()
         self.query_one("#user-input", SmartInput).focus()
 
     @on(SmartInput.TabComplete)
     def on_smart_input_tab_complete(self, event: SmartInput.TabComplete) -> None:
         inp = self.query_one("#user-input", SmartInput)
-        if not self._controller.cycle_completion(inp.value, direction=event._direction):
+        if self._controller.cycle_completion(inp.value, direction=event._direction):
+            return
+        if self._controller.awaiting_approval:
+            self.query_one(ChatPane).focus_approval_prompt()
+        else:
             self.action_focus_next()
 
 

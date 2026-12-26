@@ -19,7 +19,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.types import Command, Durability
 
 from opendatasci._utils.fs_utils import session_temp_dir
-from opendatasci._utils.graph_utils import is_interrupt_state_snapshot
+from opendatasci._utils.graph_utils import next_interrupt
 from opendatasci._utils.message_utils import (
     get_final_ai_message,
     get_message_text_content,
@@ -534,20 +534,22 @@ class Agent(BaseOpenDataSciAgent):
 
     @classmethod
     def _pending_request(cls, graph_state: Any) -> InterruptRequest | None:
-        if not is_interrupt_state_snapshot(graph_state):
-            return None
-        return pending_request(graph_state.tasks[0].interrupts[0].value)
+        interrupt = next_interrupt(graph_state)
+        return pending_request(interrupt.value) if interrupt is not None else None
 
-    async def _require_pending_interrupt(self, *, approval: bool) -> None:
-        request = self._pending_request(await self._graph.aget_state(self._graph_config))
-        if request is None:
+    async def _answer(self, answer: str | bool) -> Command[Any]:
+        """The graph input giving *answer*, a ``bool`` for an approval, to the
+        pending request, and to no other tool waiting for the user."""
+        interrupt = next_interrupt(await self._graph.aget_state(self._graph_config))
+        if interrupt is None:
             raise RuntimeError(
                 "no interrupt is currently pending; call astream() to run a turn instead"
             )
-        is_approval = isinstance(request, ApprovalRequest)
-        if is_approval != approval:
+        is_approval = isinstance(pending_request(interrupt.value), ApprovalRequest)
+        if is_approval != isinstance(answer, bool):
             expected = "resume_with_approval()" if is_approval else "resume_with_input()"
             raise RuntimeError(f"a different kind of input is pending; call {expected} instead")
+        return Command(resume={interrupt.id: answer})
 
     # ------------------------------------------------------------------
     # Public API
@@ -646,8 +648,7 @@ class Agent(BaseOpenDataSciAgent):
         Raises :class:`RuntimeError` if the agent isn't currently paused on a
         free-text/choice question.
         """
-        await self._require_pending_interrupt(approval=False)
-        async for event in self._stream_turn(Command(resume=answer)):
+        async for event in self._stream_turn(await self._answer(answer)):
             yield event
 
     @override
@@ -657,14 +658,13 @@ class Agent(BaseOpenDataSciAgent):
         Raises :class:`RuntimeError` if the agent isn't currently paused on a
         command-approval request.
         """
-        await self._require_pending_interrupt(approval=True)
-        async for event in self._stream_turn(Command(resume=approved)):
+        async for event in self._stream_turn(await self._answer(approved)):
             yield event
 
     @override
     async def is_user_input_required(self) -> bool:
         """True iff the agent is paused awaiting the user's answer to a pending question or approval request."""
-        return is_interrupt_state_snapshot(await self._graph.aget_state(self._graph_config))
+        return next_interrupt(await self._graph.aget_state(self._graph_config)) is not None
 
     @override
     async def is_approval_required(self) -> bool:

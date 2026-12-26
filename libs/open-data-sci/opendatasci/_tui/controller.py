@@ -35,6 +35,7 @@ from rich.markup import escape as escape_markup
 
 from opendatasci._tui import tips as _tips
 from opendatasci._tui.adapter import (
+    INPUT_PLACEHOLDER,
     PendingMessageHandle,
     SubmitAction,
     TurnStatusHandle,
@@ -110,6 +111,7 @@ _BACKGROUND_STATUS_POLL_SECONDS = 2
 _AGENT_MESSAGES_POLL_SECONDS = 1
 # Sends what follows it once the agent has given its final answer.
 _WHEN_DONE = "/when-done"
+_AGENT_RUNNING = "Agent is running — stop it first."
 # How long stopping the agent waits for its turn to end, so the UI never hangs.
 _STOP_TIMEOUT_SECONDS = 1.5
 
@@ -213,9 +215,13 @@ class CLIController:
         self._exit_stack: AsyncExitStack = AsyncExitStack()
         self._awaiting_choice: bool = False
         self._awaiting_approval: bool = False
+        # What the tools waiting for the user are doing, by tool call id.
+        self._paused_steps: dict[str, str] = {}
         self._pending_choices: list[str] = []
         self._other_choice_label: str | None = None
         self._awaiting_custom_choice_input: bool = False
+        self._input = ""  # what is in the input box
+        self._draft = ""  # what was in it when the agent asked its question
         self._active_turn_status: TurnStatusHandle | None = None
         self._agent_running: bool = False
         self._turn_task: asyncio.Task[None] | None = None
@@ -312,6 +318,7 @@ class CLIController:
 
     async def boot(self) -> None:
         ui = self._ui
+        getting_ready = ui.add_activity("Getting ready")
 
         try:
             await self._open_session(self._base_config, load_global_mcp_servers(), self._session_id)
@@ -328,9 +335,13 @@ class CLIController:
             await self._fail_boot(ui, f"Provider error: {exc}")
         except Exception as exc:
             await self._fail_boot(ui, f"Failed to load: {exc}")
+        finally:
+            getting_ready.dismiss()
+        await self.send_queued()
 
     async def _fail_boot(self, ui: UIAdapter, msg_text: str) -> None:
         self._boot_failed = True
+        self._clear_pending_queue()
         msg = ui.add_message("agent", "")
         await msg.set_content(msg_text)
         await msg.finish()
@@ -356,6 +367,7 @@ class CLIController:
         Returns ``True`` when the change was a programmatic tab-completion
         update (caller should skip further processing).
         """
+        self._input = value.strip()
         return self._completion.on_input_changed(value, self._ui)
 
     # ── Tab completion ────────────────────────────────────────────────────────
@@ -396,6 +408,8 @@ class CLIController:
 
         Returns ``(action, payload)`` where *action* is one of:
         - ``SubmitAction.RUN``  — caller should run the agent with *payload* as the query
+        - ``SubmitAction.RESUME_INPUT`` — caller should resume with *payload* as the answer
+        - ``SubmitAction.COMPACT`` — caller should compact, *payload* being what to keep
         - ``SubmitAction.QUIT`` — caller should exit
         - ``SubmitAction.NONE`` — action handled internally, nothing more to do
         """
@@ -420,31 +434,40 @@ class CLIController:
                 ).finish()
                 return SubmitAction.NONE, ""
 
-        if self._awaiting_choice and not when_done:
+        # A message the user was writing when the question came isn't its answer.
+        is_draft = bool(self._draft) and raw.startswith(self._draft) and not raw.startswith("/")
+        self._input = self._draft = ""
+
+        if self._awaiting_choice and not when_done and not is_draft:
             if not raw:
                 return SubmitAction.NONE, ""
             if raw.split()[0] in {"/exit", "/clear"}:
                 self._exit_choice_mode()
-                should_quit = await self._handle_slash(raw)
-                return (SubmitAction.QUIT if should_quit else SubmitAction.NONE), ""
+                return await self._handle_slash(raw)
             answer = await self._handle_user_choice(raw)
             if answer is not None:
                 return SubmitAction.RESUME_INPUT, answer
             return SubmitAction.NONE, ""
 
-        if self._awaiting_approval and not when_done:
+        if self._awaiting_approval and raw.startswith("/") and not when_done:
             # The decision is made in the approval prompt widget (↑/↓ + Enter);
-            # typed input is ignored except for quitting the app.
-            if raw.split() and raw.split()[0] == "/exit":
-                return SubmitAction.QUIT, ""
-            return SubmitAction.NONE, ""
+            # until then, messages are queued and the only command is quitting.
+            return (SubmitAction.QUIT if raw.split()[0] == "/exit" else SubmitAction.NONE), ""
 
         if not raw and attachment is None:
             return SubmitAction.NONE, ""
 
         if raw.startswith("/") and not when_done:
-            should_quit = await self._handle_slash(raw)
-            return (SubmitAction.QUIT if should_quit else SubmitAction.NONE), ""
+            return await self._handle_slash(raw)
+
+        if self._service is None and self._boot_failed:
+            await self._ui.add_message(
+                "agent",
+                "Startup failed, so queries can't run in this session. "
+                "Fix the problem shown above and restart the app "
+                "(type `/exit` to quit).",
+            ).finish()
+            return SubmitAction.NONE, ""
 
         clean_text, refs = _parse_file_refs(raw)
         valid_refs, missing_refs = _split_existing_file_refs(refs)
@@ -465,13 +488,12 @@ class CLIController:
 
         if when_done:
             display = f"{_WHEN_DONE} {display}"
-        busy = self._agent_running or self._awaiting_choice or self._awaiting_approval
-        if self._agent_running or (when_done and busy):
+        starting = self._service is None
+        if starting or self._agent_running or self._awaiting_choice or self._awaiting_approval:
             self._enqueue_pending(agent_query, display, when_done=when_done)
             return SubmitAction.NONE, ""
 
         self._ui.add_message("user", display)
-        self._active_turn_status = self._ui.add_turn_status_bar()
         return SubmitAction.RUN, agent_query
 
     def _enqueue_pending(self, agent_query: str, display: str, *, when_done: bool = False) -> None:
@@ -482,23 +504,6 @@ class CLIController:
 
     # ── Agent run ─────────────────────────────────────────────────────────────
 
-    async def _ensure_service_ready(self) -> bool:
-        """Show a status message and return False if there's no service to run against yet."""
-        if self._service is not None:
-            return True
-        if self._boot_failed:
-            await self._ui.add_message(
-                "agent",
-                "Startup failed, so queries can't run in this session. "
-                "Fix the problem shown above and restart the app "
-                "(type `/exit` to quit).",
-            ).finish()
-        else:
-            await self._ui.add_message(
-                "agent", "Still loading — please wait a moment and try again."
-            ).finish()
-        return False
-
     async def run_agent(self, query: str | list[Invocation]) -> None:
         """Run *query* as a new turn, then keep draining the pending-message queue.
 
@@ -507,8 +512,6 @@ class CLIController:
         choice prompt (which requires the user's input before anything else
         can proceed).
         """
-        if not await self._ensure_service_ready():
-            return
         assert self._service is not None
         invocation = query if isinstance(query, list) else Invocation.from_text(query)
         await self._run_turn(self._service.astream(invocation))
@@ -516,8 +519,6 @@ class CLIController:
 
     async def resume_with_input(self, answer: str) -> None:
         """Resume a pending question/choice prompt with *answer*, then drain the pending queue."""
-        if not await self._ensure_service_ready():
-            return
         assert self._service is not None
         await self._run_turn(self._service.resume_with_input(answer))
         await self._drain_loop()
@@ -525,12 +526,13 @@ class CLIController:
     async def resume_with_approval(self, approved: bool) -> None:
         """Resolve a pending approval prompt with the user's Yes/No decision, then drain the pending queue."""
         self._awaiting_approval = False
-        self._ui.set_input_placeholder("Ask a question about your data…")
-        await self._ui.add_message("user", "Yes" if approved else "No").finish()
-        if not await self._ensure_service_ready():
-            return
+        self._ui.set_input_placeholder(INPUT_PLACEHOLDER)
         assert self._service is not None
-        await self._run_turn(self._service.resume_with_approval(approved))
+        # Approvals are asked in the order of the calls.
+        step = next(iter(self._paused_steps.values()), "Running")
+        await self._run_turn(
+            self._service.resume_with_approval(approved), activity=step if approved else "Thinking"
+        )
         await self._drain_loop()
 
     async def _drain_task_updates_batch(self) -> list[Invocation]:
@@ -556,6 +558,11 @@ class CLIController:
             for group in grouped.values()
         ]
 
+    async def send_queued(self) -> None:
+        """Send the messages the user queued, if any, now that the agent is free."""
+        if self._pending_queue.has_ready():
+            await self._drain_loop()
+
     async def _drain_loop(self) -> None:
         """Keep starting new turns until nothing is left to send or a prompt opens.
 
@@ -574,7 +581,6 @@ class CLIController:
             batch = await self._next_batch()
             if not batch:
                 return
-            self._active_turn_status = self._ui.add_turn_status_bar()
             await self._run_turn(self._service.astream(batch))
 
     async def _next_batch(self) -> list[Invocation]:
@@ -621,7 +627,6 @@ class CLIController:
     async def _run_unprompted_turn(self, batch: list[Invocation]) -> None:
         """Run a turn the user didn't start, in its own task: stopping the turn
         must not cancel the watcher that calls this."""
-        self._active_turn_status = self._ui.add_turn_status_bar()
         [result] = await asyncio.gather(self.run_agent(batch), return_exceptions=True)
         if isinstance(result, Exception):
             raise result
@@ -692,11 +697,25 @@ class CLIController:
             )
         return batch
 
-    async def _run_turn(self, stream: AsyncIterator[AgentStreamEvent]) -> None:
+    async def _run_turn(
+        self, stream: AsyncIterator[AgentStreamEvent], *, activity: str = "Thinking"
+    ) -> None:
+        """Show *stream*, a turn or the rest of one; *activity* is what the agent
+        is doing as it starts."""
         self._agent_running = True
+        if self._active_turn_status is None:
+            self._active_turn_status = self._ui.add_turn_status_bar()
+        else:
+            self._active_turn_status.resume()
         self._turn_task = asyncio.current_task()
         self._answered = False
-        presenter = _TurnPresenter(self._ui, show_tool_calls=self._show_tool_calls)
+        presenter = _TurnPresenter(
+            self._ui,
+            show_tool_calls=self._show_tool_calls,
+            activity=activity,
+            running=self._paused_steps,
+        )
+        self._paused_steps = {}
         try:
             async for event in stream:
                 if not isinstance(event, BaseAgentStreamEvent):
@@ -712,11 +731,15 @@ class CLIController:
             self._agent_running = False
             self._turn_task = None
             await presenter.cleanup()
-            if self._active_turn_status is not None:
-                self._active_turn_status.stop()
-                self._active_turn_status = None
-            if not self._awaiting_choice and not self._awaiting_approval:
-                self._ui.set_input_placeholder("Ask a question about your data…")
+            if self._awaiting_choice or self._awaiting_approval:
+                self._paused_steps = presenter.running
+                if self._active_turn_status is not None:
+                    self._active_turn_status.wait_for_user()
+            else:
+                self._ui.set_input_placeholder(INPUT_PLACEHOLDER)
+                if self._active_turn_status is not None:
+                    self._active_turn_status.stop()
+                    self._active_turn_status = None
 
     async def _dispatch_stream_event(
         self, event: BaseAgentStreamEvent, presenter: _TurnPresenter
@@ -772,14 +795,12 @@ class CLIController:
                 f"[dim {theme['text_secondary']}]Other (type your answer below)"
                 f"[/dim {theme['text_secondary']}]"
             )
-        lines.append(
-            f"  [dim {theme['text_secondary']}]Press Esc to cancel[/dim {theme['text_secondary']}]"
-        )
         await self._ui.add_message("question", "\n".join(lines)).finish()
         self._pending_choices = list(choices)
         self._other_choice_label = other_label
         self._awaiting_custom_choice_input = False
         self._awaiting_choice = True
+        self._draft = self._input
         prompt_labels = ", ".join(labels)
         if other_label is not None:
             self._ui.set_input_placeholder(
@@ -800,7 +821,7 @@ class CLIController:
         self._pending_choices = []
         self._other_choice_label = None
         self._awaiting_custom_choice_input = False
-        self._ui.set_input_placeholder("Ask a question about your data…")
+        self._ui.set_input_placeholder(INPUT_PLACEHOLDER)
         self._ui.remove_input_class("awaiting-choice")
 
     async def cancel_choice(self) -> str | None:
@@ -852,25 +873,28 @@ class CLIController:
         return self._awaiting_approval
 
     def _show_approval_prompt(self, event: ApprovalRequiredEvent) -> None:
-        self._ui.show_approval_prompt(event.description, event.heads_up)
+        self._ui.show_approval_prompt(event.command, event.description, event.heads_up)
         self._awaiting_approval = True
         self._ui.set_input_placeholder("↑/↓ to select Yes or No, Enter to confirm, Esc to decline…")
 
     # ── Slash command dispatch ────────────────────────────────────────────────
 
-    async def _handle_slash(self, raw: str) -> bool:
-        """Dispatch a slash command. Returns True if the app should quit.
+    async def _handle_slash(self, raw: str) -> tuple[SubmitAction, str]:
+        """Dispatch a slash command. Returns what is left to the caller (see ``on_submit``).
 
         Only the first whitespace-separated token is matched, so trailing
         text ("/help x") doesn't turn a valid command into an unknown one.
         """
         cmd = raw.split()[0] if raw.split() else raw
         if cmd == "/exit":
-            return True
+            return SubmitAction.QUIT, ""
         elif cmd == "/clear":
             await self.clear_conv()
         elif cmd == "/compact":
-            await self.compact(raw[len(cmd) :].strip() or None)
+            if self._agent_running:
+                await self._ui.add_message("agent", _AGENT_RUNNING).finish()
+            elif self._service is not None:
+                return SubmitAction.COMPACT, raw[len(cmd) :].strip()
         elif cmd == "/resume":
             await self.resume(raw[len(cmd) :].strip())
         elif cmd == "/ls-workspace":
@@ -895,7 +919,7 @@ class CLIController:
                 "agent",
                 f"Unknown command: `{cmd}`\n\nType `/help` to see all available commands.",
             ).finish()
-        return False
+        return SubmitAction.NONE, ""
 
     # ── Actions ───────────────────────────────────────────────────────────────
 
@@ -912,41 +936,44 @@ class CLIController:
                 await self._service.clear_context()
             except Exception:
                 logger.exception("Failed to clear service context")
+        self._clear_chat()
+
+    def _clear_chat(self) -> None:
         self._ui.clear_messages()
         self._ui.clear_turn_status()
+        self._active_turn_status = None
 
-    async def compact(self, instructions: str | None = None) -> None:
+    async def compact(self, instructions: str = "") -> None:
         """Summarize the conversation, following the user's *instructions* if
         any, then clear the UI down to just the "/compact" command.
 
-        The compaction itself still runs against the agent's real memory; an
-        animated "Compacting..." line and the turn-status bar show it's running.
-        On failure, nothing is cleared and nothing further is shown, so a
-        stale success message can never be left behind.
+        It counts as the agent running: messages sent meanwhile are queued, and
+        it can be stopped, which leaves the conversation as it was.
         """
-        if self._service is None:
-            return
-        compact_timer: TurnStatusHandle | None = self._ui.add_turn_status_bar()
-        compacting = self._ui.add_progress_indicator("Compacting")
+        assert self._service is not None
+        self._agent_running = True
+        self._turn_task = asyncio.current_task()
+        compacting = self._ui.add_activity("Compacting")
         try:
-            await self._service.compact_chat_history(instructions=instructions)
-        except Exception:
+            await self._service.compact_chat_history(instructions=instructions or None)
+        except Exception as exc:
             logger.exception("Failed to compact chat history")
-            return
+            await self._ui.add_message("agent", f"✗ Couldn't compact: {exc}").finish()
+        else:
+            self._clear_chat()
+            command = f"/compact {instructions}".strip()
+            await self._ui.add_message("user", escape_markup(command)).finish()
         finally:
             compacting.dismiss()
-            if compact_timer is not None:
-                compact_timer.stop()
-        self._ui.clear_messages()
-        self._ui.clear_turn_status()
-        command = f"/compact {instructions}" if instructions else "/compact"
-        await self._ui.add_message("user", escape_markup(command)).finish()
+            self._agent_running = False
+            self._turn_task = None
+        await self._drain_loop()
 
     async def resume(self, choice: str = "") -> None:
         """List the workspace's earlier conversations, or carry on the one
         numbered *choice* in that list, showing it as the agent remembers it."""
         if self._agent_running:
-            await self._ui.add_message("agent", "Agent is running — stop it first.").finish()
+            await self._ui.add_message("agent", _AGENT_RUNNING).finish()
             return
         if self._service is None or self._workspace_root is None:
             return
@@ -975,8 +1002,7 @@ class CLIController:
         """Replace the chat with the conversation the agent now carries on."""
         assert self._service is not None
         self._clear_pending_queue()
-        self._ui.clear_messages()
-        self._ui.clear_turn_status()
+        self._clear_chat()
         transcript = await self._service.get_transcript()
         if transcript.compacted:
             await self._ui.add_message(
@@ -1176,13 +1202,11 @@ class CLIController:
             logger.warning("The agent's turn is still running after being stopped")
 
     async def stop_agent(self) -> None:
-        """Stop the currently running agent turn."""
+        """Stop the currently running agent turn, which the agent still remembers."""
         if not self._agent_running:
             await self._ui.add_message("agent", "No agent is currently running.").finish()
             return
         await self._cancel_turn()
-        if self._service is not None:
-            await self._service.rewind_turn()
         await self._ui.add_message("agent", "Agent stopped. You can continue from here.").finish()
 
     def cancel_pending_messages(self) -> None:

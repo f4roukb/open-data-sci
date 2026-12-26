@@ -5,14 +5,14 @@ Extracted from ``CLIController.run_agent`` to reduce its complexity.
 and calls ``cleanup()`` in the ``finally`` block.
 """
 
-import logging
 import re
 import time
+from collections.abc import Mapping
 
 from opendatasci._tui.adapter import (
+    ActivityHandle,
     EphemeralHandle,
     MessageHandle,
-    ThinkingHandle,
     TurnStatusHandle,
     UIAdapter,
 )
@@ -30,8 +30,6 @@ from opendatasci.streaming.events import (
     UsageEvent,
 )
 from opendatasci.tools.tasks import TaskTool
-
-logger = logging.getLogger(__name__)
 
 # MCP tool names are namespaced as "mcp<5-hex-tag>__<original tool name>" (see
 # opendatasci.tools.mcp._server_tag/_discover_server_tools) so two servers
@@ -75,61 +73,73 @@ def apply_usage_event(event: UsageEvent, turn_status: TurnStatusHandle | None) -
     turn_status.update_context(context_tokens, cached_tokens)
 
 
-class _TurnPresenter:
-    """Manages ephemeral UI state (bubbles, tool blocks, thinking) for one turn.
+_THINKING = "Thinking"
+_WRITING = "Writing"
 
-    Handlers that touch a ``MessageHandle`` (``handle_token``,
-    ``handle_tool_call``, ``handle_error``, ``handle_exception``,
-    ``cleanup``) are async, since ``MessageHandle.append/set_content/finish``
-    are async (they await Textual's ``MarkdownStream``). The rest stay
-    synchronous.
+
+class _TurnPresenter:
+    """Manages what one turn shows: the agent's messages, its tools and what it is doing.
+
+    Until the turn ends, something on screen is always live: the block of a
+    running tool or, when there is none, the activity line (*activity* at first,
+    then e.g. "Thinking"). A turn resumed after a pause is given the steps that
+    were *running*, i.e. waiting for the user.
 
     With *show_tool_calls* off, every tool is shown like a ``show_tool_call=False``
-    one (see ``ToolDisplay``): its ``communication`` only, never a status line. Workers' progress
-    (the ``task`` block) is always shown.
+    one (see ``ToolDisplay``): only its ``communication`` stays on screen. A tool
+    without one is named in the activity line, only while it runs. Workers'
+    progress (the ``task`` block) and failures are always shown.
+
+    Handlers that touch a ``MessageHandle`` are async, since its methods are.
     """
 
-    def __init__(self, ui: UIAdapter, *, show_tool_calls: bool = False) -> None:
+    def __init__(
+        self,
+        ui: UIAdapter,
+        *,
+        show_tool_calls: bool = False,
+        activity: str = _THINKING,
+        running: Mapping[str, str] | None = None,
+    ) -> None:
         self._ui = ui
         self._show_tool_calls = show_tool_calls
         self._agent_msg: MessageHandle | None = None
-        self._thinking_start: float = 0.0
-        self._had_reasoning: bool = False
-        self._ephemerals: list[EphemeralHandle] = []
-        # tool_call_id → ephemeral (promoted once tool_call fires)
-        self._ephemerals_by_id: dict[str, EphemeralHandle] = {}
-        # Ephemerals created from leading tool_communication before tool_call fires
-        self._pending_ephemerals: dict[str, EphemeralHandle] = {}
+        self._activity: ActivityHandle | None = None
+        self._activity_label = ""
+        self._reasoning_since: float | None = None
+        # Both by tool call id, until the tool's result: what each running tool is
+        # doing, and the block of those that have one.
+        self._running: dict[str, str] = dict(running or {})
+        self._blocks: dict[str, EphemeralHandle] = {}
         self._task_block: EphemeralHandle | None = None
-        # tool_call_id → latest communication text (buffered until block is ready)
-        self._comm_buffers: dict[str, str] = {}
-        # tool_call_ids for tools with show_tool_call=False — no UI created, result silently ignored
-        self._hidden_tool_call_ids: set[str] = set()
-        # Ephemeral "Thinking..." spinner shown while the LLM is processing
-        self._thinking_block: ThinkingHandle | None = None
-        self._show_thinking_block()
+        self._show_activity(activity)
+
+    @property
+    def running(self) -> dict[str, str]:
+        """What each tool without a result yet is doing, by tool call id."""
+        return self._running
 
     # ── Internal helpers ──────────────────────────────────────────────────────
 
-    def _show_thinking_block(self) -> None:
-        if self._thinking_block is None:
-            self._thinking_block = self._ui.add_thinking_block()
-            self._had_reasoning = False
-
-    def _dismiss_thinking_block(self) -> None:
-        if self._thinking_block is not None:
-            self._thinking_block.dismiss()
-            self._thinking_block = None
-
-    def _finish_thinking(self) -> None:
-        if self._thinking_block is None:
+    def _show_activity(self, label: str) -> None:
+        """Say *label* in the activity line, or remove the line when empty."""
+        if label == self._activity_label:
             return
-        if self._had_reasoning:
-            elapsed = int(time.monotonic() - self._thinking_start)
-            self._thinking_block.finish(f"Thought for {elapsed}s")
-        else:
-            self._thinking_block.dismiss()
-        self._thinking_block = None
+        if self._activity is not None:
+            if self._reasoning_since is not None:
+                elapsed = int(time.monotonic() - self._reasoning_since)
+                self._activity.finish(f"Thought for {elapsed}s")
+            else:
+                self._activity.dismiss()
+        self._reasoning_since = None
+        self._activity_label = label
+        self._activity = self._ui.add_activity(label) if label else None
+
+    def _show_current_activity(self) -> None:
+        """Name the first running tool that has no block, if any. Otherwise the agent
+        is thinking, unless a block is live."""
+        without_block = (text for id_, text in self._running.items() if id_ not in self._blocks)
+        self._show_activity(next(without_block, "" if self._running else _THINKING))
 
     async def _finish_agent_message(self) -> None:
         """End the agent's current message, so its next text starts a new one."""
@@ -137,13 +147,11 @@ class _TurnPresenter:
             await self._agent_msg.finish()
             self._agent_msg = None
 
-    def _hides_status(self, tool_name: str | None) -> bool:
+    def _hides_status(self, tool_name: str) -> bool:
         """True when *tool_name*'s calls show only their communication."""
-        if tool_name == TaskTool.TOOL_NAME:
-            return False
         if not self._show_tool_calls:
             return True
-        tool_display = REGISTRY.get(tool_name) if tool_name else None
+        tool_display = REGISTRY.get(tool_name)
         return tool_display is not None and not tool_display.show_tool_call
 
     @staticmethod
@@ -155,95 +163,54 @@ class _TurnPresenter:
             return f"MCP: {_format_mcp_tool_name(mcp_match.group(1))}"
         return event.tool.replace("_", " ").title()
 
-    @staticmethod
-    def _make_summary(tool_display: ToolDisplay | None, event: ToolCallEvent) -> str:
-        return event.summary
-
     # ── Event handlers ────────────────────────────────────────────────────────
 
     def handle_reasoning(self, event: ReasoningEvent) -> None:
-        if not self._had_reasoning:
-            self._thinking_start = time.monotonic()
-            self._had_reasoning = True
+        self._show_activity(_THINKING)
+        if self._reasoning_since is None:
+            self._reasoning_since = time.monotonic()
 
     async def handle_token(self, event: TokenEvent) -> None:
-        self._finish_thinking()
         if self._agent_msg is None:
+            self._show_activity("")
             self._agent_msg = self._ui.add_message("agent", "")
+            self._show_activity(_WRITING)
         await self._agent_msg.append(event.content)
 
     def handle_tool_communication(self, event: ToolCommunicationEvent) -> None:
-        hidden = self._hides_status(event.tool_name)
-        if hidden and self._agent_msg is not None:
+        if self._agent_msg is not None:
             return  # the agent's own text already says what it's doing
-        self._finish_thinking()
-        tc_id = event.tool_call_id
-        comm = event.content
-        self._comm_buffers[tc_id] = comm
-
-        if tc_id and tc_id in self._ephemerals_by_id:
-            target = self._ephemerals_by_id[tc_id]
-            if target.is_running():
-                target.set_communication(comm)
-        elif tc_id and tc_id not in self._ephemerals_by_id:
-            # First comm token — pre-mount a placeholder ephemeral.  Hidden
-            # tools (show_tool_call=False) get a communication-only block (empty
-            # label): the narration is shown so the user still gets updates,
-            # but no tool-status line ever appears for them.
-            block = self._ui.add_ephemeral_block(comm, "" if hidden else "…", "")
-            self._pending_ephemerals[tc_id] = block
-            self._ephemerals.append(block)
-            self._ephemerals_by_id[tc_id] = block
+        block = self._blocks.get(event.tool_call_id)
+        if block is not None:
+            block.set_communication(event.content)
+            return
+        self._show_activity("")
+        label = "" if self._hides_status(event.tool_name) else "…"
+        self._blocks[event.tool_call_id] = self._ui.add_ephemeral_block(event.content, label, "")
 
     async def handle_tool_call(self, event: ToolCallEvent) -> None:
-        tool_call_id = event.tool_call_id or ""
-        existing = self._pending_ephemerals.pop(tool_call_id, None) if tool_call_id else None
-        tool_display = REGISTRY.get(str(event.tool))
-
-        if self._hides_status(str(event.tool)):
-            # Hidden tool — never show a tool-status line, but keep its
-            # communication on screen (communication-only block) so the user
-            # still gets updates while the tool runs.  The block stays
-            # registered so tool_result finalises it like any other.
-            self._comm_buffers.pop(tool_call_id, None)
-            await self._finish_agent_message()
-            if existing is not None:
-                existing.upgrade("", "")  # drop any "…" placeholder status line
-                return
-            if tool_call_id:
-                self._hidden_tool_call_ids.add(tool_call_id)
-            return
-
-        self._finish_thinking()
-        has_narration = self._agent_msg is not None
+        call_id = event.tool_call_id or ""
+        block = self._blocks.get(call_id)
+        label = self._make_label(REGISTRY.get(event.tool), event)
+        self._running[call_id] = event.summary or label
         await self._finish_agent_message()
 
-        buffered_comm = self._comm_buffers.pop(tool_call_id, "")
-        comm = "" if has_narration else buffered_comm
-
         if event.tool == TaskTool.TOOL_NAME:
-            if existing is not None:
-                existing.dismiss()
-                self._ephemerals = [e for e in self._ephemerals if e is not existing]
-                self._ephemerals_by_id.pop(tool_call_id, None)
-            block = self._ui.add_task_block(comm, list(event.task_summaries))
-            self._task_block = block
-            self._ephemerals.append(block)
-            if tool_call_id:
-                self._ephemerals_by_id[tool_call_id] = block
-        elif existing is not None:
-            if has_narration:
-                existing.set_communication(None)
-            existing.upgrade(
-                self._make_label(tool_display, event), self._make_summary(tool_display, event)
-            )
+            communication = ""
+            if block is not None:
+                block.dismiss()
+                communication = event.args.get("communication") or ""
+            self._show_activity("")
+            self._task_block = self._ui.add_task_block(communication, list(event.task_summaries))
+            self._blocks[call_id] = self._task_block
+        elif self._hides_status(event.tool):
+            if block is None:
+                self._show_current_activity()
+        elif block is not None:
+            block.upgrade(label, event.summary)
         else:
-            block = self._ui.add_ephemeral_block(
-                comm, self._make_label(tool_display, event), self._make_summary(tool_display, event)
-            )
-            self._ephemerals.append(block)
-            if tool_call_id:
-                self._ephemerals_by_id[tool_call_id] = block
+            self._show_activity("")
+            self._blocks[call_id] = self._ui.add_ephemeral_block("", label, event.summary)
 
     def handle_task_done(self, event: TaskDoneEvent) -> None:
         if self._task_block is not None and event.task_idx is not None:
@@ -268,50 +235,43 @@ class _TurnPresenter:
             self._task_block.update_task_activity(event.task_idx, "")
 
     def handle_tool_result(self, event: ToolResultEvent) -> None:
-        tool_call_id = event.tool_call_id
-        if tool_call_id and tool_call_id in self._hidden_tool_call_ids:
-            self._hidden_tool_call_ids.discard(tool_call_id)
-            return
-        if tool_call_id and tool_call_id in self._ephemerals_by_id:
-            target = self._ephemerals_by_id.pop(tool_call_id)
-            if event.is_error:
-                target.set_error()
+        call_id = event.tool_call_id or ""
+        # Unknown when the app was restarted while the tool waited for the user.
+        label = self._running.pop(call_id, "Last step")
+        block = self._blocks.pop(call_id, None)
+        if event.is_error:
+            if block is None:
+                self._show_activity("")
+                block = self._ui.add_ephemeral_block("", label, "")
             else:
-                target.set_done()
-            self._ephemerals = [e for e in self._ephemerals if e is not target]
-        else:
-            logger.warning(
-                "Received uncorrelated tool_result (tool_call_id=%r); "
-                "leaving ephemerals running until cleanup",
-                tool_call_id,
-            )
-        self._show_thinking_block()
+                block.upgrade(label, "")  # names the step, below its communication if any
+            block.set_error()
+        elif block is not None:
+            block.set_done()
+
+        self._show_current_activity()
 
     def handle_response(self, event: ResponseEvent) -> None:
-        self._finish_thinking()
+        self._show_activity("")
         if self._agent_msg is None and event.content:
             self._agent_msg = self._ui.add_message("agent", event.content)
 
     async def handle_error(self, event: ErrorEvent) -> None:
-        self._dismiss_thinking_block()
-        if self._agent_msg is not None:
-            await self._agent_msg.finish()
-            self._agent_msg = None
-        self._ui.add_message("error", f"✗ {event.content}")
+        await self._fail(event.content)
 
     async def handle_exception(self, exc: Exception) -> None:
-        self._dismiss_thinking_block()
-        if self._agent_msg is not None:
-            await self._agent_msg.finish()
-            self._agent_msg = None
-        self._ui.add_message("error", f"✗ Error: {exc}")
+        await self._fail(f"Error: {exc}")
+
+    async def _fail(self, message: str) -> None:
+        self._show_activity("")
+        await self._finish_agent_message()
+        self._ui.add_message("error", f"✗ {message}")
 
     # ── Cleanup ───────────────────────────────────────────────────────────────
 
     async def cleanup(self) -> None:
         """Finalise all open UI elements (called from the run_agent finally block)."""
-        self._finish_thinking()
-        for e in self._ephemerals:
-            e.set_done()
-        if self._agent_msg is not None:
-            await self._agent_msg.finish()
+        self._show_activity("")
+        for block in self._blocks.values():
+            block.set_done()
+        await self._finish_agent_message()

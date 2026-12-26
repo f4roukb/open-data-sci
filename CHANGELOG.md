@@ -83,6 +83,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `/compact` shows an animated "Compacting..." while it runs, and queued messages are grey instead of the yellow used for questions and approvals.
 - Python code and shell commands in the desktop sandbox follow the same rules, and temporary files go to the sandbox's session folder. The `github-com` skill uses `git` and GitHub's API instead of the `gh` CLI, which is no longer needed. **BREAKING:** custom sandboxes' `execute_command` takes `expose_port`.
 - All dependencies raised to their latest releases.
+- While the agent works, the TUI always has one live line saying what it is doing (thinking, writing, or the running step) and for how long; the time spent waiting for you no longer counts. A failed step has a line of its own and the agent's update stays.
+- A message you are typing when the agent asks a question is queued instead of being taken as the answer.
+- Approvals in the TUI show the command, preselect No, and leave the keyboard to a message you are typing (Tab goes to the approval).
+- Stopping the agent keeps the interrupted turn in its memory instead of removing it, so you can carry on from there. Messages you had queued are then sent at once.
+- Messages sent in the TUI while the agent starts, waits for an approval or runs `/compact` are queued and sent after. `/compact` can be stopped, says when it fails, and no longer blocks typing.
 - The TUI's first-launch wizard asks for everything first (theme, models, credentials, deep learning), says briefly what happens next, and installs and saves nothing until you begin setup. Shift+Tab or Escape goes back a step, and Ctrl+D quits without changes. The system packages and the Python environment can no longer be skipped. Before installing, setup says when another package manager (such as automatic updates) is running, and `apt-get` now waits up to 10 minutes for it instead of failing.
 - **BREAKING:** `Local*` classes renamed to `Desktop*` (`LocalWorkspace` → `DesktopWorkspace`, and the others); `local_code_exec_timeout` → `desktop.code_exec_timeout`.
 - **BREAKING:** `create_agent()` → `create_desktop_agent()`, and `Agent` now requires `session_id`, `context_store`, `skill_store`, `background_task_manager`, `sandbox_factory` and `checkpointer`.
@@ -119,7 +124,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Stream events keep their `type` when serialised, so a frontend can tell them apart.
 - API keys, `database_connections` and `fetch_url_credentials` no longer show in `repr(OpenDataSciConfig(...))` or its `model_dump()`, and MCP servers' headers no longer show in the `repr`.
 - The TUI checks settings as the configuration does: an invalid saved or chosen value is refused, and a new provider without a chosen model gets that provider's default.
-- Esc and Ctrl+C in the TUI also stop turns started by a finished background task or another agent's message, and the stopped turn ends before it is removed from the conversation.
+- Esc and Ctrl+C in the TUI also stop turns started by a finished background task or another agent's message, and wait for the stopped turn to end.
 - A TUI `--config` file now takes precedence over the settings saved from `/config` and the setup wizard, as documented; saved settings fill in only what the file leaves unset.
 - The TUI now uses a `--config` file's `mcp_servers` too, alongside `~/.opendatasci/integrations/mcp.json`, which wins for a server in both.
 - `web_search` failed with "DDGS object has no attribute atext": it now uses the `duckduckgo-search` API it depends on, and the same search can run twice.
@@ -136,6 +141,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `model` / `secondary_model` default to their own provider's model.
 - The Bedrock secondary model streams and handles prompt-caching usage.
 - In `/config`, switching provider and entering its API key in one apply now works.
+- In the TUI, Enter sends a message that ends with a fully typed `@file`, and a queued message with an attached file no longer shows formatting codes.
 
 ### Removed
 

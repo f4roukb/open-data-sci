@@ -111,10 +111,7 @@ class SetupScreen(ModalScreen[None]):
             yield Vertical(id="setup-body")
 
     def on_mount(self) -> None:
-        self.query_one("#setup-title", Static).update(
-            f"[bold {theme['accent']}]Setting up[/bold {theme['accent']}]\n\n"
-            f"{hints(('Enter', 'select'), BACK_HINT, QUIT_HINT)}"
-        )
+        self._show_hints(BACK_HINT, QUIT_HINT)
         self._next()
 
     # ── Steps ─────────────────────────────────────────────────────────────────
@@ -211,7 +208,13 @@ class SetupScreen(ModalScreen[None]):
 
     # ── Rendering ─────────────────────────────────────────────────────────────
 
+    def _show_hints(self, *chips: tuple[str, str]) -> None:
+        self.query_one("#setup-title", Static).update(
+            f"[bold {theme['accent']}]Setting up[/bold {theme['accent']}]\n\n{hints(*chips)}"
+        )
+
     def _show(self, message: str, options: list[tuple[str, str]]) -> None:
+        self._show_hints(("Enter", "select"), BACK_HINT, QUIT_HINT)
         body = self.query_one("#setup-body", Vertical)
         body.remove_children()
         option_list = OptionList(*(Option(label, id=id_) for id_, label in options))
@@ -221,6 +224,7 @@ class SetupScreen(ModalScreen[None]):
         option_list.focus()
 
     def _show_building(self) -> None:
+        self._show_hints(BACK_HINT, QUIT_HINT)
         body = self.query_one("#setup-body", Vertical)
         body.remove_children()
         body.mount(
@@ -228,7 +232,7 @@ class SetupScreen(ModalScreen[None]):
                 f"[{theme['text_primary']}]Getting everything ready. This happens only "
                 f"once and can take a few minutes.[/{theme['text_primary']}]"
             ),
-            ProgressBar(total=None, show_eta=False),
+            ProgressBar(total=None, show_percentage=False, show_eta=False),
             Static("", id="setup-latest-line"),
         )
 

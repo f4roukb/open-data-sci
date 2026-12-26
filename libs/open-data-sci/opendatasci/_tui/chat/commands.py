@@ -75,7 +75,7 @@ _COMMAND_HELP_TEXT: dict[str, str] = {
 _GENERAL_SHORTCUTS: list[tuple[str, str]] = [
     ("Ctrl+C", "Stop the running agent turn, or quit (press twice while idle)"),
     ("Ctrl+Q", "Quit"),
-    ("Escape", "Focus the input box; cancel a pending choice or completion popup"),
+    ("Escape", "Stop the running agent turn; cancel a pending choice or completion popup"),
     ("Tab", "Cycle @file and /command completions"),
 ]
 

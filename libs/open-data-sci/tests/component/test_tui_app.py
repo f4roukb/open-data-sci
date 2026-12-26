@@ -10,6 +10,7 @@ Two seams are exercised:
   by a recording stub.
 """
 
+import asyncio
 import contextlib
 import sys
 from pathlib import Path
@@ -24,14 +25,14 @@ import opendatasci._tui.app as app_module
 from opendatasci._tui.adapter import SubmitAction
 from opendatasci._tui.app import OpenDataSciApp, main
 from opendatasci._tui.chat.widgets import (
+    ActivityLine,
     AppHeader,
     ChatPane,
+    CommandApprovalPrompt,
     CompletionPopup,
     MessageBubble,
     PendingMessageBubble,
-    ProgressIndicator,
     SmartInput,
-    ThinkingBlock,
     ToolCallBlock,
     TurnStatusBar,
     WorkspacePanel,
@@ -63,10 +64,12 @@ def _make_controller_stub(workspace_path: str) -> MagicMock:
     stub.reset = AsyncMock()
     stub.clear_conv = AsyncMock()
     stub.compact = AsyncMock()
+    stub.send_queued = AsyncMock()
     stub.run_agent = AsyncMock()
     stub.resume_with_input = AsyncMock()
     stub.resume_with_approval = AsyncMock()
     stub.on_submit = AsyncMock(return_value=(SubmitAction.NONE, ""))
+    stub.awaiting_approval = False
     stub.cycle_completion = MagicMock(return_value=False)
     stub.cancel_choice = AsyncMock(return_value=None)
     return stub
@@ -125,8 +128,7 @@ class TestAppShell:
         assert isinstance(app.add_pending_message("queued"), PendingMessageBubble)
         assert isinstance(app.add_ephemeral_block("", "tool", "summary"), ToolCallBlock)
         assert isinstance(app.add_task_block("", ["w1"]), ToolCallBlock)
-        assert isinstance(app.add_thinking_block(), ThinkingBlock)
-        assert isinstance(app.add_progress_indicator("Compacting"), ProgressIndicator)
+        assert isinstance(app.add_activity("Thinking"), ActivityLine)
         await pilot.pause()
 
         app.clear_messages()
@@ -342,13 +344,47 @@ class TestAppShell:
 
     async def test_approval_decision_resumes_agent(self, running_app) -> None:
         app, pilot, stub = running_app
-        app.query_one(ChatPane).show_approval_prompt("Do it?", "")
+        app.query_one(ChatPane).show_approval_prompt("cmd", "Do it?", "")
         await pilot.pause()
-        await pilot.press("enter")
+        await pilot.press("up", "enter")
         await pilot.pause()
 
         stub.resume_with_approval.assert_awaited_once_with(True)
         assert app.focused is app.query_one("#user-input", SmartInput)
+
+    @pytest.mark.parametrize(
+        ("typed", "sent"),
+        [
+            ("hello", "enter"),  # it is queued, and the agent still needs an answer
+            ("hello", "tab"),
+        ],
+    )
+    async def test_the_user_goes_from_typing_to_the_approval(
+        self, running_app, typed, sent
+    ) -> None:
+        app, pilot, stub = running_app
+        await pilot.press(*typed)
+        app.show_approval_prompt("cmd", "Do it?", "")
+        stub.awaiting_approval = True
+        await pilot.pause()
+        assert app.focused is app.query_one("#user-input", SmartInput)
+
+        await pilot.press(sent)
+        await pilot.pause()
+        assert app.focused is app.query_one(CommandApprovalPrompt)
+        stub.resume_with_approval.assert_not_awaited()
+
+    async def test_the_user_can_write_while_the_conversation_is_compacted(
+        self, running_app
+    ) -> None:
+        app, pilot, stub = running_app
+        done = asyncio.Event()
+        stub.on_submit = AsyncMock(return_value=(SubmitAction.COMPACT, "keep the scores"))
+        stub.compact = AsyncMock(side_effect=lambda _: done.wait())
+        await pilot.press("x", "enter", "h", "i")
+        stub.compact.assert_awaited_once_with("keep the scores")
+        assert app.query_one("#user-input", SmartInput).value == "hi"
+        done.set()
 
 
 class TestQuitSemantics:

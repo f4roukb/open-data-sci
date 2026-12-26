@@ -2,11 +2,11 @@
 
 from unittest.mock import AsyncMock, MagicMock
 
-import pytest
-
 from opendatasci._tui.chat.presenter import _TurnPresenter, apply_usage_event
 from opendatasci.streaming.events import (
+    ErrorEvent,
     ReasoningEvent,
+    ResponseEvent,
     SubagentEvent,
     TaskDoneEvent,
     TokenEvent,
@@ -28,7 +28,6 @@ def _make_ui() -> MagicMock:
     msg.set_content = AsyncMock()
     msg.finish = AsyncMock()
     ui.add_message.return_value = msg
-    ui.add_thinking_block.return_value = MagicMock()
     return ui
 
 
@@ -36,87 +35,68 @@ def _reasoning(content: str = "let me think") -> ReasoningEvent:
     return ReasoningEvent(content=content)
 
 
-# ---------------------------------------------------------------------------
-# Thinking-block spinner
-# ---------------------------------------------------------------------------
+class _Item:
+    """Something on the fake screen: "text…" while live, with what failed after it."""
+
+    def __init__(self, items: list["_Item"], text: str, label: str = "", *, live: bool) -> None:
+        self.items, self.text, self.label, self.live = items, text, label, live
+        self.failed = False
+        items.append(self)
+
+    def __str__(self) -> str:
+        shown = f"{self.text}…" if self.live else self.text
+        return f"{shown} / ✗ {self.label}" if self.failed else shown
+
+    def dismiss(self) -> None:
+        self.items.remove(self)
+
+    def set_done(self) -> None:
+        self.live = False
+
+    def set_error(self) -> None:
+        self.live, self.failed = False, True
+
+    def set_communication(self, text: str) -> None:
+        self.text = text
+
+    def upgrade(self, label: str, summary: str) -> None:
+        self.label = summary or label
 
 
-class TestThinkingBlockSpinner:
-    def test_spinner_shown_on_init(self) -> None:
-        ui = _make_ui()
-        _TurnPresenter(ui, show_tool_calls=True)
-        ui.add_thinking_block.assert_called_once()
-
-    async def test_spinner_reshown_after_tool_result(self) -> None:
-        # The spinner is dismissed by tool_call and must reappear after tool_result.
-        ui = _make_ui()
-        eph = MagicMock()
-        ui.add_ephemeral_block.return_value = eph
-        p = _TurnPresenter(ui, show_tool_calls=True)
-        await p.handle_tool_call(
-            ToolCallEvent(
-                tool="execute",
-                tool_call_id="tc1",
-                summary="",
-            )
-        )
-        ui.add_thinking_block.reset_mock()
-        p.handle_tool_result(ToolResultEvent(tool_call_id="tc1"))
-        ui.add_thinking_block.assert_called_once()
+class _Activity(_Item):
+    def finish(self, summary: str) -> None:
+        self.text, self.live = summary, False
 
 
-# ---------------------------------------------------------------------------
-# handle_reasoning
-# ---------------------------------------------------------------------------
+class _Message(_Item):
+    async def append(self, chunk: str) -> None:
+        self.text += chunk
+
+    async def finish(self) -> None: ...
 
 
-class TestHandleReasoning:
-    def test_does_not_create_thinking_message_bubble(self) -> None:
-        ui = _make_ui()
-        p = _TurnPresenter(ui, show_tool_calls=True)
-        p.handle_reasoning(_reasoning("I am thinking hard"))
-        thinking_calls = [c for c in ui.add_message.call_args_list if c.args[0] == "thinking"]
-        assert len(thinking_calls) == 0
+class _Screen:
+    """The part of ``UIAdapter`` a turn uses, remembering what is on screen."""
 
-    def test_thinking_block_not_dismissed_on_reasoning(self) -> None:
-        ui = _make_ui()
-        p = _TurnPresenter(ui, show_tool_calls=True)
-        block = ui.add_thinking_block.return_value
-        p.handle_reasoning(_reasoning("x"))
-        block.dismiss.assert_not_called()
+    def __init__(self) -> None:
+        self._items: list[_Item] = []
 
-    def test_thinking_start_recorded_only_on_first_chunk(self) -> None:
-        ui = _make_ui()
-        p = _TurnPresenter(ui, show_tool_calls=True)
-        p.handle_reasoning(_reasoning("a"))
-        first_start = p._thinking_start
-        p.handle_reasoning(_reasoning("b"))
-        assert p._thinking_start == first_start
+    @property
+    def lines(self) -> list[str]:
+        return [str(item) for item in self._items]
 
+    def add_activity(self, label: str) -> _Item:
+        return _Activity(self._items, label, live=True)
 
-# ---------------------------------------------------------------------------
-# cleanup — thinking message finalised correctly
-# ---------------------------------------------------------------------------
+    def add_ephemeral_block(self, communication: str, label: str, summary: str) -> _Item:
+        named = summary or label
+        return _Item(self._items, communication or named, named, live=True)
 
+    def add_task_block(self, communication: str, task_summaries: list[str]) -> _Item:
+        return _Item(self._items, " + ".join([communication, *task_summaries]), live=True)
 
-class TestCleanup:
-    async def test_cleanup_finalises_thinking_block_with_summary(self) -> None:
-        ui = _make_ui()
-        p = _TurnPresenter(ui, show_tool_calls=True)
-        block = ui.add_thinking_block.return_value
-        p.handle_reasoning(_reasoning("pondering"))
-        await p.cleanup()
-        block.finish.assert_called_once()
-        summary_arg = block.finish.call_args.args[0]
-        assert "Thought for" in summary_arg
-
-    async def test_cleanup_dismisses_thinking_block_when_no_reasoning(self) -> None:
-        ui = _make_ui()
-        p = _TurnPresenter(ui, show_tool_calls=True)
-        block = ui.add_thinking_block.return_value
-        await p.cleanup()
-        block.dismiss.assert_called_once()
-        block.finish.assert_not_called()
+    def add_message(self, role: str, content: str = "") -> _Item:
+        return _Message(self._items, content, live=False)
 
 
 # ---------------------------------------------------------------------------
@@ -177,195 +157,6 @@ def _visible_tool_call(tool_call_id: str = "v1") -> ToolCallEvent:
     )
 
 
-class TestDisplayFalse:
-    def _setup(self) -> tuple[_TurnPresenter, MagicMock]:
-        ui = _make_ui()
-        eph = MagicMock()
-        eph.is_running.return_value = True
-        ui.add_ephemeral_block.return_value = eph
-        return _TurnPresenter(ui, show_tool_calls=True), ui
-
-    async def test_no_ephemeral_block_created_for_hidden_tool(self) -> None:
-        p, ui = self._setup()
-        await p.handle_tool_call(_hidden_tool_call())
-        ui.add_ephemeral_block.assert_not_called()
-
-    async def test_thinking_block_not_dismissed_for_hidden_tool(self) -> None:
-        p, ui = self._setup()
-        thinking = ui.add_thinking_block.return_value
-        await p.handle_tool_call(_hidden_tool_call())
-        thinking.dismiss.assert_not_called()
-
-    async def test_tool_result_for_hidden_tool_does_not_warn(
-        self, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        import logging
-
-        p, ui = self._setup()
-        await p.handle_tool_call(_hidden_tool_call("h1"))
-        with caplog.at_level(logging.WARNING):
-            p.handle_tool_result(ToolResultEvent(tool_call_id="h1"))
-        assert not caplog.records
-
-    async def test_tool_result_for_hidden_tool_does_not_reshow_thinking_block(self) -> None:
-        p, ui = self._setup()
-        await p.handle_tool_call(_hidden_tool_call("h1"))
-        ui.add_thinking_block.reset_mock()
-        p.handle_tool_result(ToolResultEvent(tool_call_id="h1"))
-        ui.add_thinking_block.assert_not_called()
-
-    async def test_pending_comm_block_kept_as_comm_only_when_tool_is_hidden(self) -> None:
-        """No flash: a pre-mounted comm block (unregistered tool_name at comm
-        time) must be KEPT when the tool turns out to be hidden — downgraded to
-        communication-only (empty label/summary), not dismissed."""
-        p, ui = self._setup()
-        comm_block = MagicMock()
-        comm_block.is_running.return_value = True
-        ui.add_ephemeral_block.return_value = comm_block
-        # Communication arrives before tool_call (creates a pending ephemeral)
-        p.handle_tool_communication(
-            ToolCommunicationEvent(
-                content="Saving notes…",
-                tool_call_id="h1",
-                tool_name="internal_action",
-            )
-        )
-        assert ui.add_ephemeral_block.call_count == 1
-        # tool_call fires with show_tool_call=False — block survives without a status line
-        await p.handle_tool_call(_hidden_tool_call("h1"))
-        comm_block.dismiss.assert_not_called()
-        comm_block.upgrade.assert_called_once_with("", "")
-
-    async def test_no_update_is_shown_when_the_agent_already_said_what_it_is_doing(
-        self,
-    ) -> None:
-        """The agent's own text covers the step: mounting the update only to
-        remove it when the call fires would flash it on screen."""
-        p, ui = self._setup()
-        await p.handle_token(TokenEvent(content="I'll ask which column to use."))
-        p.handle_tool_communication(
-            ToolCommunicationEvent(content="Asking…", tool_call_id="h1", tool_name="ask_user_mcq")
-        )
-        await p.handle_tool_call(_hidden_tool_call("h1"))
-        ui.add_ephemeral_block.assert_not_called()
-
-    async def test_comm_for_registered_hidden_tool_creates_comm_only_block(self) -> None:
-        """The user must still get updates for hidden tools: their comm
-        pre-mounts a communication-only block (empty label, empty summary)."""
-        p, ui = self._setup()
-        p.handle_tool_communication(
-            ToolCommunicationEvent(
-                content="Reading dataset notes…",
-                tool_call_id="h1",
-                tool_name="ask_user_mcq",  # show_tool_call=False in tools_display.py
-            )
-        )
-        ui.add_ephemeral_block.assert_called_once_with("Reading dataset notes…", "", "")
-
-    async def test_full_hidden_tool_lifecycle_shows_narration_without_status_line(
-        self, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        """comm → tool_call → tool_result for a hidden tool: the narration
-        block is created once, never dismissed (no flash), finalised on the
-        result, and the thinking spinner returns afterwards."""
-        import logging
-
-        p, ui = self._setup()
-        comm_block = MagicMock()
-        comm_block.is_running.return_value = True
-        ui.add_ephemeral_block.return_value = comm_block
-        p.handle_tool_communication(
-            ToolCommunicationEvent(
-                content="Profiling…",
-                tool_call_id="h1",
-                tool_name="ask_user_mcq",  # show_tool_call=False in tools_display.py
-            )
-        )
-        await p.handle_tool_call(ToolCallEvent(tool="ask_user_mcq", tool_call_id="h1", summary=""))
-        ui.add_thinking_block.reset_mock()
-        with caplog.at_level(logging.WARNING):
-            p.handle_tool_result(ToolResultEvent(tool_call_id="h1"))
-        ui.add_ephemeral_block.assert_called_once()
-        comm_block.dismiss.assert_not_called()
-        comm_block.set_done.assert_called_once()
-        ui.add_thinking_block.assert_called_once()
-        assert not caplog.records
-
-    async def test_visible_tool_after_hidden_tool_still_creates_ephemeral(self) -> None:
-        p, ui = self._setup()
-        await p.handle_tool_call(_hidden_tool_call("h1"))
-        p.handle_tool_result(ToolResultEvent(tool_call_id="h1"))
-        ui.add_ephemeral_block.reset_mock()
-        await p.handle_tool_call(_visible_tool_call("v1"))
-        ui.add_ephemeral_block.assert_called_once()
-
-    async def test_hidden_tool_call_id_cleared_after_result(self) -> None:
-        p, _ = self._setup()
-        await p.handle_tool_call(_hidden_tool_call("h1"))
-        assert "h1" in p._hidden_tool_call_ids
-        p.handle_tool_result(ToolResultEvent(tool_call_id="h1"))
-        assert "h1" not in p._hidden_tool_call_ids
-
-
-# ---------------------------------------------------------------------------
-# show_tool_calls=False (the default) — only communications are shown
-# ---------------------------------------------------------------------------
-
-
-class TestToolCallsHidden:
-    def _setup(self) -> tuple[_TurnPresenter, MagicMock, MagicMock]:
-        ui = _make_ui()
-        block = MagicMock()
-        block.is_running.return_value = True
-        ui.add_ephemeral_block.return_value = block
-        return _TurnPresenter(ui), ui, block
-
-    async def test_a_tools_communication_is_shown_without_its_status_line(self) -> None:
-        p, ui, block = self._setup()
-        p.handle_tool_communication(_tool_comm("tc1", "Now checking for missing values…"))
-        await p.handle_tool_call(_visible_tool_call("tc1"))
-        p.handle_tool_result(ToolResultEvent(tool_call_id="tc1"))
-
-        ui.add_ephemeral_block.assert_called_once_with("Now checking for missing values…", "", "")
-        block.upgrade.assert_called_once_with("", "")
-        block.set_done.assert_called_once()
-
-    async def test_a_tool_without_communication_shows_nothing(self) -> None:
-        p, ui, _ = self._setup()
-        await p.handle_tool_call(_visible_tool_call("tc1"))
-        p.handle_tool_result(ToolResultEvent(tool_call_id="tc1"))
-        ui.add_ephemeral_block.assert_not_called()
-
-    async def test_each_steps_text_starts_a_new_message(self) -> None:
-        p, ui, _ = self._setup()
-        first = ui.add_message.return_value
-        await p.handle_token(_token("The data has 3 tables."))
-        await p.handle_tool_call(_visible_tool_call("tc1"))
-        p.handle_tool_result(ToolResultEvent(tool_call_id="tc1"))
-        await p.handle_token(_token("The orders table is the largest."))
-
-        assert ui.add_message.call_count == 2
-        first.finish.assert_awaited_once()
-
-    async def test_an_update_is_shown_after_an_earlier_step_wrote_text(self) -> None:
-        p, ui, block = self._setup()
-        await p.handle_token(_token("The data has 3 tables."))
-        await p.handle_tool_call(_visible_tool_call("tc1"))
-        p.handle_tool_result(ToolResultEvent(tool_call_id="tc1"))
-        p.handle_tool_communication(_tool_comm("tc2", "Now counting rows per table."))
-        await p.handle_tool_call(_visible_tool_call("tc2"))
-
-        ui.add_ephemeral_block.assert_called_once_with("Now counting rows per table.", "", "")
-        block.dismiss.assert_not_called()
-
-    async def test_workers_progress_is_still_shown(self) -> None:
-        p, ui, _ = self._setup()
-        await p.handle_tool_call(
-            ToolCallEvent(tool="task", tool_call_id="t1", task_summaries=["Clean the data"])
-        )
-        ui.add_task_block.assert_called_once()
-
-
 # ---------------------------------------------------------------------------
 # communication suppressed when narration precedes the tool call
 # ---------------------------------------------------------------------------
@@ -385,56 +176,6 @@ def _token(content: str = "Let me run that.") -> TokenEvent:
     return TokenEvent(content=content)
 
 
-class TestCommunicationSuppressedByNarration:
-    def _setup(self) -> tuple[_TurnPresenter, MagicMock]:
-        ui = _make_ui()
-        eph = MagicMock()
-        eph.is_running.return_value = True
-        ui.add_ephemeral_block.return_value = eph
-        return _TurnPresenter(ui, show_tool_calls=True), ui
-
-    async def test_communication_shown_when_no_narration(self) -> None:
-        p, ui = self._setup()
-        p.handle_tool_communication(_tool_comm("tc1", "Fetching results…"))
-        await p.handle_tool_call(_visible_tool_call("tc1"))
-        # The pre-mounted ephemeral is upgraded (not a new add_ephemeral_block call), so
-        # check that set_communication was NOT called (comm not cleared).
-        eph = ui.add_ephemeral_block.return_value
-        eph.set_communication.assert_not_called()
-
-    async def test_communication_suppressed_for_new_block_when_narration_present(self) -> None:
-        p, ui = self._setup()
-        # Token arrives before tool_call → narration present
-        await p.handle_token(_token("Let me run that."))
-        p.handle_tool_communication(_tool_comm("tc1", "Fetching results…"))
-        ui.add_ephemeral_block.reset_mock()
-        await p.handle_tool_call(_visible_tool_call("tc1"))
-        # The pre-mounted block is upgraded; check set_communication(None) was called on it
-        eph = ui.add_ephemeral_block.return_value
-        eph.set_communication.assert_called_once_with(None)
-
-    async def test_communication_suppressed_for_direct_new_block_when_narration_present(
-        self,
-    ) -> None:
-        """No pre-mounted ephemeral but comm buffered: block gets empty comm when narration present."""
-        p, ui = self._setup()
-        await p.handle_token(_token("Here we go."))
-        # Directly buffer comm without pre-mounting (edge case: comm arrived after narration)
-        p._comm_buffers["tc1"] = "Running analysis…"
-        await p.handle_tool_call(_visible_tool_call("tc1"))
-        comm_arg = ui.add_ephemeral_block.call_args.args[0]
-        assert comm_arg == ""
-
-    async def test_communication_passed_through_when_no_narration(self) -> None:
-        """No narration → comm forwarded verbatim to the new ephemeral block."""
-        p, ui = self._setup()
-        # Pre-buffer communication without going through a pre-mounted block
-        p._comm_buffers["tc1"] = "Running analysis…"
-        await p.handle_tool_call(_visible_tool_call("tc1"))
-        comm_arg = ui.add_ephemeral_block.call_args.args[0]
-        assert comm_arg == "Running analysis…"
-
-
 # ---------------------------------------------------------------------------
 # handle_tool_result — success vs error dispatch
 # ---------------------------------------------------------------------------
@@ -442,46 +183,6 @@ class TestCommunicationSuppressedByNarration:
 
 def _tool_result(tool_call_id: str, *, is_error: bool = False) -> ToolResultEvent:
     return ToolResultEvent(content="output", tool_call_id=tool_call_id, is_error=is_error)
-
-
-class TestToolResultErrorHandling:
-    def _setup(self) -> tuple[_TurnPresenter, MagicMock]:
-        ui = _make_ui()
-        eph = MagicMock()
-        eph.is_running.return_value = True
-        ui.add_ephemeral_block.return_value = eph
-        return _TurnPresenter(ui, show_tool_calls=True), ui
-
-    async def test_successful_result_calls_set_done(self) -> None:
-        p, ui = self._setup()
-        eph = ui.add_ephemeral_block.return_value
-        await p.handle_tool_call(_visible_tool_call("tc1"))
-        p.handle_tool_result(_tool_result("tc1", is_error=False))
-        eph.set_done.assert_called_once()
-        eph.set_error.assert_not_called()
-
-    async def test_error_result_calls_set_error(self) -> None:
-        p, ui = self._setup()
-        eph = ui.add_ephemeral_block.return_value
-        await p.handle_tool_call(_visible_tool_call("tc1"))
-        p.handle_tool_result(_tool_result("tc1", is_error=True))
-        eph.set_error.assert_called_once()
-        eph.set_done.assert_not_called()
-
-    async def test_missing_is_error_key_defaults_to_set_done(self) -> None:
-        p, ui = self._setup()
-        eph = ui.add_ephemeral_block.return_value
-        await p.handle_tool_call(_visible_tool_call("tc1"))
-        p.handle_tool_result(ToolResultEvent(content="output", tool_call_id="tc1"))
-        eph.set_done.assert_called_once()
-        eph.set_error.assert_not_called()
-
-    async def test_spinner_reshown_after_error_result(self) -> None:
-        p, ui = self._setup()
-        await p.handle_tool_call(_visible_tool_call("tc1"))
-        ui.add_thinking_block.reset_mock()
-        p.handle_tool_result(_tool_result("tc1", is_error=True))
-        ui.add_thinking_block.assert_called_once()
 
 
 # ---------------------------------------------------------------------------
@@ -609,63 +310,6 @@ class TestSpawnWorkers:
         p.handle_subagent_event(result_event)
         wb.update_task_activity.assert_called_once_with(0, "")
 
-    async def test_task_replaces_pre_mounted_ephemeral(self) -> None:
-        """When tool_communication arrives before the tool_call, a placeholder
-        ephemeral is pre-mounted.  For task the placeholder must be
-        dismissed and replaced with a proper worker block."""
-        ui = _make_ui()
-        pre_mount = MagicMock()
-        pre_mount.is_running.return_value = True
-        task_block = MagicMock()
-        ui.add_ephemeral_block.return_value = pre_mount
-        ui.add_task_block.return_value = task_block
-        p = _TurnPresenter(ui, show_tool_calls=True)
-
-        p.handle_tool_communication(_tool_comm("sw1", "Preparing…"))
-        assert pre_mount in p._ephemerals
-
-        await p.handle_tool_call(_task_call("sw1", ["Task A"]))
-
-        pre_mount.dismiss.assert_called_once()
-        assert pre_mount not in p._ephemerals
-        assert p._ephemerals_by_id["sw1"] is task_block
-
-
-# ---------------------------------------------------------------------------
-# tool_communication forwarded to already-running block
-# ---------------------------------------------------------------------------
-
-
-class TestToolCommunicationToRunningBlock:
-    def test_set_communication_forwarded_when_block_is_running(self) -> None:
-        """Once a tool block is mounted and running, subsequent comm chunks must
-        be forwarded to it via set_communication so the user sees them stream in."""
-        ui = _make_ui()
-        running_block = MagicMock()
-        running_block.is_running.return_value = True
-        ui.add_ephemeral_block.return_value = running_block
-        p = _TurnPresenter(ui, show_tool_calls=True)
-
-        # Pre-mount the ephemeral by first sending a comm so the block is registered.
-        p.handle_tool_communication(_tool_comm("tc1", "first"))
-        # A second comm chunk for the same tool_call_id must route to set_communication.
-        p.handle_tool_communication(_tool_comm("tc1", "second"))
-
-        running_block.set_communication.assert_called_once_with("second")
-
-    async def test_set_communication_not_forwarded_when_block_finished(self) -> None:
-        """If the block has finished running, no further communication should be pushed."""
-        ui = _make_ui()
-        finished_block = MagicMock()
-        finished_block.is_running.return_value = False
-        ui.add_ephemeral_block.return_value = finished_block
-        p = _TurnPresenter(ui, show_tool_calls=True)
-
-        p.handle_tool_communication(_tool_comm("tc1", "first"))
-        p.handle_tool_communication(_tool_comm("tc1", "second"))
-
-        finished_block.set_communication.assert_not_called()
-
 
 # ---------------------------------------------------------------------------
 # handle_subagent_event — activity fallbacks
@@ -753,67 +397,195 @@ class TestMakeLabel:
 
 
 # ---------------------------------------------------------------------------
-# handle_tool_communication — calls _finish_thinking (Fix 2)
+# What the user sees as a turn goes
 # ---------------------------------------------------------------------------
 
 
-class TestToolCommunicationFinishesThinking:
-    def _setup(self) -> tuple[_TurnPresenter, MagicMock, MagicMock]:
-        ui = _make_ui()
-        eph = MagicMock()
-        eph.is_running.return_value = True
-        ui.add_ephemeral_block.return_value = eph
-        p = _TurnPresenter(ui, show_tool_calls=True)
-        block = ui.add_thinking_block.return_value
-        return p, ui, block
-
-    def test_finish_with_summary_called_when_had_reasoning(self) -> None:
-        """If reasoning was received, tool_communication must call finish() (not dismiss())."""
-        p, _, block = self._setup()
-        p.handle_reasoning(_reasoning("thinking hard"))
-        p.handle_tool_communication(_tool_comm("tc1", "Loading data..."))
-        block.finish.assert_called_once()
-        block.dismiss.assert_not_called()
-
-    def test_dismiss_called_when_no_reasoning(self) -> None:
-        """Without any prior reasoning, tool_communication must call dismiss() (not finish())."""
-        p, _, block = self._setup()
-        p.handle_tool_communication(_tool_comm("tc1", "Loading data..."))
-        block.dismiss.assert_called_once()
-        block.finish.assert_not_called()
-
-    def test_thinking_block_cleared_after_tool_communication(self) -> None:
-        """After handle_tool_communication, _thinking_block must be None (idempotent)."""
-        p, _, _ = self._setup()
-        p.handle_tool_communication(_tool_comm("tc1", "Loading..."))
-        assert p._thinking_block is None
-
-    def test_second_tool_communication_does_not_double_dismiss(self) -> None:
-        """A second comm event for a different tool_call_id must not crash (block already gone)."""
-        p, ui, block = self._setup()
-        eph2 = MagicMock()
-        eph2.is_running.return_value = True
-        ui.add_ephemeral_block.return_value = eph2
-        p.handle_tool_communication(_tool_comm("tc1", "First..."))
-        # Thinking block already None at this point; second comm must not raise.
-        p.handle_tool_communication(_tool_comm("tc2", "Second..."))
-        block.dismiss.assert_called_once()
+def _comm(call_id: str, content: str) -> ToolCommunicationEvent:
+    return ToolCommunicationEvent(content=content, tool_call_id=call_id, tool_name="execute")
 
 
-# ---------------------------------------------------------------------------
-# uncorrelated tool_result
-# ---------------------------------------------------------------------------
+def _call(call_id: str, summary: str = "Training model") -> ToolCallEvent:
+    return ToolCallEvent(tool="execute", tool_call_id=call_id, summary=summary)
 
 
-class TestUncorrelatedToolResult:
-    def test_unknown_tool_call_id_logs_warning(self, caplog: pytest.LogCaptureFixture) -> None:
-        """A tool_result event with a tool_call_id that was never registered must
-        be logged at WARNING level so operators can spot a stream-routing bug,
-        but it must NOT raise — ephemerals are left running until cleanup()."""
-        import logging
+def _result(call_id: str, *, is_error: bool = False) -> ToolResultEvent:
+    return ToolResultEvent(tool_call_id=call_id, is_error=is_error)
 
-        ui = _make_ui()
-        p = _TurnPresenter(ui, show_tool_calls=True)
-        with caplog.at_level(logging.WARNING, logger="opendatasci._tui.chat.presenter"):
-            p.handle_tool_result(ToolResultEvent(tool_call_id="ghost-id"))
-        assert any("uncorrelated" in r.message for r in caplog.records)
+
+class TestToolCallsHidden:
+    """The default: updates and failures stay on screen, tool calls don't."""
+
+    async def test_the_agent_thinks_from_the_start(self) -> None:
+        screen = _Screen()
+        _TurnPresenter(screen)
+        assert screen.lines == ["Thinking…"]
+
+    async def test_a_tool_without_an_update_is_named_while_it_runs(self) -> None:
+        screen = _Screen()
+        presenter = _TurnPresenter(screen)
+        await presenter.handle_tool_call(_call("1"))
+        assert screen.lines == ["Training model…"]
+
+        presenter.handle_tool_result(_result("1"))
+        assert screen.lines == ["Thinking…"]
+
+    async def test_a_tool_without_a_summary_is_named_by_its_label(self) -> None:
+        screen = _Screen()
+        await _TurnPresenter(screen).handle_tool_call(_call("1", summary=""))
+        assert screen.lines == ["Command…"]
+
+    async def test_a_tool_started_after_the_agents_text_is_named_too(self) -> None:
+        screen = _Screen()
+        presenter = _TurnPresenter(screen)
+        await presenter.handle_token(TokenEvent(content="Now training."))
+        assert screen.lines == ["Now training.", "Writing…"]
+
+        # Its update would repeat what the text says.
+        presenter.handle_tool_communication(_comm("1", "I'm training."))
+        await presenter.handle_tool_call(_call("1"))
+        assert screen.lines == ["Now training.", "Training model…"]
+
+        presenter.handle_tool_result(_result("1"))
+        assert screen.lines == ["Now training.", "Thinking…"]
+
+    async def test_an_update_is_live_then_stays(self) -> None:
+        screen = _Screen()
+        presenter = _TurnPresenter(screen)
+        presenter.handle_tool_communication(_comm("1", "Checking"))
+        presenter.handle_tool_communication(_comm("1", "Checking for gaps"))
+        assert screen.lines == ["Checking for gaps…"]
+        await presenter.handle_tool_call(_call("1"))
+        assert screen.lines == ["Checking for gaps…"]
+
+        presenter.handle_tool_result(_result("1"))
+        assert screen.lines == ["Checking for gaps", "Thinking…"]
+
+    async def test_a_failure_is_shown_apart_from_the_update(self) -> None:
+        screen = _Screen()
+        presenter = _TurnPresenter(screen)
+        presenter.handle_tool_communication(_comm("1", "Trying again"))
+        await presenter.handle_tool_call(_call("1"))
+        presenter.handle_tool_result(_result("1", is_error=True))
+        assert screen.lines == ["Trying again / ✗ Training model", "Thinking…"]
+
+    async def test_a_failure_without_an_update_is_shown(self) -> None:
+        screen = _Screen()
+        presenter = _TurnPresenter(screen)
+        await presenter.handle_tool_call(_call("1"))
+        presenter.handle_tool_result(_result("1", is_error=True))
+        assert screen.lines == ["Training model / ✗ Training model", "Thinking…"]
+
+    async def test_it_thinks_only_once_every_parallel_tool_is_done(self) -> None:
+        screen = _Screen()
+        presenter = _TurnPresenter(screen)
+        presenter.handle_tool_communication(_comm("1", "Reading all"))
+        await presenter.handle_tool_call(_call("1", "Reading A"))
+        await presenter.handle_tool_call(_call("2", "Reading B"))
+        await presenter.handle_tool_call(_call("3", "Reading C"))
+        assert screen.lines == ["Reading all…", "Reading B…"]
+
+        presenter.handle_tool_result(_result("2"))
+        assert screen.lines == ["Reading all…", "Reading C…"]
+        presenter.handle_tool_result(_result("3"))
+        assert screen.lines == ["Reading all…"]
+        presenter.handle_tool_result(_result("1"))
+        assert screen.lines == ["Reading all", "Thinking…"]
+
+    async def test_reasoning_leaves_how_long_it_took(self) -> None:
+        screen = _Screen()
+        presenter = _TurnPresenter(screen)
+        presenter.handle_reasoning(_reasoning())
+        presenter.handle_reasoning(_reasoning())
+        assert screen.lines == ["Thinking…"]
+        await presenter.handle_token(TokenEvent(content="Hi"))
+        assert screen.lines == ["Thought for 0s", "Hi", "Writing…"]
+
+    async def test_each_steps_text_is_a_message_of_its_own(self) -> None:
+        screen = _Screen()
+        presenter = _TurnPresenter(screen)
+        await presenter.handle_token(TokenEvent(content="First."))
+        await presenter.handle_tool_call(_call("1"))
+        presenter.handle_tool_result(_result("1"))
+        await presenter.handle_token(TokenEvent(content="Second."))
+        assert screen.lines == ["First.", "Second.", "Writing…"]
+
+    async def test_nothing_is_live_after_the_answer(self) -> None:
+        screen = _Screen()
+        presenter = _TurnPresenter(screen)
+        await presenter.handle_token(TokenEvent(content="42"))
+        presenter.handle_response(ResponseEvent(content="42"))
+        assert screen.lines == ["42"]
+
+    async def test_an_answer_that_was_not_streamed_is_shown(self) -> None:
+        screen = _Screen()
+        _TurnPresenter(screen).handle_response(ResponseEvent(content="42"))
+        assert screen.lines == ["42"]
+
+    async def test_nothing_is_live_after_an_error(self) -> None:
+        screen = _Screen()
+        await _TurnPresenter(screen).handle_error(ErrorEvent(content="Rate limit."))
+        assert screen.lines == ["✗ Rate limit."]
+
+    async def test_nothing_is_live_once_the_turn_is_stopped(self) -> None:
+        screen = _Screen()
+        presenter = _TurnPresenter(screen)
+        presenter.handle_tool_communication(_comm("1", "Training"))
+        await presenter.handle_tool_call(_call("1"))
+        await presenter.handle_tool_call(_call("2"))
+        await presenter.cleanup()
+        assert screen.lines == ["Training"]
+
+    async def test_workers_are_shown_with_their_update(self) -> None:
+        screen = _Screen()
+        presenter = _TurnPresenter(screen)
+        presenter.handle_tool_communication(
+            ToolCommunicationEvent(content="Splitting", tool_call_id="1", tool_name="task")
+        )
+        await presenter.handle_tool_call(
+            ToolCallEvent(
+                tool="task",
+                tool_call_id="1",
+                args={"communication": "Splitting"},
+                task_summaries=["A", "B"],
+            )
+        )
+        assert screen.lines == ["Splitting + A + B…"]
+
+
+class TestAfterAPause:
+    """The tool the user approved was called before the pause, in another presenter."""
+
+    async def test_it_starts_with_the_given_activity_then_thinks(self) -> None:
+        screen = _Screen()
+        presenter = _TurnPresenter(screen, activity="Deleting x", running={"before": "Deleting x"})
+        assert screen.lines == ["Deleting x…"]
+        presenter.handle_tool_result(_result("before"))
+        assert screen.lines == ["Thinking…"]
+
+    async def test_its_failure_is_shown(self) -> None:
+        screen = _Screen()
+        presenter = _TurnPresenter(screen, activity="Deleting x", running={"before": "Deleting x"})
+        presenter.handle_tool_result(_result("before", is_error=True))
+        assert screen.lines == ["Deleting x / ✗ Deleting x", "Thinking…"]
+
+
+class TestToolCallsShown:
+    async def test_every_call_stays_on_screen(self) -> None:
+        screen = _Screen()
+        presenter = _TurnPresenter(screen, show_tool_calls=True)
+        await presenter.handle_tool_call(_call("1", "Loading data"))
+        presenter.handle_tool_result(_result("1"))
+        await presenter.handle_tool_call(_call("2"))
+        presenter.handle_tool_result(_result("2", is_error=True))
+        assert screen.lines == ["Loading data", "Training model / ✗ Training model", "Thinking…"]
+
+    async def test_a_tool_that_is_never_shown_is_only_named_while_it_runs(self) -> None:
+        screen = _Screen()
+        presenter = _TurnPresenter(screen, show_tool_calls=True)
+        await presenter.handle_tool_call(
+            ToolCallEvent(tool="ask_user_mcq", tool_call_id="1", summary="Asking the target")
+        )
+        assert screen.lines == ["Asking the target…"]
+        presenter.handle_tool_result(_result("1"))
+        assert screen.lines == ["Thinking…"]

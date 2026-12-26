@@ -4,7 +4,6 @@ Each test mocks the LLM and sandbox at the lowest level and exercises a single
 service method end-to-end through a real ``Agent``:
 
 * ``compact_chat_history`` (LLM-driven rolling-summary compaction)
-* ``rewind_turn`` (last-turn removal from conversation history)
 * ``get_workspace_files`` edge cases (no session, missing path)
 * ``load_file`` error-emission path
 * ``RuntimeError`` guard on compact
@@ -66,19 +65,6 @@ class TestCompactConversation:
         compaction = state.get("chat_history_compaction")
         assert compaction is not None
         assert compaction.content == "They chatted briefly."
-
-
-class TestRewindTurn:
-    """rewind_turn delegates to the agent's async rewind_turn method."""
-
-    async def test_rewind_invokes_agent_method(self, loaded_opendatasci_service):
-        from unittest.mock import AsyncMock, patch
-
-        with patch.object(
-            loaded_opendatasci_service._agent, "rewind_turn", new_callable=AsyncMock
-        ) as mock_rewind:
-            await loaded_opendatasci_service.rewind_turn()
-        mock_rewind.assert_awaited_once()
 
 
 class TestGetWorkspaceFiles:

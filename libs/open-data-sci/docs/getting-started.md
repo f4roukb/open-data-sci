@@ -209,7 +209,7 @@ later from `/config` (or `/settings`) without relaunching.
 | `Ctrl+C` | Stop the running agent turn; press twice while idle to quit |
 | `Ctrl+L` | Clear conversation |
 | `Escape` | Stop the running agent turn (an open completion popup or pending paste is dismissed first); while idle, focus input box; step back a level in `/config` |
-| `Tab` | Cycle `@file` and `/command` completions |
+| `Tab` | Cycle `@file` and `/command` completions; go to a pending approval |
 | `↑` / `↓` | Navigate input history or completion suggestions |
 
 ---

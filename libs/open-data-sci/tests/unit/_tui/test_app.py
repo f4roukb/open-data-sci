@@ -319,6 +319,7 @@ class TestCtrlCDuringTurn:
         app, _ = _make_app()
         app._controller.agent_running = agent_running
         app._controller.stop_agent = AsyncMock()
+        app._send_queued = MagicMock()
         app._quit_requested = False
         app._quit_timer = None
         app.exit = MagicMock()
@@ -332,6 +333,7 @@ class TestCtrlCDuringTurn:
         await app.action_request_quit()
 
         app._controller.stop_agent.assert_awaited_once()
+        app._send_queued.assert_called_once()
         assert app._quit_requested is False
         app.exit.assert_not_called()
 
@@ -372,6 +374,8 @@ class TestEscDuringTurn:
         controller.has_paste_attachment = has_paste
         controller.awaiting_choice = awaiting_choice
         controller.stop_agent = AsyncMock()
+        app._send_queued = MagicMock()
+        app._send_queued = MagicMock()
         app._run_agent = MagicMock()
         app._resume_with_input = MagicMock()
         return app

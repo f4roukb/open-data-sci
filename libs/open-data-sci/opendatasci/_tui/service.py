@@ -67,10 +67,6 @@ class OpenDataSciTuiService:
         """Clear all agent context: history, summaries, plan, and pending summarizations."""
         await self._agent.clear_chat_history()
 
-    async def rewind_turn(self) -> None:
-        """Remove the last turn from the conversation history."""
-        await self._agent.rewind_turn()
-
     async def compact_chat_history(self, instructions: str | None = None) -> str:
         """Compact the conversation history, following the user's *instructions*
         if any, and return the summary."""

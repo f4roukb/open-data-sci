@@ -326,19 +326,19 @@ class TestPasteAttachmentController:
         mock_ui.hide_attachment.assert_not_called()
 
     async def test_on_submit_includes_attachment_in_query(
-        self, controller: CLIController, mock_ui: MagicMock
+        self, loaded_controller: CLIController, mock_ui: MagicMock
     ) -> None:
-        controller.on_paste("def foo():\n    pass")
-        action, query = await controller.on_submit("explain this")
+        loaded_controller.on_paste("def foo():\n    pass")
+        action, query = await loaded_controller.on_submit("explain this")
         assert action == "run"
         assert "<pasted_content>" in query
         assert "def foo():" in query
 
     async def test_on_submit_pill_shown_in_display(
-        self, controller: CLIController, mock_ui: MagicMock
+        self, loaded_controller: CLIController, mock_ui: MagicMock
     ) -> None:
-        controller.on_paste("x\ny")
-        await controller.on_submit("look")
+        loaded_controller.on_paste("x\ny")
+        await loaded_controller.on_submit("look")
         # The user bubble is the last add_message("user", ...) call.
         user_calls = [c for c in mock_ui.add_message.call_args_list if c[0][0] == "user"]
         assert user_calls, "No user message was added"
@@ -353,10 +353,10 @@ class TestPasteAttachmentController:
         assert controller._paste_attachment is None
 
     async def test_on_submit_attachment_only_no_text(
-        self, controller: CLIController, mock_ui: MagicMock
+        self, loaded_controller: CLIController, mock_ui: MagicMock
     ) -> None:
-        controller.on_paste("code\nhere")
-        action, query = await controller.on_submit("")
+        loaded_controller.on_paste("code\nhere")
+        action, query = await loaded_controller.on_submit("")
         assert action == "run"
         assert "<pasted_content>" in query
 
@@ -563,9 +563,9 @@ class TestOnSubmit:
         assert len(controller._pending_queue) == 1
 
     async def test_normal_query_returns_run(
-        self, controller: CLIController, mock_ui: MagicMock
+        self, loaded_controller: CLIController, mock_ui: MagicMock
     ) -> None:
-        action, query = await controller.on_submit("analyse the data")
+        action, query = await loaded_controller.on_submit("analyse the data")
         assert action == "run"
         assert query == "analyse the data"
         mock_ui.add_message.assert_called_with("user", "analyse the data")
@@ -620,25 +620,17 @@ class TestApprovalFlow:
     ) -> None:
         await self._dispatch(controller, heads_up="File is gone for good.")
         mock_ui.show_approval_prompt.assert_called_once_with(
-            "Deletes tmp.txt.", "File is gone for good."
+            "rm tmp.txt", "Deletes tmp.txt.", "File is gone for good."
         )
         assert controller.awaiting_approval is True
 
-    async def test_resume_with_approval_yes_shows_yes(
-        self, controller: CLIController, mock_ui: MagicMock
+    async def test_an_answer_to_an_approval_is_not_repeated_as_a_message(
+        self, loaded_controller: CLIController, mock_ui: MagicMock
     ) -> None:
-        await self._dispatch(controller)
-        await controller.resume_with_approval(True)
-        assert controller.awaiting_approval is False
-        mock_ui.add_message.assert_any_call("user", "Yes")
-
-    async def test_resume_with_approval_no_shows_no(
-        self, controller: CLIController, mock_ui: MagicMock
-    ) -> None:
-        await self._dispatch(controller)
-        await controller.resume_with_approval(False)
-        assert controller.awaiting_approval is False
-        mock_ui.add_message.assert_any_call("user", "No")
+        await self._dispatch(loaded_controller)
+        await loaded_controller.resume_with_approval(True)
+        assert loaded_controller.awaiting_approval is False
+        mock_ui.add_message.assert_not_called()
 
     async def test_typed_input_is_ignored_while_awaiting_approval(
         self, controller: CLIController
@@ -703,12 +695,25 @@ class TestClearConv:
 
 
 class TestCompact:
-    async def test_compact_no_service_does_nothing(
+    async def test_compact_before_startup_does_nothing(
         self, controller: CLIController, mock_ui: MagicMock
     ) -> None:
-        await controller.compact()
-        mock_ui.clear_messages.assert_not_called()
+        assert await controller.on_submit("/compact") == ("", "")
         mock_ui.add_message.assert_not_called()
+
+    async def test_the_app_is_told_to_compact(self, loaded_controller: CLIController) -> None:
+        assert await loaded_controller.on_submit("/compact") == ("compact", "")
+        assert await loaded_controller.on_submit("/compact keep the scores") == (
+            "compact",
+            "keep the scores",
+        )
+
+    async def test_not_while_the_agent_runs(
+        self, loaded_controller: CLIController, mock_ui: MagicMock
+    ) -> None:
+        loaded_controller._agent_running = True
+        assert await loaded_controller.on_submit("/compact") == ("", "")
+        assert "stop it first" in mock_ui.add_message.call_args[0][1]
 
     async def test_compact_success_clears_and_shows_command(
         self, loaded_controller: CLIController, mock_service: MagicMock, mock_ui: MagicMock
@@ -718,28 +723,38 @@ class TestCompact:
         mock_ui.clear_messages.assert_called_once()
         mock_ui.add_message.assert_called_once_with("user", "/compact")
 
-    async def test_compact_failure_does_not_clear_or_show_anything(
+    async def test_compact_failure_is_shown_and_clears_nothing(
         self, loaded_controller: CLIController, mock_service: MagicMock, mock_ui: MagicMock
     ) -> None:
         mock_service.compact_chat_history = AsyncMock(side_effect=RuntimeError("timeout"))
-        await loaded_controller.compact()  # should not raise
+        await loaded_controller.compact()
         mock_ui.clear_messages.assert_not_called()
-        mock_ui.add_message.assert_not_called()
+        mock_ui.add_message.assert_called_once_with("agent", "✗ Couldn't compact: timeout")
+        assert not loaded_controller.agent_running
 
-    async def test_compact_stops_turn_status_bar(
+    async def test_it_can_be_stopped(
         self, loaded_controller: CLIController, mock_service: MagicMock, mock_ui: MagicMock
     ) -> None:
-        timer = mock_ui.add_turn_status_bar.return_value
-        await loaded_controller.compact()
-        timer.stop.assert_called_once()
+        async def compact(instructions: str | None = None) -> str:
+            await asyncio.Event().wait()
+            return ""
+
+        mock_service.compact_chat_history = AsyncMock(side_effect=compact)
+        compaction = asyncio.create_task(loaded_controller.compact())
+        await asyncio.sleep(0)
+        await loaded_controller.stop_agent()
+        assert compaction.cancelled()
+        assert not loaded_controller.agent_running
+        mock_ui.clear_messages.assert_not_called()
+        mock_ui.add_activity.return_value.dismiss.assert_called_once()
 
     async def test_compact_shows_compacting_until_done(
         self, loaded_controller: CLIController, mock_service: MagicMock, mock_ui: MagicMock
     ) -> None:
-        indicator = mock_ui.add_progress_indicator.return_value
+        indicator = mock_ui.add_activity.return_value
 
         async def compact(instructions: str | None = None) -> str:
-            mock_ui.add_progress_indicator.assert_called_once_with("Compacting")
+            mock_ui.add_activity.assert_called_once_with("Compacting")
             indicator.dismiss.assert_not_called()
             return "summary"
 
@@ -752,7 +767,7 @@ class TestCompact:
     ) -> None:
         mock_service.compact_chat_history = AsyncMock(side_effect=RuntimeError("timeout"))
         await loaded_controller.compact()
-        mock_ui.add_progress_indicator.return_value.dismiss.assert_called_once()
+        mock_ui.add_activity.return_value.dismiss.assert_called_once()
 
 
 class TestShowHelp:
@@ -1066,13 +1081,6 @@ class TestBackgroundTaskStatusPoll:
 
 
 class TestRunAgent:
-    async def test_run_agent_no_service_shows_warning(
-        self, controller: CLIController, mock_ui: MagicMock
-    ) -> None:
-        await controller.run_agent("test")
-        call = mock_ui.add_message.call_args
-        assert "Still loading" in call[0][1]
-
     async def test_run_agent_token_event_opens_bubble(
         self, loaded_controller: CLIController, mock_service: MagicMock, mock_ui: MagicMock
     ) -> None:
@@ -1166,7 +1174,7 @@ class TestRunAgent:
         event = ReasoningEvent(content="thinking…")
         mock_service.astream.return_value = _aiter(event)
         await loaded_controller.run_agent("q")
-        mock_ui.add_thinking_block.assert_called()
+        mock_ui.add_activity.assert_called_once_with("Thinking")
 
     async def test_run_agent_does_not_add_a_divider_at_end(
         self, loaded_controller: CLIController, mock_service: MagicMock, mock_ui: MagicMock
@@ -1258,13 +1266,6 @@ class TestResumeMethods:
         mock_service.resume_with_approval.assert_called_once_with(True)
         mock_service.astream.assert_not_called()
 
-    async def test_resume_with_input_no_service_shows_warning(
-        self, controller: CLIController, mock_ui: MagicMock
-    ) -> None:
-        await controller.resume_with_input("blue")
-        call = mock_ui.add_message.call_args
-        assert "Still loading" in call[0][1]
-
     async def test_resume_with_input_drains_pending_queue_afterward(
         self, loaded_controller: CLIController, mock_service: MagicMock, mock_ui: MagicMock
     ) -> None:
@@ -1337,13 +1338,6 @@ class TestStopAgent:
         await loaded_controller.stop_agent()
         mock_ui.stop_agent.assert_called_once()
 
-    async def test_stop_agent_when_running_rolls_back_turn(
-        self, loaded_controller: CLIController, mock_service: MagicMock, mock_ui: MagicMock
-    ) -> None:
-        loaded_controller._agent_running = True
-        await loaded_controller.stop_agent()
-        mock_service.rewind_turn.assert_awaited_once()
-
     async def test_stop_agent_when_running_shows_stopped_message(
         self, loaded_controller: CLIController, mock_ui: MagicMock
     ) -> None:
@@ -1374,14 +1368,10 @@ class TestStopAgent:
                 log.append("turn ended")
             yield
 
-        async def rewind() -> None:
-            log.append("rewound")
-
         mock_service.astream.side_effect = astream
-        mock_service.rewind_turn.side_effect = rewind
         return started, log
 
-    async def test_rewinds_only_once_the_turn_has_ended(
+    async def test_returns_only_once_the_turn_has_ended(
         self, loaded_controller: CLIController, mock_service: MagicMock
     ) -> None:
         started, log = self._hang(mock_service)
@@ -1390,7 +1380,7 @@ class TestStopAgent:
 
         await loaded_controller.stop_agent()
 
-        assert log == ["turn ended", "rewound"]
+        assert log == ["turn ended"]
         assert turn.cancelled()
         assert not loaded_controller.agent_running
 
@@ -1406,7 +1396,7 @@ class TestStopAgent:
         await loaded_controller.stop_agent()
         await watcher  # returns instead of being cancelled with the turn
 
-        assert log == ["turn ended", "rewound"]
+        assert log == ["turn ended"]
         assert not loaded_controller.agent_running
 
     async def test_cancelling_the_watcher_ends_its_turn(
@@ -1709,12 +1699,6 @@ class TestRunAgentSkipsNonStreamEvent:
 
 
 class TestSlashDispatch:
-    async def test_slash_compact_invokes_compact(
-        self, loaded_controller: CLIController, mock_service: MagicMock
-    ) -> None:
-        await loaded_controller.on_submit("/compact")
-        mock_service.compact_chat_history.assert_awaited()
-
     async def test_slash_ls_workspace_invokes_workspace_listing(
         self, loaded_controller: CLIController, mock_service: MagicMock
     ) -> None:
@@ -1757,23 +1741,6 @@ class TestSlashDispatch:
         last_message = mock_ui.add_message.call_args.args[1]
         assert "/vars" in last_message
         assert "removed" in last_message
-
-
-# ---------------------------------------------------------------------------
-# compact — error branch must stop the timer
-# ---------------------------------------------------------------------------
-
-
-class TestCompactStopsTimer:
-    async def test_compact_failure_stops_turn_status_bar(
-        self, loaded_controller: CLIController, mock_ui: MagicMock, mock_service: MagicMock
-    ) -> None:
-        """When compact_chat_history raises, the inline turn-status timer must be
-        stopped so the UI does not leak a ticking counter on a finished turn."""
-        timer = mock_ui.add_turn_status_bar.return_value
-        mock_service.compact_chat_history = AsyncMock(side_effect=RuntimeError("boom"))
-        await loaded_controller.compact()
-        timer.stop.assert_called()
 
 
 # ---------------------------------------------------------------------------
@@ -1843,31 +1810,6 @@ class TestBootFailedState:
             await ctrl.boot()
 
         assert ctrl._boot_failed is True
-
-    async def test_run_agent_after_boot_failure_explains_dead_state(
-        self, controller: CLIController, mock_ui: MagicMock
-    ) -> None:
-        controller._boot_failed = True
-
-        await controller.run_agent("analyse this")
-
-        content = mock_ui.add_message.call_args[0][1]
-        assert "Startup failed" in content
-        assert "Still loading" not in content
-        assert "/exit" in content
-
-    async def test_run_agent_while_still_loading_keeps_wait_message(
-        self, controller: CLIController, mock_ui: MagicMock
-    ) -> None:
-        await controller.run_agent("analyse this")
-
-        content = mock_ui.add_message.call_args[0][1]
-        assert "Still loading" in content
-
-
-# ---------------------------------------------------------------------------
-# Controller state properties used by app-level stop shortcuts (2.1.4)
-# ---------------------------------------------------------------------------
 
 
 class TestControllerStateProperties:
@@ -2569,7 +2511,7 @@ class TestResume:
         )
         await loaded_controller.on_submit("/resume 1")
         assert loaded_controller.awaiting_approval is True
-        mock_ui.show_approval_prompt.assert_called_once_with("Deletes x.", "")
+        mock_ui.show_approval_prompt.assert_called_once_with("rm x", "Deletes x.", "")
 
     @pytest.mark.parametrize("choice", ["3", "0", "x"])
     async def test_refuses_a_number_not_listed(
