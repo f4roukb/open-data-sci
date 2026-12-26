@@ -153,10 +153,8 @@ LONG_CONTEXT_TOKENS = 150_000
 
 
 class TurnStatusBar(Static):
-    """How long the agent has worked on the turn, and the size of its context.
-
-    The time the agent waits for the user's answer doesn't count.
-    """
+    """What the user can do about the turn (stop it, or answer), and the size of
+    the agent's context."""
 
     DEFAULT_CSS = """
     TurnStatusBar {
@@ -168,6 +166,9 @@ class TurnStatusBar(Static):
     }
     """
 
+    _WORKING = "Esc to stop"
+    _WAITING = "Waiting for you"
+
     class ContextChanged(Message):
         """Posted with the new size of the context, in tokens."""
 
@@ -177,13 +178,10 @@ class TurnStatusBar(Static):
 
     def __init__(self) -> None:
         super().__init__()
-        self._start = time.monotonic()
-        self._paused_at: float | None = None  # when the work paused or ended
-        self._waiting = False  # paused for the user's answer
+        self._status = self._WORKING
         self._context_tokens: int | None = None
 
     def on_mount(self) -> None:
-        self.set_interval(1, self._refresh_label)
         self._refresh_label()
 
     @staticmethod
@@ -192,22 +190,14 @@ class TurnStatusBar(Static):
         k = (n // 100) / 10
         return f"{k:.1f}k"
 
-    def _context_suffix(self) -> str:
+    def _context_size(self) -> str:
         if self._context_tokens is None or self._context_tokens > LONG_CONTEXT_TOKENS:
             return ""  # unknown, or said by the TipsBar's warning
-        return f" | Context: {self._fmt_tokens(self._context_tokens)} tokens"
+        return f"Context: {self._fmt_tokens(self._context_tokens)} tokens"
 
     def _refresh_label(self) -> None:
-        now = time.monotonic() if self._paused_at is None else self._paused_at
-        elapsed = format_duration(int(now - self._start))
-        if self._paused_at is None:
-            label = f"Sciencing for {elapsed} · Esc to stop"
-        elif self._waiting:
-            label = "Waiting for you"
-        else:
-            label = f"Scienced for {elapsed}"
-        muted = theme["text_muted"]
-        self.update(f"[{muted}]{label}{self._context_suffix()}[/{muted}]")
+        label = " | ".join(filter(None, [self._status, self._context_size()]))
+        self.update(f"[{theme['text_muted']}]{label}[/{theme['text_muted']}]")
 
     def update_context(self, context_tokens: int | None) -> None:
         """Update the context size and re-render the label."""
@@ -216,20 +206,17 @@ class TurnStatusBar(Static):
         self.post_message(self.ContextChanged(context_tokens or 0))
 
     def wait_for_user(self) -> None:
-        self._waiting = True
-        self.stop()
+        self._set_status(self._WAITING)
 
     def resume(self) -> None:
-        """Count again after :meth:`wait_for_user`."""
-        if self._paused_at is not None:
-            self._start += time.monotonic() - self._paused_at
-        self._paused_at = None
-        self._waiting = False
-        self._refresh_label()
+        """The agent works again after :meth:`wait_for_user`."""
+        self._set_status(self._WORKING)
 
     def stop(self) -> None:
-        if self._paused_at is None:
-            self._paused_at = time.monotonic()
+        self._set_status("")
+
+    def _set_status(self, status: str) -> None:
+        self._status = status
         self._refresh_label()
 
 
@@ -1119,12 +1106,12 @@ class ChatPane(Widget):
     def add_turn_status_bar(self) -> "TurnStatusBar":
         for existing in self.query(TurnStatusBar):
             existing.remove()
-        timer = TurnStatusBar()
-        self.query_one("#status-bar", Horizontal).mount(timer)
-        return timer
+        bar = TurnStatusBar()
+        self.query_one("#status-bar", Horizontal).mount(bar)
+        return bar
 
     def clear_turn_status(self) -> None:
-        """Remove any leftover turn-status bar (timer + context readout).
+        """Remove any leftover turn-status bar.
 
         Called after ``/clear`` and ``/compact`` so a frozen bar
         from a now-discarded conversation doesn't linger — the context size

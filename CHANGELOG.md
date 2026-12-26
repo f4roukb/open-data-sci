@@ -115,7 +115,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - When the agent starts several tools at once and more than one needs your approval, each answer now goes to the action it was shown for, and the other tools don't run again. Before, an answer could reach another of these actions, and finished tools ran again after each answer.
-- TUI: above 150k tokens of context, a warning takes the place of the tips and suggests `/compact` or `/clear`. The status bar no longer shows how much of the context was cached.
+- TUI: above 150k tokens of context, a warning takes the place of the tips and suggests `/compact` or `/clear`. The status bar no longer shows how much of the context was cached, nor the "Sciencing for…" timer: the live line says what the agent is doing and for how long.
 - A message, skill or screenshot reaching the agent during a turn no longer makes it skip compacting a too long turn at that step.
 - TUI: an answered approval shrinks to the command and "✓ Approved" or "✗ Declined", and the header counts the background tasks running.
 - `/resume` also shows the agent's updates of an unfinished turn (`Transcript`'s last `agent_response`), and "Waiting for you" when it is paused on you.

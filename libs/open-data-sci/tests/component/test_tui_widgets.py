@@ -12,9 +12,7 @@ production.
 """
 
 import asyncio
-import time
 from pathlib import Path
-from unittest.mock import MagicMock, patch
 
 import pytest
 from rich.text import Text
@@ -276,31 +274,17 @@ async def test_a_message_goes_above_the_live_line(harness) -> None:
 
 
 class TestTurnStatusBar:
-    async def test_running_label_and_stop_label(self, harness) -> None:
-        app, pilot, pane = harness
-        bar = pane.add_turn_status_bar()
-        await pilot.pause()
-        assert "Sciencing for 0s" in _plain(bar)
-        bar.stop()
-        assert _plain(bar).startswith("Scienced for")
-
-    async def test_time_waiting_for_the_user_does_not_count(self, harness) -> None:
+    async def test_it_says_what_the_user_can_do(self, harness) -> None:
         _, pilot, pane = harness
         bar = pane.add_turn_status_bar()
         await pilot.pause()
-        clock = MagicMock()
-        with patch("opendatasci._tui.chat.widgets.time.monotonic", clock):
-            clock.return_value = bar._start + 10
-            bar.wait_for_user()
-            assert _plain(bar) == "Waiting for you"
-
-            clock.return_value += 100
-            bar.resume()
-            assert _plain(bar) == "Sciencing for 10s · Esc to stop"
-
-            clock.return_value += 5
-            bar.stop()
-            assert _plain(bar) == "Scienced for 15s"
+        assert _plain(bar) == "Esc to stop"
+        bar.wait_for_user()
+        assert _plain(bar) == "Waiting for you"
+        bar.resume()
+        assert _plain(bar) == "Esc to stop"
+        bar.stop()
+        assert _plain(bar) == ""
 
     async def test_the_size_of_the_context(self, harness) -> None:
         _, pilot, pane = harness
@@ -308,7 +292,9 @@ class TestTurnStatusBar:
         await pilot.pause()
         assert "Context" not in _plain(bar)
         bar.update_context(3250)
-        assert _plain(bar).endswith(" | Context: 3.2k tokens")
+        assert _plain(bar) == "Esc to stop | Context: 3.2k tokens"
+        bar.stop()
+        assert _plain(bar) == "Context: 3.2k tokens"
 
     @pytest.mark.parametrize("tips_enabled", [True, False])
     async def test_a_long_context_replaces_the_tip_with_a_warning(
@@ -342,17 +328,6 @@ class TestTurnStatusBar:
         pane.clear_turn_status()  # /clear or /compact
         await pilot.pause()
         assert "Context" not in _plain(tips)
-
-    async def test_minutes_formatting(self, harness) -> None:
-        app, pilot, pane = harness
-        bar = pane.add_turn_status_bar()
-        await pilot.pause()
-        bar._start = time.monotonic() - 61
-        bar._refresh_label()
-        assert "Sciencing for 1min 01s" in _plain(bar)
-        bar._start = time.monotonic() - 120
-        bar._refresh_label()
-        assert "Sciencing for 2min" in _plain(bar)
 
     async def test_new_bar_replaces_previous_one(self, harness) -> None:
         app, pilot, pane = harness
