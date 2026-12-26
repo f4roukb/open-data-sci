@@ -42,7 +42,6 @@ A setup wizard handles the rest. For another provider, see [Extras](libs/open-da
 - [Benchmark](#benchmark)
 - [Supported LLM providers](#supported-llm-providers)
 - [Desktop and AWS cloud](#desktop-and-aws-cloud)
-- [Architecture](#architecture)
 - [Built-in ML library surface](#built-in-ml-library-surface)
 - [Documentation](#documentation)
 - [Setup](#setup)
@@ -117,16 +116,6 @@ You can also mix providers in one session: one model for the main work, another 
 ## Desktop and AWS cloud
 
 OpenDataSci runs both on your desktop and in the AWS cloud. Every stateful dependency the agent relies on is built behind a swappable interface: the desktop implementations are the defaults, and AWS ones (S3, DynamoDB, Bedrock AgentCore) turn the agent into a stateless, multi-tenant service. Support for other cloud providers, technologies and stacks can be added by implementing the same interfaces, without touching the agent itself. See [Desktop and AWS Cloud](libs/open-data-sci/README.md#desktop-and-aws-cloud) in the library README, and the [table of dependencies and their implementations](https://opendatasci.readthedocs.io/en/latest/api/#desktop-and-aws-cloud).
-
----
-
-## Architecture
-
-<div align="center">
-  <img src="design/architecture.png" alt="OpenDataSci architecture" width="100%" />
-</div>
-
-The agent is one LangGraph state machine (plan, execute, notebook, computer use, self-review) that is handed every dependency it relies on. The desktop and AWS columns show what each dependency is backed by in each mode. The TUI, the Python SDK and the A2A routes are the three ways in.
 
 ---
 
