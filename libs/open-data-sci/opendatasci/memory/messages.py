@@ -216,6 +216,18 @@ def get_turn_request(turn_messages: list[BaseMessage]) -> str:
     )
 
 
+def get_turn_updates(turn_messages: list[BaseMessage]) -> str:
+    """What the agent told the user along the turn: the text of each of its
+    messages or, without any, the ``communication`` of its tool calls."""
+    updates: list[str] = []
+    for message in turn_messages:
+        if isinstance(message, AIMessage):
+            told = (call["args"].get("communication") for call in message.tool_calls)
+            text = get_message_text_content(message)
+            updates.extend([text] if text else [t for t in told if t])
+    return "\n\n".join(updates)
+
+
 def get_turn_end_timestamp(turn_messages: list[BaseMessage]) -> datetime | None:
     final_ai = get_final_ai_message(turn_messages)
     return final_ai.created_at if isinstance(final_ai, AgentMessage) else None

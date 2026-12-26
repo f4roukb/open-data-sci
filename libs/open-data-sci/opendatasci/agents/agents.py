@@ -47,6 +47,7 @@ from opendatasci.memory.messages import (
     TaskMessage,
     UserMessage,
     get_turn_request,
+    get_turn_updates,
 )
 from opendatasci.memory.turn_memory import TurnRewinder
 from opendatasci.models.factory import (
@@ -123,7 +124,8 @@ class ConversationTurn(FrozenStrictBaseModel):
     Attributes:
         user_message: What started the turn: the user's message, or what
             reached the agent in its place (e.g. a background task's result).
-        agent_response: The agent's answer, or empty while the turn is unanswered.
+        agent_response: The agent's answer, or its updates so far while the turn is
+            unanswered.
     """
 
     user_message: str
@@ -764,11 +766,14 @@ class Agent(BaseOpenDataSciAgent):
         ]
         messages: list[BaseMessage] = snapshot.values.get("messages", [])
         if messages:
-            final = messages[-1] if is_final_ai_message(messages[-1]) else None
             turns.append(
                 ConversationTurn(
                     user_message=get_turn_request(messages),
-                    agent_response=get_message_text_content(final) if final is not None else "",
+                    agent_response=(
+                        get_message_text_content(messages[-1])
+                        if is_final_ai_message(messages[-1])
+                        else get_turn_updates(messages)
+                    ),
                 )
             )
         request = self._pending_request(snapshot)

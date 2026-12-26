@@ -840,7 +840,8 @@ class CommandApprovalPrompt(Widget):
     selected so that a stray Enter approves nothing. The command comes first so that
     the rest is in view, at the bottom of the chat, however long the command is.
     Up/Down moves the selection, Enter confirms, Esc declines.
-    Posts a ``Decision`` message with the outcome and freezes afterwards.
+    Posts a ``Decision`` message with the outcome, then only keeps the command
+    (its first lines) and the answer.
     """
 
     DEFAULT_CSS = """
@@ -862,7 +863,7 @@ class CommandApprovalPrompt(Widget):
     can_focus = True
 
     _OPTIONS = ("Yes", "No")
-    _MAX_COMMAND_LINES = 10
+    _MAX_ANSWERED_LINES = 3
 
     class Decision(Message):
         """Posted when the user confirms a choice (``approved`` True for Yes)."""
@@ -893,39 +894,40 @@ class CommandApprovalPrompt(Widget):
     def _command_lines(self) -> list[str]:
         """The command, cut once answered when it is long (e.g. a notebook cell)."""
         lines = self._command.strip().splitlines()
-        hidden = len(lines) - self._MAX_COMMAND_LINES
+        hidden = len(lines) - self._MAX_ANSWERED_LINES
         if self._resolved and hidden > 0:
-            lines = [*lines[: self._MAX_COMMAND_LINES], f"… {hidden} more lines"]
+            lines = [*lines[: self._MAX_ANSWERED_LINES], f"… {hidden} more lines"]
         return [
             f"[{theme['text_secondary']}]{escape(line)}[/{theme['text_secondary']}]"
             for line in lines
         ]
 
     def _refresh_content(self) -> None:
-        lines = self._command_lines()
-        lines.append(
+        lines = [*self._command_lines(), *(self._outcome() if self._resolved else self._question())]
+        self.query_one("#approval-prompt-content", Static).update(
+            Text.from_markup("\n".join(lines))
+        )
+
+    def _outcome(self) -> list[str]:
+        if self._OPTIONS[self._selected] == "Yes":
+            return [f"[bold {theme['tool_done']}]✓ Approved[/bold {theme['tool_done']}]"]
+        return [f"[bold {theme['text_secondary']}]✗ Declined[/bold {theme['text_secondary']}]"]
+
+    def _question(self) -> list[str]:
+        lines = [
             f"[bold {theme['warning']}]Approval required[/bold {theme['warning']}]"
             f" — [{theme['text_primary']}]{escape(self._description)}[/{theme['text_primary']}]"
-        )
+        ]
         if self._heads_up:
             lines.append(f"[{theme['warning']}]{escape(self._heads_up)}[/{theme['warning']}]")
         for idx, option in enumerate(self._OPTIONS):
-            if self._resolved:
-                if idx == self._selected:
-                    lines.append(
-                        f"[bold {theme['tool_done']}]✓ {option}[/bold {theme['tool_done']}]"
-                    )
-                continue
             if idx == self._selected:
                 lines.append(f"[bold {theme['accent']}]▸ {option}[/bold {theme['accent']}]")
             else:
                 lines.append(f"  [{theme['text_secondary']}]{option}[/{theme['text_secondary']}]")
-        if not self._resolved:
-            hint = "↑↓ select  Enter confirm  Esc decline" if self.has_focus else "Tab to answer"
-            lines.append(f"[dim {theme['text_secondary']}]{hint}[/dim {theme['text_secondary']}]")
-        self.query_one("#approval-prompt-content", Static).update(
-            Text.from_markup("\n".join(lines))
-        )
+        hint = "↑↓ select  Enter confirm  Esc decline" if self.has_focus else "Tab to answer"
+        lines.append(f"[dim {theme['text_secondary']}]{hint}[/dim {theme['text_secondary']}]")
+        return lines
 
     def action_move_up(self) -> None:
         if not self._resolved and self._selected > 0:

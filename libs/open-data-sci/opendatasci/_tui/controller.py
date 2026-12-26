@@ -681,7 +681,8 @@ class CLIController:
             await asyncio.sleep(_BACKGROUND_STATUS_POLL_SECONDS)
             records = await self._service.task_manager.list_tasks()
             running = [r for r in records if r.status == BackgroundTaskStatus.RUNNING]
-            description = "; ".join(r.summary for r in running)
+            summaries = "; ".join(r.summary for r in running)
+            description = f"{len(running)} running: {summaries}" if running else ""
             if description == self._last_background_status:
                 continue
             self._last_background_status = description
@@ -1028,6 +1029,9 @@ class CLIController:
             await self._ui.add_message("user", escape_markup(turn.user_message)).finish()
             if turn.agent_response:
                 await self._ui.add_message("agent", turn.agent_response).finish()
+        if transcript.pending is not None:
+            self._active_turn_status = self._ui.add_turn_status_bar()
+            self._active_turn_status.wait_for_user()
         if isinstance(transcript.pending, ApprovalRequiredEvent):
             self._show_approval_prompt(transcript.pending)
         elif transcript.pending is not None:

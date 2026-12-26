@@ -692,10 +692,10 @@ class TestCommandApprovalPromptRefreshContent:
     """Compact layout: the command first, no blank-line padding.
 
     Unresolved:              Resolved:
-        <command>                               <command>
-        Approval required — <description>      Approval required — <description>
-        <heads_up>                              <heads_up>
-          Yes                                   ✓ Yes
+        <command>                              <command>, its first lines
+        Approval required — <description>      ✓ Approved (or ✗ Declined)
+        <heads_up>
+          Yes
         ▸ No
         ↑↓ select  Enter confirm  Esc decline
     """
@@ -743,14 +743,14 @@ class TestCommandApprovalPromptRefreshContent:
         assert _prompt_rendered_lines(prompt)[:13] == steps
 
         prompt._resolved = True
-        assert _prompt_rendered_lines(prompt)[:11] == [*steps[:10], "… 3 more lines"]
+        assert _prompt_rendered_lines(prompt)[:4] == [*steps[:3], "… 10 more lines"]
 
     def test_resolved_yes_shows_only_check_marked_choice(self) -> None:
         prompt = _make_prompt()
         prompt._selected = 0
         prompt._resolved = True
         lines = _prompt_rendered_lines(prompt)
-        assert any(line.startswith("✓ Yes") for line in lines)
+        assert any(line.startswith("✓ Approved") for line in lines)
         assert not any("No" in line for line in lines)
         assert not any("Enter confirm" in line for line in lines)
 
@@ -759,7 +759,7 @@ class TestCommandApprovalPromptRefreshContent:
         prompt._selected = 0
         prompt._resolved = True
         lines = _prompt_rendered_lines(prompt)
-        assert lines == ["python run.py", "Approval required — Do the thing", "✓ Yes"]
+        assert lines == ["python run.py", "✓ Approved"]
 
     def test_no_emoji_anywhere_in_output(self) -> None:
         lines = _prompt_rendered_lines(

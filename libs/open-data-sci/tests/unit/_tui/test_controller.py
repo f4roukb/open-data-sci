@@ -1019,7 +1019,7 @@ class TestBackgroundTaskStatusPoll:
             except asyncio.CancelledError:
                 pass
 
-        mock_ui.set_background_tasks.assert_any_call("crunching numbers")
+        mock_ui.set_background_tasks.assert_any_call("1 running: crunching numbers")
 
     async def test_no_running_tasks_clears_header_once_something_was_shown(
         self, loaded_controller: CLIController, mock_service: MagicMock, mock_ui: MagicMock
@@ -2516,6 +2516,7 @@ class TestResume:
         await loaded_controller.on_submit("/resume 1")
         assert loaded_controller.awaiting_approval is True
         mock_ui.show_approval_prompt.assert_called_once_with("rm x", "Deletes x.", "")
+        mock_ui.add_turn_status_bar.return_value.wait_for_user.assert_called_once_with()
 
     @pytest.mark.parametrize("choice", ["3", "0", "x"])
     async def test_refuses_a_number_not_listed(

@@ -504,6 +504,7 @@ class TestCommandApprovalPrompt:
         await pilot.pause()
         await pilot.press("escape")
         assert app.decisions == [False]
+        assert _plain(app.query_one("#approval-prompt-content", Static)) == "cmd\n✗ Declined"
 
     async def test_prompt_freezes_after_decision(self, harness) -> None:
         app, pilot, pane = harness
@@ -513,7 +514,7 @@ class TestCommandApprovalPrompt:
         await pilot.press("down", "enter", "escape")
         assert app.decisions == [True]  # no further decisions posted
         content = _plain(app.query_one("#approval-prompt-content", Static))
-        assert "✓ Yes" in content
+        assert content == "cmd\n✓ Approved"
         assert "Enter confirm" not in content  # hint removed once resolved
         assert prompt._resolved is True
 

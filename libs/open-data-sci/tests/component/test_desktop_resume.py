@@ -37,6 +37,7 @@ _QUESTION = AIMessage(
                 "choice_b": "profit",
                 "choice_c": "units",
                 "summary": "Asking the target",
+                "communication": "I need one decision.",
             },
             "id": "call-1",
         }
@@ -105,7 +106,7 @@ async def test_a_conversation_paused_on_a_question_is_carried_on_later(
         transcript = await resumed.get_transcript()
         assert [(t.user_message, t.agent_response) for t in transcript.turns] == [
             ("first?", "one"),
-            ("second?", ""),
+            ("second?", "I need one decision."),
         ]
         assert transcript.pending == InputRequiredEvent(
             content="Which target?", choices=["sales", "profit", "units"]
