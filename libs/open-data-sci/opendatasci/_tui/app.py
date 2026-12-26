@@ -16,6 +16,7 @@ from textual.containers import Horizontal
 from textual.timer import Timer
 from textual.widgets import Footer, Input
 
+from opendatasci._tui import clipboard as system_clipboard
 from opendatasci._tui import tips as _tips
 from opendatasci._tui.adapter import SubmitAction
 from opendatasci._tui.chat.path_links import reveal_in_file_manager
@@ -57,6 +58,7 @@ from opendatasci._tui.screens.config_screen import ConfigScreen
 from opendatasci._tui.screens.setup_screen import SetupScreen
 from opendatasci._tui.screens.startup_wizard_screen import StartupWizardScreen
 from opendatasci._tui.style import theme as _theme
+from opendatasci._utils.system_dependency_utils import build_linux_install_command
 from opendatasci._utils.version import package_version
 from opendatasci.configs import DESKTOP_SETTINGS, ENV_PREFIX, OpenDataSciConfig
 from opendatasci.entities.mcp import MCPServerSpec
@@ -191,6 +193,9 @@ class OpenDataSciApp(App[None]):
         self._install_packages = (
             self._dependency_status.supported and not self._dependency_status.satisfied
         )
+        # Installed along with the rest of the setup, but no reason by itself to
+        # set up: without it, only copy and paste may not work.
+        self._clipboard_package = system_clipboard.missing_package()
         self._build_python_env = (
             self._create_python_env is not None
             and not await self._create_python_env(config.desktop.deep_learning).is_ready()
@@ -286,6 +291,11 @@ class OpenDataSciApp(App[None]):
             else:
                 password = " (sudo asks for your password)" if argv[0] == "sudo" else ""
                 lines.append(f"Install {status.description}: {' '.join(argv)}{password}")
+        if self._clipboard_package is not None:
+            package = self._clipboard_package
+            argv = build_linux_install_command([package])
+            how = f": {' '.join(argv)}" if argv is not None else ", with your package manager"
+            lines.append(f"Install {package}, for copy and paste{how}")
         if self._build_python_env:
             deep_learning = " with deep learning" if staged["deep_learning"] == "true" else ""
             lines.append(
@@ -307,6 +317,7 @@ class OpenDataSciApp(App[None]):
         self.push_screen(
             SetupScreen(
                 install_system_packages=self._install_packages,
+                clipboard_package=self._clipboard_package,
                 python_env=python_env,
                 on_done=lambda: self._finish_setup(staged),
                 on_back=lambda: self._back_to_wizard(staged),
@@ -456,6 +467,25 @@ class OpenDataSciApp(App[None]):
         self.query_one(CompletionPopup).hide()
 
     # ── Event handlers ────────────────────────────────────────────────────────
+
+    def copy_to_clipboard(self, text: str) -> None:
+        """Copy through the terminal and through the desktop's clipboard tool too,
+        since some terminals (GNOME's, built on VTE) ignore the terminal's way."""
+        super().copy_to_clipboard(text)
+        if system_clipboard.copy(text):
+            self.notify("Copied", timeout=2)
+        elif package := system_clipboard.missing_package():
+            self.notify(
+                f"Copied, if your terminal allows it. Install {package} to be sure it does.",
+                severity="warning",
+                timeout=6,
+            )
+
+    @property
+    def clipboard(self) -> str:
+        """What Ctrl+V pastes: the system clipboard, else what was last copied here."""
+        pasted = system_clipboard.paste()
+        return self._clipboard if pasted is None else pasted
 
     def on_text_selected(self, event: events.TextSelected) -> None:
         """Copy text selected with the mouse once the button is released."""

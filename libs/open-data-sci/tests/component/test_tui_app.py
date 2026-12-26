@@ -150,6 +150,60 @@ class TestAppShell:
         assert copied[0].strip()
         assert copied[0] in "The revenue grew by 12 percent."
 
+    async def test_copying_also_uses_the_desktop_clipboard(self, running_app) -> None:
+        # Some terminals (GNOME's, built on VTE) ignore the terminal's way of copying.
+        app, pilot, _ = running_app
+        with (
+            patch.object(app_module.system_clipboard, "copy", return_value=True) as copy,
+            patch.object(app, "notify") as notify,
+        ):
+            app.copy_to_clipboard("The revenue grew.")
+
+        copy.assert_called_once_with("The revenue grew.")
+        assert notify.call_args.args == ("Copied",)
+
+    async def test_copying_without_the_desktop_tool_says_what_to_install(self, running_app) -> None:
+        app, pilot, _ = running_app
+        with (
+            patch.object(app_module.system_clipboard, "copy", return_value=False),
+            patch.object(
+                app_module.system_clipboard, "missing_package", return_value="wl-clipboard"
+            ),
+            patch.object(app, "notify") as notify,
+        ):
+            app.copy_to_clipboard("x")
+
+        assert "wl-clipboard" in notify.call_args.args[0]
+
+    async def test_copying_where_nothing_is_missing_says_nothing(self, running_app) -> None:
+        # Over SSH, say: only the terminal can copy, and nothing can be installed to help.
+        app, pilot, _ = running_app
+        with (
+            patch.object(app_module.system_clipboard, "copy", return_value=False),
+            patch.object(app_module.system_clipboard, "missing_package", return_value=None),
+            patch.object(app, "notify") as notify,
+        ):
+            app.copy_to_clipboard("x")
+
+        notify.assert_not_called()
+
+    async def test_pasting_reads_the_system_clipboard(self, running_app) -> None:
+        app, _, _ = running_app
+        with patch.object(app_module.system_clipboard, "paste", return_value="from elsewhere"):
+            assert app.clipboard == "from elsewhere"
+
+    async def test_without_the_system_clipboard_pasting_uses_what_was_copied_here(
+        self, running_app
+    ) -> None:
+        app, _, _ = running_app
+        with (
+            patch.object(app_module.system_clipboard, "copy", return_value=False),
+            patch.object(app_module.system_clipboard, "missing_package", return_value=None),
+            patch.object(app_module.system_clipboard, "paste", return_value=None),
+        ):
+            app.copy_to_clipboard("copied here")
+            assert app.clipboard == "copied here"
+
     async def test_a_file_link_reveals_the_file(self, running_app, tmp_path) -> None:
         app, _, _ = running_app
         file = tmp_path / "report.md"
@@ -437,7 +491,9 @@ class _Setup:
         packages_installed: bool = True,
         env_ready: bool | None = True,
         secrets: dict[str, str] | None = None,
+        clipboard_package: str | None = None,
     ) -> None:
+        self.clipboard_package = clipboard_package
         self.controller = _make_controller_stub(str(tmp_path))
         self.controller.base_config = config
         self.python_env = MagicMock()
@@ -468,6 +524,16 @@ class _Setup:
                 app_module,
                 "build_auto_install_command",
                 return_value=["sudo", "apt-get", "install", "-y", "socat"],
+            ),
+            patch.object(
+                app_module.system_clipboard,
+                "missing_package",
+                return_value=self.clipboard_package,
+            ),
+            patch.object(
+                app_module,
+                "build_linux_install_command",
+                lambda packages: ["sudo", "apt-get", "install", "-y", *packages],
             ),
             patch.object(app_module, "load_secrets", return_value=self.secrets),
             patch.object(app_module, "save_settings_values") as self.save_settings,
@@ -663,6 +729,42 @@ class TestSetupWizard:
         assert "password" in summary
         assert "deep learning" in summary
         assert "API key" in summary
+
+    async def test_the_last_page_says_the_clipboard_tool_will_be_installed(
+        self, tmp_path, datasci_config
+    ) -> None:
+        setup = _Setup(tmp_path, datasci_config, env_ready=False, clipboard_package="wl-clipboard")
+        async with setup.running():
+            summary = "\n".join(setup.app._setup_summary(setup.staged()))
+        assert "sudo apt-get install -y wl-clipboard" in summary
+        assert "copy and paste" in summary
+
+    async def test_the_clipboard_tool_alone_does_not_open_the_wizard(
+        self, tmp_path, datasci_config
+    ) -> None:
+        # It is optional: asking at every start until it's installed would nag.
+        setup = _Setup(
+            tmp_path, datasci_config, secrets=_ANTHROPIC, clipboard_package="wl-clipboard"
+        )
+        async with setup.running():
+            assert not isinstance(setup.app.screen, (StartupWizardScreen, SetupScreen))
+        setup.controller.boot.assert_awaited_once()
+
+    async def test_confirming_installs_the_clipboard_tool(self, tmp_path, datasci_config) -> None:
+        setup = _Setup(tmp_path, datasci_config, env_ready=False, clipboard_package="wl-clipboard")
+        created: list[dict] = []
+
+        def setup_screen(**kwargs):
+            created.append(kwargs)
+            return Screen()
+
+        async with setup.running() as pilot:
+            with patch.object(app_module, "SetupScreen", setup_screen):
+                setup.app._on_setup_confirmed(setup.staged())
+                await pilot.pause()
+
+        [kwargs] = created
+        assert kwargs["clipboard_package"] == "wl-clipboard"
 
     async def test_confirming_runs_the_setup(self, tmp_path, datasci_config) -> None:
         setup = _Setup(tmp_path, datasci_config, packages_installed=False, env_ready=False)

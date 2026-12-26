@@ -598,6 +598,10 @@ class SmartInput(Input):
     def action_tab_complete_forward(self) -> None:
         self.post_message(self.TabComplete(direction=1))
 
+    def action_paste(self) -> None:
+        # Ctrl+V pastes like the terminal's own paste: several lines become an attachment.
+        self._on_paste(events.Paste(self.app.clipboard))
+
     def _on_paste(self, event: events.Paste) -> None:
         if "\n" in event.text:
             self.post_message(self.Pasted(event.text))

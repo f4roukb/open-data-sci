@@ -565,6 +565,23 @@ class TestSmartInput:
         assert app.pasted == []
         assert inp.value == "just one line"
 
+    async def test_ctrl_v_pastes_one_line_into_the_input(self, harness) -> None:
+        app, pilot, pane = harness
+        app.query_one("#user-input", SmartInput).focus()
+        app._clipboard = "sk-123"
+        await pilot.press("ctrl+v")
+        assert app.query_one("#user-input", SmartInput).value == "sk-123"
+
+    async def test_ctrl_v_turns_several_lines_into_an_attachment(self, harness) -> None:
+        app, pilot, pane = harness
+        inp = app.query_one("#user-input", SmartInput)
+        inp.focus()
+        app._clipboard = "line one\nline two"
+        await pilot.press("ctrl+v")
+        await pilot.pause()
+        assert app.pasted == ["line one\nline two"]
+        assert inp.value == ""
+
     async def test_tab_posts_tab_complete_instead_of_focus_change(self, harness) -> None:
         app, pilot, pane = harness
         app.query_one("#user-input", SmartInput).focus()

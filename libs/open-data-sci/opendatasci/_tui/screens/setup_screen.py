@@ -1,9 +1,11 @@
 """SetupScreen — runs the setup the user confirmed at the end of the wizard.
 
-First the sandbox's system packages, then the agent's Python environment, then
-``on_done`` (which saves the choices and starts OpenDataSci). Both are
-required, so a problem never offers to skip: the user can try again, go back to
-the wizard's last page, or quit. Before installing, it says when another
+First the sandbox's system packages, then the clipboard tool, then the agent's
+Python environment, then ``on_done`` (which saves the choices and starts
+OpenDataSci). The sandbox and the environment are required, so a problem with
+them never offers to skip: the user can try again, go back to the wizard's last
+page, or quit. Without the clipboard tool, only copy and paste may not work, so
+it can be skipped. Before installing, it says when another
 package manager (often automatic updates) is running, since the install has to
 wait for it. Escape quits at any point; an interrupted environment build is
 redone on the next launch.
@@ -22,9 +24,13 @@ from textual.screen import ModalScreen
 from textual.widgets import OptionList, ProgressBar, Static
 from textual.widgets.option_list import Option
 
+from opendatasci._tui import clipboard as system_clipboard
 from opendatasci._tui.screens._wizard_layout import WIZARD_BOX_WIDTH, hints
 from opendatasci._tui.style.theme import active as theme
-from opendatasci._utils.system_dependency_utils import running_package_managers
+from opendatasci._utils.system_dependency_utils import (
+    build_linux_install_command,
+    running_package_managers,
+)
 from opendatasci.python_env.base import BasePythonEnv, PythonEnvSetupError
 from opendatasci.sandbox.desktop import (
     build_auto_install_command,
@@ -35,6 +41,7 @@ logger = logging.getLogger(__name__)
 
 _BACK = ("back", "Back")
 _QUIT = ("quit", "Quit, and set up later")
+_SKIP = ("skip", "Skip")
 
 
 class SetupScreen(ModalScreen[None]):
@@ -42,6 +49,7 @@ class SetupScreen(ModalScreen[None]):
 
     Args:
         install_system_packages: Whether the sandbox's system packages were missing.
+        clipboard_package: The clipboard tool's package, when it was missing.
         python_env: The environment to build, or ``None`` when there is none to build.
         on_done: Called once everything is set up.
         on_back: Called when the user goes back to the wizard.
@@ -80,16 +88,19 @@ class SetupScreen(ModalScreen[None]):
         self,
         *,
         install_system_packages: bool,
+        clipboard_package: str | None = None,
         python_env: BasePythonEnv | None,
         on_done: Callable[[], None],
         on_back: Callable[[], None],
     ) -> None:
         super().__init__()
         self._install_system_packages = install_system_packages
+        self._clipboard_package = clipboard_package
         self._python_env = python_env
         self._on_done = on_done
         self._on_back = on_back
         self._install_argv: list[str] | None = None
+        self._install_optional = False
 
     def compose(self) -> ComposeResult:
         with Vertical():
@@ -112,9 +123,20 @@ class SetupScreen(ModalScreen[None]):
             status = get_system_dependency_status()
             if not status.satisfied:
                 self._prepare_install(
-                    status.platform, status.description, status.manual_install_hint
+                    build_auto_install_command(status.platform),
+                    f"OpenDataSci's sandbox needs {status.description}",
+                    status.manual_install_hint or "with your package manager",
                 )
                 return
+        package = self._clipboard_package
+        if package is not None and system_clipboard.missing_package() is not None:
+            self._prepare_install(
+                build_linux_install_command([package]),
+                f"Copy and paste need {package}",
+                f"{package}, with your package manager",
+                optional=True,
+            )
+            return
         if self._python_env is not None and not await self._python_env.is_ready():
             self._show_building()
             self._build(self._python_env)
@@ -122,27 +144,34 @@ class SetupScreen(ModalScreen[None]):
         self.dismiss()
         self._on_done()
 
-    def _prepare_install(self, platform: str, description: str, manual_hint: str | None) -> None:
-        self._install_argv = build_auto_install_command(platform)
-        if self._install_argv is None:
+    def _prepare_install(
+        self, argv: list[str] | None, need: str, manual_hint: str, *, optional: bool = False
+    ) -> None:
+        """Install with *argv*, or show *manual_hint* when there is no command to run.
+        *need* says what needs the packages; *optional* ones can be skipped."""
+        self._install_argv = argv
+        self._install_optional = optional
+        if argv is None:
             self._show(
-                f"OpenDataSci's sandbox needs {description}. Install it in another terminal:"
-                f"\n\n[{theme['accent']}]{escape(manual_hint or 'with your package manager')}"
-                f"[/{theme['accent']}]",
-                [("check", "I've installed it: check again"), _BACK, _QUIT],
+                f"{need}. Install it in another terminal:"
+                f"\n\n[{theme['accent']}]{escape(manual_hint)}[/{theme['accent']}]",
+                [("check", "I've installed it: check again"), *self._leave_options()],
             )
             return
         busy = running_package_managers()
         if busy:
             names = ", ".join(f"{name} (process {pid})" for pid, name in busy)
             self._show(
-                f"OpenDataSci's sandbox needs {description}, but your system's package "
-                f"manager is busy: {escape(names)}. This is usually automatic updates, "
-                f"which finish within a few minutes, and the install has to wait for them.",
-                [("install", "Install now, once it's done"), _BACK, _QUIT],
+                f"{need}, but your system's package manager is busy: {escape(names)}. "
+                f"This is usually automatic updates, which finish within a few minutes, "
+                f"and the install has to wait for them.",
+                [("install", "Install now, once it's done"), *self._leave_options()],
             )
             return
         self._install()
+
+    def _leave_options(self) -> list[tuple[str, str]]:
+        return [_SKIP, _BACK, _QUIT] if self._install_optional else [_BACK, _QUIT]
 
     @work
     async def _install(self) -> None:
@@ -157,7 +186,7 @@ class SetupScreen(ModalScreen[None]):
             self._show(
                 f"[{theme['error']}]Installing the system packages didn't complete."
                 f"[/{theme['error']}] Your terminal shows why.",
-                [("retry", "Try again"), _BACK, _QUIT],
+                [("retry", "Try again"), *self._leave_options()],
             )
         else:
             self._next()
@@ -218,6 +247,9 @@ class SetupScreen(ModalScreen[None]):
         if choice == "install":
             self._install()
         elif choice in ("check", "retry"):
+            self._next()
+        elif choice == _SKIP[0]:
+            self._clipboard_package = None  # the only part that can be skipped
             self._next()
         elif choice == _BACK[0]:
             self.dismiss()

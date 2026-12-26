@@ -21,3 +21,18 @@ def _isolated_temp_dir(
     temp_dir = str(tmp_path_factory.mktemp("tmp"))
     monkeypatch.setattr(tempfile, "tempdir", temp_dir)
     monkeypatch.setenv("TMPDIR", temp_dir)  # for child processes
+
+
+@pytest.fixture(autouse=True)
+def _no_desktop_clipboard(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the TUI off the real clipboard: copying in a test must never replace
+    what the developer copied. Tests of the clipboard module name the desktop
+    they mean (``environ=...``), so they still reach their faked tools."""
+    from opendatasci._tui import clipboard
+
+    real_tool = clipboard._tool
+    monkeypatch.setattr(
+        clipboard,
+        "_tool",
+        lambda environ, platform: None if environ is None else real_tool(environ, platform),
+    )
