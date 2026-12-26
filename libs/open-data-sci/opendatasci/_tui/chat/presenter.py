@@ -53,7 +53,7 @@ def _format_mcp_tool_name(raw_name: str) -> str:
 
 
 def apply_usage_event(event: UsageEvent, turn_status: TurnStatusHandle | None) -> None:
-    """Push token/cache counts from *event* onto *turn_status*, if present.
+    """Push the context size from *event* onto *turn_status*, if present.
 
     Not a presenter method: it only touches the turn status handle passed in
     and has no dependency on any per-turn presenter state.
@@ -63,15 +63,12 @@ def apply_usage_event(event: UsageEvent, turn_status: TurnStatusHandle | None) -
 
     input_tokens = event.input_tokens
     output_tokens = event.output_tokens
-    cache_read_tokens = event.cache_read_tokens
 
     context_tokens: int | None = None
     if input_tokens is not None or output_tokens is not None:
         context_tokens = int(input_tokens or 0) + int(output_tokens or 0)
 
-    cached_tokens: int | None = int(cache_read_tokens) if cache_read_tokens is not None else None
-
-    turn_status.update_context(context_tokens, cached_tokens)
+    turn_status.update_context(context_tokens)
 
 
 _THINKING = "Thinking"

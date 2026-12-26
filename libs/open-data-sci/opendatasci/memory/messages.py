@@ -75,7 +75,6 @@ class UserMessage(_TaggedHumanMessage, RenderableMessageMixin["UserMessage"]):
     """A message that originated directly from the user."""
 
     origin: MessageOrigin = MessageOrigin.USER
-    is_input_on_interrupt: bool = False
 
 
 @final
@@ -181,18 +180,16 @@ def is_user_message(msg: BaseMessage) -> bool:
 def is_ongoing_turn(turn: list[BaseMessage]) -> bool:
     """Return ``True`` if *turn* is an active, in-progress ReAct turn.
 
-    A valid ongoing turn starts with any ``HumanMessage`` and ends with either
-    an ``AIMessage`` carrying pending tool calls, a ``ToolMessage``, or a
-    ``UserMessage`` flagged as an interrupt reply.
+    A valid ongoing turn starts with any ``HumanMessage`` and its last step is an
+    ``AIMessage`` carrying tool calls or their ``ToolMessage``, whatever reached the
+    agent since (e.g. a message the user sent while it worked).
     """
     if not turn or not isinstance(turn[0], HumanMessage):
         return False
-    last = turn[-1]
-    if isinstance(last, ToolMessage):
-        return True
-    if isinstance(last, UserMessage):
-        return last.is_input_on_interrupt
-    return isinstance(last, AIMessage) and bool(last.tool_calls)
+    last_step = next((m for m in reversed(turn) if not isinstance(m, HumanMessage)), None)
+    return isinstance(last_step, ToolMessage) or (
+        isinstance(last_step, AIMessage) and bool(last_step.tool_calls)
+    )
 
 
 TurnStartMessage = UserMessage | TaskMessage | AgentToAgentMessage

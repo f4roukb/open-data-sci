@@ -3,7 +3,7 @@ import logging
 from abc import ABC, abstractmethod
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from datetime import datetime, timezone
-from typing import Any, AsyncIterator, override
+from typing import Any, AsyncIterator, Awaitable, Callable, override
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import (
@@ -268,6 +268,10 @@ class Agent(BaseOpenDataSciAgent):
             pauses for the user, fails or is stopped, which saves on writes
             but loses a turn the process dies in.  See LangGraph's
             ``Durability``.
+        pull_user_messages: Gives, once each, the messages the user sent while
+            the agent works. Awaited after each tool step, so that they reach
+            the agent at its next one. With ``None``, they wait for the next
+            :meth:`astream`.
     """
 
     def __init__(
@@ -292,6 +296,7 @@ class Agent(BaseOpenDataSciAgent):
         notebook_manager: BaseNotebookManager | None = None,
         computer_use_manager: BaseComputerUseManager | None = None,
         durability: Durability = "async",
+        pull_user_messages: Callable[[], Awaitable[list[Invocation]]] | None = None,
     ) -> None:
         self.agent_id = agent_id or new_agent_id()
         self._workspace = workspace
@@ -303,6 +308,7 @@ class Agent(BaseOpenDataSciAgent):
         self._sandbox_factory = sandbox_factory
         self._checkpointer_source = checkpointer
         self._durability: Durability = durability
+        self._pull_user_messages = pull_user_messages
         self._config = (config or OpenDataSciConfig()).model_copy(deep=True)
         self._tools = tools
         # MCP tools are (re)discovered every turn rather than bound once at
@@ -396,6 +402,7 @@ class Agent(BaseOpenDataSciAgent):
             background_task_manager=self._background_task_manager,
             cross_session_manager=self._cross_session_manager,
             tool_outputs=self._tool_outputs,
+            pull_user_messages=self._user_messages_sent_meanwhile,
         )
 
         self._graph: AgentCompiledGraph = self._build_graph(self._checkpointer)
@@ -533,6 +540,11 @@ class Agent(BaseOpenDataSciAgent):
     @classmethod
     def _prepare_batch_messages(cls, items: list[Invocation]) -> list[BaseMessage]:
         return [cls._message_from_invocation(item) for item in items]
+
+    async def _user_messages_sent_meanwhile(self) -> list[BaseMessage]:
+        if self._pull_user_messages is None:
+            return []
+        return self._prepare_batch_messages(await self._pull_user_messages())
 
     @classmethod
     def _pending_request(cls, graph_state: Any) -> InterruptRequest | None:

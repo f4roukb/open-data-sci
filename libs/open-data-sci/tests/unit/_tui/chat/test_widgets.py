@@ -153,52 +153,6 @@ class TestTurnStatusBarFmtTokens:
 
 
 # ---------------------------------------------------------------------------
-# TurnStatusBar._context_suffix
-# ---------------------------------------------------------------------------
-
-
-class TestTurnStatusBarContextSuffix:
-    """Test context suffix formatting without a Textual event loop."""
-
-    def _bar(
-        self, context_tokens: int | None = None, cached_tokens: int | None = None
-    ) -> TurnStatusBar:
-        t = TurnStatusBar.__new__(TurnStatusBar)
-        t._context_tokens = context_tokens
-        t._cached_tokens = cached_tokens
-        return t
-
-    def test_no_context_returns_empty(self) -> None:
-        assert self._bar()._context_suffix() == ""
-
-    def test_context_with_no_cache_support(self) -> None:
-        # cached_tokens=None means the API doesn't report cache metrics
-        suffix = self._bar(6500, None)._context_suffix()
-        assert suffix == " | Context: 6.5k tokens"
-
-    def test_context_with_zero_cached(self) -> None:
-        # cached_tokens=0 is valid: API supports it, nothing was cached
-        suffix = self._bar(6500, 0)._context_suffix()
-        assert suffix == " | Context: 6.5k tokens (0.0% cached)"
-
-    def test_context_with_cache_percentage(self) -> None:
-        # 2925 / 6500 = 45.0% exactly
-        suffix = self._bar(6500, 2925)._context_suffix()
-        assert suffix == " | Context: 6.5k tokens (45.0% cached)"
-
-    def test_cache_percentage_rounds_up(self) -> None:
-        # 2601 / 6500 = 40.015...% → ceil to one decimal → 40.1%
-        suffix = self._bar(6500, 2601)._context_suffix()
-        assert "(40.1% cached)" in suffix
-
-    def test_full_cache_shows_capped_percent(self) -> None:
-        # Cache-read is always a subset of input tokens, so a "full" cache hit
-        # is capped just under 100% rather than displayed as a bare 100.0%.
-        suffix = self._bar(5000, 5000)._context_suffix()
-        assert "(99.9% cached)" in suffix
-
-
-# ---------------------------------------------------------------------------
 # ToolCallBlock — state machine (no DOM)
 # ---------------------------------------------------------------------------
 
@@ -1746,7 +1700,7 @@ class TestChatPaneMountAutoScroll:
         pane, container = self._pane()
         widget = MagicMock()
         pane._mount_in_messages(widget)
-        container.mount.assert_called_once_with(widget)
+        container.mount.assert_called_once_with(widget, before=None)
 
     def test_add_message_uses_autoscroll_mount(self) -> None:
         pane = _make_chat_pane()

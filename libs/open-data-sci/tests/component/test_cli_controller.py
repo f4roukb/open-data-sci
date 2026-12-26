@@ -124,7 +124,7 @@ class _RecordingActivity(ActivityHandle):
 class _RecordingTurnStatus(TurnStatusHandle):
     def __init__(self) -> None:
         self.state = "running"
-        self.last_context: tuple[int | None, int | None] | None = None
+        self.last_context: int | None = None
 
     def wait_for_user(self) -> None:
         self.state = "waiting"
@@ -135,8 +135,8 @@ class _RecordingTurnStatus(TurnStatusHandle):
     def stop(self) -> None:
         self.state = "stopped"
 
-    def update_context(self, context_tokens: int | None, cached_tokens: int | None) -> None:
-        self.last_context = (context_tokens, cached_tokens)
+    def update_context(self, context_tokens: int | None) -> None:
+        self.last_context = context_tokens
 
 
 class _RecordingPendingMessage(PendingMessageHandle):
@@ -740,6 +740,19 @@ class TestPendingMessageQueueDrain:
         second_idx = next(i for i, d in enumerate(displays) if "second display" in d)
         third_idx = next(i for i, d in enumerate(displays) if "third display" in d)
         assert first_idx < second_idx < third_idx
+
+    async def test_the_agent_takes_the_queued_messages_as_it_works(self):
+        ctrl, ui = _make_controller(service=_make_service_stub())
+        ctrl._agent_running = True
+        await ctrl.on_submit("use recall")
+        await ctrl.on_submit("/when-done write the report")
+
+        [message] = await ctrl._pull_queued_messages()
+
+        assert message.content[0]["text"] == "use recall"
+        assert [(m.role, m.text) for m in ui.messages] == [("user", "use recall")]
+        assert [pill.removed for pill in ui.pending_messages] == [True, False]
+        assert await ctrl._pull_queued_messages() == []
 
     async def test_drain_stops_when_choice_prompt_active(self):
         events = [

@@ -111,25 +111,12 @@ class TestApplyUsageEvent:
     def test_context_tokens_is_input_plus_output(self) -> None:
         bar = MagicMock()
         apply_usage_event(self._usage(input_tokens=1200, output_tokens=300), bar)
-        bar.update_context.assert_called_once_with(1500, None)
-
-    def test_cache_read_tokens_forwarded(self) -> None:
-        bar = MagicMock()
-        apply_usage_event(
-            self._usage(input_tokens=1000, output_tokens=200, cache_read_tokens=600), bar
-        )
-        bar.update_context.assert_called_once_with(1200, 600)
+        bar.update_context.assert_called_once_with(1500)
 
     def test_missing_token_keys_yields_none_context(self) -> None:
         bar = MagicMock()
         apply_usage_event(self._usage(), bar)
-        bar.update_context.assert_called_once_with(None, None)
-
-    def test_missing_cache_key_yields_none_cached(self) -> None:
-        bar = MagicMock()
-        apply_usage_event(self._usage(input_tokens=500, output_tokens=100), bar)
-        _, cached = bar.update_context.call_args.args
-        assert cached is None
+        bar.update_context.assert_called_once_with(None)
 
     def test_none_turn_status_does_not_raise(self) -> None:
         apply_usage_event(self._usage(input_tokens=100, output_tokens=50), None)

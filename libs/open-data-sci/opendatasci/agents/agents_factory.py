@@ -2,6 +2,7 @@
 
 import uuid
 from pathlib import Path
+from typing import Awaitable, Callable
 
 from pydantic import TypeAdapter
 
@@ -10,7 +11,7 @@ from opendatasci._utils.fs_utils import (
     TASK_UPDATES_INBOX_DIR,
     session_temp_dir,
 )
-from opendatasci.agents.agents import Agent
+from opendatasci.agents.agents import Agent, Invocation
 from opendatasci.agents.desktop_sessions import desktop_tenant_id, open_desktop_checkpointer
 from opendatasci.communication.desktop import DesktopCrossSessionCommunicationManager
 from opendatasci.computer_use import create_computer_use_manager
@@ -34,6 +35,7 @@ def create_desktop_agent(
     path: str | Path,
     session_id: str | None = None,
     config: OpenDataSciConfig | None = None,
+    pull_user_messages: Callable[[], Awaitable[list[Invocation]]] | None = None,
 ) -> Agent:
     """Return an :class:`Agent` for a file or directory on the desktop's filesystem.
 
@@ -65,6 +67,8 @@ def create_desktop_agent(
             Generated automatically when omitted.
         config: LLM provider and model settings. Falls back to the library
             default when omitted.
+        pull_user_messages: Gives the messages the user sent while the agent
+            works, as for :class:`Agent`.
 
     Raises:
         FileNotFoundError: If *path* does not exist.
@@ -113,4 +117,5 @@ def create_desktop_agent(
             session_temp_dir=temp_dir,
         ),
         computer_use_manager=create_computer_use_manager(temp_dir / SCREENSHOTS_DIR),
+        pull_user_messages=pull_user_messages,
     )

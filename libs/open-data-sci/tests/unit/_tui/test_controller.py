@@ -1145,7 +1145,7 @@ class TestRunAgent:
         event = UsageEvent(input_tokens=1200, output_tokens=300, cache_read_tokens=600)
         mock_service.astream.return_value = _aiter(event)
         await loaded_controller.run_agent("q")
-        bar.update_context.assert_called_once_with(1500, 600)
+        bar.update_context.assert_called_once_with(1500)
 
     async def test_run_agent_tool_call_creates_ephemeral(
         self, loaded_controller: CLIController, mock_service: MagicMock, mock_ui: MagicMock

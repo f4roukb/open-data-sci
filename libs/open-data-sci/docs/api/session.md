@@ -22,7 +22,7 @@ result.code  # str  — the code that was executed
 
 ## Shell commands
 
-The agent's `execute` tool runs any shell command through `sandbox.execute_command()`, Python included (`python3 -c "..."`, `python3 script.py`): `python3` is the sandbox's own interpreter. No command allowlist applies, because the sandbox itself limits what a command can reach. On the desktop, commands may read and write the workspace (except `.opendatasci/`, which is read-only), can't read credentials and other sensitive files, and reach only the allowed domains (see [What the sandbox allows](../getting-started.md#what-the-sandbox-allows)).
+The agent's `execute` tool runs any shell command through `sandbox.execute_command()`, Python included (`python3 -c "..."`, `python3 script.py`): `python3` is the sandbox's own interpreter. No command allowlist applies, because the sandbox itself limits what a command can reach. On the desktop, commands may read and write the workspace (except `.opendatasci/`, which is read-only), can't read common credential locations (a heuristic, see [Sandbox filesystem access](../getting-started.md#sandbox-filesystem-access)), and reach only the allowed domains (see [What the sandbox allows](../getting-started.md#what-the-sandbox-allows)).
 
 A sandbox may control its network per domain (`controls_network`): `disallowed_domains(domains)` says which of them code can't reach yet, and `allow_domains(domains)` opens them; the agent's `execute` calls it once the user approves. Each `SandboxExecResult` lists in `blocked_domains` the hosts the run tried but wasn't allowed. A sandbox that `can_expose_ports` runs `execute_command(command, expose_port=8501)` with a server the command starts reachable at `http://127.0.0.1:8501` on the user's machine while it runs.
 
@@ -69,10 +69,10 @@ In notebook mode the agent works with these tools:
 | `read_notebook_cell` | Reads one cell by id |
 | `edit_notebook_cell` | Replaces a cell's source, or adds a cell (`"python"` or `"markdown"`), creating the notebook if needed |
 | `modify_notebook_cell_type` | Makes a cell a `"python"` or a `"markdown"` cell |
-| `delete_notebook_cell` | Deletes a cell; asks for approval unless `request_approval=False` (default `True`), which the agent sets only when the user asked for the deletion |
+| `delete_notebook_cell` | Deletes a cell; asks for approval unless `request_approval=False` (default `True`), which the model is told to set only when the user asked for the deletion |
 | `move_notebook_cell` | Moves a cell after another, or to the top |
 | `clear_notebook_outputs` | Clears one code cell's outputs, or every cell's |
-| `execute_notebook_cell` | Runs a code cell in the notebook's kernel and saves its outputs, in the foreground or the background; asks for approval, as `execute` does, when the cell could disrupt the machine |
+| `execute_notebook_cell` | Runs a code cell in the notebook's kernel and saves its outputs, in the foreground or the background; asks for approval, as `execute` does, only when the model sets `request_approval` (default `False`) |
 | `interrupt_notebook_kernel` | Interrupts the running cell, keeping the variables |
 | `restart_notebook_kernel` | Restarts the kernel, clearing the variables |
 

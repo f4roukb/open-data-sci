@@ -36,6 +36,7 @@ from opendatasci._tui.chat.widgets import (
     PendingMessageBubble,
     PendingMessagePanel,
     SmartInput,
+    TipsBar,
     TurnStatusBar,
     WorkspacePanel,
     _scroll_is_at_bottom,
@@ -261,6 +262,19 @@ class TestMessageBubble:
 # ---------------------------------------------------------------------------
 
 
+async def test_a_message_goes_above_the_live_line(harness) -> None:
+    _, pilot, pane = harness
+    pane.add_activity("Thinking").finish("Thought for 2s")
+    live = pane.add_activity("Training")
+    message = pane.add_message("user", "use recall")
+    await pilot.pause()
+    assert list(pane.query_one("#messages").children)[1:] == [message, live]
+    live.dismiss()
+    answer = pane.add_message("agent", "ok")
+    await pilot.pause()
+    assert list(pane.query_one("#messages").children)[1:] == [message, answer]
+
+
 class TestTurnStatusBar:
     async def test_running_label_and_stop_label(self, harness) -> None:
         app, pilot, pane = harness
@@ -288,27 +302,46 @@ class TestTurnStatusBar:
             bar.stop()
             assert _plain(bar) == "Scienced for 15s"
 
-    async def test_context_suffix_without_cache_info(self, harness) -> None:
-        app, pilot, pane = harness
+    async def test_the_size_of_the_context(self, harness) -> None:
+        _, pilot, pane = harness
         bar = pane.add_turn_status_bar()
         await pilot.pause()
-        bar.update_context(3250, None)
-        assert "Context: 3.2k tokens" in _plain(bar)
-        assert "cached" not in _plain(bar)
+        assert "Context" not in _plain(bar)
+        bar.update_context(3250)
+        assert _plain(bar).endswith(" | Context: 3.2k tokens")
 
-    async def test_context_suffix_with_cache_percentage(self, harness) -> None:
+    @pytest.mark.parametrize("tips_enabled", [True, False])
+    async def test_a_long_context_replaces_the_tip_with_a_warning(
+        self, harness, monkeypatch, tips_enabled: bool
+    ) -> None:
         app, pilot, pane = harness
+        monkeypatch.setattr("opendatasci._tui.tips.enabled", tips_enabled)
+        tips = app.query_one(TipsBar)
+        tips.apply_settings()
+        tip = _plain(tips)
         bar = pane.add_turn_status_bar()
         await pilot.pause()
-        bar.update_context(10_000, 5_000)
-        assert "Context: 10.0k tokens (50.0% cached)" in _plain(bar)
 
-    async def test_cache_percentage_is_clamped_below_100(self, harness) -> None:
-        app, pilot, pane = harness
-        bar = pane.add_turn_status_bar()
+        bar.update_context(150_000)
         await pilot.pause()
-        bar.update_context(1_000, 2_000)  # provider quirk: cached > context
-        assert "(99.9% cached)" in _plain(bar)
+        assert _plain(tips) == tip
+
+        bar.update_context(163_400)
+        await pilot.pause()
+        warning = "Context is 163k tokens: /compact it or /clear to start a new chat"
+        assert _plain(tips) == warning
+        assert tips.styles.color.hex.lower() == _theme.active["warning"].lower()
+        assert "Context" not in _plain(bar)  # said once
+        tips._tick()
+        assert _plain(tips) == warning
+
+        pane.add_turn_status_bar()  # the next turn, before it has a size
+        await pilot.pause()
+        assert _plain(tips) == warning
+
+        pane.clear_turn_status()  # /clear or /compact
+        await pilot.pause()
+        assert "Context" not in _plain(tips)
 
     async def test_minutes_formatting(self, harness) -> None:
         app, pilot, pane = harness

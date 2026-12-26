@@ -5,6 +5,7 @@ import asyncio
 from collections.abc import AsyncIterator, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -18,6 +19,7 @@ from opendatasci.agents.desktop_sessions import (
 )
 from opendatasci.agents.interrupts import ApprovalRequest, ask_user
 from opendatasci.context.desktop import DesktopContextStore
+from opendatasci.memory.messages import UserMessage
 from opendatasci.skills.desktop import DesktopSkillStore
 from opendatasci.streaming import ApprovalRequiredEvent, InputRequiredEvent, ResponseEvent
 from opendatasci.tasks.desktop import DesktopBackgroundTaskDetailsStore
@@ -51,6 +53,7 @@ async def _desktop_agent(
     sandbox: object,
     replies: list[AIMessage],
     extra_tools: Sequence[BaseTool] = (),
+    **kwargs: Any,
 ) -> AsyncIterator[Agent]:
     """An agent of session "s" saving its conversation as the desktop's does."""
     llm = _ScriptedChatModel(messages=iter(replies))
@@ -70,6 +73,7 @@ async def _desktop_agent(
             checkpointer=open_desktop_checkpointer(workspace, "s"),
             tools=[AskUserMcqTool(), *extra_tools],
             durability="exit",
+            **kwargs,
         )
         async with agent:
             yield agent
@@ -209,3 +213,35 @@ async def test_each_approval_of_a_step_reaches_its_own_tool(
         events = await _events(agent.resume_with_approval(False))
         assert events[-1] == ResponseEvent(content="done")
         assert ran == ["install", "delete_a"]
+
+
+async def test_a_message_sent_while_the_agent_works_reaches_it_at_its_next_step(
+    workspace: Path, mock_sandbox: object
+) -> None:
+    waiting: list[Invocation] = []
+
+    @tool
+    async def train() -> str:
+        """Train a model."""
+        waiting.append(Invocation.from_text("use recall"))
+        return "trained"
+
+    async def pull() -> list[Invocation]:
+        pulled = list(waiting)
+        waiting.clear()
+        return pulled
+
+    training = AIMessage(content="", tool_calls=[{"name": "train", "args": {}, "id": "call-1"}])
+    replies = [training, AIMessage(content="recall it is")]
+    async with _desktop_agent(
+        workspace, mock_sandbox, replies, [train], pull_user_messages=pull
+    ) as agent:
+        events = await _events(agent.astream(Invocation.from_text("predict churn")))
+        assert events[-1] == ResponseEvent(content="recall it is")
+        state = await agent.graph.aget_state(agent._graph_config)
+        _request, _call, result, correction, _answer = state.values["messages"]
+        assert result.content == "trained"
+        assert isinstance(correction, UserMessage)
+        assert "use recall" in str(correction.content)
+        [turn] = (await agent.get_transcript()).turns
+        assert turn.user_message == "predict churn\n\nuse recall"

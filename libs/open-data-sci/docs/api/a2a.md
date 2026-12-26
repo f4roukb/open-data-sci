@@ -40,7 +40,7 @@ See [`examples/api/`](https://github.com/f4roukb/open-data-sci/tree/main/libs/op
 | Tool calls during the turn | `working` status updates (streamed with `SendStreamingMessage`) |
 | Final answer | A `response` artifact, then `completed` |
 | Agent error | `failed`, with the error as the status message |
-| A question, or an action needing approval (a command, a notebook cell) | `input-required`; the client's next message on the task answers it (`yes`/`no` for approvals) |
+| A question, or an approval the agent asks for (a command, a notebook cell) | `input-required`; the client's next message on the task answers it (`yes`/`no` for approvals) |
 
 ## Stateless deployment
 

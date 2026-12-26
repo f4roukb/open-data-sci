@@ -105,7 +105,7 @@ The tools the agent is given, by name: the names `disabled_tools` and `enabled_t
 
 | Tool | What it does | Given |
 |------|--------------|-------|
-| `execute` | Runs a shell command in the sandbox, in the foreground or the background; asks for approval when the command could affect the user's device or work. On the desktop it also asks the user before code may reach a domain not yet allowed (`network_domains`), and can start a server the user opens on `http://127.0.0.1:<port>` (`serve_port`) | Always |
+| `execute` | Runs a shell command in the sandbox, in the foreground or the background; asks for approval only when the model sets `request_approval` (default `False`), which it is told to do for commands that could disrupt the user's device or work. On the desktop it also asks the user before code may reach a domain not yet allowed (`network_domains`), and can start a server the user opens on `http://127.0.0.1:<port>` (`serve_port`) | Always |
 | `install_from_pypi` | Installs Python packages into the environment `execute` runs in | With a managed Python environment (desktop) |
 | `list_python_packages` | Lists the sandbox's Python libraries and versions | Without a managed Python environment; always for workers |
 | `read_file`, `edit_file`, `write_file` | Read, edit and write the workspace's text files; edits and overwrites need a read since the file last changed. `read_file` also reads `fetch_url`'s downloads by their full path, which can't be edited | Always |
@@ -196,7 +196,7 @@ A subtask can run in one of two modes. In the foreground, it runs to completion 
 
 A background task's result reaches the model automatically if it finishes while the agent is already working on something else. If it finishes while the agent is idle, delivering it is up to whoever is driving the agent — the bundled TUI does this for you — see [Background Tasks](tasks.md) for how.
 
-Workers get a subset of the [built-in tools](#built-in-tools), minus `disabled_tools`: `execute` (foreground only, without approvals), `list_python_packages`, `read_file`, `edit_file`, `write_file`, `list_skills` and `load_skill`; with a local workspace, `grep`, `list_workspace_files`, `web_search` and `fetch_url`; and with messaging, `list_agents` and `message_agent`. They also get the tools of the MCP servers whose `available_to` is `workers` or `all` ([Configuration](config.md#tools)).
+Workers get a subset of the [built-in tools](#built-in-tools), minus `disabled_tools`: `execute` (foreground only, and it can't ask for approval, so nothing a worker runs is confirmed by the user), `list_python_packages`, `read_file`, `edit_file`, `write_file`, `list_skills` and `load_skill`; with a local workspace, `grep`, `list_workspace_files`, `web_search` and `fetch_url`; and with messaging, `list_agents` and `message_agent`. They also get the tools of the MCP servers whose `available_to` is `workers` or `all` ([Configuration](config.md#tools)).
 
 Each worker has its own `agent_id` too. When the spawning agent has messaging, the `task` tool passes the worker the same `cross_session_manager`; the worker binds it to its ID and, while it runs, other agents — including other workers — can list and message it ([Agent Messaging](communication.md)).
 

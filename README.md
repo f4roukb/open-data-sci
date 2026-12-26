@@ -61,7 +61,7 @@ General coding agents can write a pandas script. OpenDataSci is built around wha
 | **Work in notebooks** | Runs cells one by one in a live, sandboxed kernel and saves a standard `.ipynb` with its outputs. If you edit the notebook meanwhile, your changes are kept |
 | **Stop re-explaining your data** | Saves a profile and notes for each dataset as Markdown files in your workspace, and reads them in later sessions |
 | **Query a database without sharing its password** | The agent sees connection names, never URLs or passwords. Results are saved as Parquet, ready to analyse |
-| **Run generated code safely** | Commands and notebook cells run in a sandbox that limits which files and sites they reach. The agent asks before going to a new site |
+| **Limit what generated code can reach** | Commands and notebook cells run in a sandbox that blocks writes outside your workspace (apart from temporary files and caches) and sites you haven't allowed. They can still change or delete files in the workspace, so [keep a copy of your data](https://opendatasci.readthedocs.io/en/latest/getting-started/#what-the-sandbox-does-not-protect) |
 | **Build it into your product** | An async Python SDK, A2A routes for your own web app, and AWS backends that keep tenants apart |
 
 ---
@@ -76,8 +76,8 @@ General coding agents can write a pandas script. OpenDataSci is built around wha
 | **Methodology built in** | Skills for statistics, machine learning, deep learning, AutoML, Kaggle competitions and more. Add your team's own in the open [Agent Skills](https://agentskills.io/specification) format, or have the agent write them |
 | **Research** | Looks up papers, docs and changelogs on the web mid-analysis |
 | **Your tools** | Connects to remote [MCP](https://modelcontextprotocol.io) servers |
-| **Computer use** | Opens its work in your apps (e.g., a notebook in VS Code) and looks at your screen, with your approval |
-| **You stay in control** | Asks when a decision is yours, and takes new messages while it works |
+| **Computer use** | Opens its work in your apps (e.g., a notebook in VS Code) and looks at your screen, when you ask it to or approve it |
+| **Steer it as it works** | Can ask you questions along the way, and takes new messages while it works |
 
 Notebooks, database queries and computer use are desktop-only.
 

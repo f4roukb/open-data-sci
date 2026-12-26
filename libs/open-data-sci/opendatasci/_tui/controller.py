@@ -571,6 +571,11 @@ class CLIController:
         if self._pending_queue.has_ready():
             await self._drain_loop()
 
+    async def _pull_queued_messages(self) -> list[Invocation]:
+        """The messages the user queued while the agent works, which takes them
+        between two steps; not the ``/when-done`` ones."""
+        return self._take_pending(self._pending_queue.drain_ready())
+
     async def _drain_loop(self) -> None:
         """Keep starting new turns until nothing is left to send or a prompt opens.
 
@@ -1190,7 +1195,12 @@ class CLIController:
         exit_stack = AsyncExitStack()
         try:
             agent = await exit_stack.enter_async_context(
-                create_desktop_agent(self._workspace_path, session_id=session_id, config=cfg)
+                create_desktop_agent(
+                    self._workspace_path,
+                    session_id=session_id,
+                    config=cfg,
+                    pull_user_messages=self._pull_queued_messages,
+                )
             )
         except BaseException:
             await exit_stack.aclose()

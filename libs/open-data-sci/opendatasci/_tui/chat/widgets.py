@@ -3,7 +3,6 @@
 import asyncio
 import bisect
 import logging
-import math
 import time
 from pathlib import Path
 
@@ -149,6 +148,10 @@ def _live(text: str, spin_idx: int, start: float) -> str:
     return f"{SPINNER[spin_idx]} {text}{suffix}"
 
 
+# Above this size, the footer warns that the context is long.
+LONG_CONTEXT_TOKENS = 150_000
+
+
 class TurnStatusBar(Static):
     """How long the agent has worked on the turn, and the size of its context.
 
@@ -165,13 +168,19 @@ class TurnStatusBar(Static):
     }
     """
 
+    class ContextChanged(Message):
+        """Posted with the new size of the context, in tokens."""
+
+        def __init__(self, tokens: int) -> None:
+            self.tokens = tokens
+            super().__init__()
+
     def __init__(self) -> None:
         super().__init__()
         self._start = time.monotonic()
         self._paused_at: float | None = None  # when the work paused or ended
         self._waiting = False  # paused for the user's answer
         self._context_tokens: int | None = None
-        self._cached_tokens: int | None = None
 
     def on_mount(self) -> None:
         self.set_interval(1, self._refresh_label)
@@ -184,18 +193,9 @@ class TurnStatusBar(Static):
         return f"{k:.1f}k"
 
     def _context_suffix(self) -> str:
-        if self._context_tokens is None:
-            return ""
-        size = self._fmt_tokens(self._context_tokens)
-        if self._cached_tokens is None:
-            return f" | Context: {size} tokens"
-        # cached_tokens is the fraction of the total context (input + output)
-        # that was served from cache. Clamped defensively: cache_read is a
-        # subset of input_tokens by construction, so the ratio should never
-        # exceed 1, but this guards against any upstream provider quirk that
-        # breaks that invariant.
-        pct = min(99.9, math.ceil(self._cached_tokens / max(self._context_tokens, 1) * 1000) / 10)
-        return f" | Context: {size} tokens ({pct:.1f}% cached)"
+        if self._context_tokens is None or self._context_tokens > LONG_CONTEXT_TOKENS:
+            return ""  # unknown, or said by the TipsBar's warning
+        return f" | Context: {self._fmt_tokens(self._context_tokens)} tokens"
 
     def _refresh_label(self) -> None:
         now = time.monotonic() if self._paused_at is None else self._paused_at
@@ -209,11 +209,11 @@ class TurnStatusBar(Static):
         muted = theme["text_muted"]
         self.update(f"[{muted}]{label}{self._context_suffix()}[/{muted}]")
 
-    def update_context(self, context_tokens: int | None, cached_tokens: int | None) -> None:
-        """Update context size and cached token count and re-render the label."""
+    def update_context(self, context_tokens: int | None) -> None:
+        """Update the context size and re-render the label."""
         self._context_tokens = context_tokens
-        self._cached_tokens = cached_tokens
         self._refresh_label()
+        self.post_message(self.ContextChanged(context_tokens or 0))
 
     def wait_for_user(self) -> None:
         self._waiting = True
@@ -259,7 +259,8 @@ _TIP_INTERVAL_SECONDS = 7
 
 class TipsBar(Static):
     """Rotating one-line tip docked at the footer's left — always cycling,
-    independent of agent/turn state."""
+    independent of agent/turn state. While the context is long, a warning
+    takes its place, even with the tips turned off."""
 
     DEFAULT_CSS = """
     TipsBar {
@@ -270,11 +271,18 @@ class TipsBar(Static):
         padding: 0 2;
         color: $ods-text-muted;
     }
+    TipsBar.-warning {
+        height: auto;
+        max-height: 2;
+        text-wrap: wrap;
+        color: $ods-warning;
+    }
     """
 
     def __init__(self) -> None:
         super().__init__("")
         self._index = 0
+        self._context_tokens = 0
 
     def on_mount(self) -> None:
         self._render_tip()
@@ -285,7 +293,17 @@ class TipsBar(Static):
         self._render_tip()
 
     def _render_tip(self) -> None:
-        self.update(_TIPS[self._index] if tips.enabled else "")
+        is_long = self._context_tokens > LONG_CONTEXT_TOKENS
+        self.set_class(is_long, "-warning")
+        if is_long:
+            size = self._context_tokens // 1000
+            self.update(f"Context is {size}k tokens: /compact it or /clear to start a new chat")
+        else:
+            self.update(_TIPS[self._index] if tips.enabled else "")
+
+    def update_context(self, tokens: int) -> None:
+        self._context_tokens = tokens
+        self._render_tip()
 
     def apply_settings(self) -> None:
         """Re-render immediately after /config (or /settings) ▸ Display ▸ Tips is toggled."""
@@ -973,10 +991,12 @@ class ActivityLine(Static):
         self._start = time.monotonic()
         self._spin_idx = 0
         self._spin_timer: Timer | None = None
+        self.live = True
         super().__init__(self._muted(_live(label, 0, self._start)))
 
     def on_mount(self) -> None:
-        self._spin_timer = self.set_interval(SPINNER_INTERVAL, self._tick)
+        if self.live:
+            self._spin_timer = self.set_interval(SPINNER_INTERVAL, self._tick)
 
     def _tick(self) -> None:
         self._spin_idx = (self._spin_idx + 1) % len(SPINNER)
@@ -987,9 +1007,11 @@ class ActivityLine(Static):
         return Text(text, style=f"dim {theme['text_muted']}")
 
     def dismiss(self) -> None:
+        self.live = False
         self.remove()
 
     def finish(self, summary: str) -> None:
+        self.live = False
         if self._spin_timer is not None:
             self._spin_timer.stop()
         self.update(self._muted(summary))
@@ -1074,14 +1096,16 @@ class ChatPane(Widget):
         yield WorkspacePanel(id="workspace-panel")
 
     def _mount_in_messages(self, widget: Widget) -> None:
-        """Mount *widget* in #messages.
+        """Mount *widget* in #messages, above the live line, if any: what the agent
+        is doing now stays last.
 
         The view follows new content while Textual's scroll anchor is armed
         (see ``MessagesContainer``); a user who scrolled up keeps their
         position.
         """
         container = self.query_one("#messages", MessagesContainer)
-        container.mount(widget)
+        live = [line for line in container.query(ActivityLine) if line.live]
+        container.mount(widget, before=live[0] if live else None)
 
     def add_message(self, role: str, content: str = "") -> MessageBubble:
         bubble = MessageBubble(role, content, workspace_root=self.workspace_root)
@@ -1108,6 +1132,10 @@ class ChatPane(Widget):
         """
         for existing in self.query(TurnStatusBar):
             existing.remove()
+        self.query_one(TipsBar).update_context(0)
+
+    def on_turn_status_bar_context_changed(self, message: TurnStatusBar.ContextChanged) -> None:
+        self.query_one(TipsBar).update_context(message.tokens)
 
     def add_pending_message(self, text: str) -> "PendingMessageBubble":
         return self.query_one("#pending-panel", PendingMessagePanel).add_pending(text)
