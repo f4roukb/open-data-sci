@@ -181,7 +181,7 @@ layers = [
     "notebooks",
     "sandbox",
     "communication | computer_use | context | integrations | skills | streaming | tasks",
-    "aws_credentials | memory | python_env | workspace",
+    "aws_credentials | inboxes | memory | python_env | workspace",
     "models | prompts",
     "configs",
     "entities",

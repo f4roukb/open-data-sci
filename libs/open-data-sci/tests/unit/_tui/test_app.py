@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from opendatasci._tui.adapter import SubmitAction
-from opendatasci._tui.app import OpenDataSciApp, _display_path, main
+from opendatasci._tui.app import OpenDataSciApp, main
 from opendatasci._tui.chat.widgets import SmartInput
 from opendatasci.configs import OpenDataSciConfig
 
@@ -183,17 +183,6 @@ class TestMainArgparse:
         with patch("opendatasci._tui.app.create_desktop_python_env") as create:
             create_python_env(True)
         create.assert_called_once_with(deep_learning=True)
-
-
-class TestDisplayPath:
-    def test_path_under_home_uses_tilde(self) -> None:
-        assert _display_path(Path.home() / ".opendatasci" / "settings.yaml") == str(
-            Path("~/.opendatasci/settings.yaml")
-        )
-
-    def test_path_outside_home_is_unchanged(self, tmp_path: Path) -> None:
-        with patch("opendatasci._tui.app.Path.home", return_value=tmp_path / "home"):
-            assert _display_path(tmp_path / "other") == str(tmp_path / "other")
 
 
 # ---------------------------------------------------------------------------

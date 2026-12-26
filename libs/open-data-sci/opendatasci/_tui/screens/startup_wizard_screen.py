@@ -3,7 +3,7 @@
 One step per screen: theme, provider and models, API keys and the
 deep-learning choice, whichever are still needed. The steps are recomputed
 from the choices so far (picking a provider decides which API key is asked
-for). The last page says everything the setup will do; nothing is installed or
+for). The last page says in a few words what happens next; nothing is installed or
 saved until the user picks "Begin setup" there, so quitting part way leaves no
 half-done setup.
 
@@ -44,7 +44,7 @@ class StartupWizardScreen(ModalScreen[None]):
     Args:
         steps: The steps for the choices staged so far, each a title and a leaf.
         staged: The starting values, also for choices no step asks about.
-        summary: What the setup will do for the staged choices, one line each.
+        summary: What to tell the user before the setup begins, given the staged choices.
         on_confirm: Called with the staged values when the user begins setup.
         at_summary: Open on the summary page, e.g. when coming back to it.
     """
@@ -92,7 +92,7 @@ class StartupWizardScreen(ModalScreen[None]):
         steps: Steps,
         staged: dict[str, str],
         *,
-        summary: Callable[[dict[str, str]], list[str]],
+        summary: Callable[[dict[str, str]], str],
         on_confirm: Callable[[dict[str, str]], None],
         at_summary: bool = False,
     ) -> None:
@@ -150,11 +150,9 @@ class StartupWizardScreen(ModalScreen[None]):
         line.display = bool(error)
 
     def _render_summary(self, body: Vertical) -> None:
-        lines = "\n".join(f"• {escape(line)}" for line in self._summary(self._staged))
+        summary = escape(self._summary(self._staged))
         body.mount(
-            Static(
-                f"[{theme['text_primary']}]Setup will:[/{theme['text_primary']}]\n\n{lines}",
-            )
+            Static(f"[{theme['text_primary']}]{summary}[/{theme['text_primary']}]\n"),
         )
         options = [Option("Begin setup", id=_BEGIN)]
         if self._index > 0:

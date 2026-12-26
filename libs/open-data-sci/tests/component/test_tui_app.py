@@ -729,27 +729,41 @@ class TestSetupWizard:
             async with setup.running():
                 assert ("Deep learning" in setup.titles(setup.staged())) is asked
 
-    async def test_the_last_page_says_everything_that_will_happen(
+    async def test_the_last_page_reassures_without_the_details(
         self, tmp_path, datasci_config
     ) -> None:
         setup = _Setup(
-            tmp_path, datasci_config, packages_installed=False, env_ready=False, secrets={}
+            tmp_path,
+            datasci_config,
+            packages_installed=False,
+            env_ready=False,
+            secrets={},
+            clipboard_package="wl-clipboard",
         )
         async with setup.running():
-            summary = "\n".join(setup.app._setup_summary(setup.staged(deep_learning="true")))
-        assert "sudo apt-get install -y socat" in summary
-        assert "password" in summary
-        assert "deep learning" in summary
-        assert "API key" in summary
+            summary = setup.app._setup_summary(setup.staged(deep_learning="true"))
+        assert "few minutes" in summary
+        assert "password" in summary  # sudo's prompt must not come as a surprise
+        assert "on this computer" in summary
+        for detail in ("apt-get", "sudo", "socat", "wl-clipboard", ".opendatasci"):
+            assert detail not in summary
 
-    async def test_the_last_page_says_the_clipboard_tool_will_be_installed(
+    async def test_the_last_page_mentions_only_what_applies(self, tmp_path, datasci_config) -> None:
+        setup = _Setup(tmp_path, datasci_config, env_ready=False, secrets=_ANTHROPIC)
+        async with setup.running():
+            summary = setup.app._setup_summary(setup.staged())
+        assert "few minutes" in summary
+        assert "password" not in summary
+
+    async def test_the_last_page_says_when_a_tool_has_to_be_installed_by_hand(
         self, tmp_path, datasci_config
     ) -> None:
-        setup = _Setup(tmp_path, datasci_config, env_ready=False, clipboard_package="wl-clipboard")
+        setup = _Setup(tmp_path, datasci_config, packages_installed=False)
         async with setup.running():
-            summary = "\n".join(setup.app._setup_summary(setup.staged()))
-        assert "sudo apt-get install -y wl-clipboard" in summary
-        assert "copy and paste" in summary
+            with patch.object(app_module, "build_auto_install_command", return_value=None):
+                summary = setup.app._setup_summary(setup.staged())
+        assert "show you how" in summary
+        assert "password" not in summary
 
     async def test_the_clipboard_tool_alone_does_not_open_the_wizard(
         self, tmp_path, datasci_config

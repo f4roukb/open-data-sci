@@ -51,8 +51,8 @@ from opendatasci._tui.config.onboarding import (
     compute_missing_fields,
     compute_missing_selection_fields,
 )
-from opendatasci._tui.config.secrets import SECRETS_PATH, load_secrets, save_secret_values
-from opendatasci._tui.config.settings import SETTINGS_PATH, load_settings, save_settings_values
+from opendatasci._tui.config.secrets import load_secrets, save_secret_values
+from opendatasci._tui.config.settings import load_settings, save_settings_values
 from opendatasci._tui.controller import CLIController, updated_config
 from opendatasci._tui.screens.config_screen import ConfigScreen
 from opendatasci._tui.screens.setup_screen import SetupScreen
@@ -83,14 +83,6 @@ _DEEP_LEARNING_LEAF = ConfigLeaf(
         ),
     ],
 )
-
-
-def _display_path(path: Path) -> str:
-    """*path*, under ``~`` when it is in the home directory."""
-    try:
-        return str(Path("~") / path.relative_to(Path.home()))
-    except ValueError:
-        return str(path)
 
 
 def _apply_global_config_fallback(kwargs: dict[str, object], global_cfg: dict[str, object]) -> None:
@@ -278,36 +270,33 @@ class OpenDataSciApp(App[None]):
                 settings[leaf.field] = staged[leaf.field]
         return settings, secrets
 
-    def _setup_summary(self, staged: dict[str, str]) -> list[str]:
-        """What the setup will do, for the wizard's last page."""
-        lines = []
+    def _setup_summary(self, staged: dict[str, str]) -> str:
+        """A short, friendly word on what happens next, for the wizard's last page.
+
+        Only what the user will notice: the wait, a password prompt, something to
+        do by hand, and where their choices go. The details are in the README.
+        """
+        commands = []
         if self._install_packages:
-            status = self._dependency_status
-            argv = build_auto_install_command(status.platform)
-            if argv is None:
-                lines.append(
-                    f"Show you how to install {status.description}, which the sandbox needs"
-                )
-            else:
-                password = " (sudo asks for your password)" if argv[0] == "sudo" else ""
-                lines.append(f"Install {status.description}: {' '.join(argv)}{password}")
+            commands.append(build_auto_install_command(self._dependency_status.platform))
         if self._clipboard_package is not None:
-            package = self._clipboard_package
-            argv = build_linux_install_command([package])
-            how = f": {' '.join(argv)}" if argv is not None else ", with your package manager"
-            lines.append(f"Install {package}, for copy and paste{how}")
-        if self._build_python_env:
-            deep_learning = " with deep learning" if staged["deep_learning"] == "true" else ""
-            lines.append(
-                f"Set up the Python environment for the agent's code{deep_learning}: a few minutes"
+            commands.append(build_linux_install_command([self._clipboard_package]))
+
+        paragraphs = ["That's all we need from you. We'll take care of the rest!"]
+        if commands or self._build_python_env:
+            paragraphs.append(
+                "We'll install what OpenDataSci needs to run. "
+                "This happens only once and can take a few minutes."
             )
-        settings, secrets = self._choices_to_save(staged)
-        if settings:
-            lines.append(f"Save your choices in {_display_path(SETTINGS_PATH)}")
-        if secrets:
-            lines.append(f"Save your API keys and credentials in {_display_path(SECRETS_PATH)}")
-        lines.append("Start OpenDataSci")
-        return lines
+        if any(argv is not None and argv[0] == "sudo" for argv in commands):
+            paragraphs.append("Your computer may ask for your password along the way.")
+        if None in commands:
+            paragraphs.append(
+                "One part has to be installed by hand. We'll show you how when we get there."
+            )
+        if any(self._choices_to_save(staged)):
+            paragraphs.append("Your choices are saved on this computer.")
+        return "\n\n".join(paragraphs)
 
     def _on_setup_confirmed(self, staged: dict[str, str]) -> None:
         python_env = None

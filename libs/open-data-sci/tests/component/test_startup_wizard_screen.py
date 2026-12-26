@@ -74,7 +74,7 @@ class Harness:
         self.screen = StartupWizardScreen(
             steps,
             {"provider": "a", "model": "m1", **(staged or {})},
-            summary=lambda staged: [f"Use provider {staged['provider']}"],
+            summary=lambda staged: f"Use provider {staged['provider']}",
             on_confirm=self.confirmed.append,
             at_summary=at_summary,
         )
