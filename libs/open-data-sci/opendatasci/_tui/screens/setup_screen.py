@@ -3,12 +3,11 @@
 First the sandbox's system packages, then the clipboard tool, then the agent's
 Python environment, then ``on_done`` (which saves the choices and starts
 OpenDataSci). The sandbox and the environment are required, so a problem with
-them never offers to skip: the user can try again, go back to the wizard's last
-page, or quit. Without the clipboard tool, only copy and paste may not work, so
-it can be skipped. Before installing, it says when another
-package manager (often automatic updates) is running, since the install has to
-wait for it. Escape quits at any point; an interrupted environment build is
-redone on the next launch.
+them never offers to skip: the user can try again or quit. Without the clipboard
+tool, only copy and paste may not work, so it can be skipped. Before installing,
+it says when another package manager (often automatic updates) is running, since
+the install has to wait for it. At any point, Shift+Tab or Escape goes back to the wizard's last
+page and Ctrl+D quits; an interrupted environment build is redone the next time.
 """
 
 import logging
@@ -18,14 +17,19 @@ from typing import Callable
 from rich.markup import escape
 from textual import on, work
 from textual.app import ComposeResult
-from textual.binding import Binding
 from textual.containers import Vertical
 from textual.screen import ModalScreen
 from textual.widgets import OptionList, ProgressBar, Static
 from textual.widgets.option_list import Option
 
 from opendatasci._tui import clipboard as system_clipboard
-from opendatasci._tui.screens._wizard_layout import WIZARD_BOX_WIDTH, hints
+from opendatasci._tui.screens._wizard_layout import (
+    BACK_HINT,
+    QUIT_HINT,
+    WIZARD_BINDINGS,
+    WIZARD_BOX_WIDTH,
+    hints,
+)
 from opendatasci._tui.style.theme import active as theme
 from opendatasci._utils.system_dependency_utils import (
     build_linux_install_command,
@@ -39,8 +43,7 @@ from opendatasci.sandbox.desktop import (
 
 logger = logging.getLogger(__name__)
 
-_BACK = ("back", "Back")
-_QUIT = ("quit", "Quit and finish later")
+_QUIT = ("quit", "Later")
 _SKIP = ("skip", "Skip")
 
 
@@ -55,7 +58,7 @@ class SetupScreen(ModalScreen[None]):
         on_back: Called when the user goes back to the wizard.
     """
 
-    BINDINGS = [Binding("escape", "quit", "Quit", show=False)]
+    BINDINGS = [*WIZARD_BINDINGS]
 
     DEFAULT_CSS = f"""
     SetupScreen {{
@@ -110,7 +113,7 @@ class SetupScreen(ModalScreen[None]):
     def on_mount(self) -> None:
         self.query_one("#setup-title", Static).update(
             f"[bold {theme['accent']}]Setting up[/bold {theme['accent']}]\n\n"
-            f"{hints(('Enter', 'select'), ('Esc', 'quit'))}"
+            f"{hints(('Enter', 'select'), BACK_HINT, QUIT_HINT)}"
         )
         self._next()
 
@@ -170,7 +173,7 @@ class SetupScreen(ModalScreen[None]):
         self._install()
 
     def _leave_options(self) -> list[tuple[str, str]]:
-        return [_SKIP, _BACK, _QUIT] if self._install_optional else [_BACK, _QUIT]
+        return [_SKIP, _QUIT] if self._install_optional else [_QUIT]
 
     @work
     async def _install(self) -> None:
@@ -200,7 +203,7 @@ class SetupScreen(ModalScreen[None]):
                 f"[{theme['error']}]We couldn't finish setting up."
                 f"[/{theme['error']}]\n\n[{theme['text_muted']}]{escape(str(exc))}"
                 f"[/{theme['text_muted']}]\n\nCheck your internet connection and try again.",
-                [("retry", "Try again"), _BACK, _QUIT],
+                [("retry", "Try again"), _QUIT],
             )
         else:
             self._python_env = None  # built
@@ -236,6 +239,10 @@ class SetupScreen(ModalScreen[None]):
 
     # ── Choices ───────────────────────────────────────────────────────────────
 
+    def action_go_back(self) -> None:
+        self.dismiss()  # also cancels whatever is running
+        self._on_back()
+
     def action_quit(self) -> None:
         self.app.exit()
 
@@ -250,8 +257,5 @@ class SetupScreen(ModalScreen[None]):
         elif choice == _SKIP[0]:
             self._clipboard_package = None  # the only part that can be skipped
             self._next()
-        elif choice == _BACK[0]:
-            self.dismiss()
-            self._on_back()
         elif choice == _QUIT[0]:
             self.app.exit()

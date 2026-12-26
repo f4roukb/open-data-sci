@@ -58,7 +58,7 @@ async def run_command(
 ) -> CommandResult:
     """Run *argv* with exactly *env*, capturing stdout and stderr together.
 
-    Each line is passed to *on_line* as it is printed.
+    Each line is passed to *on_line* as it is printed. Cancelling kills the command.
     """
     proc = await asyncio.create_subprocess_exec(
         *argv,
@@ -69,12 +69,16 @@ async def run_command(
     )
     assert proc.stdout is not None
     lines: list[str] = []
-    async for raw in proc.stdout:
-        line = raw.decode(errors="replace").rstrip("\n")
-        lines.append(line)
-        if on_line is not None:
-            on_line(line)
-    await proc.wait()
+    try:
+        async for raw in proc.stdout:
+            line = raw.decode(errors="replace").rstrip("\n")
+            lines.append(line)
+            if on_line is not None:
+                on_line(line)
+        await proc.wait()
+    finally:
+        if proc.returncode is None:
+            proc.kill()
     return CommandResult(proc.returncode or 0, "".join(f"{line}\n" for line in lines))
 
 

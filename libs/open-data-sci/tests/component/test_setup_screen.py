@@ -187,7 +187,7 @@ async def test_a_busy_package_manager_is_shown_before_installing() -> None:
     async with harness.running() as pilot:
         assert "automatic updates" in harness.text()
         assert "360012" not in harness.text()  # a process id means nothing to the user
-        assert option_ids(harness.screen) == ["install", "back", "quit"]
+        assert option_ids(harness.screen) == ["install", "quit"]
         assert harness.system.installs == []
 
         await pilot.press("enter")  # install now: the package manager waits for its turn
@@ -197,16 +197,13 @@ async def test_a_busy_package_manager_is_shown_before_installing() -> None:
         assert harness.done == 1
 
 
-@pytest.mark.parametrize(("press", "back", "exits"), [(["down"], 1, 0), (["down", "down"], 0, 1)])
-async def test_a_busy_package_manager_can_be_left_for_later(
-    press: list[str], back: int, exits: int
-) -> None:
+async def test_a_busy_package_manager_can_be_left_for_later() -> None:
     harness = Harness(System(busy=True))
     async with harness.running() as pilot:
-        await pilot.press(*press, "enter")
+        await pilot.press("down", "enter")
         await harness.settle(pilot)
 
-        assert (harness.back, harness.app.exits) == (back, exits)
+        assert harness.app.exits == 1
         assert harness.system.installs == []
         assert harness.done == 0
 
@@ -217,7 +214,7 @@ async def test_without_a_package_manager_it_shows_the_command_and_checks_again()
     harness = Harness(system)
     async with harness.running() as pilot:
         assert "sudo apt-get install -y socat" in harness.text()
-        assert option_ids(harness.screen) == ["check", "back", "quit"]
+        assert option_ids(harness.screen) == ["check", "quit"]
 
         await pilot.press("enter")
         await harness.settle(pilot)
@@ -234,7 +231,7 @@ async def test_a_failed_install_can_be_retried_but_not_skipped() -> None:
     system.fail_install = True
     harness = Harness(system)
     async with harness.running() as pilot:
-        assert option_ids(harness.screen) == ["retry", "back", "quit"]
+        assert option_ids(harness.screen) == ["retry", "quit"]
 
         system.fail_install = False
         await pilot.press("enter")
@@ -249,7 +246,7 @@ async def test_a_failed_environment_build_can_be_retried_but_not_skipped() -> No
     harness = Harness(System(installed=True), python_env)
     async with harness.running() as pilot:
         assert "no network" in harness.text()
-        assert option_ids(harness.screen) == ["retry", "back", "quit"]
+        assert option_ids(harness.screen) == ["retry", "quit"]
 
         python_env.fail = False
         await pilot.press("enter")
@@ -278,22 +275,29 @@ async def test_shows_progress_and_the_latest_installer_line_while_building() -> 
             assert harness.done == 1
 
 
-async def test_escape_quits_at_any_point() -> None:
+@pytest.mark.parametrize(
+    ("key", "back", "exits"), [("shift+tab", 1, 0), ("escape", 1, 0), ("ctrl+d", 0, 1)]
+)
+async def test_can_go_back_or_quit_at_any_point(key: str, back: int, exits: int) -> None:
     gate = asyncio.Event()
     harness = Harness(System(installed=True), FakePythonEnv(gate=gate))  # building
     with harness.system.patched():
         async with harness.app.run_test() as pilot:
             await pilot.pause()
-            await pilot.press("escape")
+            await pilot.press(key)
+            await pilot.pause()
 
-            assert harness.app.exits == 1
+            assert (harness.back, harness.app.exits) == (back, exits)
             assert harness.done == 0
-            gate.set()
+            if back:  # the build was cancelled with the screen
+                gate.set()
+                await harness.settle(pilot)
+                assert harness.done == 0
 
     harness = Harness(System(busy=True))  # at a prompt
     async with harness.running() as pilot:
-        await pilot.press("escape")
-        assert harness.app.exits == 1
+        await pilot.press(key)
+        assert (harness.back, harness.app.exits) == (back, exits)
 
 
 class TestClipboardTool:
@@ -318,7 +322,7 @@ class TestClipboardTool:
         system.fail_install = True
         harness = Harness(system, clipboard_package="wl-clipboard")
         async with harness.running() as pilot:
-            assert option_ids(harness.screen) == ["retry", "skip", "back", "quit"]
+            assert option_ids(harness.screen) == ["retry", "skip", "quit"]
 
             await pilot.press("down", "enter")
             await harness.settle(pilot)
@@ -333,7 +337,7 @@ class TestClipboardTool:
         async with harness.running() as pilot:
             assert "wl-clipboard" in harness.text()
             assert "copy and paste" in harness.text().lower()
-            assert option_ids(harness.screen) == ["check", "skip", "back", "quit"]
+            assert option_ids(harness.screen) == ["check", "skip", "quit"]
 
             system.clipboard_installed = True  # the user installed it in another terminal
             await pilot.press("enter")

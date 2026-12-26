@@ -7,8 +7,8 @@ for). The last page says in a few words what happens next; nothing is installed 
 saved until the user picks "Begin setup" there, so quitting part way leaves no
 half-done setup.
 
-Keys: Enter moves forward, Shift+Tab goes back a field or a step, Escape quits
-OpenDataSci without changing anything. Picking a theme previews it at once.
+Keys: Enter moves forward, Shift+Tab or Escape goes back a field or a step, Ctrl+D
+quits OpenDataSci without changing anything. Picking a theme previews it at once.
 """
 
 from typing import Callable
@@ -16,14 +16,19 @@ from typing import Callable
 from rich.markup import escape
 from textual import on
 from textual.app import ComposeResult
-from textual.binding import Binding
 from textual.containers import Vertical
 from textual.screen import ModalScreen
 from textual.widgets import Input, OptionList, Static
 from textual.widgets.option_list import Option
 
 from opendatasci._tui.config.config_tree import ConfigLeaf, stage
-from opendatasci._tui.screens._wizard_layout import WIZARD_BOX_WIDTH, hints
+from opendatasci._tui.screens._wizard_layout import (
+    BACK_HINT,
+    QUIT_HINT,
+    WIZARD_BINDINGS,
+    WIZARD_BOX_WIDTH,
+    hints,
+)
 from opendatasci._tui.style import theme as _theme
 from opendatasci._tui.style.theme import active as theme
 
@@ -34,7 +39,6 @@ Steps = Callable[[dict[str, str]], list[tuple[str, list[ConfigLeaf]]]]
 _START = "start"
 _LATER = "later"
 _BEGIN = "begin"
-_BACK = "back"
 
 
 def _progress_dots(index: int, total: int) -> str:
@@ -54,10 +58,7 @@ class StartupWizardScreen(ModalScreen[None]):
         at_summary: Open on the summary page, e.g. when coming back to it.
     """
 
-    BINDINGS = [
-        Binding("escape", "quit", "Quit", show=False),
-        Binding("shift+tab", "go_back", "Back", show=False, priority=True),
-    ]
+    BINDINGS = [*WIZARD_BINDINGS]
 
     DEFAULT_CSS = f"""
     StartupWizardScreen {{
@@ -143,8 +144,8 @@ class StartupWizardScreen(ModalScreen[None]):
             prompt = self._summary if self._at_summary else steps[self._index][0]
         chips = [("Enter", "continue")]
         if self._index > self._first_index:
-            chips.append(("Shift+Tab", "back"))
-        chips.append(("Esc", "quit"))
+            chips.append(BACK_HINT)
+        chips.append(QUIT_HINT)
         dots = _progress_dots(self._index, len(steps) + 1)
         self.query_one("#wizard-title", Static).update(
             f"[bold {theme['accent']}]OpenDataSci setup[/bold {theme['accent']}]"
@@ -161,10 +162,7 @@ class StartupWizardScreen(ModalScreen[None]):
                 body, [Option("Yes, let's go", id=_START), Option("Later", id=_LATER)]
             )
         elif self._at_summary:
-            options = [Option("Begin setup", id=_BEGIN)]
-            if self._index > self._first_index:
-                options.append(Option("Back", id=_BACK))
-            self._render_menu(body, options)
+            self._render_menu(body, [Option("Begin setup", id=_BEGIN)])
         else:
             self._render_step(body, steps[self._index][1])
 
@@ -260,8 +258,6 @@ class StartupWizardScreen(ModalScreen[None]):
             self._render_page()
         elif not self._at_summary:
             self._choose(choice)
-        elif choice == _BACK:
-            self.action_go_back()
         else:
             # Pop this screen before the callback, which pushes the next one.
             self.dismiss()

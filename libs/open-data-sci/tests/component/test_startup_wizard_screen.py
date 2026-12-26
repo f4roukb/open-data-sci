@@ -1,12 +1,13 @@
 """Component tests for StartupWizardScreen, driven through Textual's pilot.
 
 The wizard only collects choices: nothing is installed or saved until the user
-picks "Begin setup" on its last page, and Escape quits without confirming.
+picks "Begin setup" on its last page, and Ctrl+D quits without confirming.
 """
 
 from typing import Callable
 from unittest.mock import patch
 
+import pytest
 from textual.app import App
 from textual.screen import Screen
 from textual.widgets import Input, OptionList, Static
@@ -95,7 +96,7 @@ async def test_confirms_the_choices_only_on_begin_setup() -> None:
         await pilot.press(*"secret", "enter")  # b's key
 
         assert "Almost done" in static_text(harness.screen, "#wizard-prompt")
-        assert option_ids(harness.screen) == ["begin", "back"]
+        assert option_ids(harness.screen) == ["begin"]
         assert harness.confirmed == []
 
         await pilot.press("enter")
@@ -121,48 +122,63 @@ async def test_an_empty_answer_is_not_accepted() -> None:
         assert "B key" in harness.prompt()
 
 
-async def test_shift_tab_goes_back_and_keeps_the_choice() -> None:
+@pytest.mark.parametrize("key", ["shift+tab", "escape"])
+async def test_going_back_keeps_the_choice(key: str) -> None:
     harness = Harness()
     async with harness.app.run_test() as pilot:
         await pilot.pause()
         await pilot.press("down", "enter")
         assert "Model" in harness.prompt()
 
-        await pilot.press("shift+tab")
+        await pilot.press(key)
 
         assert "Provider" in harness.prompt()
         assert harness.screen.query_one(OptionList).highlighted == 1  # "b" is still chosen
 
 
-async def test_shift_tab_on_the_first_step_stays_there() -> None:
+@pytest.mark.parametrize("key", ["shift+tab", "escape"])
+async def test_going_back_on_the_first_step_stays_there(key: str) -> None:
     harness = Harness()
     async with harness.app.run_test() as pilot:
         await pilot.pause()
-        await pilot.press("shift+tab")
+        await pilot.press(key)
 
         assert "Provider" in harness.prompt()
         assert harness.app.exits == 0
 
 
-async def test_back_from_the_last_page_returns_to_the_last_step() -> None:
+@pytest.mark.parametrize("key", ["shift+tab", "escape"])
+async def test_back_from_the_last_page_returns_to_the_last_step(key: str) -> None:
     harness = Harness(at_summary=True)
     async with harness.app.run_test() as pilot:
         await pilot.pause()
-        await pilot.press("down", "enter")  # "Back"
+        await pilot.press(key)
 
         assert "Model" in harness.prompt()
         assert harness.confirmed == []
 
 
-async def test_escape_quits_without_confirming_anything() -> None:
+@pytest.mark.parametrize("key", ["ctrl+d", "super+d"])
+async def test_ctrl_or_cmd_d_quits_without_confirming_anything(key: str) -> None:
     for at_summary in (False, True):
         harness = Harness(at_summary=at_summary)
         async with harness.app.run_test() as pilot:
             await pilot.pause()
-            await pilot.press("escape")
+            await pilot.press(key)
 
             assert harness.app.exits == 1
             assert harness.confirmed == []
+
+
+async def test_ctrl_d_quits_from_a_text_input_too() -> None:
+    harness = Harness(steps=lambda staged: [("B key", [_KEY])])
+    async with harness.app.run_test() as pilot:
+        await pilot.pause()
+        assert harness.screen.query_one(Input).has_focus
+
+        await pilot.press("ctrl+d")
+
+        assert harness.app.exits == 1
 
 
 async def test_with_nothing_to_ask_it_opens_on_the_last_page() -> None:
@@ -170,7 +186,7 @@ async def test_with_nothing_to_ask_it_opens_on_the_last_page() -> None:
     async with harness.app.run_test() as pilot:
         await pilot.pause()
 
-        assert option_ids(harness.screen) == ["begin"]  # no step to go back to
+        assert option_ids(harness.screen) == ["begin"]
 
 
 async def test_picking_a_theme_previews_it_without_saving() -> None:
@@ -335,17 +351,18 @@ class TestSeveralInputsOnOnePage:
             assert "Enter a URL" in static_text(harness.screen, "#wizard-error")
             assert url.has_focus
 
-    async def test_shift_tab_goes_back_a_field_then_a_step(self) -> None:
+    @pytest.mark.parametrize("key", ["shift+tab", "escape"])
+    async def test_goes_back_a_field_then_a_step(self, key: str) -> None:
         harness = self._harness()
         async with harness.app.run_test() as pilot:
             await pilot.pause()
             await pilot.press("enter")
             await pilot.pause()
-            await pilot.press("tab", "shift+tab")
+            await pilot.press("tab", key)
             assert harness.screen.query(Input).first().has_focus
             assert harness.prompt() == "Server"
 
-            await pilot.press("shift+tab")
+            await pilot.press(key)
             assert harness.prompt() == "Provider"
 
 
