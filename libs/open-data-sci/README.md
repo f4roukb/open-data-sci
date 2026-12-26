@@ -4,11 +4,16 @@
 [![Python versions](https://img.shields.io/pypi/pyversions/open-data-sci.svg)](https://pypi.org/project/open-data-sci/)
 [![License](https://img.shields.io/pypi/l/open-data-sci.svg)](https://pypi.org/project/open-data-sci/)
 
-A production-grade AI agent for data science and machine learning — run it as an interactive terminal app, or embed it as an async Python SDK in your own service.
+**The open-source data scientist you run on your own infrastructure, with the model you choose.**
 
-- **Every major LLM provider** — Anthropic, OpenAI, AWS Bedrock, Google Gemini/Vertex AI, Azure OpenAI, Ollama, or any OpenAI-compatible server ([details](#models))
-- **Sandboxed code execution** — the agent runs shell commands against your data, Python included, isolated from the host
-- **Zero-config first run** — point it at a file or directory and an interactive wizard handles the rest; every setting is also scriptable through YAML, environment variables, or the Python SDK
+Give it your data and a goal: it explores, trains and evaluates models, and hands you notebooks, charts and files you can open and check. Use it as a terminal app, embed it as an async Python SDK, or deploy it as a multi-tenant service on AWS.
+
+- **Your choice of model** — Anthropic, OpenAI, AWS Bedrock, Google Gemini/Vertex AI, Azure OpenAI, Ollama, or any OpenAI-compatible server ([details](#models))
+- **Live notebooks** — on the desktop, the agent runs cells one by one and saves a standard `.ipynb`; your own edits are kept ([details](#notebooks))
+- **Knowledge of your data** — a profile and notes for each dataset, saved as Markdown in your workspace and read in later sessions
+- **Databases without shared passwords** — on the desktop, the agent queries your connections by name and never sees their credentials ([details](#databases))
+- **Sandboxed code execution** — the agent's commands and notebook cells run in a sandbox that limits the files and sites they reach
+- **Guided first run** — point it at a file or directory and a setup wizard handles the rest; every setting is also scriptable through YAML, environment variables, or the Python SDK
 - **Extensible** — connect [MCP servers](#mcp-servers) for extra tools, or add [custom skills](#custom-skills) to specialise the agent for a domain
 - **Serve it to other agents** — expose an agent over the [A2A protocol](#serving-over-a2a) from your own web app
 - **Desktop and AWS cloud** — every stateful dependency (workspace, sandbox, memory, sessions, background tasks) sits behind an abstract interface with desktop and AWS implementations, and other cloud providers and stacks can be added the same way, so a multi-tenant deployment is a matter of swapping implementations rather than rewriting the agent ([details](#desktop-and-aws-cloud))

@@ -114,6 +114,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- When the agent starts several tools at once and more than one needs your approval, each answer now goes to the action it was shown for, and the other tools don't run again. Before, an answer could reach another of these actions, and finished tools ran again after each answer.
+- TUI: workers started in the background are no longer shown as done as soon as they start, the live line says why the agent starts working by itself (background work, or a message from another agent), and an overloaded provider or a rate limit is explained, with what to do next.
 - The agent's messages no longer include raw JSON such as `{"description": …, "has_negative_impact": …}`: what the secondary model writes for OpenDataSci itself (command assessments, conversation summaries) stays out of the agent's stream.
 - The message box wraps long text and grows to show it, up to half the screen, instead of scrolling it sideways. Up and Down move through the wrapped text before browsing the history.
 - Sandboxed code can run the managed Python environment when OpenDataSci itself runs on another Python than the one the environment was created from, or on one `uv` installed.

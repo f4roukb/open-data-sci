@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "open-data-sci"
 version = "0.3.0"
-description = "AI agent for data science and machine learning"
+description = "The open-source data scientist you run on your own infrastructure, with the model you choose"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 authors = [
@@ -14,7 +14,7 @@ authors = [
 license = {file = "LICENSE"}
 keywords = [
     "ai", "agent", "machine-learning", "data-science",
-    "analytics"
+    "analytics", "self-hosted", "notebooks", "automl"
 ]
 classifiers = [
     "Programming Language :: Python :: 3.12",

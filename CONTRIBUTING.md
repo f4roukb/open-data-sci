@@ -1,6 +1,6 @@
 # Contributing to OpenDataSci
 
-Thanks for your interest in contributing. OpenDataSci is an autonomous AI agent purpose-built for data science and machine learning. This document covers how to report bugs, propose features, and get a working dev environment so your PR can land cleanly.
+Thanks for your interest in contributing. OpenDataSci is the open-source data scientist you run on your own infrastructure, with the model you choose. This document covers how to report bugs, propose features, and get a working dev environment so your PR can land cleanly.
 
 ---
 
