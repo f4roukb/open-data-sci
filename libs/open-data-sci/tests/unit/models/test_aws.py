@@ -21,6 +21,11 @@ from opendatasci.models.aws import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _region(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENDATASCI_AWS_REGION", "us-east-1")
+
+
 def _create_model(model_id: str):
     config = OpenDataSciConfig(provider="bedrock", model=model_id)  # type: ignore[arg-type]
     return create_bedrock_model(config)
@@ -62,11 +67,12 @@ class TestCreateBedrockSecondaryModel:
         model = aws_module.create_bedrock_model(config, secondary=True)
         assert model.region_name == "ap-south-1"
 
-    def test_region_defaults_to_us_east_1_when_unset(self, monkeypatch) -> None:
-        monkeypatch.delenv("OPENDATASCI_AWS_REGION", raising=False)
+    @pytest.mark.parametrize("secondary", [False, True])
+    def test_the_region_must_be_given(self, monkeypatch, secondary: bool) -> None:
+        monkeypatch.delenv("OPENDATASCI_AWS_REGION")
         config = OpenDataSciConfig(provider="bedrock")  # type: ignore[arg-type]
-        model = aws_module.create_bedrock_model(config, secondary=True)
-        assert model.region_name == "us-east-1"
+        with pytest.raises(ValueError, match="aws_region"):
+            aws_module.create_bedrock_model(config, secondary=secondary)
 
     def test_no_sampling_params(self) -> None:
         model = aws_module.create_bedrock_model(

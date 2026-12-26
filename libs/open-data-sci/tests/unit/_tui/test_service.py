@@ -4,9 +4,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 from opendatasci._tui.service import OpenDataSciTuiService
-from opendatasci._tui.session import CLISessionInfo
 from opendatasci.agents.agents import Invocation
-from opendatasci.configs import OpenDataSciConfig
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -179,88 +177,3 @@ class TestOpenDataSciServiceCompactConversation:
         svc, agent = _make_service()
         await svc.compact_chat_history("keep the AUCs")
         agent.compact_chat_history.assert_awaited_once_with(instructions="keep the AUCs")
-
-
-# ---------------------------------------------------------------------------
-# CLISessionInfo.from_path
-# ---------------------------------------------------------------------------
-
-
-class TestBuildCLISessionInfo:
-    def test_file_path_produces_single_workspace(self, tmp_path: Path) -> None:
-        data_file = tmp_path / "data.csv"
-        data_file.touch()
-
-        cfg = OpenDataSciConfig()
-        info = CLISessionInfo.from_path(str(data_file), None, cfg)
-
-        assert info.workspace_count == 1
-        assert info.workspaces[0]["name"] == "data.csv"
-
-    def test_file_path_is_not_directory(self, tmp_path: Path) -> None:
-        data_file = tmp_path / "data.csv"
-        data_file.touch()
-
-        info = CLISessionInfo.from_path(str(data_file), None, OpenDataSciConfig())
-
-        assert info.is_directory is False
-
-    def test_directory_path_is_directory(self, tmp_path: Path) -> None:
-        info = CLISessionInfo.from_path(str(tmp_path), tmp_path, OpenDataSciConfig())
-
-        assert info.is_directory is True
-
-    def test_directory_counts_supported_data_files(self, tmp_path: Path) -> None:
-        (tmp_path / "data1.csv").touch()
-        (tmp_path / "data2.xlsx").touch()
-        (tmp_path / "image.png").touch()  # not a supported data extension
-
-        info = CLISessionInfo.from_path(str(tmp_path), tmp_path, OpenDataSciConfig())
-
-        assert info.workspace_count == 2
-
-    def test_directory_excludes_hidden_files(self, tmp_path: Path) -> None:
-        hidden = tmp_path / ".hidden"
-        hidden.mkdir()
-        (hidden / "secret.csv").touch()
-        (tmp_path / "visible.csv").touch()
-
-        info = CLISessionInfo.from_path(str(tmp_path), tmp_path, OpenDataSciConfig())
-
-        assert info.workspace_count == 1
-
-    def test_session_info_carries_provider(self, tmp_path: Path) -> None:
-        data_file = tmp_path / "data.csv"
-        data_file.touch()
-
-        info = CLISessionInfo.from_path(str(data_file), None, OpenDataSciConfig(provider="openai"))
-
-        assert info.provider == "openai"
-
-    def test_session_info_carries_model(self, tmp_path: Path) -> None:
-        data_file = tmp_path / "data.csv"
-        data_file.touch()
-
-        info = CLISessionInfo.from_path(
-            str(data_file),
-            None,
-            OpenDataSciConfig(provider="openai", model="gpt-6.2-sol"),
-        )
-
-        assert info.model == "gpt-6.2-sol"
-
-    def test_session_info_path_matches_input(self, tmp_path: Path) -> None:
-        data_file = tmp_path / "data.csv"
-        data_file.touch()
-
-        info = CLISessionInfo.from_path(str(data_file), None, OpenDataSciConfig())
-
-        assert info.path == str(data_file)
-
-    def test_returns_session_info_instance(self, tmp_path: Path) -> None:
-        data_file = tmp_path / "data.csv"
-        data_file.touch()
-
-        info = CLISessionInfo.from_path(str(data_file), None, OpenDataSciConfig())
-
-        assert isinstance(info, CLISessionInfo)

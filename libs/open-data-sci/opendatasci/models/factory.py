@@ -12,6 +12,7 @@ from langchain_core.language_models import BaseChatModel
 from opendatasci._utils.import_utils import import_function
 from opendatasci._utils.package_extras_utils import install_command
 from opendatasci.configs import OpenDataSciConfig
+from opendatasci.entities.internal_calls import INTERNAL_CALL_TAG
 from opendatasci.entities.providers import PROVIDER_SPECS, Provider
 from opendatasci.models._rejections import API_REJECTION_LOGGER, is_transient_error
 
@@ -110,9 +111,12 @@ def create_secondary_model(config: OpenDataSciConfig) -> BaseChatModel:
     """Instantiate the secondary (auxiliary) LLM for lightweight tasks such as summarization.
 
     It may be another provider's than the primary model: each reads its own
-    credentials. Refusals and rejected API requests are logged as errors.
+    credentials. Refusals and rejected API requests are logged as errors. Its calls
+    are tagged as internal, so its output never shows as the agent's.
 
     Raises:
         ImportError: If the provider's client isn't installed; it says how to.
     """
-    return _create(config.secondary_provider, config, secondary=True)
+    llm = _create(config.secondary_provider, config, secondary=True)
+    llm.tags = [*(llm.tags or []), INTERNAL_CALL_TAG]
+    return llm

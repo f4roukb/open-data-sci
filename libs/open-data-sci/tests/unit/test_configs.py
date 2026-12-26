@@ -103,6 +103,28 @@ class TestResolvedSecondaryModelProvider:
         assert cfg.model == PROVIDER_SPECS[main_provider].default_model
         assert cfg.secondary_model == PROVIDER_SPECS[secondary_provider].default_secondary_model
 
+    @pytest.mark.parametrize("region", ["eu-west-1", "eu-central-1"])
+    def test_bedrock_defaults_stay_in_the_eu_in_an_eu_region(self, region: str) -> None:
+        cfg = OpenDataSciConfig(provider="bedrock", aws_region=region)
+        assert cfg.model == "eu.anthropic.claude-opus-5-5"
+        assert cfg.secondary_model == "eu.anthropic.claude-haiku-5-5"
+
+    def test_bedrock_defaults_in_a_us_region(self) -> None:
+        cfg = OpenDataSciConfig(provider="bedrock", aws_region="us-west-2")
+        assert cfg.model == "us.anthropic.claude-opus-5-6"
+        assert cfg.secondary_model == "us.anthropic.claude-haiku-5-5"
+
+    def test_the_region_applies_to_bedrock_as_the_secondary_provider_only(self) -> None:
+        cfg = OpenDataSciConfig(
+            provider="anthropic", secondary_provider="bedrock", aws_region="eu-west-1"
+        )
+        assert cfg.model == "claude-opus-5-6"
+        assert cfg.secondary_model == "eu.anthropic.claude-haiku-5-5"
+
+    def test_default_models_follow_a_region_change(self) -> None:
+        cfg = OpenDataSciConfig(provider="bedrock", aws_region="us-east-1")
+        assert cfg.updated({"aws_region": "eu-west-1"}).model == "eu.anthropic.claude-opus-5-5"
+
     def test_explicit_model_is_kept_for_any_provider(self) -> None:
         cfg = OpenDataSciConfig(provider="bedrock", model="custom-model-id")
         assert cfg.model == "custom-model-id"
@@ -279,7 +301,7 @@ class TestEnvironmentNames:
         cfg = OpenDataSciConfig()
         assert cfg.provider == "anthropic"
         assert cfg.name == "Sai"
-        assert cfg.aws_region == "us-east-1"
+        assert cfg.aws_region is None
 
     @pytest.mark.parametrize("field", OpenDataSciConfig.model_fields)
     def test_env_name_is_the_vendors_or_prefixed(self, field: str) -> None:

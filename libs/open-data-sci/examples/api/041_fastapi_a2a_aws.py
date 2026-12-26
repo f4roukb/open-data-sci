@@ -62,9 +62,9 @@ ddb = boto3.client("dynamodb")
 
 config = OpenDataSciConfig(
     provider="bedrock",
-    model="us.anthropic.claude-opus-5-6",
     secondary_provider="bedrock",
-    secondary_model="us.anthropic.claude-haiku-5-5",
+    # Decides where the data is processed, and so the default models (us. or eu.).
+    aws_region=os.environ["AWS_REGION"],
 )
 
 # Checkpoints hold a conversation paused on a question or approval, so a reply

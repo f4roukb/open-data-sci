@@ -61,7 +61,7 @@ def test_an_aws_service_needs_only_the_aws_extra() -> None:
         "from opendatasci.models.factory import create_model\n"
         "for module in ('context', 'integrations', 'sandbox', 'skills', 'tasks', 'workspace'):\n"
         "    __import__(f'opendatasci.{module}.aws')\n"
-        "create_model(OpenDataSciConfig(provider='bedrock'))\n",
+        "create_model(OpenDataSciConfig(provider='bedrock', aws_region='us-east-1'))\n",
     )
     assert result.returncode == 0, result.stderr
 

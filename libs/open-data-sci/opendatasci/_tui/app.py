@@ -62,7 +62,7 @@ from opendatasci._utils.system_dependency_utils import build_linux_install_comma
 from opendatasci._utils.version import package_version
 from opendatasci.configs import DESKTOP_SETTINGS, ENV_PREFIX, OpenDataSciConfig
 from opendatasci.entities.mcp import MCPServerSpec
-from opendatasci.entities.providers import Provider, RequiredField
+from opendatasci.entities.providers import PROVIDER_SPECS, Provider, RequiredField
 from opendatasci.python_env.base import BasePythonEnv
 from opendatasci.python_env.desktop import create_desktop_python_env
 from opendatasci.sandbox.desktop import (
@@ -72,14 +72,21 @@ from opendatasci.sandbox.desktop import (
 
 logger = logging.getLogger(__name__)
 
+_WELCOME = (
+    "Welcome to OpenDataSci!\n\n"
+    "It looks like this is your first time here, so let's go through a quick setup together. "
+    "It should take less than 5 minutes.\n\n"
+    "Are you ready?"
+)
+
 _DEEP_LEARNING_LEAF = ConfigLeaf(
     field="deep_learning",
     static_options=[
-        ConfigOption("false", "Core libraries only (recommended)", "pandas, scikit-learn, ..."),
+        ConfigOption("false", "No (recommended)", "Covers most data science work"),
         ConfigOption(
             "true",
-            "Core libraries and deep learning",
-            "adds PyTorch, JAX: several GB, uses your GPU",
+            "Yes",
+            "Adds PyTorch and JAX, a download of several GB",
         ),
     ],
 )
@@ -124,6 +131,7 @@ class OpenDataSciApp(App[None]):
         missing_selection: list[str] | None = None,
         create_python_env: Callable[[bool], BasePythonEnv] | None = None,
         show_tool_calls: bool = False,
+        first_launch: bool = False,
     ) -> None:
         super().__init__()
         self._initial_datasci_config = datasci_config
@@ -138,6 +146,7 @@ class OpenDataSciApp(App[None]):
             show_tool_calls=show_tool_calls,
         )
         self._missing_selection = missing_selection or []
+        self._first_launch = first_launch
 
     def get_css_variables(self) -> dict[str, str]:
         """Expose the active theme palette as $ods-* CSS variables.
@@ -205,7 +214,8 @@ class OpenDataSciApp(App[None]):
             StartupWizardScreen(
                 self._wizard_steps,
                 staged,
-                summary=self._setup_summary,
+                summary=self._setup_summary(),
+                welcome=_WELCOME if self._first_launch else None,
                 on_confirm=self._on_setup_confirmed,
                 at_summary=at_summary,
             )
@@ -216,14 +226,15 @@ class OpenDataSciApp(App[None]):
         providers = [Provider(staged["provider"]), Provider(staged["secondary_provider"])]
         return compute_missing_fields(providers, {}, self._secrets)
 
-    def _wizard_steps(self, staged: dict[str, str]) -> list[tuple[str, ConfigLeaf]]:
+    def _wizard_steps(self, staged: dict[str, str]) -> list[tuple[str, list[ConfigLeaf]]]:
         """The theme, whichever provider/model choices weren't already made (see
         ``compute_missing_selection_fields``), and what the chosen providers need.
-        A provider's settings come before its model, which its server may list."""
+        A provider's settings come before its model, which its server may list; those
+        to type in share a page."""
         missing = self._missing_selection
         asked: set[str] = set()
 
-        def settings_of(provider_field: str) -> list[tuple[str, ConfigLeaf]]:
+        def settings_of(provider_field: str) -> list[tuple[str, list[ConfigLeaf]]]:
             fields = [
                 field
                 for field in compute_missing_fields(
@@ -232,27 +243,43 @@ class OpenDataSciApp(App[None]):
                 if field.field not in asked
             ]
             asked.update(field.field for field in fields)
-            return [(field.label, build_onboarding_leaf(field)) for field in fields]
+            steps = [
+                (f"Choose your {field.label}", [build_onboarding_leaf(field)])
+                for field in fields
+                if field.choices
+            ]
+            typed = [field for field in fields if not field.choices]
+            if typed:
+                label = PROVIDER_SPECS[Provider(staged[provider_field])].label
+                what = typed[0].label if len(typed) == 1 else f"{label} details"
+                steps.append((f"Enter your {what}", [build_onboarding_leaf(f) for f in typed]))
+            return steps
 
-        steps: list[tuple[str, ConfigLeaf]] = []
+        steps: list[tuple[str, list[ConfigLeaf]]] = []
         if "theme" in missing:
-            steps.append(("Theme", build_theme_leaf()))
+            steps.append(("Choose a theme", [build_theme_leaf()]))
         if "provider" in missing:
-            steps.append(("Provider", build_provider_leaf("provider", "model")))
+            steps.append(("Choose your AI provider", [build_provider_leaf("provider", "model")]))
         steps += settings_of("provider")
         if "model" in missing:
-            steps.append(("Model", build_model_leaf("model", "provider")))
+            steps.append(("Choose a model", [build_model_leaf("model", "provider")]))
         if "secondary_provider" in missing:
             steps.append(
-                ("Secondary provider", build_provider_leaf("secondary_provider", "secondary_model"))
+                (
+                    "Choose a provider for small tasks",
+                    [build_provider_leaf("secondary_provider", "secondary_model")],
+                )
             )
         steps += settings_of("secondary_provider")
         if "secondary_model" in missing:
             steps.append(
-                ("Secondary model", build_model_leaf("secondary_model", "secondary_provider"))
+                (
+                    "Choose a model for small tasks",
+                    [build_model_leaf("secondary_model", "secondary_provider")],
+                )
             )
         if self._ask_deep_learning:
-            steps.append(("Deep learning", _DEEP_LEARNING_LEAF))
+            steps.append(("Will you use deep learning?", [_DEEP_LEARNING_LEAF]))
         return steps
 
     def _choices_to_save(self, staged: dict[str, str]) -> tuple[dict[str, object], dict[str, str]]:
@@ -260,7 +287,7 @@ class OpenDataSciApp(App[None]):
         secret_fields = {field.field: field for field in self._credential_fields(staged)}
         settings: dict[str, object] = {}
         secrets: dict[str, str] = {}
-        for _title, leaf in self._wizard_steps(staged):
+        for leaf in (leaf for _prompt, leaves in self._wizard_steps(staged) for leaf in leaves):
             if leaf.field in secret_fields:
                 if staged[leaf.field] or not secret_fields[leaf.field].optional:
                     secrets[leaf.field] = staged[leaf.field]
@@ -270,11 +297,11 @@ class OpenDataSciApp(App[None]):
                 settings[leaf.field] = staged[leaf.field]
         return settings, secrets
 
-    def _setup_summary(self, staged: dict[str, str]) -> str:
+    def _setup_summary(self) -> str:
         """A short, friendly word on what happens next, for the wizard's last page.
 
-        Only what the user will notice: the wait, a password prompt, something to
-        do by hand, and where their choices go. The details are in the README.
+        Only what the user will notice: the wait, a password prompt and something
+        to do by hand. The details are in the README.
         """
         commands = []
         if self._install_packages:
@@ -282,21 +309,14 @@ class OpenDataSciApp(App[None]):
         if self._clipboard_package is not None:
             commands.append(build_linux_install_command([self._clipboard_package]))
 
-        paragraphs = ["That's all we need from you. We'll take care of the rest!"]
+        sentences = ["That's all we need!"]
         if commands or self._build_python_env:
-            paragraphs.append(
-                "We'll install what OpenDataSci needs to run. "
-                "This happens only once and can take a few minutes."
-            )
+            sentences.append("We'll set everything up for you, which can take a few minutes.")
         if any(argv is not None and argv[0] == "sudo" for argv in commands):
-            paragraphs.append("Your computer may ask for your password along the way.")
+            sentences.append("You may be asked for your password.")
         if None in commands:
-            paragraphs.append(
-                "One part has to be installed by hand. We'll show you how when we get there."
-            )
-        if any(self._choices_to_save(staged)):
-            paragraphs.append("Your choices are saved on this computer.")
-        return "\n\n".join(paragraphs)
+            sentences.append("We'll show you how to install one part yourself.")
+        return " ".join(sentences)
 
     def _on_setup_confirmed(self, staged: dict[str, str]) -> None:
         python_env = None
@@ -390,14 +410,8 @@ class OpenDataSciApp(App[None]):
                 self.notify, f"Couldn't open the file manager: {exc}", severity="error"
             )
 
-    def set_file_count(self, description: str) -> None:
-        self.query_one(AppHeader).set_file_count(description)
-
     def set_background_tasks(self, description: str) -> None:
         self.query_one(AppHeader).set_background_tasks(description)
-
-    def set_model_info(self, description: str) -> None:
-        self.query_one(AppHeader).set_model_info(description)
 
     def show_workspace_panel(self, files: list[str]) -> None:
         self.query_one(ChatPane).show_workspace_panel(files)
@@ -683,6 +697,9 @@ Examples:
             deep_learning=deep_learning
         ),
         show_tool_calls=settings.get("show_tool_calls") is True,
+        # Not whether ~/.opendatasci exists: a sandbox's cache or an interrupted
+        # setup creates it too, and only a finished setup saves settings.
+        first_launch=not settings,
     ).run()
 
 

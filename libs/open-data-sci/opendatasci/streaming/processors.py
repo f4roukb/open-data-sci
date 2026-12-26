@@ -6,6 +6,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.errors import GraphBubbleUp
 
 from opendatasci._utils.message_utils import get_message_text_content
+from opendatasci.entities.internal_calls import INTERNAL_CALL_TAG
 from opendatasci.entities.subagents import SUBAGENT_TAG, TASK_TOOL_NAME
 from opendatasci.streaming.events import (
     AgentStreamEvent,
@@ -51,8 +52,10 @@ class AgentTurnStreamProcessor:
         # Drop events that bubbled up from a sub-agent (WorkerAgent) so the
         # TUI sees only the main agent's narration, tool calls, and the
         # high-level task progress signals. Task activity is surfaced via
-        # ``SubagentEvent``/``TaskDoneEvent`` events instead.
-        if SUBAGENT_TAG in (event.get("tags") or ()):
+        # ``SubagentEvent``/``TaskDoneEvent`` events instead. Likewise for the
+        # model calls OpenDataSci makes for itself, e.g. to assess a command.
+        tags = event.get("tags") or ()
+        if SUBAGENT_TAG in tags or INTERNAL_CALL_TAG in tags:
             return []
         kind = event.get("event", "")
         if kind == "on_chat_model_stream":

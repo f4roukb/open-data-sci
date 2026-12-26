@@ -40,7 +40,7 @@ from opendatasci.sandbox.desktop import (
 logger = logging.getLogger(__name__)
 
 _BACK = ("back", "Back")
-_QUIT = ("quit", "Quit, and set up later")
+_QUIT = ("quit", "Quit and finish later")
 _SKIP = ("skip", "Skip")
 
 
@@ -124,16 +124,16 @@ class SetupScreen(ModalScreen[None]):
             if not status.satisfied:
                 self._prepare_install(
                     build_auto_install_command(status.platform),
-                    f"OpenDataSci's sandbox needs {status.description}",
-                    status.manual_install_hint or "with your package manager",
+                    "OpenDataSci needs a few more tools to run safely.",
+                    status.manual_install_hint or status.description,
                 )
                 return
         package = self._clipboard_package
         if package is not None and system_clipboard.missing_package() is not None:
             self._prepare_install(
                 build_linux_install_command([package]),
-                f"Copy and paste need {package}",
-                f"{package}, with your package manager",
+                "Copy and paste need one more tool.",
+                package,
                 optional=True,
             )
             return
@@ -148,24 +148,23 @@ class SetupScreen(ModalScreen[None]):
         self, argv: list[str] | None, need: str, manual_hint: str, *, optional: bool = False
     ) -> None:
         """Install with *argv*, or show *manual_hint* when there is no command to run.
-        *need* says what needs the packages; *optional* ones can be skipped."""
+        *need* tells the user what is missing; *optional* ones can be skipped."""
         self._install_argv = argv
         self._install_optional = optional
         if argv is None:
             self._show(
-                f"{need}. Install it in another terminal:"
+                f"{need} Here's what to install, from another terminal:"
                 f"\n\n[{theme['accent']}]{escape(manual_hint)}[/{theme['accent']}]",
-                [("check", "I've installed it: check again"), *self._leave_options()],
+                [("check", "Done, continue"), *self._leave_options()],
             )
             return
         busy = running_package_managers()
         if busy:
-            names = ", ".join(f"{name} (process {pid})" for pid, name in busy)
+            logger.info("Other package managers are running: %s", busy)
             self._show(
-                f"{need}, but your system's package manager is busy: {escape(names)}. "
-                f"This is usually automatic updates, which finish within a few minutes, "
-                f"and the install has to wait for them.",
-                [("install", "Install now, once it's done"), *self._leave_options()],
+                "Your computer is busy installing something else, usually automatic updates. "
+                "We can continue as soon as it's done, typically within a few minutes.",
+                [("install", "Continue when it's done"), *self._leave_options()],
             )
             return
         self._install()
@@ -184,7 +183,7 @@ class SetupScreen(ModalScreen[None]):
         except Exception:
             logger.exception("Installing the system packages failed")
             self._show(
-                f"[{theme['error']}]Installing the system packages didn't complete."
+                f"[{theme['error']}]The installation didn't finish."
                 f"[/{theme['error']}] Your terminal shows why.",
                 [("retry", "Try again"), *self._leave_options()],
             )
@@ -198,7 +197,7 @@ class SetupScreen(ModalScreen[None]):
         except PythonEnvSetupError as exc:
             logger.warning("Python environment setup failed: %s", exc)
             self._show(
-                f"[{theme['error']}]The Python environment could not be set up."
+                f"[{theme['error']}]We couldn't finish setting up."
                 f"[/{theme['error']}]\n\n[{theme['text_muted']}]{escape(str(exc))}"
                 f"[/{theme['text_muted']}]\n\nCheck your internet connection and try again.",
                 [("retry", "Try again"), _BACK, _QUIT],
@@ -223,7 +222,7 @@ class SetupScreen(ModalScreen[None]):
         body.remove_children()
         body.mount(
             Static(
-                f"[{theme['text_primary']}]Setting up the Python environment. This happens "
+                f"[{theme['text_primary']}]Getting everything ready. This happens only "
                 f"once and can take a few minutes.[/{theme['text_primary']}]"
             ),
             ProgressBar(total=None, show_eta=False),

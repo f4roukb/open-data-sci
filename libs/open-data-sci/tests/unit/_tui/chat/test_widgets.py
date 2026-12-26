@@ -63,8 +63,6 @@ def _make_header(version: str = "0.1.0") -> AppHeader:
     header._version = version
     header._workspace = "/tmp/data"
     header._workspace_name = None
-    header._file_count = ""
-    header._model_info = ""
     header._background_tasks = ""
     return header
 
@@ -84,17 +82,6 @@ class TestAppHeaderVersionString:
     def test_version_string_shown(self) -> None:
         text = _render_info_plain(_make_header(version="1.2.3"))
         assert "v1.2.3" in text
-
-    def test_no_model_line_rendered_when_unset(self) -> None:
-        text = _render_info_plain(_make_header())
-        assert "Model" not in text
-
-    def test_model_line_shown_once_set(self) -> None:
-        header = _make_header()
-        header._model_info = "Anthropic  claude-sonnet-5-5"
-        text = _render_info_plain(header)
-        assert "Model" in text
-        assert "Anthropic  claude-sonnet-5-5" in text
 
 
 # ---------------------------------------------------------------------------

@@ -15,18 +15,20 @@
 #
 
 # ── Primary model ─────────────────────────────────────────────────────────────
-# Cross-region inference requires the regional prefix (us., eu., ap.).
+# Left out, the models follow the region: us.anthropic.claude-opus-5-6, or
+# eu.anthropic.claude-opus-5-5 in an EU region, both with Haiku 5.5 as secondary.
+# A model set here needs the prefix of the region (us., eu.).
 provider: bedrock
-model: us.anthropic.claude-opus-5-6
+# model: us.anthropic.claude-opus-5-6
 
 # ── Secondary (auxiliary) model ───────────────────────────────────────────────
 secondary_provider: bedrock
-secondary_model: us.anthropic.claude-haiku-5-5
+# secondary_model: us.anthropic.claude-haiku-5-5
 
 # ── Region ────────────────────────────────────────────────────────────────────
-# Falls back to OPENDATASCI_AWS_REGION env var, then us-east-1.
-# The cross-region inference model prefix (us./eu./ap.) must match this region.
-aws_region: us-east-1
+# Required, here or in the OPENDATASCI_AWS_REGION env var: it decides where your
+# data is processed.
+# aws_region: us-east-1
 
 # ── Provider credentials & endpoints ──────────────────────────────────────────
 # Each falls back to the environment variable after it; prefer the variable to

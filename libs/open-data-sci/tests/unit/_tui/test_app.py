@@ -18,7 +18,12 @@ from opendatasci.configs import OpenDataSciConfig
 class TestMainArgparse:
     """Verify that main() correctly parses TUI arguments and passes them to OpenDataSciApp."""
 
-    def _run_main(self, argv: list[str], settings: dict[str, object] | None = None) -> MagicMock:
+    def _run_main(
+        self,
+        argv: list[str],
+        settings: dict[str, object] | None = None,
+        secrets: dict[str, object] | None = None,
+    ) -> MagicMock:
         """Run main() with the given argv and return the OpenDataSciApp class mock."""
         app_instance = MagicMock()
         app_instance.run = MagicMock()
@@ -28,7 +33,7 @@ class TestMainArgparse:
             patch("sys.argv", ["opendatasci"] + argv),
             patch("opendatasci._tui.app.OpenDataSciApp", app_cls),
             patch("dotenv.load_dotenv"),
-            patch("opendatasci._tui.app.load_secrets", return_value={}),
+            patch("opendatasci._tui.app.load_secrets", return_value=secrets or {}),
             patch("opendatasci._tui.app.load_settings", return_value=settings or {}),
         ):
             main()
@@ -42,6 +47,20 @@ class TestMainArgparse:
     def test_positional_path_passed_to_app(self) -> None:
         app_cls = self._run_main(["data.csv"])
         assert app_cls.call_args[1]["workspace_path"] == "data.csv"
+
+    @pytest.mark.parametrize(
+        ("settings", "secrets", "first"),
+        [
+            ({}, {}, True),
+            ({"theme": "dark"}, {}, False),
+            ({}, {"openai_api_key": "sk"}, True),
+        ],
+    )
+    def test_it_is_the_first_launch_until_settings_are_saved(
+        self, settings: dict[str, object], secrets: dict[str, object], first: bool
+    ) -> None:
+        app_cls = self._run_main(["data.csv"], settings, secrets)
+        assert app_cls.call_args[1]["first_launch"] is first
 
     def test_default_provider_is_anthropic(self) -> None:
         assert self._agent_config(["data.csv"]).provider == "anthropic"

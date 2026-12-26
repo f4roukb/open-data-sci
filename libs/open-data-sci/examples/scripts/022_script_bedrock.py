@@ -123,13 +123,9 @@ async def main() -> None:
             _write_sales_csv(p, month, rng)
             log.info("Created %s", p)
 
-    # aws_region falls back to the OPENDATASCI_AWS_REGION env var, then "us-east-1".
-    # The cross-region inference model ID prefix (us., eu.) must match the
-    # region you are authenticated against; global. routes across regions.
-    config = OpenDataSciConfig(
-        provider="bedrock",
-        model="us.anthropic.claude-opus-5-6",
-    )
+    # aws_region comes from the OPENDATASCI_AWS_REGION env var. The default models
+    # follow it: us. models in the US, eu. models in an EU region.
+    config = OpenDataSciConfig(provider="bedrock")
 
     csv_files = sorted(data_dir.glob("*.csv"))
     log.info("Analysing %d file(s) via Bedrock (%s)", len(csv_files), config.model)

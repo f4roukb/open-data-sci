@@ -107,10 +107,10 @@ THEMES: dict[str, dict[str, str]] = {
 }
 
 THEME_DESCRIPTIONS: dict[str, str] = {
-    "dark (colorblind)": "Dark background, Okabe-Ito colour-blind safe palette",
+    "dark (colorblind)": "Dark background, colorblind-friendly",
     "dark": "Dark background with muted blue accents",
     "light": "Light background with dark text",
-    "light (colorblind)": "Light background, Okabe-Ito colour-blind safe palette",
+    "light (colorblind)": "Light background, colorblind-friendly",
 }
 
 # Mutated at runtime by set_active() when the user switches themes via

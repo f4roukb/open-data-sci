@@ -286,7 +286,6 @@ class TestAppShell:
         assert not inp.has_class("busy")
 
         app.set_workspace("ws-name")
-        app.set_file_count("2 files")
         app.show_completion(["a.csv"], 0)
         assert app.query_one(CompletionPopup).has_class("active")
         app.hide_completion()
@@ -504,6 +503,7 @@ class _Setup:
         env_ready: bool | None = True,
         secrets: dict[str, str] | None = None,
         clipboard_package: str | None = None,
+        first_launch: bool = False,
     ) -> None:
         self.clipboard_package = clipboard_package
         self.controller = _make_controller_stub(str(tmp_path))
@@ -521,6 +521,7 @@ class _Setup:
                 datasci_config=config,
                 missing_selection=list(missing_selection),
                 create_python_env=None if env_ready is None else self.factory,
+                first_launch=first_launch,
             )
 
     @contextlib.asynccontextmanager
@@ -556,7 +557,7 @@ class _Setup:
                 yield pilot
 
     def titles(self, staged: dict[str, str]) -> list[str]:
-        return [title for title, _leaf in self.app._wizard_steps(staged)]
+        return [title for title, _leaves in self.app._wizard_steps(staged)]
 
     def staged(self, **values: str) -> dict[str, str]:
         return {**self.app._initial_staged, **values}
@@ -594,6 +595,17 @@ class TestSetupWizard:
             setup.python_env.ensure.assert_not_called()
         setup.controller.boot.assert_not_awaited()
 
+    @pytest.mark.parametrize("first_launch", [True, False])
+    async def test_only_a_first_launch_is_welcomed(
+        self, tmp_path, datasci_config, first_launch
+    ) -> None:
+        setup = _Setup(
+            tmp_path, datasci_config, missing_selection=["theme"], first_launch=first_launch
+        )
+        async with setup.running():
+            prompt = str(setup.app.screen.query_one("#wizard-prompt").render())
+        assert ("first time" in prompt) is first_launch
+
     async def test_steps_follow_what_is_missing_in_order(self, tmp_path, datasci_config) -> None:
         setup = _Setup(
             tmp_path,
@@ -609,11 +621,11 @@ class TestSetupWizard:
         )
         async with setup.running():
             assert setup.titles(setup.staged()) == [
-                "Theme",
-                "Provider",
-                "Model",
-                "Secondary provider",
-                "Secondary model",
+                "Choose a theme",
+                "Choose your AI provider",
+                "Choose a model",
+                "Choose a provider for small tasks",
+                "Choose a model for small tasks",
             ]
 
     async def test_api_keys_are_asked_for_the_chosen_providers_only(
@@ -621,18 +633,21 @@ class TestSetupWizard:
     ) -> None:
         setup = _Setup(tmp_path, datasci_config, missing_selection=["provider"], secrets=_ANTHROPIC)
         async with setup.running():
-            assert setup.titles(setup.staged(provider="anthropic")) == ["Provider"]
-            assert setup.titles(setup.staged(provider="openai")) == ["Provider", "OpenAI API key"]
+            assert setup.titles(setup.staged(provider="anthropic")) == ["Choose your AI provider"]
+            assert setup.titles(setup.staged(provider="openai")) == [
+                "Choose your AI provider",
+                "Enter your OpenAI API key",
+            ]
 
     @pytest.mark.parametrize(
         ("provider", "title", "default"),
         [
             (
                 "openai_compatible_server",
-                "OpenAI-compatible server URL",
+                "Enter your OpenAI-compatible server details",
                 "http://localhost:8000/v1",
             ),
-            ("ollama", "Ollama server URL", "http://localhost:11434"),
+            ("ollama", "Enter your Ollama server URL", "http://localhost:11434"),
         ],
     )
     async def test_a_self_hosted_server_is_asked_for_its_url(
@@ -641,7 +656,7 @@ class TestSetupWizard:
         setup = _Setup(tmp_path, datasci_config, missing_selection=["provider"], secrets=_ANTHROPIC)
         async with setup.running():
             steps = dict(setup.app._wizard_steps(setup.staged(provider=provider)))
-            leaf = steps[title]
+            leaf = steps[title][0]
             assert leaf.field == "llm_server_base_url"
             assert leaf.text_default == default
             assert leaf.validate is not None
@@ -656,17 +671,48 @@ class TestSetupWizard:
         )
         async with setup.running():
             assert setup.titles(setup.staged(provider="openai_compatible_server")) == [
-                "Provider",
-                "OpenAI-compatible server URL",
-                "OpenAI-compatible server API key",
-                "Model",
+                "Choose your AI provider",
+                "Enter your OpenAI-compatible server details",
+                "Choose a model",
             ]
+
+    async def test_bedrock_asks_for_the_us_or_the_eu_before_the_model(
+        self, tmp_path, datasci_config
+    ) -> None:
+        setup = _Setup(
+            tmp_path, datasci_config, missing_selection=["provider", "model"], secrets=_ANTHROPIC
+        )
+        async with setup.running():
+            steps = setup.app._wizard_steps(setup.staged(provider="bedrock"))
+            assert [title for title, _leaves in steps] == [
+                "Choose your AI provider",
+                "Choose your AWS region",
+                "Choose a model",
+            ]
+            options = steps[1][1][0].options({})
+            assert [(o.value, o.label) for o in options] == [
+                ("us-east-1", "US"),
+                ("eu-west-1", "EU"),
+            ]
+
+    async def test_picking_the_eu_in_the_wizard_picks_eu_models(
+        self, tmp_path, datasci_config
+    ) -> None:
+        setup = _Setup(
+            tmp_path, datasci_config, missing_selection=["provider", "model"], secrets=_ANTHROPIC
+        )
+        async with setup.running():
+            wizard = setup.app.screen
+            assert isinstance(wizard, StartupWizardScreen)
+            wizard._choose("bedrock")
+            wizard._choose("eu-west-1")
+            assert wizard._staged["model"] == "eu.anthropic.claude-opus-5-5"
 
     async def test_the_server_api_key_may_be_left_empty(self, tmp_path, datasci_config) -> None:
         setup = _Setup(tmp_path, datasci_config, missing_selection=["provider"], secrets=_ANTHROPIC)
         async with setup.running():
             steps = dict(setup.app._wizard_steps(setup.staged(provider="openai_compatible_server")))
-            leaf = steps["OpenAI-compatible server API key"]
+            _url, leaf = steps["Enter your OpenAI-compatible server details"]
             assert leaf.secret and leaf.allow_empty
 
             staged = setup.staged(
@@ -689,10 +735,9 @@ class TestSetupWizard:
                 provider="openai_compatible_server", secondary_provider="openai_compatible_server"
             )
             assert setup.titles(staged) == [
-                "Provider",
-                "OpenAI-compatible server URL",
-                "OpenAI-compatible server API key",
-                "Secondary provider",
+                "Choose your AI provider",
+                "Enter your OpenAI-compatible server details",
+                "Choose a provider for small tasks",
             ]
 
     async def test_a_saved_server_url_is_not_asked_again(self, tmp_path, datasci_config) -> None:
@@ -700,7 +745,7 @@ class TestSetupWizard:
         setup = _Setup(tmp_path, datasci_config, missing_selection=["provider"], secrets=secrets)
         async with setup.running():
             staged = setup.staged(provider="openai_compatible_server")
-            assert setup.titles(staged) == ["Provider"]
+            assert setup.titles(staged) == ["Choose your AI provider"]
 
     async def test_the_server_url_is_saved_with_the_credentials(
         self, tmp_path, datasci_config
@@ -727,7 +772,7 @@ class TestSetupWizard:
         ]:
             setup = _Setup(tmp_path, config, env_ready=env_ready, secrets=_ANTHROPIC)
             async with setup.running():
-                assert ("Deep learning" in setup.titles(setup.staged())) is asked
+                assert ("Will you use deep learning?" in setup.titles(setup.staged())) is asked
 
     async def test_the_last_page_reassures_without_the_details(
         self, tmp_path, datasci_config
@@ -741,17 +786,16 @@ class TestSetupWizard:
             clipboard_package="wl-clipboard",
         )
         async with setup.running():
-            summary = setup.app._setup_summary(setup.staged(deep_learning="true"))
+            summary = setup.app._setup_summary()
         assert "few minutes" in summary
         assert "password" in summary  # sudo's prompt must not come as a surprise
-        assert "on this computer" in summary
         for detail in ("apt-get", "sudo", "socat", "wl-clipboard", ".opendatasci"):
             assert detail not in summary
 
     async def test_the_last_page_mentions_only_what_applies(self, tmp_path, datasci_config) -> None:
         setup = _Setup(tmp_path, datasci_config, env_ready=False, secrets=_ANTHROPIC)
         async with setup.running():
-            summary = setup.app._setup_summary(setup.staged())
+            summary = setup.app._setup_summary()
         assert "few minutes" in summary
         assert "password" not in summary
 
@@ -761,7 +805,7 @@ class TestSetupWizard:
         setup = _Setup(tmp_path, datasci_config, packages_installed=False)
         async with setup.running():
             with patch.object(app_module, "build_auto_install_command", return_value=None):
-                summary = setup.app._setup_summary(setup.staged())
+                summary = setup.app._setup_summary()
         assert "show you how" in summary
         assert "password" not in summary
 

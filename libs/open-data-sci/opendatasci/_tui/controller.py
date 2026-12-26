@@ -65,7 +65,6 @@ from opendatasci._tui.config.onboarding import has_other_auth
 from opendatasci._tui.config.secrets import save_secret_values
 from opendatasci._tui.config.settings import save_settings_values
 from opendatasci._tui.service import OpenDataSciTuiService
-from opendatasci._tui.session import CLISessionInfo
 from opendatasci._tui.style import theme as _theme
 from opendatasci._tui.style.theme import active as theme
 from opendatasci.agents.agents import Invocation
@@ -348,19 +347,6 @@ class CLIController:
         if close:
             return f"\n\nDid you mean `{p.parent / close[0]}`?"
         return ""
-
-    @staticmethod
-    def _describe_data(info: object) -> str:
-        """Derive a short human-readable description of the loaded data."""
-        if getattr(info, "is_directory", False):
-            count = getattr(info, "workspace_count", 0)
-            return f"{count} file{'s' if count != 1 else ''}"
-        return ""
-
-    @staticmethod
-    def _describe_model(cfg: OpenDataSciConfig) -> str:
-        """Short "Provider  model-id" label shown in the header."""
-        return f"{PROVIDER_SPECS[cfg.provider].label}  {cfg.model}"
 
     # ── Input change ──────────────────────────────────────────────────────────
 
@@ -1176,9 +1162,6 @@ class CLIController:
         self._start_watchers()
 
         self._ui.set_workspace_root(workspace_path)
-        info = CLISessionInfo.from_path(self._workspace_path, workspace_path, cfg)
-        self._ui.set_file_count(self._describe_data(info))
-        self._ui.set_model_info(self._describe_model(base_config))
 
     async def _cancel_turn(self) -> None:
         """Cancel the running turn and wait for it to end, so it writes nothing

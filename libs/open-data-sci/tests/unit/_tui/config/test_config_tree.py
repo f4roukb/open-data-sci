@@ -8,11 +8,14 @@ import opendatasci.models.local as local_models
 from opendatasci._tui.config.config_tree import (
     CREDENTIAL_FIELDS,
     FIELD_KINDS,
+    ConfigLeaf,
     ConfigNode,
     build_config_tree,
     build_model_leaf,
+    build_provider_leaf,
     coerce_value,
     initial_values,
+    stage,
 )
 from opendatasci._tui.controller import updated_config
 from opendatasci.configs import DESKTOP_SETTINGS, OpenDataSciConfig
@@ -49,10 +52,60 @@ class TestModelPicker:
     def test_claude_defaults_to_opus(self, provider: Provider) -> None:
         assert PROVIDER_SPECS[provider].default_model.endswith("claude-opus-5-6")
 
+    def test_bedrock_offers_only_eu_models_in_an_eu_region(self) -> None:
+        leaf = build_model_leaf("model", "provider")
+        options = leaf.options({"provider": "bedrock", "aws_region": "eu-west-1"})
+        assert [o.value for o in options] == [
+            "eu.anthropic.claude-haiku-5-5",
+            "eu.anthropic.claude-opus-5-5",
+            "eu.anthropic.claude-sonnet-5-5",
+        ]
+
     def test_unknown_provider_has_no_options(self) -> None:
         leaf = build_model_leaf("model", "provider")
         assert leaf.options_provider is not None
         assert leaf.options_provider({"provider": "nope"}) == []
+
+
+class TestStage:
+    _US = {
+        "provider": "bedrock",
+        "model": "us.anthropic.claude-opus-5-6",
+        "secondary_provider": "bedrock",
+        "secondary_model": "us.anthropic.claude-haiku-5-5",
+        "aws_region": "us-east-1",
+    }
+
+    def _region_leaf(self) -> ConfigLeaf:
+        leaf = _leaves(build_config_tree())["aws_region"].leaf
+        assert leaf is not None
+        return leaf
+
+    def test_picking_bedrock_takes_the_default_model_of_the_region(self) -> None:
+        staged = {"provider": "openai", "model": "gpt-6.2-sol", "aws_region": "eu-west-1"}
+        stage(build_provider_leaf("provider", "model"), staged, "bedrock")
+        assert staged["model"] == "eu.anthropic.claude-opus-5-5"
+
+    def test_the_models_follow_the_region_both_ways(self) -> None:
+        staged = dict(self._US)
+        stage(self._region_leaf(), staged, "eu-west-1")
+        assert staged["model"] == "eu.anthropic.claude-opus-5-5"
+        assert staged["secondary_model"] == "eu.anthropic.claude-haiku-5-5"
+        stage(self._region_leaf(), staged, "us-east-1")
+        assert staged == self._US
+
+    @pytest.mark.parametrize(
+        "changes",
+        [
+            {"model": "us.anthropic.claude-sonnet-5-6"},  # of the same geography
+            {"model": "global.anthropic.claude-opus-5-6"},  # of none
+            {"provider": "openai", "model": "gpt-6.2-sol"},  # of another provider
+        ],
+    )
+    def test_a_region_change_keeps_the_models_that_still_work(self, changes) -> None:
+        staged = {**self._US, **changes}
+        stage(self._region_leaf(), staged, "us-west-2")
+        assert staged["model"] == changes["model"]
 
 
 # ---------------------------------------------------------------------------

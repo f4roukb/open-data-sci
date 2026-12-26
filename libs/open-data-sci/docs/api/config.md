@@ -58,7 +58,7 @@ config = OpenDataSciConfig.from_yaml("opendatasci_config.yaml")
 
 | Field | Env var | Description |
 |-------|---------|-------------|
-| `aws_region` | `OPENDATASCI_AWS_REGION` | AWS region for Bedrock |
+| `aws_region` | `OPENDATASCI_AWS_REGION` | AWS region for Bedrock, which requires it. The default models follow it |
 | `google_cloud_project` | `GOOGLE_CLOUD_PROJECT` | GCP project ID for Vertex AI |
 | `google_cloud_location` | `GOOGLE_CLOUD_LOCATION` | Vertex AI region |
 | `azure_endpoint` | `AZURE_OPENAI_ENDPOINT` | Azure OpenAI resource endpoint URL. Requests use the v1 GA API (`{endpoint}/openai/v1/`), which takes no dated api-version |
@@ -122,6 +122,8 @@ config = OpenDataSciConfig(desktop=DesktopConfig(code_exec_timeout=600, deep_lea
 | `azure` | `gpt-6.2-sol` | `gpt-6-luna` |
 | `ollama` | `qwen3.5:9b` | `qwen3.5:9b` |
 | `openai_compatible_server` | `Qwen/Qwen3.5-4B` | `Qwen/Qwen3.5-4B` |
+
+`bedrock` requires `aws_region`, which decides where your data is processed. In an EU region (`eu-*`) the defaults are `eu.anthropic.claude-opus-5-5` and `eu.anthropic.claude-haiku-5-5`, as Bedrock has no EU profile for Opus 5.6.
 
 ---
 

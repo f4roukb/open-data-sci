@@ -55,10 +55,10 @@ _MODEL = ConfigLeaf(
 _KEY = ConfigLeaf(field="b_key", secret=True)
 
 
-def _steps(staged: dict[str, str]) -> list[tuple[str, ConfigLeaf]]:
-    steps = [("Provider", _PROVIDER), ("Model", _MODEL)]
+def _steps(staged: dict[str, str]) -> list[tuple[str, list[ConfigLeaf]]]:
+    steps = [("Provider", [_PROVIDER]), ("Model", [_MODEL])]
     if staged.get("provider") == "b":
-        steps.append(("B key", _KEY))  # asked only for the provider that needs it
+        steps.append(("B key", [_KEY]))  # asked only for the provider that needs it
     return steps
 
 
@@ -67,21 +67,23 @@ class Harness:
         self,
         staged: dict[str, str] | None = None,
         *,
-        steps: Callable[[dict[str, str]], list[tuple[str, ConfigLeaf]]] = _steps,
+        steps: Callable[[dict[str, str]], list[tuple[str, list[ConfigLeaf]]]] = _steps,
         at_summary: bool = False,
+        welcome: str | None = None,
     ) -> None:
         self.confirmed: list[dict[str, str]] = []
         self.screen = StartupWizardScreen(
             steps,
             {"provider": "a", "model": "m1", **(staged or {})},
-            summary=lambda staged: f"Use provider {staged['provider']}",
+            summary="Almost done",
+            welcome=welcome,
             on_confirm=self.confirmed.append,
             at_summary=at_summary,
         )
         self.app = Host(self.screen)
 
-    def title(self) -> str:
-        return static_text(self.screen, "#wizard-title")
+    def prompt(self) -> str:
+        return static_text(self.screen, "#wizard-prompt")
 
 
 async def test_confirms_the_choices_only_on_begin_setup() -> None:
@@ -92,7 +94,7 @@ async def test_confirms_the_choices_only_on_begin_setup() -> None:
         await pilot.press("enter")  # model m1
         await pilot.press(*"secret", "enter")  # b's key
 
-        assert "Use provider b" in static_text(harness.screen, "#wizard-body Static")
+        assert "Almost done" in static_text(harness.screen, "#wizard-prompt")
         assert option_ids(harness.screen) == ["begin", "back"]
         assert harness.confirmed == []
 
@@ -116,7 +118,7 @@ async def test_an_empty_answer_is_not_accepted() -> None:
         await pilot.pause()
         await pilot.press("enter", "enter", "enter")
 
-        assert "B key" in harness.title()
+        assert "B key" in harness.prompt()
 
 
 async def test_shift_tab_goes_back_and_keeps_the_choice() -> None:
@@ -124,11 +126,11 @@ async def test_shift_tab_goes_back_and_keeps_the_choice() -> None:
     async with harness.app.run_test() as pilot:
         await pilot.pause()
         await pilot.press("down", "enter")
-        assert "Model" in harness.title()
+        assert "Model" in harness.prompt()
 
         await pilot.press("shift+tab")
 
-        assert "Provider" in harness.title()
+        assert "Provider" in harness.prompt()
         assert harness.screen.query_one(OptionList).highlighted == 1  # "b" is still chosen
 
 
@@ -138,7 +140,7 @@ async def test_shift_tab_on_the_first_step_stays_there() -> None:
         await pilot.pause()
         await pilot.press("shift+tab")
 
-        assert "Provider" in harness.title()
+        assert "Provider" in harness.prompt()
         assert harness.app.exits == 0
 
 
@@ -148,7 +150,7 @@ async def test_back_from_the_last_page_returns_to_the_last_step() -> None:
         await pilot.pause()
         await pilot.press("down", "enter")  # "Back"
 
-        assert "Model" in harness.title()
+        assert "Model" in harness.prompt()
         assert harness.confirmed == []
 
 
@@ -175,7 +177,7 @@ async def test_picking_a_theme_previews_it_without_saving() -> None:
     theme_leaf = ConfigLeaf(
         field="theme", static_options=[ConfigOption("dark", "dark"), ConfigOption("light", "light")]
     )
-    harness = Harness({"theme": "dark"}, steps=lambda staged: [("Theme", theme_leaf)])
+    harness = Harness({"theme": "dark"}, steps=lambda staged: [("Theme", [theme_leaf])])
     with (
         patch("opendatasci._tui.style.theme.set_active", return_value=True) as preview,
         patch("opendatasci._tui.config.settings.save_settings_values") as save,
@@ -195,8 +197,8 @@ _URL = ConfigLeaf(
 )
 
 
-def _url_steps(staged: dict[str, str]) -> list[tuple[str, ConfigLeaf]]:
-    return [("Server URL", _URL)]
+def _url_steps(staged: dict[str, str]) -> list[tuple[str, list[ConfigLeaf]]]:
+    return [("Server URL", [_URL])]
 
 
 async def test_a_text_step_starts_with_its_default() -> None:
@@ -224,7 +226,7 @@ async def test_an_invalid_value_is_refused_with_the_reason() -> None:
         harness.screen.query_one(Input).value = "gpu-box:8080"
         await pilot.press("enter")
 
-        assert "Server URL" in harness.title()
+        assert "Server URL" in harness.prompt()
         assert "Enter a URL" in static_text(harness.screen, "#wizard-error")
 
         harness.screen.query_one(Input).value = "http://gpu-box:8080/v1"
@@ -235,7 +237,7 @@ async def test_an_invalid_value_is_refused_with_the_reason() -> None:
 
 async def test_an_optional_value_may_be_left_empty() -> None:
     optional = ConfigLeaf(field="token", secret=True, allow_empty=True)
-    harness = Harness(steps=lambda staged: [("Token", optional)])
+    harness = Harness(steps=lambda staged: [("Token", [optional])])
     async with harness.app.run_test() as pilot:
         await pilot.pause()
         await pilot.press("enter", "enter")
@@ -245,7 +247,7 @@ async def test_an_optional_value_may_be_left_empty() -> None:
 
 async def test_two_text_steps_in_a_row() -> None:
     optional = ConfigLeaf(field="token", secret=True, allow_empty=True)
-    harness = Harness(steps=lambda staged: [("Server URL", _URL), ("Token", optional)])
+    harness = Harness(steps=lambda staged: [("Server URL", [_URL]), ("Token", [optional])])
     async with harness.app.run_test() as pilot:
         await pilot.pause()
         harness.screen.query_one(Input).value = "nope"
@@ -254,7 +256,7 @@ async def test_two_text_steps_in_a_row() -> None:
         await pilot.press("enter")
         await pilot.pause()
 
-        assert "Token" in harness.title()
+        assert "Token" in harness.prompt()
         assert static_text(harness.screen, "#wizard-error") == ""  # cleared for the new step
 
         await pilot.press("enter", "enter")
@@ -273,7 +275,7 @@ def _unlisted(staged: dict[str, str]) -> list[ConfigOption]:
 
 async def test_a_list_that_cannot_be_had_says_why_and_takes_a_typed_value() -> None:
     model = ConfigLeaf(field="model", options_provider=_unlisted)
-    harness = Harness(steps=lambda staged: [("Server URL", _URL), ("Model", model)])
+    harness = Harness(steps=lambda staged: [("Server URL", [_URL]), ("Model", [model])])
     async with harness.app.run_test() as pilot:
         await pilot.pause()
         assert static_text(harness.screen, "#wizard-notice") == ""
@@ -291,3 +293,90 @@ async def test_a_list_that_cannot_be_had_says_why_and_takes_a_typed_value() -> N
         assert static_text(harness.screen, "#wizard-notice") == ""  # gone on the next page
         await pilot.press("enter")
         assert harness.confirmed[0]["model"] == "my-model"
+
+
+class TestSeveralInputsOnOnePage:
+    @staticmethod
+    def _harness() -> Harness:
+        token = ConfigLeaf(field="token", text_placeholder="Key", secret=True, allow_empty=True)
+        return Harness(steps=lambda staged: [("Provider", [_PROVIDER]), ("Server", [_URL, token])])
+
+    async def test_enter_goes_through_them_then_on(self) -> None:
+        harness = self._harness()
+        async with harness.app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.press("enter")
+            await pilot.pause()
+            url, token = harness.screen.query(Input)
+            assert url.has_focus and token.password
+
+            await pilot.press("enter")
+            assert token.has_focus and harness.prompt() == "Server"
+
+            await pilot.press(*"key", "enter", "enter")
+
+            assert harness.confirmed[0]["url"] == "http://localhost:8000/v1"
+            assert harness.confirmed[0]["token"] == "key"
+
+    async def test_a_field_left_with_tab_is_still_checked(self) -> None:
+        harness = self._harness()
+        async with harness.app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.press("enter")
+            await pilot.pause()
+            url, token = harness.screen.query(Input)
+            url.value = "nope"
+            await pilot.press("tab")
+            assert token.has_focus
+
+            await pilot.press("enter")
+
+            assert harness.prompt() == "Server"
+            assert "Enter a URL" in static_text(harness.screen, "#wizard-error")
+            assert url.has_focus
+
+    async def test_shift_tab_goes_back_a_field_then_a_step(self) -> None:
+        harness = self._harness()
+        async with harness.app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.press("enter")
+            await pilot.pause()
+            await pilot.press("tab", "shift+tab")
+            assert harness.screen.query(Input).first().has_focus
+            assert harness.prompt() == "Server"
+
+            await pilot.press("shift+tab")
+            assert harness.prompt() == "Provider"
+
+
+class TestWelcome:
+    async def test_comes_first_and_leads_to_the_steps_and_back(self) -> None:
+        harness = Harness(welcome="Hello!")
+        async with harness.app.run_test() as pilot:
+            await pilot.pause()
+            assert harness.prompt() == "Hello!"
+            assert option_ids(harness.screen) == ["start", "later"]
+
+            await pilot.press("enter")
+            assert harness.prompt() == "Provider"
+
+            await pilot.press("shift+tab")
+            assert harness.prompt() == "Hello!"
+
+            await pilot.press("shift+tab")  # nothing before it
+            assert harness.prompt() == "Hello!"
+
+    async def test_later_quits_without_confirming_anything(self) -> None:
+        harness = Harness(welcome="Hello!")
+        async with harness.app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.press("down", "enter")
+
+            assert harness.app.exits == 1
+            assert harness.confirmed == []
+
+    async def test_is_not_shown_when_coming_back_to_the_last_page(self) -> None:
+        harness = Harness(welcome="Hello!", at_summary=True)
+        async with harness.app.run_test() as pilot:
+            await pilot.pause()
+            assert harness.prompt() == "Almost done"

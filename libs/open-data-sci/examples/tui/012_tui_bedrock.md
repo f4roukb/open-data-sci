@@ -69,12 +69,15 @@ aws sso login && opendatasci sales.csv --config examples/configs/config_bedrock.
 ## Launching
 
 ```bash
-# Default region (us-east-1) and default model
+# In the US: Claude Opus 5.6
 OPENDATASCI_AWS_REGION=us-east-1 opendatasci sales.csv --config examples/configs/config_bedrock.yaml
 
-# Explicit region — edit `model:` in a copy of the config for a different model
-OPENDATASCI_AWS_REGION=us-west-2 opendatasci sales.csv --config examples/configs/config_bedrock.yaml
+# In the EU: Claude Opus 5.5
+OPENDATASCI_AWS_REGION=eu-west-1 opendatasci sales.csv --config examples/configs/config_bedrock.yaml
 ```
+
+The region is required: it decides where your data is processed. Set `model:` in a
+copy of the config for a different model.
 
 ### Cross-region inference model IDs
 
@@ -87,7 +90,12 @@ region (`us.`, `eu.`) or `global.` for global routing. Always use the prefixed f
 | US | `us.anthropic.claude-sonnet-5-6` |
 | US | `us.anthropic.claude-haiku-5-5` |
 | EU | `eu.anthropic.claude-opus-5-5` |
+| EU | `eu.anthropic.claude-sonnet-5-5` |
+| EU | `eu.anthropic.claude-haiku-5-5` |
 | Global | `global.anthropic.claude-opus-5-6` |
+
+Opus 5.6 and Sonnet 5.6 have no EU profile. An EU region reaches them through
+`global.` only, which may process your data anywhere.
 
 ---
 

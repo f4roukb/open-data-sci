@@ -28,7 +28,13 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, ListItem, ListView, OptionList, Static
 from textual.widgets.option_list import Option
 
-from opendatasci._tui.config.config_tree import ConfigLeaf, ConfigNode, ConfigOption, diff_values
+from opendatasci._tui.config.config_tree import (
+    ConfigLeaf,
+    ConfigNode,
+    ConfigOption,
+    diff_values,
+    stage,
+)
 from opendatasci._tui.style.theme import active as theme
 from opendatasci.entities.mcp import MCPAudience, MCPServerSpec, MCPTransport
 from opendatasci.entities.modes import AgentMode
@@ -1063,9 +1069,7 @@ class ConfigScreen(ModalScreen[None]):
         await self._end_edit(value)
 
     def _stage_value(self, leaf: ConfigLeaf, value: str) -> None:
-        self._staged[leaf.field] = value
-        if leaf.linked_field and leaf.linked_default is not None:
-            self._staged[leaf.linked_field] = leaf.linked_default(value)
+        stage(leaf, self._staged, value)
 
     @on(Input.Changed)
     async def _on_text_changed(self, event: Input.Changed) -> None:

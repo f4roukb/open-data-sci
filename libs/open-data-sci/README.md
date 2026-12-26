@@ -146,7 +146,7 @@ There's no wizard here — the SDK is not the TUI, so provide `config=OpenDataSc
 
 ## First Launch: The Setup Wizard
 
-The first time you run `opendatasci`, a wizard asks for whatever isn't set yet, one choice per screen:
+The first time you run `opendatasci`, a wizard welcomes you, then asks for whatever isn't set yet, one step per screen:
 
 - **Theme**, then whichever of the primary and secondary provider and model aren't already set. Set any of these ahead of time with `--config` (see [Setup with a config file](#setup-with-a-config-file)), and the wizard only asks about what the file leaves out.
 - **Credentials** the chosen providers still need: an API key, an Azure endpoint, a GCP project ID. A value already in your environment or `.env` is not asked for.
@@ -361,6 +361,8 @@ OpenDataSci supports every major LLM provider. Pass `provider`/`model` in your `
 
 Claude Opus 5.6 requires 30-day data retention, which on Bedrock you may have to turn on for your AWS account. Under zero data retention, set `model` to Claude Opus 5.5 instead (`claude-opus-5-5`, `us.anthropic.claude-opus-5-5`).
 
+Bedrock requires an AWS region (`aws_region`, `OPENDATASCI_AWS_REGION`), which decides where your data is processed. In an EU region (`eu-*`) the defaults are `eu.anthropic.claude-opus-5-5` and `eu.anthropic.claude-haiku-5-5`, as Bedrock has no EU profile for Opus 5.6.
+
 Local providers (`ollama`, `openai_compatible_server`) support **Qwen 3.5 up to Qwen 4** (e.g. `qwen3.5:9b`, `qwen3.5:27b`, `qwen3.8:27b` on Ollama; `Qwen/Qwen3.5-4B` on vLLM). Serve them with tool calling enabled.
 
 ---
@@ -512,7 +514,7 @@ Each variable below is also settable as a field on `OpenDataSciConfig` directly 
 | `OPENAI_API_KEY` | API key for the OpenAI / OpenAI-compatible server provider |
 | `GOOGLE_API_KEY` | API key for the Google Gemini provider |
 | `AZURE_OPENAI_API_KEY` | API key for the Azure OpenAI provider. If unset, a service principal is used (`AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`) |
-| `OPENDATASCI_AWS_REGION` | AWS region for Bedrock |
+| `OPENDATASCI_AWS_REGION` | AWS region for Bedrock, which requires it. The default models follow it |
 | `GOOGLE_CLOUD_PROJECT` | GCP project ID for Vertex AI |
 | `GOOGLE_CLOUD_LOCATION` | Vertex AI region / location |
 | `AZURE_OPENAI_ENDPOINT` | Azure OpenAI resource endpoint URL (requests use the v1 GA API, `{endpoint}/openai/v1/`) |

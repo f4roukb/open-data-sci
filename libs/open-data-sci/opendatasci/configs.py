@@ -15,7 +15,7 @@ from pydantic_settings import (
 
 from opendatasci.entities.mcp import MCPServerSpec
 from opendatasci.entities.modes import OpenDataSciMode
-from opendatasci.entities.providers import PROVIDER_SPECS, Provider
+from opendatasci.entities.providers import PROVIDER_SPECS, Provider, regional_spec
 
 __all__ = ["DesktopConfig", "OpenDataSciConfig", "OpenDataSciMode"]
 
@@ -170,7 +170,9 @@ class OpenDataSciConfig(_Settings):
         google_api_key:    API key for Google Gemini (``GOOGLE_API_KEY``).
         azure_api_key:     API key for Azure OpenAI (``AZURE_OPENAI_API_KEY``).
                            Omit when using service-principal auth instead.
-        aws_region:        AWS region for Bedrock.  Defaults to ``"us-east-1"``.
+        aws_region:        AWS region for Bedrock, which requires it.  In an EU
+                           region (``eu-*``) the default models are those Bedrock
+                           keeps in the EU (``eu.anthropic.*``).
         google_cloud_project:  GCP project ID for Vertex AI
                            (``GOOGLE_CLOUD_PROJECT``).
         google_cloud_location: Vertex AI region / location
@@ -250,7 +252,7 @@ class OpenDataSciConfig(_Settings):
     azure_api_key: SecretStr | None = Field(default=None, validation_alias="AZURE_OPENAI_API_KEY")
 
     # ── Cloud region / location ───────────────────────────────────────────────
-    aws_region: str = Field(default="us-east-1")
+    aws_region: str | None = Field(default=None)
     google_cloud_project: str | None = Field(default=None, validation_alias="GOOGLE_CLOUD_PROJECT")
     google_cloud_location: str | None = Field(
         default=None, validation_alias="GOOGLE_CLOUD_LOCATION"
@@ -332,13 +334,11 @@ class OpenDataSciConfig(_Settings):
         if "secondary_provider" not in self.model_fields_set:
             object.__setattr__(self, "secondary_provider", self.provider)
         if "model" not in self.model_fields_set:
-            object.__setattr__(self, "model", PROVIDER_SPECS[self.provider].default_model)
+            spec = regional_spec(self.provider, self.aws_region)
+            object.__setattr__(self, "model", spec.default_model)
         if "secondary_model" not in self.model_fields_set:
-            object.__setattr__(
-                self,
-                "secondary_model",
-                PROVIDER_SPECS[self.secondary_provider].default_secondary_model,
-            )
+            spec = regional_spec(self.secondary_provider, self.aws_region)
+            object.__setattr__(self, "secondary_model", spec.default_secondary_model)
         return self
 
     def updated(self, changes: Mapping[str, object]) -> "OpenDataSciConfig":

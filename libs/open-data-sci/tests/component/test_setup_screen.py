@@ -185,8 +185,8 @@ async def test_packages_installed_meanwhile_are_not_installed_again() -> None:
 async def test_a_busy_package_manager_is_shown_before_installing() -> None:
     harness = Harness(System(busy=True))
     async with harness.running() as pilot:
-        assert "unattended-upgr" in harness.text()
-        assert "360012" in harness.text()
+        assert "automatic updates" in harness.text()
+        assert "360012" not in harness.text()  # a process id means nothing to the user
         assert option_ids(harness.screen) == ["install", "back", "quit"]
         assert harness.system.installs == []
 

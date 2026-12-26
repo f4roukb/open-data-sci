@@ -113,26 +113,17 @@ class TestAppHeader:
         assert "v9.9.9" in info
         assert "/data" in info
 
-    async def test_does_not_render_a_model_line_when_unset(self, harness) -> None:
+    async def test_says_neither_the_model_nor_the_number_of_files(self, harness) -> None:
         app, pilot, _ = harness
         info = _plain(app.query_one("#header-info", Static))
         assert "Model" not in info
+        assert "file" not in info
 
-    async def test_set_model_info_renders_a_model_line(self, harness) -> None:
+    async def test_set_workspace_rerenders(self, harness) -> None:
         app, pilot, _ = harness
         header = app.query_one(AppHeader)
-        header.set_model_info("Anthropic  claude-sonnet-5-5")
-        info = _plain(app.query_one("#header-info", Static))
-        assert "Model" in info
-        assert "Anthropic  claude-sonnet-5-5" in info
-
-    async def test_set_file_count_and_workspace_rerender(self, harness) -> None:
-        app, pilot, _ = harness
-        header = app.query_one(AppHeader)
-        header.set_file_count("3 files")
         header.set_workspace("sales-analysis")
         info = _plain(app.query_one("#header-info", Static))
-        assert "(3 files)" in info
         assert "sales-analysis" in info
 
     async def test_clearing_workspace_name_removes_it(self, harness) -> None:

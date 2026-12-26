@@ -81,8 +81,6 @@ class AppHeader(Widget):
         self._version = version
         self._workspace = workspace
         self._workspace_name = workspace_name
-        self._file_count: str = ""
-        self._model_info: str = ""
         self._background_tasks: str = ""
         _logo_path = Path(__file__).parents[5] / "docs" / "logo.png"
         self._use_image = _TUIImage is not None and _logo_path.exists()
@@ -116,15 +114,9 @@ class AppHeader(Widget):
         t.append("\n")
         t.append("Workspace  ", style=lbl)
         t.append(self._workspace, style=theme["text_primary"])
-        if self._file_count:
-            t.append(f"  ({self._file_count})", style=theme["text_secondary"])
         if self._workspace_name:
             t.append("   Workspace  ", style=lbl)
             t.append(self._workspace_name, style=theme["accent"])
-        if self._model_info:
-            t.append("\n")
-            t.append("Model      ", style=lbl)
-            t.append(self._model_info, style=theme["accent"])
         if self._background_tasks:
             t.append("\n")
             t.append("Background ", style=lbl)
@@ -133,14 +125,6 @@ class AppHeader(Widget):
 
     def set_workspace(self, name: str | None) -> None:
         self._workspace_name = name
-        self._render_info()
-
-    def set_file_count(self, description: str) -> None:
-        self._file_count = description
-        self._render_info()
-
-    def set_model_info(self, description: str) -> None:
-        self._model_info = description
         self._render_info()
 
     def set_background_tasks(self, description: str) -> None:

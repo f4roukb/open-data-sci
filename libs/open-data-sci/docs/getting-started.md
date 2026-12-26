@@ -102,6 +102,8 @@ on first launch.
 
 Claude Opus 5.6 requires 30-day data retention, which on Bedrock you may have to turn on for your AWS account. Under zero data retention, set `model` to Claude Opus 5.5 instead (`claude-opus-5-5`, `us.anthropic.claude-opus-5-5`).
 
+Bedrock requires an AWS region (`aws_region`, `OPENDATASCI_AWS_REGION`), which decides where your data is processed. In an EU region (`eu-*`) the defaults are `eu.anthropic.claude-opus-5-5` and `eu.anthropic.claude-haiku-5-5`, as Bedrock has no EU profile for Opus 5.6.
+
 Local providers (`ollama`, `openai_compatible_server`) support **Qwen 3.5 up to Qwen 4** (e.g. `qwen3.5:9b`, `qwen3.5:27b`, `qwen3.8:27b` on Ollama; `Qwen/Qwen3.5-4B` on vLLM). Serve them with tool calling enabled.
 
 ### Authentication
@@ -126,7 +128,7 @@ Local providers (`ollama`, `openai_compatible_server`) support **Qwen 3.5 up to 
     # Long-lived IAM key
     export AWS_ACCESS_KEY_ID=...
     export AWS_SECRET_ACCESS_KEY=...
-    export OPENDATASCI_AWS_REGION=us-east-1
+    export OPENDATASCI_AWS_REGION=us-east-1   # or an EU region, e.g. eu-west-1
     opendatasci data.csv --config examples/configs/config_bedrock.yaml
 
     # Or use an IAM role / EC2 instance profile — no env vars needed
@@ -218,10 +220,10 @@ Pick a theme in the setup wizard, or switch live any time from `/config` → Dis
 
 | Name | Description |
 |------|-------------|
-| `dark (colorblind)` | Dark background, Okabe-Ito colour-blind safe palette (built-in default) |
+| `dark (colorblind)` | Dark background, colorblind-friendly (built-in default) |
 | `dark` | Dark background with muted blue accents |
 | `light` | Light background with dark text |
-| `light (colorblind)` | Light background, Okabe-Ito colour-blind safe palette |
+| `light (colorblind)` | Light background, colorblind-friendly |
 
 ---
 
@@ -397,7 +399,7 @@ Create `.opendatasci/skills/` in your workspace and add skill folders in the ope
 | `GOOGLE_API_KEY` | Google Gemini API key |
 | `AZURE_OPENAI_API_KEY` | Azure OpenAI API key. If unset, a service principal is used (`AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`) |
 | `AZURE_OPENAI_ENDPOINT` | Azure OpenAI resource URL (requests use the v1 GA API, `{endpoint}/openai/v1/`) |
-| `OPENDATASCI_AWS_REGION` | Cloud region (Bedrock, default: `us-east-1`) |
+| `OPENDATASCI_AWS_REGION` | AWS region for Bedrock, which requires it. The default models follow it |
 | `GOOGLE_CLOUD_PROJECT` | GCP project ID (Vertex AI) |
 | `GOOGLE_CLOUD_LOCATION` | Vertex AI region |
 | `OPENDATASCI_LLM_SERVER_BASE_URL` | Custom endpoint (Ollama / OpenAI-compatible server) |

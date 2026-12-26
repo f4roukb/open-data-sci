@@ -39,7 +39,7 @@ secondary_model: gpt-6-luna
 # openai_api_key: sk-...             # OPENAI_API_KEY
 # google_api_key: AIza...            # GOOGLE_API_KEY (gemini)
 # azure_api_key: ...                 # AZURE_OPENAI_API_KEY (azure; or a service principal)
-# aws_region: us-east-1               # OPENDATASCI_AWS_REGION (bedrock); defaults to us-east-1
+# aws_region: us-east-1               # OPENDATASCI_AWS_REGION (bedrock, which requires it)
 # google_cloud_project: my-gcp-project            # GOOGLE_CLOUD_PROJECT (vertexai)
 # google_cloud_location: us-central1              # GOOGLE_CLOUD_LOCATION (vertexai); defaults to us-central1
 # llm_server_base_url: http://localhost:11434     # OPENDATASCI_LLM_SERVER_BASE_URL (ollama, openai_compatible_server)

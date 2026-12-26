@@ -22,6 +22,7 @@ from opendatasci.entities.providers import (
     Provider,
     ProviderSpec,
     RequiredField,
+    regional_spec,
 )
 
 # Staged-value key of a tool's Enabled row: TOOL_FIELD_PREFIX + tool name.
@@ -104,11 +105,9 @@ class ConfigLeaf:
     text_placeholder: str = ""
     # What the startup wizard's text input starts with while the value is unset.
     text_default: str = ""
-    # When this leaf's staged value changes, also reset staged[linked_field]
-    # to linked_default(new_value) — used so picking a new provider resets
-    # its paired model to that provider's default.
-    linked_field: str | None = None
-    linked_default: Callable[[str], str] | None = None
+    # Called with the staged values once this leaf's has changed; returns the
+    # others that change with it (see ``stage``).
+    on_change: Callable[[dict[str, str]], dict[str, str]] | None = None
     # How ConfigScreen edits the value:
     #   choice       pick from a list of the options, or type it in its row
     #                when there are none
@@ -151,6 +150,13 @@ class ConfigLeaf:
             return [], str(exc)
 
 
+def stage(leaf: ConfigLeaf, staged: dict[str, str], value: str) -> None:
+    """Set *leaf*'s value in *staged*, and the values that change with it."""
+    staged[leaf.field] = value
+    if leaf.on_change is not None:
+        staged.update(leaf.on_change(staged))
+
+
 @dataclass(frozen=True)
 class ConfigNode:
     key: str
@@ -170,16 +176,17 @@ def _provider_options(_staged: dict[str, str]) -> list[ConfigOption]:
     return sorted(options, key=lambda o: o.label.lower())
 
 
-def _staged_spec(provider_value: str) -> ProviderSpec | None:
+def _staged_spec(provider_field: str, staged: dict[str, str]) -> ProviderSpec | None:
     try:
-        return PROVIDER_SPECS[Provider(provider_value)]
+        provider = Provider(staged.get(provider_field, ""))
     except ValueError:
         return None
+    return regional_spec(provider, staged.get("aws_region"))
 
 
 def _model_options_for(provider_field: str) -> Callable[[dict[str, str]], list[ConfigOption]]:
     def resolve(staged: dict[str, str]) -> list[ConfigOption]:
-        spec = _staged_spec(staged.get(provider_field, ""))
+        spec = _staged_spec(provider_field, staged)
         if spec is None:
             return []
         if spec.model_lister is not None:
@@ -202,14 +209,31 @@ def _load(target: str) -> Callable[[dict[str, str]], list[str]]:
     return loaded
 
 
-def _default_model_for(provider_value: str) -> str:
-    spec = _staged_spec(provider_value)
-    return spec.default_model if spec is not None else ""
+def _default_model(provider_field: str, staged: dict[str, str]) -> str:
+    """The default model of the provider staged in *provider_field*."""
+    spec = _staged_spec(provider_field, staged)
+    if spec is None:
+        return ""
+    return spec.default_model if provider_field == "provider" else spec.default_secondary_model
 
 
-def _default_secondary_model_for(provider_value: str) -> str:
-    spec = _staged_spec(provider_value)
-    return spec.default_secondary_model if spec is not None else ""
+def _models_in_region(staged: dict[str, str]) -> dict[str, str]:
+    """The default Bedrock models, in place of those kept in the other geography."""
+    changes = {}
+    for provider_field, model_field in (
+        ("provider", "model"),
+        ("secondary_provider", "secondary_model"),
+    ):
+        if staged.get(provider_field) != Provider.BEDROCK:
+            continue
+        default = _default_model(provider_field, staged)
+        other = "us." if default.startswith("eu.") else "eu."
+        if staged.get(model_field, "").startswith(other):
+            changes[model_field] = default
+    return changes
+
+
+_ON_CHANGE = {"aws_region": _models_in_region}
 
 
 def build_theme_leaf() -> ConfigLeaf:
@@ -244,15 +268,13 @@ def build_tips_leaf() -> ConfigLeaf:
     )
 
 
-def build_provider_leaf(field_name: str, linked_field: str) -> ConfigLeaf:
-    """A provider picker for *field_name*; picking one resets *linked_field*
-    (its model) to that provider's default."""
-    linked_default = _default_model_for if linked_field == "model" else _default_secondary_model_for
+def build_provider_leaf(field_name: str, model_field: str) -> ConfigLeaf:
+    """A provider picker for *field_name*; picking one resets *model_field*
+    to that provider's default."""
     return ConfigLeaf(
         field=field_name,
         options_provider=_provider_options,
-        linked_field=linked_field,
-        linked_default=linked_default,
+        on_change=lambda staged: {model_field: _default_model(field_name, staged)},
     )
 
 
@@ -285,7 +307,7 @@ def _validate_positive_number(value: str) -> str | None:
 
 def _validate_url(value: str) -> str | None:
     if not value.startswith(("http://", "https://")):
-        return f"Enter a URL starting with http:// or https://: {value!r}"
+        return "The URL should start with http:// or https://"
     return None
 
 
@@ -305,6 +327,7 @@ def build_text_leaf(
         text_placeholder=placeholder,
         allow_empty=allow_empty,
         validate=validate,
+        on_change=_ON_CHANGE.get(field_name),
     )
 
 
@@ -312,8 +335,11 @@ def build_onboarding_leaf(field: RequiredField) -> ConfigLeaf:
     """A provider setting as the startup wizard asks for it, starting at its default."""
     return ConfigLeaf(
         field=field.field,
+        static_options=[ConfigOption(value, label, value) for value, label in field.choices]
+        or None,
+        on_change=_ON_CHANGE.get(field.field),
         secret=field.secret,
-        text_placeholder=field.label,
+        text_placeholder=f"{field.short_label}{' (optional)' if field.optional else ''}",
         text_default=field.default or "",
         allow_empty=field.optional,
         validate=_validate_url if field.is_url else None,

@@ -6,7 +6,7 @@ fields in ``OpenDataSciConfig``. The config, the model factory and the TUI read
 the rest from the entry.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum, auto
 from types import MappingProxyType
 
@@ -43,6 +43,9 @@ class RequiredField:
     default: str | None = None
     # An example value, shown while it is empty.
     placeholder: str = ""
+    # The values the startup wizard offers, each with its label, instead of a text
+    # input.  /config takes any value.
+    choices: tuple[tuple[str, str], ...] = ()
     # If every one of these env vars is set, the provider authenticates another
     # way (e.g. Azure service principal) and doesn't need this field.
     skip_if_env: tuple[str, ...] = ()
@@ -94,8 +97,13 @@ _AZURE_ENDPOINT = RequiredField(
     is_url=True,
     placeholder="https://my-resource.openai.azure.com",
 )
+# No default: it decides where the data is processed, so the user has to say.
 _AWS_REGION = RequiredField(
-    "aws_region", "AWS region", "Region", default="us-east-1", placeholder="e.g. us-east-1"
+    "aws_region",
+    "AWS region",
+    "Region",
+    placeholder="e.g. us-east-1 or eu-west-1",
+    choices=(("us-east-1", "US"), ("eu-west-1", "EU")),
 )
 _GCP_PROJECT = RequiredField(
     "google_cloud_project", "GCP project ID", "Project", placeholder="GCP project ID"
@@ -215,3 +223,20 @@ PROVIDER_SPECS: MappingProxyType[Provider, ProviderSpec] = MappingProxyType(
         ),
     }
 )
+
+# The models Bedrock keeps in the EU.  It has no "eu." profile for Opus 5.6 and
+# Sonnet 5.6: an EU region reaches them through "global." only, which may process
+# the data anywhere.
+_BEDROCK_EU = replace(
+    PROVIDER_SPECS[Provider.BEDROCK],
+    default_model="eu.anthropic.claude-opus-5-5",
+    default_secondary_model="eu.anthropic.claude-haiku-5-5",
+    other_models=("eu.anthropic.claude-sonnet-5-5",),
+)
+
+
+def regional_spec(provider: Provider, aws_region: str | None) -> ProviderSpec:
+    """*provider*'s spec, with the models that keep the data where *aws_region* is."""
+    if provider is Provider.BEDROCK and (aws_region or "").startswith("eu-"):
+        return _BEDROCK_EU
+    return PROVIDER_SPECS[provider]

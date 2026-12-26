@@ -1485,16 +1485,12 @@ class TestSessionId:
         mock_create_agent = MagicMock(return_value=mock_agent)
         mock_service_instance = MagicMock()
         mock_service_cls = MagicMock(return_value=mock_service_instance)
-        fake_info = MagicMock(
-            is_directory=False, workspaces=[{"name": "data.csv"}], workspace_count=1
-        )
 
         with (
             patch("pathlib.Path.is_file", return_value=True),
             patch("pathlib.Path.is_dir", return_value=False),
             patch("opendatasci._tui.controller.create_desktop_agent", mock_create_agent),
             patch("opendatasci._tui.controller.OpenDataSciTuiService", mock_service_cls),
-            patch("opendatasci._tui.session.CLISessionInfo.from_path", return_value=fake_info),
             patch("opendatasci._tui.controller.load_global_mcp_servers", return_value=[]),
             patch("pathlib.Path.resolve", return_value=Path("/fake/data.csv")),
         ):
@@ -1541,7 +1537,6 @@ class TestBootFailures:
                 "opendatasci._tui.controller.create_desktop_agent", side_effect=FileNotFoundError()
             ),
             patch("opendatasci._tui.controller.OpenDataSciTuiService"),
-            patch("opendatasci._tui.session.CLISessionInfo.from_path"),
             patch("opendatasci._tui.controller.load_global_mcp_servers", return_value=[]),
             patch("pathlib.Path.resolve", return_value=Path("/fake/data.csv")),
             patch("opendatasci._tui.controller.CLIController._did_you_mean", return_value=""),
@@ -1568,7 +1563,6 @@ class TestBootFailures:
                 "opendatasci._tui.controller.create_desktop_agent", side_effect=FileNotFoundError()
             ),
             patch("opendatasci._tui.controller.OpenDataSciTuiService"),
-            patch("opendatasci._tui.session.CLISessionInfo.from_path"),
             patch("opendatasci._tui.controller.load_global_mcp_servers", return_value=[]),
             patch("pathlib.Path.resolve", return_value=Path(typo)),
         ):
@@ -1592,7 +1586,6 @@ class TestBootFailures:
                 "opendatasci._tui.controller.create_desktop_agent", side_effect=FileNotFoundError()
             ),
             patch("opendatasci._tui.controller.OpenDataSciTuiService"),
-            patch("opendatasci._tui.session.CLISessionInfo.from_path"),
             patch("opendatasci._tui.controller.load_global_mcp_servers", return_value=[]),
             patch("pathlib.Path.resolve", return_value=Path(typo)),
         ):
@@ -1610,7 +1603,6 @@ class TestBootFailures:
                 "opendatasci._tui.controller.create_desktop_agent", side_effect=PermissionError()
             ),
             patch("opendatasci._tui.controller.OpenDataSciTuiService"),
-            patch("opendatasci._tui.session.CLISessionInfo.from_path"),
             patch("opendatasci._tui.controller.load_global_mcp_servers", return_value=[]),
             patch("pathlib.Path.resolve", return_value=Path("/fake/data.csv")),
         ):
@@ -1631,7 +1623,6 @@ class TestBootFailures:
                 side_effect=ValueError("bad key"),
             ),
             patch("opendatasci._tui.controller.OpenDataSciTuiService"),
-            patch("opendatasci._tui.session.CLISessionInfo.from_path"),
             patch("opendatasci._tui.controller.load_global_mcp_servers", return_value=[]),
             patch("pathlib.Path.resolve", return_value=Path("/fake/data.csv")),
         ):
@@ -1653,7 +1644,6 @@ class TestBootFailures:
                 side_effect=RuntimeError("something unexpected"),
             ),
             patch("opendatasci._tui.controller.OpenDataSciTuiService"),
-            patch("opendatasci._tui.session.CLISessionInfo.from_path"),
             patch("opendatasci._tui.controller.load_global_mcp_servers", return_value=[]),
             patch("pathlib.Path.resolve", return_value=Path("/fake/data.csv")),
         ):
@@ -1684,25 +1674,6 @@ class TestDidYouMean:
         hint must degrade gracefully to an empty string — not propagate the error."""
         with patch("pathlib.Path.iterdir", side_effect=OSError("denied")):
             assert CLIController._did_you_mean("/something/missing.csv") == ""
-
-
-# ---------------------------------------------------------------------------
-# _describe_data — data summary lines
-# ---------------------------------------------------------------------------
-
-
-class TestDescribeData:
-    def test_directory_pluralises_count(self) -> None:
-        info = MagicMock(is_directory=True, workspace_count=3)
-        assert CLIController._describe_data(info) == "3 files"
-
-    def test_directory_singular_count(self) -> None:
-        info = MagicMock(is_directory=True, workspace_count=1)
-        assert CLIController._describe_data(info) == "1 file"
-
-    def test_single_file_returns_empty(self) -> None:
-        info = MagicMock(is_directory=False)
-        assert CLIController._describe_data(info) == ""
 
 
 # ---------------------------------------------------------------------------
@@ -1865,7 +1836,6 @@ class TestBootFailedState:
                 "opendatasci._tui.controller.create_desktop_agent", side_effect=FileNotFoundError()
             ),
             patch("opendatasci._tui.controller.OpenDataSciTuiService"),
-            patch("opendatasci._tui.session.CLISessionInfo.from_path"),
             patch("opendatasci._tui.controller.load_global_mcp_servers", return_value=[]),
             patch("pathlib.Path.resolve", return_value=Path("/fake/data.csv")),
             patch("opendatasci._tui.controller.CLIController._did_you_mean", return_value=""),
@@ -2460,14 +2430,12 @@ class TestMcpServersFromConfigFile:
         agent.__aexit__ = AsyncMock(return_value=None)
         agent._workspace.get_reference.return_value = "/tmp/fake_workspace"
         create_agent = MagicMock(return_value=agent)
-        info = MagicMock(is_directory=False, workspaces=[{"name": "data.csv"}], workspace_count=1)
 
         with (
             patch("pathlib.Path.is_file", return_value=True),
             patch("pathlib.Path.is_dir", return_value=False),
             patch("opendatasci._tui.controller.create_desktop_agent", create_agent),
             patch("opendatasci._tui.controller.OpenDataSciTuiService"),
-            patch("opendatasci._tui.session.CLISessionInfo.from_path", return_value=info),
             patch("opendatasci._tui.controller.load_global_mcp_servers", return_value=from_json),
             patch("pathlib.Path.resolve", return_value=Path("/fake/data.csv")),
         ):
@@ -2662,7 +2630,6 @@ class TestRebuildKeepsWatchers:
         with (
             patch("opendatasci._tui.controller.create_desktop_agent", side_effect=create_agent),
             patch("opendatasci._tui.controller.load_global_mcp_servers", return_value=[]),
-            patch("opendatasci._tui.session.CLISessionInfo.from_path", return_value=MagicMock()),
         ):
             await controller.boot()
             await asyncio.sleep(0)

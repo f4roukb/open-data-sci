@@ -149,7 +149,6 @@ class _RecordingUI(UIAdapter):
         self.placeholders: list[str] = []
         self.input_classes: list[str] = []
         self.removed_input_classes: list[str] = []
-        self.file_counts: list[str] = []
         self.attachment_labels: list[str] = []
         self.hide_attachment_calls = 0
         self.cleared = 0
@@ -204,9 +203,6 @@ class _RecordingUI(UIAdapter):
 
     def set_workspace_root(self, path: Path) -> None:
         pass
-
-    def set_file_count(self, description: str) -> None:
-        self.file_counts.append(description)
 
     def set_input_placeholder(self, text: str) -> None:
         self.placeholders.append(text)
