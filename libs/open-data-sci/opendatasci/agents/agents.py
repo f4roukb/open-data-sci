@@ -7,9 +7,11 @@ from typing import Any, AsyncIterator, override
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import (
+    AIMessage,
     BaseMessage,
     RemoveMessage,
     SystemMessage,
+    ToolMessage,
 )
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
@@ -44,6 +46,7 @@ from opendatasci.memory.messages import (
     MessageOrigin,
     TaskMessage,
     UserMessage,
+    get_turn_request,
 )
 from opendatasci.memory.turn_memory import TurnRewinder
 from opendatasci.models.factory import (
@@ -572,6 +575,10 @@ class Agent(BaseOpenDataSciAgent):
         model either through a caller-supplied item like this, or through the
         agent's own mid-turn draining once a tool call returns, never both.
 
+        A turn that was interrupted (its stream cancelled, or the process ended)
+        stays in the conversation: the agent sees what it had done when it gets
+        *invocation*. Call :meth:`rewind_turn` first to drop it instead.
+
         Raises :class:`RuntimeError` if the agent is currently paused awaiting a
         response to an :class:`~opendatasci.streaming.InputRequiredEvent` or
         :class:`~opendatasci.streaming.ApprovalRequiredEvent` — resume it with
@@ -587,7 +594,10 @@ class Agent(BaseOpenDataSciAgent):
         items = invocation if isinstance(invocation, list) else [invocation]
 
         graph_input: Any = {
-            "messages": type(self)._prepare_batch_messages(items),
+            "messages": [
+                *await self._results_of_interrupted_tools(),
+                *type(self)._prepare_batch_messages(items),
+            ],
             "active_skills": [],
             "active_skill_files": [],
             "mode": await self._starting_mode(),
@@ -595,6 +605,20 @@ class Agent(BaseOpenDataSciAgent):
 
         async for event in self._stream_turn(graph_input):
             yield event
+
+    async def _results_of_interrupted_tools(self) -> list[ToolMessage]:
+        """A result for each tool the last turn was interrupted in: providers
+        refuse a conversation in which a tool call has none."""
+        state = await self._graph.aget_state(self._graph_config)
+        messages: list[BaseMessage] = state.values.get("messages", [])
+        answered = {m.tool_call_id for m in messages if isinstance(m, ToolMessage)}
+        return [
+            ToolMessage("Interrupted before it finished.", tool_call_id=call["id"], status="error")
+            for message in messages
+            if isinstance(message, AIMessage)
+            for call in message.tool_calls
+            if call["id"] not in answered
+        ]
 
     async def _starting_mode(self) -> AgentMode:
         """The mode a new turn starts in: the last turn's if it lasts across turns
@@ -743,7 +767,7 @@ class Agent(BaseOpenDataSciAgent):
             final = messages[-1] if is_final_ai_message(messages[-1]) else None
             turns.append(
                 ConversationTurn(
-                    user_message=get_message_text_content(messages[0]),
+                    user_message=get_turn_request(messages),
                     agent_response=get_message_text_content(final) if final is not None else "",
                 )
             )

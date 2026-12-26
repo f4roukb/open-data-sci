@@ -340,3 +340,19 @@ class TestChatHistoryCompactor:
         assert result.timespan is not None
         assert result.timespan[0] == ts_early
         assert result.timespan[1] == ts_late
+
+
+async def test_a_turns_summary_keeps_what_the_user_said_after_interrupting_it() -> None:
+    first, correction = (
+        UserMessage(content=to_text_content_blocks(text)) for text in ("Plot churn", "Only 2026")
+    )
+    turn = [
+        first,
+        AIMessage(content="", tool_calls=[{"name": "execute", "args": {}, "id": "1"}]),
+        ToolMessage("Interrupted before it finished.", tool_call_id="1"),
+        correction,
+        AgentMessage(content="Done."),
+    ]
+    summary = await ChatTurnSummarizer(summarizer_llm=None).summarize_turn(turn)
+    assert summary is not None
+    assert summary.user_message == "Plot churn\n\nOnly 2026"

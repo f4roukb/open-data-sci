@@ -21,6 +21,7 @@ from opendatasci._utils.pydantic_utils import (
 )
 from opendatasci.memory.messages import (
     get_turn_end_timestamp,
+    get_turn_request,
     get_turn_start_timestamp,
     render_turn,
 )
@@ -243,7 +244,7 @@ class ChatTurnSummarizer:
         turn_start_timestamp = get_turn_start_timestamp(turn_messages)
         turn_end_timestamp = get_turn_end_timestamp(turn_messages) or turn_start_timestamp
 
-        user_message = get_message_text_content(turn_messages[0])
+        user_message = get_turn_request(turn_messages)
         agent_response = get_message_text_content(get_final_ai_message(turn_messages))
 
         if self._structured_llm is not None and _has_tool_calls(turn_messages):

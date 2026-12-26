@@ -1,13 +1,15 @@
 """Resuming a desktop conversation in a later desktop session: a real agent,
 its SQLite checkpoints on disk, and a scripted LLM."""
 
-from collections.abc import AsyncIterator
+import asyncio
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.tools import BaseTool, tool
 
 from opendatasci.agents.agents import Agent, Invocation
 from opendatasci.agents.desktop_sessions import (
@@ -43,7 +45,10 @@ _QUESTION = AIMessage(
 
 @asynccontextmanager
 async def _desktop_agent(
-    workspace: Path, sandbox: object, replies: list[AIMessage]
+    workspace: Path,
+    sandbox: object,
+    replies: list[AIMessage],
+    extra_tools: Sequence[BaseTool] = (),
 ) -> AsyncIterator[Agent]:
     """An agent of session "s" saving its conversation as the desktop's does."""
     llm = _ScriptedChatModel(messages=iter(replies))
@@ -61,7 +66,7 @@ async def _desktop_agent(
             background_task_manager=BackgroundTaskManager(DesktopBackgroundTaskDetailsStore()),
             sandbox_factory=_StubSandboxFactory(sandbox),  # type: ignore[arg-type]
             checkpointer=open_desktop_checkpointer(workspace, "s"),
-            tools=[AskUserMcqTool()],
+            tools=[AskUserMcqTool(), *extra_tools],
             durability="exit",
         )
         async with agent:
@@ -107,3 +112,45 @@ async def test_a_conversation_paused_on_a_question_is_carried_on_later(
         events = await _events(resumed.resume_with_input("profit"))
         assert isinstance(events[-1], ResponseEvent)
         assert events[-1].content == "profit it is"
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+async def test_a_turn_stopped_in_a_tool_is_remembered(
+    workspace: Path, mock_sandbox: object, restarted: bool
+) -> None:
+    started = asyncio.Event()
+
+    @tool
+    async def train() -> str:
+        """Train a model."""
+        started.set()
+        await asyncio.Event().wait()
+        return "never"
+
+    training = AIMessage(content="", tool_calls=[{"name": "train", "args": {}, "id": "call-1"}])
+    after = [AIMessage(content="using 2026 only"), AIMessage(content="bye")]
+
+    async def carry_on(agent: Agent) -> None:
+        events = await _events(agent.astream(Invocation.from_text("only 2026")))
+        assert isinstance(events[-1], ResponseEvent), events[-1]
+        assert events[-1].content == "using 2026 only"
+        state = await agent.graph.aget_state(agent._graph_config)
+        request, call, result, correction, _answer = state.values["messages"]
+        assert "predict churn" in str(request.content)
+        assert call.tool_calls[0]["id"] == result.tool_call_id == "call-1"
+        assert isinstance(result, ToolMessage) and "Interrupted" in str(result.content)
+        assert "only 2026" in str(correction.content)
+
+        await _events(agent.astream(Invocation.from_text("thanks")))
+        assert (await agent.get_transcript()).turns[0].user_message == "predict churn\n\nonly 2026"
+
+    async with _desktop_agent(workspace, mock_sandbox, [training, *after], [train]) as agent:
+        turn = asyncio.create_task(_events(agent.astream(Invocation.from_text("predict churn"))))
+        await started.wait()
+        turn.cancel()
+        await asyncio.wait({turn})
+        if not restarted:
+            await carry_on(agent)
+    if restarted:
+        async with _desktop_agent(workspace, mock_sandbox, after, [train]) as agent:
+            await carry_on(agent)

@@ -272,6 +272,14 @@ class TestAgentLoopCompactorKeepsLoadedSkills:
         assert "steps" in str(compacted[3].content)
         assert compacted[4:] == last
 
+    async def test_what_the_user_said_later_in_the_turn_is_kept(self) -> None:
+        user, correction = (
+            UserMessage(content=[{"type": "text", "text": text}]) for text in ("go", "only 2026")
+        )
+        turn = [user, *self._step("1"), correction, *self._step("2"), *self._step("3")]
+        compacted = await self._compactor().compact(turn)
+        assert compacted[:2] == [user, correction]
+
     async def test_a_file_of_a_replaced_skill_is_dropped(self) -> None:
         file = SkillMessage.of(SkillFile(skill="alpha", path="r.md", content="f"))
         skill = SkillMessage.of(Skill(name="beta", content="b"))

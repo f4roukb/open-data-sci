@@ -206,6 +206,16 @@ def get_turn_start_timestamp(turn_messages: list[BaseMessage]) -> datetime:
     return first.created_at
 
 
+def get_turn_request(turn_messages: list[BaseMessage]) -> str:
+    """What was asked for in the turn: the messages that started it and, when the
+    user stopped it to say something else, those too."""
+    return "\n\n".join(
+        get_message_text_content(message)
+        for message in turn_messages
+        if message is turn_messages[0] or is_user_message(message)
+    )
+
+
 def get_turn_end_timestamp(turn_messages: list[BaseMessage]) -> datetime | None:
     final_ai = get_final_ai_message(turn_messages)
     return final_ai.created_at if isinstance(final_ai, AgentMessage) else None

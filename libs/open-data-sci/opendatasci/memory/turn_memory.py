@@ -12,6 +12,7 @@ from opendatasci.memory.messages import (
     TaskMessage,
     ToolOutputMessage,
     is_ongoing_turn,
+    is_user_message,
     render_turn,
 )
 from opendatasci.models.factory import bind_structured_output
@@ -50,7 +51,7 @@ class AgentLoopCompactor:
     async def compact(self, turn: list[BaseMessage]) -> list[BaseMessage]:
         """Compact *turn* by summarising intermediate steps and return the reduced message list.
 
-        The original user message and the most recent agent step are always preserved;
+        The user's messages and the most recent agent step are always preserved;
         only the intermediate steps between them are replaced by a summary. The
         skill the agent loaded in those steps, and its file, follow the user
         message, so the agent keeps following them.
@@ -85,8 +86,15 @@ class AgentLoopCompactor:
 
             user_message: BaseMessage = turn[0]
             compaction_message: BaseMessage = result.to_message()
+            later_user_messages = [m for m in intermediate if is_user_message(m)]
             rest_of_turn: list[BaseMessage] = turn[last_ai_idx:]
-            return [user_message, *_loaded_skill(intermediate), compaction_message, *rest_of_turn]
+            return [
+                user_message,
+                *later_user_messages,
+                *_loaded_skill(intermediate),
+                compaction_message,
+                *rest_of_turn,
+            ]
         except Exception:
             logger.exception("AgentLoopCompactor LLM call failed; return uncompacted turn")
             return turn
