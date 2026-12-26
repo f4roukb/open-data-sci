@@ -95,6 +95,27 @@ _GCP_LOCATION = RequiredField(
     placeholder="e.g. us-central1",
 )
 
+# Where each self-hosted server listens unless ``llm_server_base_url`` says otherwise.
+OLLAMA_DEFAULT_BASE_URL = "http://localhost:11434"
+OPENAI_COMPATIBLE_DEFAULT_BASE_URL = "http://localhost:8000/v1"
+# Ollama and the OpenAI-compatible server share ``llm_server_base_url``.
+_OLLAMA_URL = RequiredField(
+    "llm_server_base_url",
+    "Ollama server URL",
+    "Server URL",
+    is_url=True,
+    default=OLLAMA_DEFAULT_BASE_URL,
+    placeholder=f"Empty: {OLLAMA_DEFAULT_BASE_URL}",
+)
+_OPENAI_COMPATIBLE_URL = RequiredField(
+    "llm_server_base_url",
+    "OpenAI-compatible server URL",
+    "Server URL",
+    is_url=True,
+    default=OPENAI_COMPATIBLE_DEFAULT_BASE_URL,
+    placeholder=f"Empty: {OPENAI_COMPATIBLE_DEFAULT_BASE_URL}",
+)
+
 PROVIDER_SPECS: MappingProxyType[Provider, ProviderSpec] = MappingProxyType(
     {
         Provider.ANTHROPIC: ProviderSpec(
@@ -153,6 +174,7 @@ PROVIDER_SPECS: MappingProxyType[Provider, ProviderSpec] = MappingProxyType(
             default_secondary_model="qwen3.5:9b",
             extra="ollama",
             constructor="opendatasci.models.local:create_ollama_model",
+            required_fields=(_OLLAMA_URL,),
             has_catalog=False,
         ),
         Provider.OPENAI_COMPATIBLE_SERVER: ProviderSpec(
@@ -161,6 +183,7 @@ PROVIDER_SPECS: MappingProxyType[Provider, ProviderSpec] = MappingProxyType(
             default_secondary_model="Qwen/Qwen3.5-4B",
             extra=None,
             constructor="opendatasci.models.local:create_openai_compatible_model",
+            required_fields=(_OPENAI_COMPATIBLE_URL,),
             has_catalog=False,
         ),
     }

@@ -185,3 +185,48 @@ async def test_picking_a_theme_previews_it_without_saving() -> None:
 
             preview.assert_called_with("light")
             save.assert_not_called()
+
+
+_URL = ConfigLeaf(
+    field="url",
+    text_default="http://localhost:8000/v1",
+    validate=lambda value: None if value.startswith("http") else "Enter a URL",
+)
+
+
+def _url_steps(staged: dict[str, str]) -> list[tuple[str, ConfigLeaf]]:
+    return [("Server URL", _URL)]
+
+
+async def test_a_text_step_starts_with_its_default() -> None:
+    harness = Harness(steps=_url_steps)
+    async with harness.app.run_test() as pilot:
+        await pilot.pause()
+        assert harness.screen.query_one(Input).value == "http://localhost:8000/v1"
+
+        await pilot.press("enter", "enter")
+
+        assert harness.confirmed[0]["url"] == "http://localhost:8000/v1"
+
+
+async def test_a_value_already_chosen_wins_over_the_default() -> None:
+    harness = Harness({"url": "http://gpu-box:8080/v1"}, steps=_url_steps)
+    async with harness.app.run_test() as pilot:
+        await pilot.pause()
+        assert harness.screen.query_one(Input).value == "http://gpu-box:8080/v1"
+
+
+async def test_an_invalid_value_is_refused_with_the_reason() -> None:
+    harness = Harness(steps=_url_steps)
+    async with harness.app.run_test() as pilot:
+        await pilot.pause()
+        harness.screen.query_one(Input).value = "gpu-box:8080"
+        await pilot.press("enter")
+
+        assert "Server URL" in harness.title()
+        assert "Enter a URL" in static_text(harness.screen, "#wizard-error")
+
+        harness.screen.query_one(Input).value = "http://gpu-box:8080/v1"
+        await pilot.press("enter", "enter")
+
+        assert harness.confirmed[0]["url"] == "http://gpu-box:8080/v1"

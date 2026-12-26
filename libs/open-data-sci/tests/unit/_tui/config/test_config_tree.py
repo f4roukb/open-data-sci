@@ -218,3 +218,24 @@ class TestToolsSection:
 
     def test_absent_without_tools(self) -> None:
         assert "tools" not in {n.key for n in build_config_tree().children}
+
+
+class TestSelfHostedServerUrl:
+    def _provider_rows(self) -> list[ConfigNode]:
+        root = build_config_tree()
+        return next(child for child in root.children if child.key == "providers").children
+
+    @pytest.mark.parametrize("label", ["Ollama", "OpenAI-compatible server"])
+    def test_each_self_hosted_provider_lists_its_server_url(self, label: str) -> None:
+        rows = self._provider_rows()
+        header = next(i for i, row in enumerate(rows) if row.header and row.label == label)
+        url_row = rows[header + 1]
+        assert url_row.label == "Server URL"
+        assert url_row.leaf is not None and url_row.leaf.field == "llm_server_base_url"
+
+    def test_the_server_url_has_no_section_of_its_own(self) -> None:
+        assert "Local / self-hosted" not in [row.label for row in self._provider_rows()]
+
+    def test_rows_have_distinct_keys(self) -> None:
+        keys = [row.key for row in self._provider_rows()]
+        assert len(keys) == len(set(keys))

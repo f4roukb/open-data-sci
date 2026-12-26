@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- The startup wizard asks for the server URL when you pick an OpenAI-compatible server or Ollama, starting at the server's usual localhost address and refusing anything that isn't an `http(s)://` URL. `/config` → Providers shows the same Server URL under each of the two providers, in place of the separate "Local / self-hosted" section.
 - Inboxes (`opendatasci.inboxes`): `BaseInbox[T]`, where messages for one reader wait until read, `MemoryInbox` and `DesktopInbox` (one file per message, deleted when read). Background task managers take an `updates_inbox`, and `ToolOutputQueue` an inbox; on the desktop both are kept in the session's temp folder (`inbox/task_updates/`, `inbox/tool_outputs/<agent_id>/`), so they outlive the agent and the process.
 - `query_database` tool: on the desktop, the agent queries your databases (`desktop.database_connections`, name → SQLAlchemy URL) outside the sandbox and gets results as Parquet in the workspace; it never sees the credentials.
 - Managed `uv` Python environment for desktop runs, built on first launch with the core data science stack and optional deep-learning frameworks (`desktop.deep_learning` config, off by default).

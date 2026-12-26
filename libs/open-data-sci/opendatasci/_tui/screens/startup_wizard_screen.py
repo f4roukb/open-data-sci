@@ -142,11 +142,12 @@ class StartupWizardScreen(ModalScreen[None]):
         choices = leaf.options(self._staged)
         if not choices:
             text_input = Input(
-                value=self._staged.get(leaf.field, ""),
+                value=self._staged.get(leaf.field) or leaf.text_default,
                 placeholder=leaf.text_placeholder,
                 password=leaf.secret,
             )
             body.mount(text_input)
+            body.mount(Static(id="wizard-error"))
             text_input.focus()
             return
         current = self._staged.get(leaf.field)
@@ -203,5 +204,14 @@ class StartupWizardScreen(ModalScreen[None]):
     def _on_text_submitted(self, event: Input.Submitted) -> None:
         event.stop()
         value = event.value.strip()
-        if value:
-            self._choose(value)
+        if not value:
+            return
+        leaf = self._steps(self._staged)[self._index][1]
+        error = leaf.validate(value) if leaf.validate is not None else None
+        if error is not None:
+            # The step stays open to fix the value.
+            self.query_one("#wizard-error", Static).update(
+                f"[{theme['error']}]{escape(error)}[/{theme['error']}]"
+            )
+            return
+        self._choose(value)

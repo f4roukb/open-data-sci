@@ -43,7 +43,6 @@ FIELD_KINDS: dict[str, FieldKind] = {
         for field in PROVIDER_FIELDS
         if OpenDataSciConfig.model_fields[field.field].default is None
     },
-    "llm_server_base_url": "optional_str",
     "skills_directory": "optional_path",
     "worker_timeout_seconds": "optional_float",
     "autocompaction_threshold": "positive_int",
@@ -51,12 +50,9 @@ FIELD_KINDS: dict[str, FieldKind] = {
     "desktop_notebook_cell_timeout": "positive_int",
 }
 
-# Provider credentials and endpoints: what onboarding collects, plus the
-# self-hosted server URL.  /config persists these to the secrets store, not to
-# the plain settings file.
-CREDENTIAL_FIELDS: frozenset[str] = frozenset({field.field for field in PROVIDER_FIELDS}) | {
-    "llm_server_base_url"
-}
+# Provider credentials and endpoints: what onboarding collects.  /config
+# persists these to the secrets store, not to the plain settings file.
+CREDENTIAL_FIELDS: frozenset[str] = frozenset({field.field for field in PROVIDER_FIELDS})
 
 
 def coerce_value(field_name: str, raw: str) -> object:
@@ -99,6 +95,8 @@ class ConfigLeaf:
     static_options: list[ConfigOption] | None = None
     options_provider: Callable[[dict[str, str]], list[ConfigOption]] | None = None
     text_placeholder: str = ""
+    # What the startup wizard's text input starts with while the value is unset.
+    text_default: str = ""
     # When this leaf's staged value changes, also reset staged[linked_field]
     # to linked_default(new_value) — used so picking a new provider resets
     # its paired model to that provider's default.
@@ -280,6 +278,17 @@ def build_text_leaf(
     )
 
 
+def build_onboarding_leaf(field: RequiredField) -> ConfigLeaf:
+    """A provider setting as the startup wizard asks for it, starting at its default."""
+    return ConfigLeaf(
+        field=field.field,
+        secret=field.secret,
+        text_placeholder=field.label,
+        text_default=field.default or "",
+        validate=_validate_url if field.is_url else None,
+    )
+
+
 def build_mcp_servers_leaf() -> ConfigLeaf:
     return ConfigLeaf(field="mcp_servers", kind="mcp_servers")
 
@@ -298,7 +307,7 @@ def build_worker_timeout_leaf() -> ConfigLeaf:
     )
 
 
-def _provider_field_node(field: RequiredField) -> ConfigNode:
+def _provider_field_node(provider: Provider, field: RequiredField) -> ConfigNode:
     leaf = (
         build_api_key_leaf(field.field)
         if field.secret
@@ -310,27 +319,21 @@ def _provider_field_node(field: RequiredField) -> ConfigNode:
             validate=_validate_url if field.is_url else None,
         )
     )
-    return ConfigNode(key=field.field, label=field.short_label, leaf=leaf)
+    # Keyed by provider too: providers may share a field (the server URL).
+    return ConfigNode(key=f"{provider.value}.{field.field}", label=field.short_label, leaf=leaf)
 
 
 def _provider_nodes() -> list[ConfigNode]:
     """Each provider's settings under its name, in the order of the provider picker."""
     groups = [
-        (spec.label, provider.value, [_provider_field_node(f) for f in spec.required_fields])
+        (
+            spec.label,
+            provider.value,
+            [_provider_field_node(provider, f) for f in spec.required_fields],
+        )
         for provider, spec in PROVIDER_SPECS.items()
         if spec.required_fields
     ]
-    server_url = ConfigNode(
-        key="llm_server_base_url",
-        label="Server URL",
-        leaf=build_text_leaf(
-            "llm_server_base_url",
-            "Empty: provider default (localhost)",
-            validate=_validate_url,
-        ),
-    )
-    # One server URL, whichever the provider of local models.
-    groups.append(("Local / self-hosted", "local", [server_url]))
     nodes: list[ConfigNode] = []
     for label, key, settings in sorted(groups, key=lambda group: group[0].lower()):
         nodes += [ConfigNode(key=f"{key}_header", label=label, header=True), *settings]

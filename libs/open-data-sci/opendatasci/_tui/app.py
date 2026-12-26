@@ -34,11 +34,11 @@ from opendatasci._tui.chat.widgets import (
     TurnStatusBar,
 )
 from opendatasci._tui.config.config_tree import (
-    PROVIDER_FIELDS,
     ConfigLeaf,
     ConfigNode,
     ConfigOption,
     build_model_leaf,
+    build_onboarding_leaf,
     build_provider_leaf,
     build_theme_leaf,
 )
@@ -201,9 +201,6 @@ class OpenDataSciApp(App[None]):
         )
         staged = build_initial_values(config, _theme.active_name)
         staged["deep_learning"] = "true" if config.desktop.deep_learning else "false"
-        for field in PROVIDER_FIELDS:
-            if field.default is not None:
-                staged.setdefault(field.field, field.default)
         self._initial_staged = staged
 
     def _open_wizard(self, staged: dict[str, str], *, at_summary: bool = False) -> None:
@@ -246,11 +243,7 @@ class OpenDataSciApp(App[None]):
     def _wizard_steps(self, staged: dict[str, str]) -> list[tuple[str, ConfigLeaf]]:
         steps = self._selection_steps()
         steps += [
-            (
-                field.label,
-                ConfigLeaf(field=field.field, secret=field.secret, text_placeholder=field.label),
-            )
-            for field in self._credential_fields(staged)
+            (field.label, build_onboarding_leaf(field)) for field in self._credential_fields(staged)
         ]
         if self._ask_deep_learning:
             steps.append(("Deep learning", _DEEP_LEARNING_LEAF))

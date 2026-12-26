@@ -546,6 +546,48 @@ class TestSetupWizard:
             assert setup.titles(setup.staged(provider="anthropic")) == ["Provider"]
             assert setup.titles(setup.staged(provider="openai")) == ["Provider", "OpenAI API key"]
 
+    @pytest.mark.parametrize(
+        ("provider", "title", "default"),
+        [
+            (
+                "openai_compatible_server",
+                "OpenAI-compatible server URL",
+                "http://localhost:8000/v1",
+            ),
+            ("ollama", "Ollama server URL", "http://localhost:11434"),
+        ],
+    )
+    async def test_a_self_hosted_server_is_asked_for_its_url(
+        self, tmp_path, datasci_config, provider, title, default
+    ) -> None:
+        setup = _Setup(tmp_path, datasci_config, missing_selection=["provider"], secrets=_ANTHROPIC)
+        async with setup.running():
+            steps = dict(setup.app._wizard_steps(setup.staged(provider=provider)))
+            leaf = steps[title]
+            assert leaf.field == "llm_server_base_url"
+            assert leaf.text_default == default
+            assert leaf.validate is not None
+            assert leaf.validate("localhost:8080") is not None
+            assert leaf.validate("http://localhost:8080/v1") is None
+
+    async def test_a_saved_server_url_is_not_asked_again(self, tmp_path, datasci_config) -> None:
+        secrets = {**_ANTHROPIC, "llm_server_base_url": "http://localhost:8080/v1"}
+        setup = _Setup(tmp_path, datasci_config, missing_selection=["provider"], secrets=secrets)
+        async with setup.running():
+            staged = setup.staged(provider="openai_compatible_server")
+            assert setup.titles(staged) == ["Provider"]
+
+    async def test_the_server_url_is_saved_with_the_credentials(
+        self, tmp_path, datasci_config
+    ) -> None:
+        setup = _Setup(tmp_path, datasci_config, missing_selection=["provider"], secrets=_ANTHROPIC)
+        async with setup.running():
+            staged = setup.staged(
+                provider="openai_compatible_server", llm_server_base_url="http://localhost:8080/v1"
+            )
+            _settings, secrets = setup.app._choices_to_save(staged)
+            assert secrets == {"llm_server_base_url": "http://localhost:8080/v1"}
+
     async def test_deep_learning_is_asked_only_when_the_environment_is_built(
         self, tmp_path
     ) -> None:
