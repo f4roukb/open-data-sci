@@ -37,7 +37,8 @@ model = automl.to_booster()  # one ordinary Falcata model
 ```
 
 - There is no time limit setting; the preset sets the cost. Median fit times in its authors' benchmark on ten OpenML datasets (RTX 5090) were 10 s, 49 s and 86 s. The two larger presets beat a 120 s FLAML run on 8 of the 10; AutoGluon, which adds neural networks, was more accurate still but far slower to predict
-- `imbalance="auto"` (the default) adds resampling and focal-loss families when the rare class is under 15% of rows
+- `imbalance="auto"` (the default) adds class-weighted, resampling, Tomek-link and focal-loss families when the rare class is under 15% of rows (how many depends on the preset), and keeps probabilities calibrated to the real class rate. In its authors' benchmark on ten imbalanced datasets, every preset beat a 120 s FLAML run and AutoGluon's `medium` preset on mean PR-AUC, ROC-AUC and log loss; AutoGluon's `best` preset was slightly better on all three
+- `automl.predict_classes(X_test)` applies a threshold tuned on out-of-fold rows; `automl.optimize_threshold(metric="fbeta", beta=2.0)` retunes it, here to favour recall
 - Results: `automl.selected_summary()` lists each family with its weight and out-of-fold score
 - `falcata.compress(model, method="auto", X_sample=X_train[:4096])` makes the merged model smaller and faster to predict with; save it with `.save(path)`
 

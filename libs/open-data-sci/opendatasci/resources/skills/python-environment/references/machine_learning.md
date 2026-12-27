@@ -31,7 +31,7 @@ One library covers most tree models, each chosen by a parameter:
 | Sparse oblique splits | `split_axis="sparse_oblique"` |
 | Linear models in the leaves | `linear_tree=True` |
 
-From XGBoost and CatBoost it also has post-pruning by minimum gain (`post_prune_gamma`, XGBoost's `gamma`), CatBoost-style categorical target statistics (`falcata.CatCTRPool`), and importers for their saved models (`falcata.from_xgboost`, `falcata.from_catboost`). For imbalanced classes it has focal loss (`objective="focal"`) and built-in resampling.
+From XGBoost and CatBoost it also has post-pruning by minimum gain (`post_prune_gamma`, XGBoost's `gamma`), CatBoost-style categorical target statistics (`falcata.CatCTRPool`), and importers for their saved models (`falcata.from_xgboost`, `falcata.from_catboost`).
 
 **Ensembles.** When a model samples rows or columns (`bagging_fraction` with `bagging_freq`, or `feature_fraction`), its score depends on the seed. Averaging several seeds reduces that variance and usually improves the score. On a GPU, Falcata trains the members together on one copy of the data, so n models cost roughly n/3 single fits: 10 models took 2.6–5.3x the time of one across seven datasets, with a better mean score on all seven and 2.1–5.5x less spread between seeds. Prefer this to a loop over seeds:
 
@@ -51,6 +51,34 @@ model = ens.to_booster()  # one ordinary model that averages all 10
 ```
 
 **Cross-validation.** With `device_type="cuda"`, `falcata.cv` trains all folds at once on the GPU for regression (L2) and binary objectives; other objectives use the ordinary loop. `return_oof=True` also returns out-of-fold predictions, but only on that GPU path. Pass `folds=falcata.GroupKFold(groups=..., k=5)` for grouped data.
+
+**Imbalanced classes.** For binary problems with a rare class (fraud, defects, churn), the usual remedies are built in, on the CPU and the GPU:
+
+| Remedy | How |
+|---|---|
+| Try them all and keep what helps | `falcata.DiverseEnsemble(task="binary")`; on by default when the rare class is under 15% of rows |
+| Class weights | `is_unbalance=True` or `scale_pos_weight` |
+| Focal loss (focuses on hard rows) | `objective="focal"`, with `focal_gamma` and optionally `focal_alpha` |
+| Under- or over-sampling without copying data | `row_mult=falcata.build_row_mult(y, rows=falcata.BalancedRUS(ratio="auto"))` in `falcata.train`; `BalancedROS` over-samples |
+| Balanced ensemble | `falcata.Bags(k=10, rows=falcata.BalancedRUS(ratio="auto"))` in `falcata.Ensemble`; predict with `recalibrate_prior=True` |
+| Remove majority rows on the class boundary (Tomek links) | `falcata.find_tomek_links(X, y)` returns a mask to pass as `row_mult` |
+| Finer bins for extreme feature values | `tail_bin_fraction=0.2` in the `Dataset` params |
+
+Start with `DiverseEnsemble`: it resamples only training rows, chooses on untouched out-of-fold rows, gives probabilities calibrated to the real class rate, and picks a decision threshold (best F1 by default) that `predict_classes` uses. When resampling by hand, resample training rows only and correct the probabilities afterwards:
+
+```python
+import falcata as flc
+
+row_mult = flc.build_row_mult(y_train, rows=flc.BalancedRUS(ratio="auto"), seed=0)
+model = flc.train(
+    {"objective": "binary"}, flc.Dataset(X_train, label=y_train), 300, row_mult=row_mult
+)
+prob = flc.recalibrate_prior(
+    model.predict(X_test),
+    true_prior=y_train.mean(),
+    train_prior=row_mult[y_train == 1].sum() / row_mult.sum(),
+)
+```
 
 **AutoML.** `falcata.DiverseEnsemble` trains many of the tree families above, keeps the ones that help and merges them into one model; see the `automl` skill.
 
@@ -85,7 +113,7 @@ model = ens.to_booster()  # one ordinary model that averages all 10
 - Popular extras: none needed locally (`db` for a database backend store, `extras` for optional model flavours)
 
 ### imbalanced-learn
-- When: rare positive classes — resampling (SMOTE, under-sampling) inside pipelines so it only touches training folds
+- When: SMOTE and other synthetic samples, or resampling for models other than Falcata, inside pipelines so it only touches training folds; for boosted trees and forests, Falcata's built-in remedies above come first
 - Package: `imbalanced-learn` (import `imblearn`)
 - Docs: https://imbalanced-learn.org/stable/
 - Popular extras: `optional` (pandas and other optional dependencies)
