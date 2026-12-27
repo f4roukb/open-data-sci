@@ -2,7 +2,7 @@
 
 The **sandbox** is an isolated Python execution environment that the agent uses to run code. All data manipulation, model training, and chart generation happen inside the sandbox — your Python environment is never modified.
 
-The default sandbox, `DesktopSandbox` (`opendatasci.sandbox.desktop`), is backed by Anthropic's Sandbox Runtime (SRT, the `sandbox-runtime` package), which runs each execution in an OS-level sandbox (bubblewrap on Linux, `sandbox-exec` on macOS) — no Docker required. Each agent session gets its own sandbox instance. Every `execute_python()` call runs in a fresh interpreter — no Python-level state (variables, DataFrames, trained models) carries over from one call to the next, so code that depends on an earlier result must recompute or reload it. The workspace filesystem does persist across turns and is where durable outputs (files, artifacts) should be written.
+The default sandbox, `DesktopSandbox` (`opendatasci.sandbox.desktop`), is backed by Anthropic's Sandbox Runtime (SRT, the `sandbox-runtime` package), which runs each execution in an OS-level sandbox (bubblewrap on Linux, `sandbox-exec` on macOS) — no Docker required. **On Windows there is no sandbox**: code runs in plain subprocesses, as the user ([details](../getting-started.md#windows)). Each agent session gets its own sandbox instance. Every `execute_python()` call runs in a fresh interpreter — no Python-level state (variables, DataFrames, trained models) carries over from one call to the next, so code that depends on an earlier result must recompute or reload it. The workspace filesystem does persist across turns and is where durable outputs (files, artifacts) should be written.
 
 ## SandboxExecResult
 

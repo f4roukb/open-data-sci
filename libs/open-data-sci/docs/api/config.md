@@ -36,6 +36,14 @@ config = OpenDataSciConfig.from_yaml("opendatasci_config.yaml")
 
 ## Field reference
 
+### Where the agent runs
+
+| Field | Env var | Default | Description |
+|-------|---------|---------|-------------|
+| `mode` | `OPENDATASCI_MODE` | `"desktop"` | `"desktop"` on the user's own machine (`create_desktop_agent`, the TUI), `"cloud"` for an agent served to others |
+
+`config.operating_system` is the user's operating system, an `OperatingSystem` (`LINUX`, `MACOS` or `WINDOWS`; WSL2 is `LINUX`), and `None` in cloud mode. It can't be set.
+
 ### Model selection
 
 | Field | Env var | Default | Description |

@@ -162,6 +162,10 @@ jax==0.12.1
     #   flax
     #   optax
     #   orbax-checkpoint
+jax-cuda13-pjrt==0.12.1 ; sys_platform == 'linux'
+    # via jax-cuda13-plugin
+jax-cuda13-plugin==0.12.1 ; sys_platform == 'linux'
+    # via jax
 jaxlib==0.12.1
     # via
     #   jax
@@ -239,44 +243,71 @@ numpy==2.5.5
 nvidia-cublas==13.4.1.3 ; sys_platform == 'linux'
     # via
     #   cuda-toolkit
+    #   jax-cuda13-plugin
     #   nvidia-cudnn-cu13
     #   nvidia-cusolver
 nvidia-cuda-cccl==13.3.5.0.6 ; sys_platform == 'linux'
     # via nvidia-nvshmem-cu13
-nvidia-cuda-cupti==13.2.86 ; (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')
-    # via cuda-toolkit
+nvidia-cuda-crt==13.5.79 ; sys_platform == 'linux'
+    # via nvidia-cuda-nvcc
+nvidia-cuda-cupti==13.2.86 ; sys_platform == 'linux'
+    # via
+    #   cuda-toolkit
+    #   jax-cuda13-plugin
+nvidia-cuda-nvcc==13.5.79.post1 ; sys_platform == 'linux'
+    # via jax-cuda13-plugin
 nvidia-cuda-nvrtc==13.2.86 ; sys_platform == 'linux'
     # via
     #   cuda-toolkit
+    #   jax-cuda13-plugin
     #   nvidia-cublas
-nvidia-cuda-runtime==13.2.86 ; (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')
-    # via cuda-toolkit
-nvidia-cudnn-cu13==9.26.0.51 ; sys_platform == 'linux'
-    # via torch
-nvidia-cufft==12.2.0.57 ; (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')
-    # via cuda-toolkit
-nvidia-cufile==1.17.1.22 ; (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')
-    # via cuda-toolkit
-nvidia-cusolver==12.2.0.11 ; (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')
-    # via cuda-toolkit
-nvidia-cusparse==12.7.10.12 ; (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')
+nvidia-cuda-runtime==13.2.86 ; sys_platform == 'linux'
     # via
     #   cuda-toolkit
+    #   jax-cuda13-plugin
+    #   nvidia-cuda-nvcc
+nvidia-cudnn-cu13==9.26.0.51 ; sys_platform == 'linux'
+    # via
+    #   jax-cuda13-plugin
+    #   torch
+nvidia-cufft==12.2.0.57 ; sys_platform == 'linux'
+    # via
+    #   cuda-toolkit
+    #   jax-cuda13-plugin
+nvidia-cufile==1.17.1.22 ; (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')
+    # via cuda-toolkit
+nvidia-cusolver==12.2.0.11 ; sys_platform == 'linux'
+    # via
+    #   cuda-toolkit
+    #   jax-cuda13-plugin
+nvidia-cusparse==12.7.10.12 ; sys_platform == 'linux'
+    # via
+    #   cuda-toolkit
+    #   jax-cuda13-plugin
     #   nvidia-cusolver
 nvidia-cusparselt-cu13==0.8.1 ; sys_platform == 'linux'
     # via torch
 nvidia-nccl-cu13==2.30.7 ; sys_platform == 'linux'
-    # via torch
-nvidia-nvjitlink==13.5.79 ; (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')
+    # via
+    #   jax-cuda13-plugin
+    #   torch
+nvidia-nvjitlink==13.5.79 ; sys_platform == 'linux'
     # via
     #   cuda-toolkit
+    #   jax-cuda13-plugin
     #   nvidia-cufft
     #   nvidia-cusolver
     #   nvidia-cusparse
 nvidia-nvshmem-cu13==3.7.2 ; sys_platform == 'linux'
-    # via torch
+    # via
+    #   jax-cuda13-plugin
+    #   torch
 nvidia-nvtx==13.2.86 ; (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')
     # via cuda-toolkit
+nvidia-nvvm==13.5.79 ; sys_platform == 'linux'
+    # via
+    #   jax-cuda13-plugin
+    #   nvidia-cuda-nvcc
 oauthlib==4.0.1
     # via requests-oauthlib
 openpyxl==3.1.5

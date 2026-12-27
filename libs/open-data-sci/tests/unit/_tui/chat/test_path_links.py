@@ -7,6 +7,7 @@ import pytest
 
 from opendatasci._tui.chat import path_links
 from opendatasci._tui.chat.path_links import path_link_parser, reveal_in_file_manager
+from opendatasci.entities.operating_systems import OperatingSystem
 
 
 @pytest.fixture
@@ -81,7 +82,9 @@ class TestPathLinks:
 
 
 class TestRevealInFileManager:
-    def _reveal(self, path: Path, system: str, *, dbus_ok: bool = True) -> list[list[str]]:
+    def _reveal(
+        self, path: Path, system: OperatingSystem, *, dbus_ok: bool = True
+    ) -> list[list[str]]:
         calls: list[list[str]] = []
 
         def run(argv: list[str], **_: object) -> MagicMock:
@@ -93,7 +96,7 @@ class TestRevealInFileManager:
             return MagicMock()
 
         with (
-            patch.object(path_links.platform, "system", return_value=system),
+            patch.object(OperatingSystem, "current", return_value=system),
             patch.object(path_links.subprocess, "run", side_effect=run),
             patch.object(path_links.subprocess, "Popen", side_effect=popen),
         ):
@@ -102,23 +105,25 @@ class TestRevealInFileManager:
 
     def test_macos_selects_a_file_in_finder(self, workspace: Path) -> None:
         file = workspace / "report.md"
-        assert self._reveal(file, "Darwin") == [["open", "-R", str(file)]]
+        assert self._reveal(file, OperatingSystem.MACOS) == [["open", "-R", str(file)]]
 
     def test_macos_opens_a_directory_in_finder(self, workspace: Path) -> None:
         folder = workspace / "data"
-        assert self._reveal(folder, "Darwin") == [["open", "-a", "Finder", str(folder)]]
+        assert self._reveal(folder, OperatingSystem.MACOS) == [
+            ["open", "-a", "Finder", str(folder)]
+        ]
 
     def test_windows_selects_a_file_in_explorer(self, workspace: Path) -> None:
         file = workspace / "report.md"
-        assert self._reveal(file, "Windows") == [["explorer", f"/select,{file}"]]
+        assert self._reveal(file, OperatingSystem.WINDOWS) == [["explorer", f"/select,{file}"]]
 
     def test_windows_opens_a_directory_in_explorer(self, workspace: Path) -> None:
         folder = workspace / "data"
-        assert self._reveal(folder, "Windows") == [["explorer", str(folder)]]
+        assert self._reveal(folder, OperatingSystem.WINDOWS) == [["explorer", str(folder)]]
 
     def test_linux_asks_the_file_manager_to_select_a_file(self, workspace: Path) -> None:
         file = workspace / "report.md"
-        calls = self._reveal(file, "Linux")
+        calls = self._reveal(file, OperatingSystem.LINUX)
         assert len(calls) == 1
         assert calls[0][0] == "dbus-send"
         assert "org.freedesktop.FileManager1.ShowItems" in calls[0]
@@ -128,9 +133,9 @@ class TestRevealInFileManager:
         self, workspace: Path
     ) -> None:
         file = workspace / "report.md"
-        calls = self._reveal(file, "Linux", dbus_ok=False)
+        calls = self._reveal(file, OperatingSystem.LINUX, dbus_ok=False)
         assert calls[-1] == ["xdg-open", str(workspace)]
 
     def test_linux_opens_a_directory(self, workspace: Path) -> None:
         folder = workspace / "data"
-        assert self._reveal(folder, "Linux") == [["xdg-open", str(folder)]]
+        assert self._reveal(folder, OperatingSystem.LINUX) == [["xdg-open", str(folder)]]

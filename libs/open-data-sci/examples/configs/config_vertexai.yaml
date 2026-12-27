@@ -16,6 +16,10 @@
 #   export GOOGLE_CLOUD_LOCATION=us-central1       # optional, defaults to us-central1
 #
 
+# ── Where the agent runs ──────────────────────────────────────────────────────
+# desktop (your own machine) or cloud (served to others).
+mode: desktop
+
 # ── Primary model ─────────────────────────────────────────────────────────────
 provider: vertexai
 model: gemini-4-hydrogen

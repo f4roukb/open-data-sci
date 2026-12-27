@@ -9,6 +9,7 @@ from opendatasci.computer_use import (
     MacOSComputerUseManager,
     create_computer_use_manager,
 )
+from opendatasci.entities.operating_systems import OperatingSystem
 
 
 @pytest.fixture
@@ -19,22 +20,23 @@ def _no_display(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.usefixtures("_no_display")
 class TestCreateComputerUseManager:
-    def test_macos(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("sys.platform", "darwin")
-        assert isinstance(create_computer_use_manager(tmp_path), MacOSComputerUseManager)
+    def test_macos(self, tmp_path: Path) -> None:
+        assert isinstance(
+            create_computer_use_manager(tmp_path, OperatingSystem.MACOS), MacOSComputerUseManager
+        )
 
     @pytest.mark.parametrize("variable", ["WAYLAND_DISPLAY", "DISPLAY"])
     def test_linux_with_a_display(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variable: str
     ) -> None:
-        monkeypatch.setattr("sys.platform", "linux")
         monkeypatch.setenv(variable, "wayland-0")
-        assert isinstance(create_computer_use_manager(tmp_path), LinuxComputerUseManager)
+        assert isinstance(
+            create_computer_use_manager(tmp_path, OperatingSystem.LINUX), LinuxComputerUseManager
+        )
 
-    def test_none_on_a_linux_server(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("sys.platform", "linux")
-        assert create_computer_use_manager(tmp_path) is None
+    def test_none_on_a_linux_server(self, tmp_path: Path) -> None:
+        assert create_computer_use_manager(tmp_path, OperatingSystem.LINUX) is None
 
-    def test_none_elsewhere(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("sys.platform", "win32")
-        assert create_computer_use_manager(tmp_path) is None
+    @pytest.mark.parametrize("system", [OperatingSystem.WINDOWS, None])
+    def test_none_elsewhere(self, tmp_path: Path, system: OperatingSystem | None) -> None:
+        assert create_computer_use_manager(tmp_path, system) is None

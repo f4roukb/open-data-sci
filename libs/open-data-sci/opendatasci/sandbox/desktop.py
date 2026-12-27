@@ -1,15 +1,14 @@
 """SRT-backed sandboxes for OpenDataSci sessions.
 
 Platform support: the underlying Sandbox Runtime only sandboxes on macOS and
-Linux. Windows is unsupported: ``sandbox_runtime`` imports the Unix-only
-``resource`` module at import time, so this module fails to import at all on
-Windows; the sandboxes here are therefore exercised only under mocks on such hosts.
+Linux, and can't even be imported on Windows. There, code is NOT sandboxed: it
+runs in plain subprocesses, as the user, through Git Bash
+(:class:`WindowsUnsandboxedPolicy`). WSL2 is Linux, sandbox included.
 
-Accelerator (GPU/NPU) passthrough for deep-learning frameworks is Linux
-only and opt-in — see the "Accelerator" section below for the mechanism
-and the security tradeoff it logs a warning about. Tested on native Linux and
-WSL2 with an NVIDIA GPU; macOS has no accelerator passthrough, so deep
-learning there runs on CPU only.
+Accelerator (GPU/NPU) passthrough for deep-learning frameworks is opt-in — see
+the "Accelerator" section below for how it works on Linux and macOS and the
+security tradeoff it logs a warning about. Tested on native Linux and WSL2 with
+an NVIDIA GPU. On Windows, nothing keeps code from the GPU.
 
 The module also holds :class:`DesktopIPythonSandbox`, the stateful sandbox:
 one long-lived IPython interpreter (``_ipython_kernel.py``) wrapped by the same
@@ -39,9 +38,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any, AsyncIterator, Awaitable, Callable, Iterator, Sequence
 
-from sandbox_runtime import SandboxManager, SandboxRuntimeConfig
-from sandbox_runtime.utils.platform import get_platform
-
 from opendatasci._utils.accelerator_utils import discover_accelerator_devices
 from opendatasci._utils.domain_utils import matches_domain
 from opendatasci._utils.fs_utils import (
@@ -57,6 +53,7 @@ from opendatasci._utils.system_dependency_utils import (
     build_linux_install_command,
     build_macos_brew_install_command,
 )
+from opendatasci.entities.operating_systems import OperatingSystem
 from opendatasci.python_env.base import NOT_SET_UP_MESSAGE, BasePythonEnv, PythonEnvSetupError
 from opendatasci.python_env.requirements import DEEP_LEARNING_PACKAGES
 from opendatasci.sandbox.base import (
@@ -72,11 +69,15 @@ from opendatasci.sandbox.base import (
 )
 from opendatasci.workspace.base import OPENDATASCI_DIRNAME
 
+if sys.platform != "win32":
+    from sandbox_runtime import SandboxManager, SandboxRuntimeConfig
+
 __all__ = [
     "DesktopIPythonSandbox",
     "DesktopSandbox",
     "DesktopSandboxFactory",
     "DesktopSandboxPolicy",
+    "WindowsUnsandboxedPolicy",
 ]
 
 logger = logging.getLogger(__name__)
@@ -104,24 +105,45 @@ _INSTALL_HINTS: dict[str, str] = {
         "  sudo dnf install -y bubblewrap socat ripgrep      # Fedora\n"
         "  sudo pacman -S --noconfirm bubblewrap socat ripgrep  # Arch"
     ),
+    "windows": "winget install --id Git.Git -e",
 }
 
 
-def check_sandbox_dependencies() -> None:
+def find_git_bash() -> Path | None:
+    """Git for Windows' ``bash.exe``, or ``None`` when it isn't installed."""
+    # Never the bash.exe on the PATH, which may be WSL's: its commands would
+    # run in Linux, without the agent's Python environment.
+    roots = [
+        Path(folder) / "Git"
+        for name in ("PROGRAMFILES", "PROGRAMFILES(X86)")
+        if (folder := os.environ.get(name))
+    ]
+    if local := os.environ.get("LOCALAPPDATA"):
+        roots.append(Path(local) / "Programs" / "Git")
+    if git := shutil.which("git"):
+        roots.extend(Path(git).parents[1:3])  # <root>/cmd or <root>/mingw64/bin
+    for root in roots:
+        bash = root / "bin" / "bash.exe"
+        if bash.is_file():
+            return bash
+    return None
+
+
+def check_sandbox_dependencies(operating_system: OperatingSystem | None) -> None:
     """Raise ``RuntimeError`` with actionable guidance if the sandbox cannot run.
 
     Call this as early as possible (e.g. at agent construction) so a missing
     system dependency surfaces immediately, rather than on the first sandboxed
     code execution deep into a session.
     """
-    status = get_system_dependency_status()
+    status = get_system_dependency_status(operating_system)
     if status.satisfied:
         return
 
     if not status.supported:
         raise RuntimeError(
             f"OpenDataSci's sandbox is not supported on platform '{status.platform}'. "
-            "Only macOS and Linux are supported."
+            "Only macOS, Linux and Windows are supported."
         )
 
     message = f"Missing required sandbox dependencies for {status.platform}: {status.description}."
@@ -147,17 +169,36 @@ class SystemDependencyStatus:
     manual_install_hint: str | None
 
 
-def get_system_dependency_status() -> SystemDependencyStatus:
+def get_system_dependency_status(
+    operating_system: OperatingSystem | None,
+) -> SystemDependencyStatus:
     """Return whether the host has everything the sandbox needs, without raising."""
-    platform = get_platform()
+    if operating_system is None:
+        return SystemDependencyStatus(
+            satisfied=False,
+            platform=sys.platform,
+            supported=False,
+            description="",
+            manual_install_hint=None,
+        )
+    if operating_system is OperatingSystem.WINDOWS:
+        return SystemDependencyStatus(
+            satisfied=find_git_bash() is not None,
+            platform=operating_system,
+            supported=True,
+            description="Git for Windows, whose Git Bash runs commands",
+            manual_install_hint=_INSTALL_HINTS[operating_system],
+        )
     return SystemDependencyStatus(
         satisfied=SandboxManager.check_dependencies(),
-        platform=platform,
-        supported=SandboxManager.is_supported_platform(platform),
+        platform=operating_system,
+        supported=True,
         description=(
-            "ripgrep (rg)" if platform == "macos" else "ripgrep (rg), bubblewrap (bwrap), and socat"
+            "ripgrep (rg)"
+            if operating_system is OperatingSystem.MACOS
+            else "ripgrep (rg), bubblewrap (bwrap), and socat"
         ),
-        manual_install_hint=_INSTALL_HINTS.get(platform),
+        manual_install_hint=_INSTALL_HINTS[operating_system],
     )
 
 
@@ -205,7 +246,7 @@ _ENV_PASSTHROUGH: tuple[str, ...] = (
     "TMPDIR",
     "TEMP",
     "TMP",
-    # Windows essentials (mock/dev hosts only)
+    # Windows essentials
     "SYSTEMROOT",
     "SYSTEMDRIVE",
     "WINDIR",
@@ -214,12 +255,22 @@ _ENV_PASSTHROUGH: tuple[str, ...] = (
     "USERPROFILE",
     "PROCESSOR_ARCHITECTURE",
     "NUMBER_OF_PROCESSORS",
+    "USERNAME",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "PROGRAMDATA",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
 )
 
 
 # ---------------------------------------------------------------------------
-# Accelerator (GPU/NPU) passthrough (Linux only; only with a deep-learning framework)
+# Accelerator (GPU/NPU) passthrough (only with a deep-learning framework)
 # ---------------------------------------------------------------------------
+#
+# Linux
 #
 # ``sandbox_runtime`` (0.2.x) unconditionally runs ``bwrap --dev /dev`` on
 # Linux, which mounts only standard nodes (null, zero, random) and drops real
@@ -231,6 +282,14 @@ _ENV_PASSTHROUGH: tuple[str, ...] = (
 # nvidia-container-toolkit) with no resource limiting the way CPU/memory
 # have — hence the one-time warning below. Only compute-capable nodes are
 # ever bound, never /dev/dri/card* (display/KMS).
+#
+# macOS
+#
+# The profile ``sandbox_runtime`` gives sandbox-exec has no knob for the GPU
+# either, so the two rules Metal needs are added to it: opening Apple Silicon's
+# GPU driver and reaching the service that compiles shaders. As on Linux, that
+# exposes the kernel's GPU driver. Metal's shader caches stay read-only: every
+# app of the user shares them, so code could tamper with what others run.
 #
 # Detection lives in ``opendatasci._utils`` (pure, reusable); the
 # bwrap-specific injection and its one-time warning stay here. The warning
@@ -247,6 +306,47 @@ _MOUNTS_MARKER = "--dev /dev"
 def _add_mounts(wrapped_command: str, bwrap_args: str) -> str:
     """*wrapped_command* with *bwrap_args* mounted over the runtime's own mounts."""
     return wrapped_command.replace(_MOUNTS_MARKER, f"{_MOUNTS_MARKER} {bwrap_args}", 1)
+
+
+# A line of every profile ``sandbox_runtime`` generates, which rules can follow.
+_PROFILE_MARKER = "(allow iokit-get-properties)"
+
+_METAL_RULES = """
+(allow iokit-open (iokit-user-client-class "AGXDeviceUserClient"))
+(allow mach-lookup (global-name "com.apple.MTLCompilerService"))"""
+
+
+def _expose_accelerators(wrapped_command: str, operating_system: OperatingSystem | None) -> str:
+    """*wrapped_command* with access to this machine's GPU/NPU."""
+    if operating_system is OperatingSystem.MACOS:
+        return _allow_metal(wrapped_command)
+    return _inject_accelerator_devices(wrapped_command)
+
+
+def _allow_metal(wrapped_command: str) -> str:
+    """Let a wrapped sandbox-exec command use the Mac's GPU, through Metal."""
+    if _PROFILE_MARKER not in wrapped_command:
+        logger.warning("No GPU access: the sandbox profile is not the expected one")
+        return wrapped_command
+    _warn_accelerators_exposed("the Mac's GPU")
+    # The profile is in single quotes, which the rules don't contain.
+    return wrapped_command.replace(_PROFILE_MARKER, _PROFILE_MARKER + _METAL_RULES, 1)
+
+
+def _warn_accelerators_exposed(what: str) -> None:
+    """Warn, once per process, that sandboxed code can use *what*."""
+    global _ACCELERATOR_WARNING_EMITTED
+    if _ACCELERATOR_WARNING_EMITTED:
+        return
+    _ACCELERATOR_WARNING_EMITTED = True
+    warnings.warn(
+        f"opendatasci: the sandbox now has access to {what}, needed for "
+        "deep-learning frameworks to run on it. This expands what sandboxed code can "
+        "reach on your machine. Set OPENDATASCI_DEEP_LEARNING=false (and recreate the environment) to disable it.",
+        RuntimeWarning,
+        stacklevel=2,
+    )
+    logger.warning("Accelerator passthrough active: the sandbox can use %s", what)
 
 
 def _inject_accelerator_devices(wrapped_command: str) -> str:
@@ -269,18 +369,7 @@ def _inject_accelerator_devices(wrapped_command: str) -> str:
     if _MOUNTS_MARKER not in wrapped_command:
         return wrapped_command
 
-    global _ACCELERATOR_WARNING_EMITTED
-    if not _ACCELERATOR_WARNING_EMITTED:
-        _ACCELERATOR_WARNING_EMITTED = True
-        warnings.warn(
-            "opendatasci: the sandbox now has access to this machine's accelerator "
-            f"device(s) ({', '.join(devices)}), needed for deep-learning frameworks to run "
-            "deep learning on your GPU/NPU. This expands what sandboxed code can "
-            "reach on your machine. Set OPENDATASCI_DEEP_LEARNING=false (and recreate the environment) to disable it.",
-            RuntimeWarning,
-            stacklevel=2,
-        )
-        logger.warning("Accelerator passthrough active: bind-mounting %s into the sandbox", devices)
+    _warn_accelerators_exposed(f"this machine's accelerator device(s) ({', '.join(devices)})")
 
     bind_args = " ".join(f"--dev-bind {shlex.quote(d)} {shlex.quote(d)}" for d in devices)
     return _add_mounts(wrapped_command, bind_args)
@@ -301,7 +390,7 @@ _manager_lock = asyncio.Lock()
 _manager_initialized = False
 
 
-async def _ensure_manager_initialized(config: SandboxRuntimeConfig) -> None:
+async def _ensure_manager_initialized(config: "SandboxRuntimeConfig") -> None:
     """Initialize the global ``SandboxManager`` once per process (idempotent)."""
     global _manager_initialized
     if _manager_initialized:
@@ -432,7 +521,16 @@ async def terminate_process_tree(proc: asyncio.subprocess.Process) -> None:
         if sys.platform != "win32":
             os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
         else:
-            proc.kill()
+            # Windows has no process groups to kill: taskkill follows the children.
+            killer = await asyncio.create_subprocess_exec(
+                "taskkill", "/F", "/T", "/PID", str(proc.pid),
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+            )  # fmt: skip
+            await killer.wait()
+            if proc.returncode is None:
+                proc.kill()
     except (ProcessLookupError, PermissionError):
         pass
     try:
@@ -469,11 +567,14 @@ class DesktopSandboxPolicy:
             makes a new one, deleted with the sandbox.
         python_executable: The interpreter code runs with; ``python3`` on the
             ``PATH`` is this one. Defaults to the host's own.
-        expose_accelerators: Bind the machine's GPU/NPU devices into the
-            sandbox (Linux), for deep-learning frameworks.
+        expose_accelerators: Give code the machine's GPU/NPU, for
+            deep-learning frameworks.
         allowed_domains: Domains code may reach: host names, or
             ``*.example.com`` for subdomains. Added to the process's allowlist.
+        operating_system: This machine's, which decides how the GPU/NPU is given.
     """
+
+    controls_network = True
 
     def __init__(
         self,
@@ -483,10 +584,12 @@ class DesktopSandboxPolicy:
         expose_accelerators: bool = False,
         allowed_domains: Sequence[str] = (),
         session_temp_dir: Path | None = None,
+        operating_system: OperatingSystem | None = OperatingSystem.current(),
     ) -> None:
         self.workspace_path = workspace_path
         self.python_executable = python_executable or Path(sys.executable)
         self.expose_accelerators = expose_accelerators
+        self.operating_system = operating_system
         self._owns_temp_dir = session_temp_dir is None
         self.session_temp_dir = session_temp_dir or new_session_temp_dir()
         sandboxes = self.session_temp_dir / SANDBOXES_DIR
@@ -526,7 +629,14 @@ class DesktopSandboxPolicy:
     async def wrap(self, command: str) -> str:
         """*command* wrapped in the sandbox, with the accelerators when exposed."""
         wrapped = await SandboxManager.wrap_with_sandbox(command, custom_config=self.config())
-        return _inject_accelerator_devices(wrapped) if self.expose_accelerators else wrapped
+        if not self.expose_accelerators:
+            return wrapped
+        return _expose_accelerators(wrapped, self.operating_system)
+
+    async def spawn(self, wrapped: str, **kwargs: Any) -> asyncio.subprocess.Process:
+        """Start *wrapped*, a shell command from :meth:`wrap`, in a process group
+        of its own; *kwargs* are ``asyncio.create_subprocess_shell``'s."""
+        return await asyncio.create_subprocess_shell(wrapped, **kwargs, **spawn_kwargs())
 
     def env(self) -> dict[str, str]:
         """The allowlisted host environment, with :attr:`python_executable`
@@ -552,9 +662,13 @@ class DesktopSandboxPolicy:
         env["MPLCONFIGDIR"] = str(cache / "matplotlib")
         env["GIT_CONFIG_GLOBAL"] = str(self.gitconfig_path)
         env["GIT_TERMINAL_PROMPT"] = "0"
+        if self.expose_accelerators:
+            # JAX would take 75% of the GPU's memory at once, leaving little to
+            # other commands and to a notebook, which keeps what it took.
+            env["XLA_PYTHON_CLIENT_PREALLOCATE"] = "false"
         return env
 
-    def config(self) -> SandboxRuntimeConfig:
+    def config(self) -> "SandboxRuntimeConfig":
         """The runtime config: the filesystem rules and the allowed domains."""
         return SandboxRuntimeConfig(
             network={
@@ -616,6 +730,65 @@ class DesktopSandboxPolicy:
         }
 
 
+# What Git Bash is started with: the command comes in a variable, as quoting
+# one on a Windows command line isn't reliable. Windows environments have no
+# python3, and the one on the PATH may be a link to the Microsoft Store.
+_GIT_BASH_SCRIPT = (
+    'python3() { "$OPENDATASCI_PYTHON" "$@"; }; export -f python3; eval "$OPENDATASCI_COMMAND"'
+)
+
+
+class WindowsUnsandboxedPolicy(DesktopSandboxPolicy):
+    """Windows' stand-in for the sandbox, which it doesn't have: commands run
+    unrestricted, as the user who started OpenDataSci, through Git Bash.
+
+    They can read and change whatever that user can and reach any site. They
+    still get only the allowlisted environment variables, so no API keys.
+    """
+
+    controls_network = False
+
+    async def prepare(self) -> None:
+        """Nothing to set up."""
+
+    def allow_domains(self, domains: Sequence[str]) -> None:
+        """Nothing to allow: every domain can be reached."""
+
+    def disallowed_domains(self, domains: Sequence[str]) -> list[str]:
+        return []
+
+    async def wrap(self, command: str) -> str:
+        return command
+
+    async def spawn(self, wrapped: str, **kwargs: Any) -> asyncio.subprocess.Process:
+        bash = find_git_bash()
+        if bash is None:
+            raise RuntimeError(f"Git Bash not found. Install it with: {_INSTALL_HINTS['windows']}")
+        env = {
+            **kwargs.pop("env"),
+            "OPENDATASCI_PYTHON": str(self.python_executable),
+            "OPENDATASCI_COMMAND": wrapped,
+        }
+        return await asyncio.create_subprocess_exec(
+            str(bash), "-c", _GIT_BASH_SCRIPT, env=env, **kwargs, **spawn_kwargs()
+        )
+
+    def env(self) -> dict[str, str]:
+        env = super().env()
+        del env["GIT_CONFIG_GLOBAL"]  # the user's own can be read
+        env["PYTHONUTF8"] = "1"  # output is read as UTF-8, not Windows' default
+        return env
+
+
+def _new_policy(
+    workspace_path: Path | None, *, operating_system: OperatingSystem | None, **kwargs: Any
+) -> DesktopSandboxPolicy:
+    """*operating_system*'s policy, from :class:`DesktopSandboxPolicy`'s arguments."""
+    windows = operating_system is OperatingSystem.WINDOWS
+    policy = WindowsUnsandboxedPolicy if windows else DesktopSandboxPolicy
+    return policy(workspace_path, operating_system=operating_system, **kwargs)
+
+
 class DesktopSandbox(BaseStatelessSandbox):
     """Session-scoped sandbox powered by Anthropic's Sandbox Runtime (SRT).
 
@@ -641,11 +814,12 @@ class DesktopSandbox(BaseStatelessSandbox):
             killed. Defaults to 30 minutes.
         python_executable: The interpreter code runs with, first on the
             ``PATH`` as ``python3``. Defaults to the host's own.
-        expose_accelerators: Give code the GPU/NPU (Linux), for deep learning.
+        expose_accelerators: Give code the GPU/NPU, for deep learning.
         allowed_domains: Domains code may reach, added to the process's
             allowlist (see :class:`DesktopSandboxPolicy`); more with
             :meth:`allow_domains`. None by default.
         session_temp_dir: The session's temp folder (see :class:`DesktopSandboxPolicy`).
+        operating_system: This machine's, e.g. the config's ``operating_system``.
     """
 
     def __init__(
@@ -657,13 +831,15 @@ class DesktopSandbox(BaseStatelessSandbox):
         expose_accelerators: bool = False,
         allowed_domains: Sequence[str] = (),
         session_temp_dir: Path | None = None,
+        operating_system: OperatingSystem | None = OperatingSystem.current(),
     ) -> None:
-        self._policy = DesktopSandboxPolicy(
+        self._policy = _new_policy(
             workspace_path,
             python_executable=python_executable,
             expose_accelerators=expose_accelerators,
             allowed_domains=allowed_domains,
             session_temp_dir=session_temp_dir,
+            operating_system=operating_system,
         )
         self._command_timeout = (
             command_timeout if command_timeout is not None else _DEFAULT_COMMAND_TIMEOUT
@@ -714,7 +890,7 @@ class DesktopSandbox(BaseStatelessSandbox):
         """See :meth:`BaseStatelessSandbox.execute_command`.
 
         *expose_port*: on macOS the sandbox shares the host's network, and the
-        server binds localhost itself. On Linux, where the sandbox has a network
+        server binds localhost itself, as on Windows, which has no sandbox. On Linux, where the sandbox has a network
         of its own, the host listens on ``127.0.0.1:<expose_port>`` and passes
         the socket in to ``_port_forwarder.py``, which relays each connection
         to the server: only that port crosses, and code still reaches only the
@@ -726,7 +902,7 @@ class DesktopSandbox(BaseStatelessSandbox):
 
             sandboxed = command
             pass_fds: tuple[int, ...] = ()
-            if expose_port is not None and get_platform() == "linux":
+            if expose_port is not None and self._policy.operating_system is OperatingSystem.LINUX:
                 try:
                     listener = _listen_on_localhost(expose_port)
                 except OSError:
@@ -763,7 +939,13 @@ class DesktopSandbox(BaseStatelessSandbox):
 
     @property
     def platform(self) -> str:
-        return "macOS" if sys.platform == "darwin" else "Linux"
+        match self._policy.operating_system:
+            case OperatingSystem.WINDOWS:
+                return "Windows (Git Bash)"
+            case OperatingSystem.MACOS:
+                return "macOS"
+            case _:
+                return "Linux"
 
     @property
     def can_expose_ports(self) -> bool:
@@ -771,7 +953,7 @@ class DesktopSandbox(BaseStatelessSandbox):
 
     @property
     def controls_network(self) -> bool:
-        return True
+        return self._policy.controls_network
 
     def disallowed_domains(self, domains: Sequence[str]) -> list[str]:
         return self._policy.disallowed_domains(domains)
@@ -814,7 +996,7 @@ class DesktopSandbox(BaseStatelessSandbox):
     ) -> tuple[str, str, int]:
         proc: asyncio.subprocess.Process | None = None
         try:
-            proc = await asyncio.create_subprocess_shell(
+            proc = await self._policy.spawn(
                 command,
                 # Not the TUI's terminal: a prompting command would hang on it.
                 stdin=asyncio.subprocess.DEVNULL,
@@ -824,7 +1006,6 @@ class DesktopSandbox(BaseStatelessSandbox):
                 cwd=cwd,
                 limit=_STDOUT_STREAM_LIMIT,
                 pass_fds=pass_fds,
-                **spawn_kwargs(),
             )
             # Never None: both stdout and stderr are always requested as PIPE
             # above, so asyncio always attaches a StreamReader to each. Bound
@@ -969,11 +1150,12 @@ class DesktopSandboxFactory(BaseStatelessSandboxFactory):
         allowed_domains: Domains sandboxed code may reach (see
             :class:`DesktopSandboxPolicy`), e.g. the config's
             ``desktop.sandbox_allowed_domains``. None by default.
+        operating_system: This machine's, e.g. the config's ``operating_system``.
 
     Raises:
         RuntimeError: From :meth:`create`, if the host is missing a required
-            native sandbox dependency (e.g. bubblewrap/socat on Linux,
-            ripgrep on macOS) or the platform is unsupported (e.g. Windows).
+            native dependency (bubblewrap/socat/ripgrep on Linux, ripgrep on
+            macOS, Git for Windows on Windows) or the platform is unsupported.
         PythonEnvSetupError: From :meth:`create`, if *python_env* is not set up.
     """
 
@@ -983,16 +1165,18 @@ class DesktopSandboxFactory(BaseStatelessSandboxFactory):
         command_timeout: int | None = None,
         python_env: BasePythonEnv | None = None,
         allowed_domains: Sequence[str] = (),
+        operating_system: OperatingSystem | None = OperatingSystem.current(),
     ) -> None:
         self._command_timeout = command_timeout
         self._python_env = python_env
         self._allowed_domains = list(allowed_domains)
+        self._operating_system = operating_system
 
     @asynccontextmanager
     async def create(
         self, workspace: str | None = None, *, session_temp_dir: Path | None = None
     ) -> AsyncIterator[DesktopSandbox]:
-        check_sandbox_dependencies()
+        check_sandbox_dependencies(self._operating_system)
         python_executable, expose_accelerators = await sandbox_python(self._python_env)
         sandbox = DesktopSandbox(
             workspace_path=Path(workspace) if workspace is not None else None,
@@ -1001,6 +1185,7 @@ class DesktopSandboxFactory(BaseStatelessSandboxFactory):
             expose_accelerators=expose_accelerators,
             allowed_domains=self._allowed_domains,
             session_temp_dir=session_temp_dir,
+            operating_system=self._operating_system,
         )
         try:
             yield sandbox
@@ -1040,9 +1225,10 @@ class DesktopIPythonSandbox(BaseStatefulSandbox):
         timeout: Seconds a cell may run before it is interrupted.
         python_executable: The agent environment's interpreter, which needs
             ``ipython``. Defaults to the host's own.
-        expose_accelerators: Give cells the GPU/NPU (Linux), for deep learning.
+        expose_accelerators: Give cells the GPU/NPU, for deep learning.
         allowed_domains: Domains cells may reach (see :class:`DesktopSandboxPolicy`).
         session_temp_dir: The session's temp folder (see :class:`DesktopSandboxPolicy`).
+        operating_system: This machine's, e.g. the config's ``operating_system``.
     """
 
     def __init__(
@@ -1054,13 +1240,15 @@ class DesktopIPythonSandbox(BaseStatefulSandbox):
         expose_accelerators: bool = False,
         allowed_domains: Sequence[str] = (),
         session_temp_dir: Path | None = None,
+        operating_system: OperatingSystem | None = OperatingSystem.current(),
     ) -> None:
-        self._policy = DesktopSandboxPolicy(
+        self._policy = _new_policy(
             workspace_path,
             python_executable=python_executable,
             expose_accelerators=expose_accelerators,
             allowed_domains=allowed_domains,
             session_temp_dir=session_temp_dir,
+            operating_system=operating_system,
         )
         self._timeout = timeout if timeout is not None else _DEFAULT_COMMAND_TIMEOUT
         self._kernel_path = self._policy.session_dir / "ipython_kernel.py"
@@ -1119,7 +1307,7 @@ class DesktopIPythonSandbox(BaseStatefulSandbox):
         command = f"{python} -I -u {shlex.quote(str(self._kernel_path))}"
         log_path = self._policy.session_dir / "kernel.log"
         self._log = await asyncio.to_thread(open, log_path, "ab")  # closed in _stop
-        self._process = await asyncio.create_subprocess_shell(
+        self._process = await self._policy.spawn(
             await self._policy.wrap(command),
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
@@ -1127,7 +1315,6 @@ class DesktopIPythonSandbox(BaseStatefulSandbox):
             env=self._policy.env(),
             cwd=str(self._policy.working_dir),
             limit=_REPLY_LIMIT_BYTES,
-            **spawn_kwargs(),
         )
         return self._process
 

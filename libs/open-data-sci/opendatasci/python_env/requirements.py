@@ -10,7 +10,7 @@ LOCK_DIR = Path(__file__).parent / "locks"
 
 
 def _read_requirements(name: str) -> tuple[str, ...]:
-    lines = (line.strip() for line in (LOCK_DIR / name).read_text().splitlines())
+    lines = (line.strip() for line in (LOCK_DIR / name).read_text(encoding="utf-8").splitlines())
     return tuple(line for line in lines if line and not line.startswith("#"))
 
 

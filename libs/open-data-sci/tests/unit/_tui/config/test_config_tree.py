@@ -115,6 +115,7 @@ class TestStage:
 
 # Config fields deliberately kept out of /config.
 _NOT_IN_PANEL = {
+    "mode",  # the TUI is always the desktop
     "mcp_servers",  # has its own editor leaf, driven separately
     "deep_learning",  # chosen in the environment setup step, or set in the config file
     "builtin_skills_directory",  # internal: the bundled skills

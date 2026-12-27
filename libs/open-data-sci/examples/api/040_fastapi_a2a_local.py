@@ -38,7 +38,7 @@ from opendatasci.workspace.desktop import DesktopWorkspace
 RPC_URL = "/a2a"
 WORKSPACES = Path("workspaces")
 
-config = OpenDataSciConfig(provider="anthropic")
+config = OpenDataSciConfig(mode=OpenDataSciMode.CLOUD, provider="anthropic")
 
 # The agent is rebuilt for every request, so state that must outlive a request
 # lives outside it. The checkpointer holds a conversation paused on a question

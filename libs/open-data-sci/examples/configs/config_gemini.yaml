@@ -10,6 +10,10 @@
 #   export GOOGLE_API_KEY=AIza...
 #
 
+# ── Where the agent runs ──────────────────────────────────────────────────────
+# desktop (your own machine) or cloud (served to others).
+mode: desktop
+
 # ── Primary model ─────────────────────────────────────────────────────────────
 provider: gemini
 model: gemini-4-hydrogen

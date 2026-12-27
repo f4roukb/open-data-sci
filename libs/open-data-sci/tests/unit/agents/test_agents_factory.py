@@ -5,6 +5,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 
 class TestCreateDesktopAgent:
     async def test_create_desktop_agent_constructs_components_from_path(
@@ -194,10 +196,20 @@ class TestCreateDesktopAgentNetwork:
         assert agent._notebook_manager._allowed_domains == ["data.gov"]
 
 
+class TestCreateDesktopAgentMode:
+    def test_refuses_a_cloud_config(self, tmp_path: Path) -> None:
+        from opendatasci import OpenDataSciConfig
+        from opendatasci.agents.agents_factory import create_desktop_agent
+
+        with pytest.raises(ValueError, match="needs mode 'desktop', not 'cloud'"):
+            create_desktop_agent(str(tmp_path), config=OpenDataSciConfig(mode="cloud"))
+
+
 class TestCreateDesktopAgentComputerUse:
     def test_uses_this_computer_with_screenshots_in_the_sessions_temp_folder(
         self, tmp_path: Path
     ) -> None:
+        from opendatasci import OpenDataSciConfig
         from opendatasci._utils.fs_utils import SCREENSHOTS_DIR, session_temp_dir
         from opendatasci.agents.agents_factory import create_desktop_agent
 
@@ -207,7 +219,7 @@ class TestCreateDesktopAgentComputerUse:
         ) as create:
             agent = create_desktop_agent(str(tmp_path), session_id="s1")
         own = session_temp_dir("s1")
-        create.assert_called_once_with(own / SCREENSHOTS_DIR)
+        create.assert_called_once_with(own / SCREENSHOTS_DIR, OpenDataSciConfig().operating_system)
         assert agent._notebook_manager._session_temp_dir == own
         assert agent._computer_use_manager is computer
 

@@ -25,6 +25,7 @@ _URL_VARIABLE = "OPENDATASCI_DATABASE_URL"
 # Not secrets: what drivers need to find certificates, caches and the user's
 # own credential files (e.g. ~/.pgpass, Google application credentials).
 _ENV_PASSTHROUGH = (
+    "SYSTEMROOT", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP",  # Windows
     "HOME", "PATH", "LANG", "LC_ALL", "TMPDIR",
     "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "GOOGLE_APPLICATION_CREDENTIALS",
 )  # fmt: skip

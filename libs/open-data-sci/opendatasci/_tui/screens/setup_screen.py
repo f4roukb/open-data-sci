@@ -35,6 +35,7 @@ from opendatasci._utils.system_dependency_utils import (
     build_linux_install_command,
     running_package_managers,
 )
+from opendatasci.entities.operating_systems import OperatingSystem
 from opendatasci.python_env.base import BasePythonEnv, PythonEnvSetupError
 from opendatasci.sandbox.desktop import (
     build_auto_install_command,
@@ -92,6 +93,7 @@ class SetupScreen(ModalScreen[None]):
         *,
         install_system_packages: bool,
         clipboard_package: str | None = None,
+        operating_system: OperatingSystem | None,
         python_env: BasePythonEnv | None,
         on_done: Callable[[], None],
         on_back: Callable[[], None],
@@ -99,6 +101,7 @@ class SetupScreen(ModalScreen[None]):
         super().__init__()
         self._install_system_packages = install_system_packages
         self._clipboard_package = clipboard_package
+        self._operating_system = operating_system
         self._python_env = python_env
         self._on_done = on_done
         self._on_back = on_back
@@ -120,7 +123,7 @@ class SetupScreen(ModalScreen[None]):
     async def _next(self) -> None:
         """Start the first part of the setup that isn't done yet, or finish."""
         if self._install_system_packages:
-            status = get_system_dependency_status()
+            status = get_system_dependency_status(self._operating_system)
             if not status.satisfied:
                 self._prepare_install(
                     build_auto_install_command(status.platform),
@@ -129,7 +132,10 @@ class SetupScreen(ModalScreen[None]):
                 )
                 return
         package = self._clipboard_package
-        if package is not None and system_clipboard.missing_package() is not None:
+        if (
+            package is not None
+            and system_clipboard.missing_package(self._operating_system) is not None
+        ):
             self._prepare_install(
                 build_linux_install_command([package]),
                 "Copy and paste need one more tool.",

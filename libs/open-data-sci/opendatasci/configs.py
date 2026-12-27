@@ -15,9 +15,10 @@ from pydantic_settings import (
 
 from opendatasci.entities.mcp import MCPServerSpec
 from opendatasci.entities.modes import OpenDataSciMode
+from opendatasci.entities.operating_systems import OperatingSystem
 from opendatasci.entities.providers import PROVIDER_SPECS, Provider, regional_spec
 
-__all__ = ["DesktopConfig", "OpenDataSciConfig", "OpenDataSciMode"]
+__all__ = ["DesktopConfig", "OpenDataSciConfig", "OpenDataSciMode", "OperatingSystem"]
 
 logger = logging.getLogger(__name__)
 
@@ -151,6 +152,10 @@ class OpenDataSciConfig(_Settings):
     :func:`create_desktop_agent` or :class:`Agent` to apply custom settings.
 
     Attributes:
+        mode:            Where the agent runs: ``"desktop"`` (the default), on
+                         the user's own machine, or ``"cloud"``, served to
+                         others.  :func:`create_desktop_agent` needs
+                         ``"desktop"``.
         provider:        LLM provider for the primary model.  One of
                          ``"anthropic"``, ``"openai"``, ``"bedrock"``,
                          ``"gemini"``, ``"vertexai"``, ``"azure"``,
@@ -239,6 +244,9 @@ class OpenDataSciConfig(_Settings):
 
     model_config = SettingsConfigDict(dotenv_filtering="match_prefix")
 
+    # ── Where the agent runs ──────────────────────────────────────────────────
+    mode: OpenDataSciMode = Field(default=OpenDataSciMode.DESKTOP)
+
     # ── Model selection ───────────────────────────────────────────────────────
     provider: Provider = Field(default=Provider.ANTHROPIC)
     model: str = Field(default=PROVIDER_SPECS[Provider.ANTHROPIC].default_model)
@@ -303,6 +311,12 @@ class OpenDataSciConfig(_Settings):
     # ── Desktop ───────────────────────────────────────────────────────────────────
     desktop: DesktopConfig = Field(default_factory=DesktopConfig)
 
+    @property
+    def operating_system(self) -> OperatingSystem | None:
+        """The user's operating system in desktop mode. ``None`` in cloud mode,
+        and on a system OpenDataSci doesn't support."""
+        return OperatingSystem.current() if self.mode is OpenDataSciMode.DESKTOP else None
+
     @classmethod
     def settings_customise_sources(
         cls,
@@ -365,7 +379,7 @@ class OpenDataSciConfig(_Settings):
         Raises:
             ValueError: If the file does not contain a mapping, or a value is invalid.
         """
-        with open(path) as fh:
+        with open(path, encoding="utf-8") as fh:
             data = yaml.safe_load(fh) or {}
 
         if not isinstance(data, dict):

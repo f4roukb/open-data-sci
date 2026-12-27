@@ -15,6 +15,10 @@
 #
 # No API key required for most local servers.
 
+# ── Where the agent runs ──────────────────────────────────────────────────────
+# desktop (your own machine) or cloud (served to others).
+mode: desktop
+
 # ── Primary model ─────────────────────────────────────────────────────────────
 # Supported local models: Qwen 3.5 up to Qwen 4 (e.g. Qwen/Qwen3.5-4B,
 # Qwen/Qwen3.5-27B).  Serve them with tool calling enabled.

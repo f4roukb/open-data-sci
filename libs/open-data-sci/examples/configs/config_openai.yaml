@@ -6,6 +6,10 @@
 # Set your API key:
 #   export OPENAI_API_KEY=sk-...
 
+# ── Where the agent runs ──────────────────────────────────────────────────────
+# desktop (your own machine) or cloud (served to others).
+mode: desktop
+
 # ── Primary model ─────────────────────────────────────────────────────────────
 provider: openai
 model: gpt-6.2-sol

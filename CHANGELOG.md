@@ -8,6 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- Deep learning on more GPUs: PyTorch uses Apple Silicon GPUs from inside the sandbox on macOS, and JAX uses NVIDIA GPUs on Linux and WSL2 (it ran on CPU). An environment built before this needs recreating for JAX.
+- `OpenDataSciConfig.mode` (`desktop`, the default, or `cloud`) and `OpenDataSciConfig.operating_system` (an `OperatingSystem`, `None` in cloud mode).
+- Windows support, **without a sandbox**: the agent's code runs as you, through Git Bash. Use WSL2 to run it in the sandbox ([details](libs/open-data-sci/docs/getting-started.md#windows)).
 - Claude Opus 5.6 and Sonnet 5.6 on Anthropic and AWS Bedrock. `/config` and the startup wizard offer them, Opus 5.5 and Sonnet 5.5 along with the defaults. Opus 5.6 requires 30-day data retention: under zero data retention, use `claude-opus-5-5`.
 - Copy and paste work in terminals that ignore the terminal's way of copying (GNOME's, built on VTE): copying also goes through the desktop's clipboard tool (`wl-copy`, `xclip` or `pbcopy`) and says "Copied", and Ctrl+V pastes from the system clipboard instead of only what was copied in OpenDataSci. When the tool is missing, the setup installs it (`wl-clipboard` on Wayland, `xclip` on X11) along with the rest, as a step you can skip; it never opens the setup by itself.
 - AutoML: the agent may install FLAML, mljar-supervised and statsforecast, the `python-environment` skill documents them with their docs, and a new `automl` skill covers when to run a search, running it, validating it without leakage and checking what it found.

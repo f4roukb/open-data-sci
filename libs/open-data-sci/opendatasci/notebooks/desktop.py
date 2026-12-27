@@ -7,6 +7,7 @@ from typing import Sequence, override
 import nbformat
 from nbformat import NotebookNode
 
+from opendatasci.entities.operating_systems import OperatingSystem
 from opendatasci.notebooks.base import BaseNotebookManager, NotebookChangedError
 from opendatasci.python_env.base import BasePythonEnv
 from opendatasci.sandbox.base import BaseStatefulSandbox
@@ -30,12 +31,13 @@ class DesktopIPythonNotebookManager(BaseNotebookManager):
         workspace_path: The workspace the notebooks belong to.
         timeout: Seconds a cell may run before it is interrupted.
         python_env: The Python environment cells run with, which needs
-            ``ipython``; they get the GPU/NPU (Linux) when it has a deep
+            ``ipython``; they get the GPU/NPU when it has a deep
             learning framework. ``None`` uses the host's own interpreter.
         allowed_domains: Domains cells may reach (see
             :class:`~opendatasci.sandbox.desktop.DesktopSandboxPolicy`).
         session_temp_dir: The session's temp folder, whose tool results cells
             may read. ``None`` gives each kernel a folder of its own.
+        operating_system: This machine's, e.g. the config's ``operating_system``.
 
     Raises:
         PythonEnvSetupError: When a cell first runs, if *python_env* is not
@@ -50,9 +52,11 @@ class DesktopIPythonNotebookManager(BaseNotebookManager):
         python_env: BasePythonEnv | None = None,
         allowed_domains: Sequence[str] = (),
         session_temp_dir: Path | None = None,
+        operating_system: OperatingSystem | None = OperatingSystem.current(),
     ) -> None:
         super().__init__()
         self._session_temp_dir = session_temp_dir
+        self._operating_system = operating_system
         self._allowed_domains = list(allowed_domains)
         self._workspace_path = workspace_path
         self._folder = workspace_path / NOTEBOOKS_PATH
@@ -100,4 +104,5 @@ class DesktopIPythonNotebookManager(BaseNotebookManager):
             expose_accelerators=expose_accelerators,
             allowed_domains=self._allowed_domains,
             session_temp_dir=self._session_temp_dir,
+            operating_system=self._operating_system,
         )

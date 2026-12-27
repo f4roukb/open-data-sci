@@ -1,12 +1,12 @@
 # Python Environment — Deep Learning
 
-These are part of the environment **only when the deep-learning option is enabled**; otherwise they cannot be installed, so say so and use scikit-learn or gradient boosting instead. They run on CPU here unless the machine has a supported GPU. The `deep-learning` skill covers when deep learning is the right tool and how to build, train and evaluate models with JAX, Flax and Optax.
+These are part of the environment **only when the deep-learning option is enabled**; otherwise they cannot be installed, so say so and use scikit-learn or gradient boosting instead. GPUs they use here: an NVIDIA one on Linux (PyTorch and JAX), Apple Silicon's on macOS (PyTorch only, as device `mps`, without float64). Otherwise they run on CPU. So on a Mac, prefer PyTorch when training needs the GPU. The `deep-learning` skill covers when deep learning is the right tool and how to build, train and evaluate models with JAX, Flax and Optax.
 
 ### JAX
 - When: the default framework in the `deep-learning` skill — NumPy-like arrays with `jit`, `grad` and `vmap`; also fast differentiable numerics outside deep learning
 - Package: `jax` (import `jax`)
 - Docs: https://docs.jax.dev/en/latest/
-- Popular extras: `cpu`, `cuda12` / `cuda13` (NVIDIA GPU), `tpu`
+- Popular extras: none to add: `cuda13` (NVIDIA GPU) is already included on Linux
 
 ### Flax
 - When: neural-network layers and models on JAX, through the NNX API

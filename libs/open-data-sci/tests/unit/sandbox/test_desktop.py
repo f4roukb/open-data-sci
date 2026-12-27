@@ -11,6 +11,7 @@ import sys
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -21,6 +22,7 @@ from opendatasci._utils.fs_utils import (
     session_temp_dir,
     sessions_temp_dirs,
 )
+from opendatasci.entities.operating_systems import OperatingSystem
 from opendatasci.python_env.base import BasePythonEnv, PythonEnvSetupError
 from opendatasci.sandbox import desktop as desktop_module
 from opendatasci.sandbox.base import (
@@ -58,6 +60,11 @@ def _isolated_sandbox_state(
     return cache
 
 
+def _on(system: str) -> Any:
+    """Run as if on *system*."""
+    return patch.object(OperatingSystem, "current", return_value=OperatingSystem(system))
+
+
 def _mock_proc(stdout_lines: list[bytes], stderr: bytes = b"", returncode: int = 0) -> MagicMock:
     """Build a MagicMock standing in for asyncio.subprocess.Process, wired for
     the streaming read path _run_subprocess now uses (readline()/read()/wait()
@@ -91,13 +98,9 @@ class TestCheckSandboxDependencies:
                 "opendatasci.sandbox.desktop.SandboxManager.check_dependencies",
                 return_value=False,
             ),
-            patch(
-                "opendatasci.sandbox.desktop.SandboxManager.is_supported_platform",
-                return_value=False,
-            ),
-            patch("opendatasci.sandbox.desktop.get_platform", return_value="windows"),
+            patch("sys.platform", "freebsd"),
         ):
-            with pytest.raises(RuntimeError, match="not supported on platform 'windows'"):
+            with pytest.raises(RuntimeError, match="not supported on platform 'freebsd'"):
                 check_sandbox_dependencies()
 
     def test_raises_with_macos_install_hint(self) -> None:
@@ -106,11 +109,7 @@ class TestCheckSandboxDependencies:
                 "opendatasci.sandbox.desktop.SandboxManager.check_dependencies",
                 return_value=False,
             ),
-            patch(
-                "opendatasci.sandbox.desktop.SandboxManager.is_supported_platform",
-                return_value=True,
-            ),
-            patch("opendatasci.sandbox.desktop.get_platform", return_value="macos"),
+            _on("macos"),
         ):
             with pytest.raises(RuntimeError) as exc_info:
                 check_sandbox_dependencies()
@@ -124,11 +123,7 @@ class TestCheckSandboxDependencies:
                 "opendatasci.sandbox.desktop.SandboxManager.check_dependencies",
                 return_value=False,
             ),
-            patch(
-                "opendatasci.sandbox.desktop.SandboxManager.is_supported_platform",
-                return_value=True,
-            ),
-            patch("opendatasci.sandbox.desktop.get_platform", return_value="linux"),
+            _on("linux"),
         ):
             with pytest.raises(RuntimeError) as exc_info:
                 check_sandbox_dependencies()
@@ -301,7 +296,7 @@ class TestPythonExecutable:
                     AsyncMock(return_value="wrapped"),
                 ),
                 patch(
-                    "opendatasci.sandbox.desktop._inject_accelerator_devices",
+                    "opendatasci.sandbox.desktop._expose_accelerators",
                     return_value="injected",
                 ) as inject,
             ):
@@ -706,7 +701,7 @@ class TestSessionsAreIsolated:
     @pytest.mark.parametrize("platform", ["linux", "macos"])
     def test_hides_what_sessions_share_and_each_other_session(self, platform: str) -> None:
         sandbox = DesktopSandbox(session_temp_dir=session_temp_dir("s"))
-        with patch("opendatasci.sandbox.desktop.get_platform", return_value=platform):
+        with _on(platform):
             self._filesystem(sandbox)
             later = session_temp_dir("later")  # seen although the rules were built before
             filesystem = self._filesystem(sandbox)
@@ -719,7 +714,7 @@ class TestSessionsAreIsolated:
         sandbox = DesktopSandbox(session_temp_dir=session_temp_dir("s"))
         wrap = AsyncMock(return_value="bwrap --tmpfs /x --dev /dev -- bash -c true")
         with (
-            patch("opendatasci.sandbox.desktop.get_platform", return_value="linux"),
+            _on("linux"),
             patch.object(desktop_module.SandboxManager, "wrap_with_sandbox", wrap),
         ):
             wrapped = await sandbox._policy.wrap("true")
@@ -765,7 +760,7 @@ class TestPinnedBehaviour:
         self, sandbox: DesktopSandbox, tmp_path: Path, _isolated_sandbox_state: Path
     ) -> None:
         cache = _isolated_sandbox_state
-        with patch("opendatasci.sandbox.desktop.get_platform", return_value="linux"):
+        with _on("linux"):
             filesystem = self._config(sandbox)["filesystem"]
         hidden = str(opendatasci_temp_dir())
         assert filesystem == {
@@ -849,13 +844,39 @@ class TestPinnedBehaviour:
         run = AsyncMock(return_value=(stdout, "", 0))
         try:
             with patch(
-                "opendatasci.sandbox.desktop._inject_accelerator_devices",
+                "opendatasci.sandbox.desktop._expose_accelerators",
                 side_effect=lambda wrapped: f"GPU[{wrapped}]",
             ):
                 await self._run(sandbox, method, arg, run)
         finally:
             shutil.rmtree(sandbox._policy.session_dir, ignore_errors=True)
         assert run.await_args.args[0].startswith("GPU[") is expose
+
+
+class TestAccelerators:
+    """How code gets the GPU/NPU through each system's sandbox."""
+
+    @pytest.fixture(autouse=True)
+    def _warned(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(desktop_module, "_ACCELERATOR_WARNING_EMITTED", False)
+
+    def test_macos_leaves_an_unexpected_profile_alone(self) -> None:
+        with _on("macos"):
+            assert desktop_module._expose_accelerators("sandbox-exec -p x") == "sandbox-exec -p x"
+
+    def test_linux_binds_the_devices(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(
+            desktop_module, "discover_accelerator_devices", lambda: ["/dev/nvidia0"]
+        )
+        with _on("linux"), pytest.warns(RuntimeWarning, match="/dev/nvidia0"):
+            exposed = desktop_module._expose_accelerators("bwrap --dev /dev -- bash -c true")
+        assert exposed == ("bwrap --dev /dev --dev-bind /dev/nvidia0 /dev/nvidia0 -- bash -c true")
+
+    @pytest.mark.parametrize("expose", [True, False])
+    def test_jax_shares_the_gpus_memory(self, tmp_path: Path, expose: bool) -> None:
+        policy = DesktopSandboxPolicy(tmp_path, expose_accelerators=expose)
+        assert policy.env().get("XLA_PYTHON_CLIENT_PREALLOCATE") == ("false" if expose else None)
+        policy.remove()
 
 
 # ---------------------------------------------------------------------------
@@ -1092,7 +1113,7 @@ class TestExposePort:
             patch.object(sandbox, "_ensure_initialized", AsyncMock()),
             patch.object(sandbox, "_run_subprocess", run),
             patch.object(sandbox._policy, "wrap", wrap),
-            patch("opendatasci.sandbox.desktop.get_platform", return_value=platform),
+            _on(platform),
         ):
             result = await sandbox.execute_command("streamlit run app.py", expose_port=port)
         return wrap, run, result
@@ -1128,7 +1149,7 @@ class TestExposePort:
             patch.object(sandbox, "_ensure_initialized", AsyncMock()),
             patch.object(sandbox, "_run_subprocess", side_effect=run),
             patch.object(sandbox._policy, "wrap", AsyncMock(side_effect=lambda c: c)),
-            patch("opendatasci.sandbox.desktop.get_platform", return_value="linux"),
+            _on("linux"),
         ):
             await sandbox.execute_command("serve", expose_port=port)
         assert seen == [("127.0.0.1", port)]

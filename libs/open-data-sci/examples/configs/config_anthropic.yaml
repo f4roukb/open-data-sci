@@ -9,6 +9,10 @@
 # Fields that cannot coexist with others are commented out with an explanation.
 # All remaining fields are active and can be tuned freely.
 
+# ── Where the agent runs ──────────────────────────────────────────────────────
+# desktop (your own machine) or cloud (served to others).
+mode: desktop
+
 # ── Primary model ─────────────────────────────────────────────────────────────
 # Best reasoning for complex analysis and competition tasks.
 provider: anthropic
