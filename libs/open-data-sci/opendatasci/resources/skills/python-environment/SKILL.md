@@ -42,7 +42,7 @@ DuckDB for SQL over files in the workspace, and SQLAlchemy with PostgreSQL, MySQ
 
 - file: references/deep_learning.md
 
-JAX, Flax, Optax, PyTorch, Transformers and Sentence Transformers — available only when the deep-learning option is enabled — and when to reach for each; load before installing or importing a deep-learning framework. For building and training models, see the `deep-learning` skill.
+JAX, Flax, Optax, PyTorch, Transformers, Sentence Transformers and Falcata (gradient boosting on an NVIDIA GPU) — available only when the deep-learning option is enabled — and when to reach for each; load before installing or importing a deep-learning framework, or to train tree models on a GPU. For building and training models, see the `deep-learning` skill.
 
 ## Environment Workflow
 

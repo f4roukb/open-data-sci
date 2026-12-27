@@ -78,7 +78,9 @@ def test_the_lock_installs_on_every_platform(
 
 
 def _names(requirements: tuple[str, ...]) -> set[str]:
-    return {canonicalize_name(Requirement(spec).name) for spec in requirements}
+    """The packages of *requirements* that this platform gets."""
+    parsed = [Requirement(spec) for spec in requirements]
+    return {canonicalize_name(r.name) for r in parsed if r.marker is None or r.marker.evaluate()}
 
 
 async def test_the_base_environment_is_created_and_works(tmp_path: Path) -> None:
@@ -109,7 +111,10 @@ async def test_the_deep_learning_environment_is_created_and_works(tmp_path: Path
     assert (
         _names((*BASE_REQUIREMENTS, *DEEP_LEARNING_REQUIREMENTS)) <= await env.installed_packages()
     )
-    code = "import torch, jax, flax, optax, transformers, sentence_transformers; print('ok')"
+    code = "import torch, jax, flax, optax, transformers, sentence_transformers"
+    if "falcata" in _names(DEEP_LEARNING_REQUIREMENTS):
+        code += ", falcata"
+    code += "; print('ok')"
     result = subprocess.run(
         [str(env.python_executable), "-c", code], capture_output=True, text=True
     )

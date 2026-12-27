@@ -37,3 +37,11 @@ These are part of the environment **only when the deep-learning option is enable
 - Package: `sentence-transformers` (import `sentence_transformers`)
 - Docs: https://sbert.net/
 - Popular extras: `train` (fine-tuning), `onnx` (faster CPU inference), `image` (CLIP-style image embeddings)
+
+### Falcata
+- When: gradient-boosted trees or random forests on large tabular data when the machine has an NVIDIA GPU — a CUDA fork of LightGBM, not a neural-network library (background and benchmarks: https://mechafauna.ai/blog/falcata-1.3.0). On small data or without a GPU, prefer LightGBM
+- Package: `falcata` (import `falcata`, not `lightgbm`; the two can be installed side by side) — Linux x86_64 only. If it is missing although the option is enabled, the environment predates it: add it with `install_from_pypi(["falcata"])`
+- Use: LightGBM's API and parameters — `falcata.train(params, falcata.Dataset(X, label=y))`, or `falcata.FalcataClassifier`, `FalcataRegressor` and `FalcataRanker` with scikit-learn. Leave `device_type` unset to train on the GPU when one is usable and on the CPU otherwise; the training log says when it picked the GPU
+- GPU needs: a Turing (RTX 20 / GTX 16 series) or newer card and driver R580 or newer; no CUDA toolkit
+- Docs: https://docs.mechafauna.ai/Falcata/
+- Popular extras: `scikit-learn`, `pandas`, `polars`, `plotting`, `multigpu` (training on several GPUs)

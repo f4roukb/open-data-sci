@@ -1,6 +1,6 @@
 # Python Environment — Machine Learning
 
-Classical machine learning on tabular data. The `machine-learning` skill covers framing, splitting, feature engineering, tuning and evaluation; start with one gradient-boosting library and add a second only when model diversity is the point.
+Classical machine learning on tabular data. The `machine-learning` skill covers framing, splitting, feature engineering, tuning and evaluation; start with one gradient-boosting library and add a second only when model diversity is the point. For large data on an NVIDIA GPU, Falcata is a CUDA fork of LightGBM; it comes with the deep-learning option, so it is in the Deep Learning section.
 
 ### scikit-learn
 - When: the baseline for everything — preprocessing pipelines, linear and tree models, cross-validation, metrics; its API is the convention the other libraries follow

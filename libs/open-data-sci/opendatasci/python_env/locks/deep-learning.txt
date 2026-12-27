@@ -59,6 +59,8 @@ etils==1.15.0
     # via orbax-checkpoint
 executing==2.3.0
     # via stack-data
+falcata==1.4.0 ; platform_machine == 'x86_64' and sys_platform == 'linux'
+    # via -r opendatasci/python_env/locks/deep-learning.in
 fastexcel==0.22.0
     # via polars
 filelock==4.5.2
@@ -218,6 +220,7 @@ numpy==2.5.5
     # via
     #   -r opendatasci/python_env/locks/base.in
     #   contourpy
+    #   falcata
     #   flax
     #   formulaic
     #   jax

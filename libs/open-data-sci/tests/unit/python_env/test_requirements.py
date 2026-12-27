@@ -96,6 +96,10 @@ class TestTrustedPackages:
         with pytest.raises(UntrustedRequirementError):
             validate_requirements(["torch"], trusted_packages(deep_learning=False))
 
+    def test_falcata_comes_with_deep_learning_only(self) -> None:
+        assert "falcata" in DEEP_LEARNING_PACKAGES
+        assert "falcata" not in trusted_packages(deep_learning=False)
+
     def test_everything_else_is_trusted_either_way(self) -> None:
         without = trusted_packages(deep_learning=False)
         assert {"mlflow", "scikit-learn", "lightgbm"} <= without
@@ -141,6 +145,15 @@ class TestLockFiles:
         base, deep = _pins(lock_file(deep_learning=False)), _pins(lock_file(deep_learning=True))
         for name in _names_of(BASE_REQUIREMENTS):
             assert base[name] == deep[name], name
+
+    def test_falcata_is_locked_only_where_it_has_wheels(self) -> None:
+        lines = lock_file(deep_learning=True).read_text().splitlines()
+        (line,) = [line for line in lines if line.startswith("falcata==")]
+        marker = Requirement(line).marker
+        assert marker is not None
+        assert marker.evaluate({"sys_platform": "linux", "platform_machine": "x86_64"})
+        assert not marker.evaluate({"sys_platform": "linux", "platform_machine": "aarch64"})
+        assert not marker.evaluate({"sys_platform": "darwin", "platform_machine": "arm64"})
 
     def test_no_requirement_needs_a_source_build(self) -> None:
         # odfpy (pandas[excel]) only ships an sdist, and the environment installs wheels only.

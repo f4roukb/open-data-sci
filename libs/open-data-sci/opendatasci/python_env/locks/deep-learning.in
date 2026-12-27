@@ -5,3 +5,5 @@ flax
 optax
 transformers
 sentence-transformers
+# CUDA gradient boosting; its only wheels are for Linux x86_64.
+falcata>=1.4.0 ; sys_platform == 'linux' and platform_machine == 'x86_64'
