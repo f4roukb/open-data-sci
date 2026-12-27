@@ -121,6 +121,15 @@ desktop:
   # database_connections:
   #   sales: postgresql+psycopg://analyst:password@db.internal:5432/sales
 
+  # The Amazon SageMaker Unified Studio project the agent may run notebooks in,
+  # with your approval each time.  Needs the aws extra.
+  sagemaker_project: null
+  # sagemaker_project:
+  #   domain_id: dzd-abc123
+  #   project_id: def456
+  #   region: us-east-1
+  #   profile: my-aws-profile             # omit for the default credentials
+
   # MCP tool servers:
   # Remote MCP servers (http or sse) whose tools the agent discovers every turn.
   # The TUI adds the servers of ~/.opendatasci/integrations/mcp.json (same

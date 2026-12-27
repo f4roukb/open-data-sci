@@ -121,6 +121,7 @@ _NOT_IN_PANEL = {
     "builtin_skills_directory",  # internal: the bundled skills
     "database_connections",  # credentials: set in the secrets file, env or config file
     "fetch_url_credentials",  # same
+    "sagemaker_project",  # set once: env or config file
     "sandbox_allowed_domains",  # grown by approving domains as the agent asks; or the config file
     "disabled_tools",  # one Default/On/Off row per tool of the running agent, under Tools
     "enabled_tools",  # same

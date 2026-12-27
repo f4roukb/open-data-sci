@@ -39,6 +39,8 @@ PUBLIC_MODULES = [
     "opendatasci.notebooks.desktop",
     "opendatasci.python_env",
     "opendatasci.python_env.desktop",
+    "opendatasci.remote_notebooks",
+    "opendatasci.remote_notebooks.aws",
     "opendatasci.sandbox",
     "opendatasci.sandbox.aws",
     "opendatasci.sandbox.desktop",

@@ -108,6 +108,7 @@ Settings that only the desktop agent has (`create_desktop_agent`, and the TUI), 
 | `deep_learning` | `OPENDATASCI_DEEP_LEARNING` | `False` | Include the deep-learning frameworks (PyTorch, JAX, ...) in the desktop Python environment, and let sandboxed code use the machine's GPU and NPU. A large download; the TUI asks on first launch when this is unset |
 | `database_connections` | `OPENDATASCI_DATABASE_CONNECTIONS` | `{}` | Name → SQLAlchemy URL of each database a desktop agent may query with `query_database` (see the [README](https://github.com/f4roukb/open-data-sci/tree/main/libs/open-data-sci#databases)); queries run outside the sandbox and the agent sees only the names |
 | `mcp_servers` | `OPENDATASCI_MCP_SERVERS` | `[]` | MCP servers, each available to the main agent only unless its `available_to` is `workers` or `all` (both), and offered in every agentic mode unless its `modes` lists some of them (`execution`, `plan`, `self_review`, `notebook` and `computer_use`); an `Agent` you wire yourself gets them from its `mcp_server_store` ([Deploying on AWS](cloud.md#mcp-servers-s3mcpserverstore)) |
+| `sagemaker_project` | `OPENDATASCI_SAGEMAKER_PROJECT` | `None` | Amazon SageMaker Unified Studio project the agent may run notebooks in, with the user's approval: `domain_id`, `project_id`, `region` and optionally the AWS `profile`. Needs the `aws` extra; see [Remote notebooks](remote_notebooks.md) |
 
 ```python
 from opendatasci import OpenDataSciConfig

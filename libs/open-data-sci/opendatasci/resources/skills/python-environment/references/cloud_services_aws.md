@@ -1,6 +1,6 @@
 # Python Environment — Cloud Services (AWS)
 
-Code run with `execute` has **no AWS credentials** (they stay outside the sandbox), so these clients cannot act on the user's AWS account from it. Install them to write and test code that will run where AWS credentials are available (for example a training script submitted to SageMaker), or to parse AWS artefacts already downloaded into the workspace. For data in S3, ask the user to download it into the workspace, or for a public object use `fetch_url` on its HTTPS URL.
+Code run with `execute` has **no AWS credentials** (they stay outside the sandbox), so these clients cannot act on the user's AWS account from it. Install them to write and test code that will run where AWS credentials are available (for example a training script submitted to SageMaker, or a notebook for `run_remote_notebook`, when you have that tool), or to parse AWS artefacts already downloaded into the workspace. For data in S3, ask the user to download it into the workspace, or for a public object use `fetch_url` on its HTTPS URL.
 
 ### boto3
 - When: the AWS SDK for Python — S3 objects, DynamoDB tables, starting SageMaker or Batch jobs, any AWS API call from code that will run with credentials and network

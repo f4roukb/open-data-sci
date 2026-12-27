@@ -40,6 +40,7 @@ from opendatasci.tools.base import OpenDataSciBaseTool, ToolOutputQueue
 from opendatasci.tools.coding import ExecuteTool
 from opendatasci.tools.computer_use import COMPUTER_USE_TOOL_NAMES
 from opendatasci.tools.notebooks import NOTEBOOK_TOOL_NAMES
+from opendatasci.tools.remote_notebooks import RunRemoteNotebookTool, UploadRemoteNotebookTool
 from opendatasci.tools.tasks import TaskTool
 
 DEFAULT_MODES = frozenset({AgentMode.EXECUTION, AgentMode.PLAN, AgentMode.SELF_REVIEW})
@@ -339,6 +340,11 @@ class ModeSpec:
     lasts_across_turns: bool = False
 
 
+# Plan and self-review modes start no work and send nothing out.
+_NOT_WHEN_THINKING = frozenset(
+    {TaskTool.TOOL_NAME, RunRemoteNotebookTool.TOOL_NAME, UploadRemoteNotebookTool.TOOL_NAME}
+)
+
 MODE_SPECS: MappingProxyType[AgentMode, ModeSpec] = MappingProxyType(
     {
         AgentMode.EXECUTION: ModeSpec(label="Execution mode", summary=EXECUTE_MODE_SUMMARY),
@@ -350,7 +356,7 @@ MODE_SPECS: MappingProxyType[AgentMode, ModeSpec] = MappingProxyType(
                 "Plan mode active. Think through the full task carefully and produce a "
                 "detailed, ordered plan. Call exit_plan_mode once your plan is complete."
             ),
-            excluded_tools=frozenset({TaskTool.TOOL_NAME}),
+            excluded_tools=_NOT_WHEN_THINKING,
             system_prompt=PLAN_MODE_SYSTEM_PROMPT,
         ),
         AgentMode.SELF_REVIEW: ModeSpec(
@@ -363,7 +369,7 @@ MODE_SPECS: MappingProxyType[AgentMode, ModeSpec] = MappingProxyType(
                 "the analysis is on the right track. "
                 "Call exit_self_review_mode once your review is complete."
             ),
-            excluded_tools=frozenset({TaskTool.TOOL_NAME}),
+            excluded_tools=_NOT_WHEN_THINKING,
             system_prompt=SELF_REVIEW_MODE_SYSTEM_PROMPT,
         ),
         AgentMode.NOTEBOOK: ModeSpec(

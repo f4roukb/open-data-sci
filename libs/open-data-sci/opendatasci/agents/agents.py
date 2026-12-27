@@ -59,6 +59,7 @@ from opendatasci.models.factory import (
 from opendatasci.notebooks.base import BaseNotebookManager
 from opendatasci.prompts.builders import SystemContextBuilder
 from opendatasci.python_env.base import BasePythonEnv
+from opendatasci.remote_notebooks.base import BaseRemoteNotebookManager
 from opendatasci.sandbox.base import BaseStatelessSandbox, BaseStatelessSandboxFactory
 from opendatasci.skills.base import BaseSkillStore
 from opendatasci.streaming import (
@@ -264,6 +265,10 @@ class Agent(BaseOpenDataSciAgent):
             workspace's files in apps and takes screenshots in computer-use mode
             (with the user's approval).  Needs a workspace with a
             ``local_directory``.  ``None`` disables computer-use mode.
+        remote_notebook_manager: The user's cloud project, where the agent runs
+            whole notebooks with the user's approval (e.g.
+            :class:`~opendatasci.remote_notebooks.aws.SageMakerNotebookManager`).
+            ``None`` disables it.
         durability: When a turn saves its state to the *checkpointer*:
             ``"async"`` after every step, ``"exit"`` only when the turn ends,
             pauses for the user, fails or is stopped, which saves on writes
@@ -296,6 +301,7 @@ class Agent(BaseOpenDataSciAgent):
         agent_id: str | None = None,
         notebook_manager: BaseNotebookManager | None = None,
         computer_use_manager: BaseComputerUseManager | None = None,
+        remote_notebook_manager: BaseRemoteNotebookManager | None = None,
         durability: Durability = "async",
         pull_user_messages: Callable[[], Awaitable[list[Invocation]]] | None = None,
     ) -> None:
@@ -327,6 +333,7 @@ class Agent(BaseOpenDataSciAgent):
         self._python_env = python_env
         self._notebook_manager = notebook_manager
         self._computer_use_manager = computer_use_manager
+        self._remote_notebook_manager = remote_notebook_manager
         # What the tools leave for the model after their step (e.g. screenshots);
         # made on entry when not given, in the session's folder if there is one.
         self._given_tool_outputs = tool_outputs
@@ -381,6 +388,7 @@ class Agent(BaseOpenDataSciAgent):
                 python_env=self._python_env,
                 notebook_manager=self._notebook_manager,
                 computer_use_manager=self._computer_use_manager,
+                remote_notebook_manager=self._remote_notebook_manager,
                 tool_outputs=self._tool_outputs,
                 session_temp_dir=temp_dir,
                 worker_mcp_tools=lambda: self._worker_mcp_tools,

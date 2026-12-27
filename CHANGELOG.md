@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- Prototype: the agent can run notebooks in an Amazon SageMaker Unified Studio project, and copy them from and to it; runs and uploads need the user's approval (`desktop.sagemaker_project`, or `Agent(remote_notebook_manager=...)` in a service). Not yet tested on a real project.
 - Deep learning on more GPUs: PyTorch uses Apple Silicon GPUs from inside the sandbox on macOS, and JAX uses NVIDIA GPUs on Linux and WSL2 (it ran on CPU). An environment built before this needs recreating for JAX.
 - NPUs: with deep learning on, the agent can run trained models on Apple's Neural Engine (ONNX Runtime) and Intel NPUs (OpenVINO), libraries it installs when needed. Not yet tested on a real NPU.
 - The `deep-learning` skill picks the framework for the machine's GPU, and covers PyTorch (Macs included) and running models on an NPU.

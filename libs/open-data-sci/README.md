@@ -36,6 +36,7 @@ Full documentation, including the complete Python API reference: https://opendat
 - [Models](#models)
 - [MCP Servers](#mcp-servers)
 - [Databases](#databases)
+- [SageMaker Unified Studio](#sagemaker-unified-studio)
 - [Custom Skills](#custom-skills)
 - [Environment Variables](#environment-variables)
 
@@ -457,6 +458,21 @@ Queries are never committed, so a stray `UPDATE` or `DELETE` is rolled back, but
 
 ---
 
+## SageMaker Unified Studio
+
+The agent can run notebooks in your Amazon SageMaker Unified Studio project, on an AWS machine and next to your data, and copy notebooks between it and your workspace (a prototype, not yet tested on a real project). It asks for your approval before each run or upload. Install the `aws` extra and set the project in your config file:
+
+```yaml
+desktop:
+  sagemaker_project:
+    domain_id: dzd-abc123
+    project_id: def456
+    region: us-east-1
+    profile: my-aws-profile  # omit for the default credentials
+```
+
+Then ask, for example, *"Train this on the full sales table in SageMaker."*
+
 ## Custom Skills
 
 Skills use the open [Agent Skills](https://agentskills.io/specification) format, so skills written for other compatible agents plug in unchanged. OpenDataSci ships several built-in skills; you can add your own at the workspace level or point the agent at any directory you choose. Ask the agent to write a skill and it saves one to the workspace's `.opendatasci/skills/`, ready for this session and later ones.
@@ -536,6 +552,7 @@ Each variable below is also settable as a field on `OpenDataSciConfig` directly 
 | `OPENDATASCI_LLM_SERVER_API_KEY` | API key for an `openai_compatible_server` started with one (e.g. vLLM's `--api-key`) |
 | `OPENDATASCI_MCP_SERVERS` | MCP server definitions — see [MCP Servers](#mcp-servers) |
 | `OPENDATASCI_DATABASE_CONNECTIONS` | Databases the agent may query, as JSON `{"name": "sqlalchemy-url"}` — see [Databases](#databases) |
+| `OPENDATASCI_SAGEMAKER_PROJECT` | Amazon SageMaker Unified Studio project the agent may run notebooks in, as JSON — see [SageMaker Unified Studio](#sagemaker-unified-studio) |
 | `OPENDATASCI_FETCH_URL_CREDENTIALS` | `Authorization` header `fetch_url` sends to each host, as JSON `{"api.github.com": "Bearer <token>"}` |
 | `OPENDATASCI_DISABLED_TOOLS` | Built-in tools the agent is not given, as a JSON list of names (also `/config` > Tools) — see [Built-in tools](https://github.com/f4roukb/open-data-sci/blob/main/libs/open-data-sci/docs/api/agent.md#built-in-tools) |
 | `OPENDATASCI_ENABLED_TOOLS` | Built-in tools kept on even if a release ships them off, as a JSON list of names |

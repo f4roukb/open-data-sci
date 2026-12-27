@@ -75,6 +75,7 @@ nav:
       - Events & Types: api/types.md
       - Serving over A2A: api/a2a.md
       - Deploying on AWS: api/cloud.md
+      - Remote notebooks: api/remote_notebooks.md
 
 markdown_extensions:
   - admonition
