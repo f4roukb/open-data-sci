@@ -26,6 +26,14 @@ Classical machine learning on tabular data. The `machine-learning` skill covers 
 - Docs: https://catboost.ai/docs/en/
 - Popular extras: `widget` (training plots in notebooks)
 
+### Falcata
+- When: gradient-boosted trees or random forests on large tabular data when the machine has an NVIDIA GPU — a CUDA fork of LightGBM (background and benchmarks: https://mechafauna.ai/blog/falcata-1.3.0). On small data or without a GPU, prefer LightGBM
+- Package: `falcata` (import `falcata`, not `lightgbm`; the two can be installed side by side) — install `"falcata>=1.4.0"`; Linux x86_64 only
+- Use: LightGBM's API and parameters — `falcata.train(params, falcata.Dataset(X, label=y))`, or `falcata.FalcataClassifier`, `FalcataRegressor` and `FalcataRanker` with scikit-learn. Leave `device_type` unset to train on the GPU when one is usable and on the CPU otherwise; the training log says when it picked the GPU
+- GPU needs: a Turing (RTX 20 / GTX 16 series) or newer card and driver R580 or newer; no CUDA toolkit
+- Docs: https://docs.mechafauna.ai/Falcata/
+- Popular extras: `scikit-learn`, `pandas`, `polars`, `plotting`, `multigpu` (training on several GPUs)
+
 ### Optuna
 - When: hyperparameter search — Bayesian (TPE) sampling with pruning of poor trials, studies you can resume, and plots of parameter importance
 - Package: `optuna` (import `optuna`)

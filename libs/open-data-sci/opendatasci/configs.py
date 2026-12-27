@@ -98,9 +98,11 @@ class DesktopConfig(_Settings):
                          Face, arXiv and Yahoo Finance.  The agent asks the
                          user before reaching any other, for the rest of the
                          session; list a domain here to allow it for good.
+        gpu_access:      Let sandboxed code use the machine's GPU or NPU (Linux
+                         and macOS; on Windows nothing keeps it from them).
+                         Defaults to ``True``.
         deep_learning:   Include the deep-learning frameworks (PyTorch, JAX,
-                         ...) in the Python environment, and let sandboxed code
-                         use the machine's GPU/NPU.  A large download.
+                         ...) in the Python environment.  A large download.
         database_connections: Name → SQLAlchemy URL of each database the agent
                          may query.  Queries run outside the sandbox; the
                          agent sees only the names.
@@ -121,6 +123,7 @@ class DesktopConfig(_Settings):
     sandbox_allowed_domains: list[str] = Field(
         default_factory=lambda: list(DEFAULT_SANDBOX_ALLOWED_DOMAINS)
     )
+    gpu_access: bool = Field(default=True)
     deep_learning: bool = Field(default=False)
     database_connections: dict[str, SecretStr] = Field(default_factory=dict)
     mcp_servers: List[MCPServerSpec] = Field(default_factory=list)

@@ -29,6 +29,7 @@ _ON_DEMAND_PACKAGES: tuple[str, ...] = (
     "lightgbm",
     "xgboost",
     "catboost",
+    "falcata",
     "prophet",
     "umap-learn",
     "imbalanced-learn",

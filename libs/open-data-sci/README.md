@@ -85,11 +85,11 @@ Without the extra it needs, an LLM provider stops with the command that installs
 
 On your own machine, the agent's code runs in a Python environment of its own, created once at `~/.opendatasci/pyenvs/default` with the core data science libraries (pandas, polars, DuckDB, scikit-learn, statsmodels, matplotlib, ...). The first launch sets it up behind a progress bar, so nothing needs installing by hand. The environment lives outside your workspace, so executed code can use it but not alter it. The agent runs it as `python3` in its shell commands, which reach only the domains you allow — GitHub, Hugging Face, arXiv and Yahoo Finance by default; the agent asks you before reaching any other, and you can allow more for good with `sandbox_allowed_domains`. Caches (downloaded models included) are kept in `~/.opendatasci/cache` between sessions, git commits as you, and a server the agent starts for you (Streamlit, Dash, ...) opens at `http://127.0.0.1:<port>`. The credentials you configure aren't passed to the sandbox: tools outside it use them for the agent (`query_database`, and `fetch_url` with `fetch_url_credentials`). Sandboxed code can read files in your workspace, though, including a `.env` you keep there.
 
-The agent can add more from an allowlist of trusted packages (MLflow, LightGBM, XGBoost, Optuna, SHAP, ...) with its `install_from_pypi` tool. Only plain PyPI requirements are accepted, as prebuilt wheels, with your API keys withheld from the installer; anything else is refused. The **`python-environment`** skill documents the environment and the installable libraries, including MLflow experiment tracking.
+The agent can add more from an allowlist of trusted packages (MLflow, LightGBM, XGBoost, Falcata, Optuna, SHAP, ...) with its `install_from_pypi` tool. Only plain PyPI requirements are accepted, as prebuilt wheels, with your API keys withheld from the installer; anything else is refused. The **`python-environment`** skill documents the environment and the installable libraries, including MLflow experiment tracking.
 
 **Deep learning** (PyTorch, JAX, Flax, Transformers, Sentence-Transformers) is off by default because it adds several gigabytes. The first launch asks whether to include it, or set `OPENDATASCI_DEEP_LEARNING=true` (or `deep_learning: true` under `desktop:` in a config file) before launching. It is required for the **`deep-learning`** skill.
 
-> **GPU access inside the sandbox is opt-in, and it's a real host-kernel exposure.** When the environment contains a deep-learning framework, the sandbox lets code use the machine's GPU (NVIDIA on Linux and WSL2, Apple Silicon on macOS) and NPU (Apple's Neural Engine, Intel's on Linux) — a materially different risk than the sandbox's filesystem/network isolation, since it hands sandboxed code direct access to the host kernel's GPU and NPU drivers. A warning is logged whenever this activates; leave deep learning off to disable it entirely. See the documentation for the full breakdown (what is exposed, which frameworks use the GPU on each platform, and the underlying risk).
+> **Sandboxed code can use your GPU, which exposes the host kernel's GPU driver to it.** This covers NVIDIA on Linux and WSL2, Apple Silicon on macOS, and NPUs (Intel's on Linux, Apple's Neural Engine). It is a different risk than the sandbox's filesystem and network limits, and nothing caps how much of the GPU code uses. Turn it off with `/config` → Sandbox → GPU access, `OPENDATASCI_GPU_ACCESS=false`, or `gpu_access: false` under `desktop:` in a config file. See the documentation for the full breakdown (what is exposed, which frameworks use the GPU on each platform, and the underlying risk).
 
 ---
 
@@ -255,7 +255,7 @@ Run `/config` (or `/settings` — same command, either name works) to open a nav
 | **Models** | Grouped under **Primary Model** (provider, model) and **Secondary Model** (provider, model) — picking a new provider resets its paired model to that provider's default, and the model choices offered depend on whichever provider is currently selected |
 | **Personalization** | Agent display name |
 | **Providers** | Credentials and endpoints per provider: Anthropic / OpenAI / Google API keys, Azure OpenAI API key and endpoint, Bedrock region, Vertex AI project and location, and the server URL for Ollama / OpenAI-compatible servers. API keys are masked, and credentials are saved to `~/.opendatasci/secrets/api.yaml` (owner-only) |
-| **Sandbox** | Code execution timeout (max seconds for one command in the desktop sandbox); Notebook cell timeout (max seconds a notebook cell runs before it is interrupted) |
+| **Sandbox** | Code execution timeout (max seconds for one command in the desktop sandbox); Notebook cell timeout (max seconds a notebook cell runs before it is interrupted); GPU access (whether sandboxed code can use the machine's GPU, on Linux) |
 | **Subagents** | Worker timeout (max seconds a spawned worker may run; empty for no limit) |
 | **Tools** | Turn each built-in tool of the running agent on or off |
 
@@ -546,6 +546,7 @@ Each variable below is also settable as a field on `OpenDataSciConfig` directly 
 | `OPENDATASCI_DESKTOP_CODE_EXEC_TIMEOUT` | Max seconds for a single sandboxed command (default: `1800`) |
 | `OPENDATASCI_DESKTOP_NOTEBOOK_CELL_TIMEOUT` | Max seconds a notebook cell runs before it is interrupted (default: `1800`) |
 | `OPENDATASCI_SANDBOX_ALLOWED_DOMAINS` | Domains sandboxed code may reach without asking, as a JSON list (default: GitHub, Hugging Face, arXiv, Yahoo Finance) |
+| `OPENDATASCI_GPU_ACCESS` | Let sandboxed code use the machine's GPU or NPU, on Linux and macOS (default: `true`) |
 | `OPENDATASCI_DEEP_LEARNING` | Include the deep-learning frameworks in the desktop Python environment (default: `false`) |
 
 A `.env` file in the working directory is loaded automatically at startup. A `--config` YAML file's fields take precedence over environment variables and `.env`, which in turn take precedence over whatever the setup wizard has saved to `~/.opendatasci/settings/global.yaml` and `~/.opendatasci/secrets/api.yaml`.

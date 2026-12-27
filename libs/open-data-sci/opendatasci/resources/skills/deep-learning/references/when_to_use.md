@@ -10,4 +10,4 @@ There are steps between classical models and training a network: features from a
 
 Before committing, check the budget: how long one training run takes on this machine (time a few batches), how many runs the work needs, and how the model will be served.
 
-Prefer scikit-learn or gradient boosting (LightGBM, CatBoost, XGBoost) over deep learning when data is tabular and moderate in size, when interpretability and iteration speed matter more than squeezing out the last percentage point, or when the data volume is too small to support the capacity of a neural model without severe overfitting.
+Prefer scikit-learn or gradient boosting (LightGBM, CatBoost, XGBoost) over deep learning when data is tabular and moderate in size, when interpretability and iteration speed matter more than squeezing out the last percentage point, or when the data volume is too small to support the capacity of a neural model without severe overfitting. A large table and an NVIDIA GPU are not by themselves a reason to go neural: Falcata trains gradient-boosted trees on the GPU with LightGBM's API (see the `python-environment` skill, when available).

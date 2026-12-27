@@ -91,11 +91,11 @@ Without the extra it needs, an LLM provider stops with the command that installs
 
 On your own machine, the agent's code runs in a Python environment of its own, created once at `~/.opendatasci/pyenvs/default` with the core data science libraries (pandas, polars, DuckDB, scikit-learn, statsmodels, matplotlib, ...). The first launch sets it up behind a progress bar. The environment lives outside your workspace, so executed code can use it but not alter it. The agent runs it as `python3` in its shell commands, which reach only the [domains you allow](#what-the-sandbox-allows).
 
-The agent can add more from an allowlist of trusted packages (MLflow, LightGBM, XGBoost, Optuna, SHAP, ...) with its `install_from_pypi` tool. Only plain PyPI requirements are accepted, installed as prebuilt wheels with your API keys withheld from the installer. The built-in **`python-environment`** skill documents the environment and the installable libraries, including MLflow experiment tracking. This applies on the desktop; an agent served from the cloud runs code in a sandbox that brings its own packages, which the agent can list with `list_python_packages` but not change.
+The agent can add more from an allowlist of trusted packages (MLflow, LightGBM, XGBoost, Falcata, Optuna, SHAP, ...) with its `install_from_pypi` tool. Only plain PyPI requirements are accepted, installed as prebuilt wheels with your API keys withheld from the installer. The built-in **`python-environment`** skill documents the environment and the installable libraries, including MLflow experiment tracking. This applies on the desktop; an agent served from the cloud runs code in a sandbox that brings its own packages, which the agent can list with `list_python_packages` but not change.
 
 **Deep learning** (PyTorch, JAX, Flax, Transformers, Sentence-Transformers) is off by default because it adds several gigabytes. The first launch asks whether to include it; or set `OPENDATASCI_DEEP_LEARNING=true` (or `deep_learning: true` under `desktop:` in a config file). It is required for the built-in **`deep-learning`** skill. It needs Linux, Windows, or macOS 14+ on Apple Silicon: PyTorch has no wheels for Intel Macs.
 
-**GPUs.** With deep learning on, the agent's code can use:
+**GPUs.** Of the deep-learning frameworks, these can use your GPU:
 
 | | PyTorch | JAX |
 |---|---|---|
@@ -105,7 +105,7 @@ The agent can add more from an allowlist of trusted packages (MLflow, LightGBM, 
 
 **NPUs** run trained models, not training. With deep learning on, the agent can export a model to ONNX and run it on Apple's Neural Engine with ONNX Runtime (macOS), or on an Intel NPU with OpenVINO (Linux and Windows, with [Intel's driver](https://docs.openvino.ai/2026/get-started/install-openvino/configurations/configurations-intel-npu.html) installed). It installs these libraries when it needs them; the `deep-learning` skill covers how. Neither has been tested on a real NPU yet.
 
-> **GPU access inside the sandbox is opt-in, and it's a real host-kernel exposure.** When the environment contains a deep-learning framework (`torch`, `jax`, `transformers`, `sentence-transformers`), the sandbox lets code reach the GPU: on Linux it bind-mounts the host's accelerator device nodes (`/dev/nvidia*`, `/dev/dri/renderD*`, `/dev/dxg` for WSL2, and `/dev/accel/*` for NPUs); on macOS it allows Metal, that is opening Apple's GPU driver and the service that compiles shaders, and the Neural Engine, that is its driver and service, which may read the sandbox's temporary folder. This is a materially different risk than the sandbox's filesystem/network isolation: it hands sandboxed code direct access to the host kernel's GPU driver (GPU drivers have a real CVE history), and there's no GPU-equivalent of the CPU/memory resource limits the sandbox otherwise enforces. A warning is logged whenever this activates. See the comments in `opendatasci/sandbox/desktop.py` for the full detail. Leave deep learning off to disable this entirely.
+> **Sandboxed code can use your GPU, which exposes the host kernel's GPU driver to it.** This is on by default, whatever packages are installed. On Linux the sandbox bind-mounts the machine's compute device nodes (`/dev/nvidia*` except `nvidia-modeset`, `/dev/dri/renderD*`, `/dev/dxg` for WSL2, and `/dev/accel/*` for NPUs). On macOS it allows Metal, that is opening Apple's GPU driver and the service that compiles shaders, and the Neural Engine, that is its driver and service, which may read the sandbox's temporary folder. This is a materially different risk than the sandbox's filesystem/network isolation: it hands sandboxed code direct access to the GPU driver (GPU drivers have a real CVE history), and there's no GPU-equivalent of the CPU/memory resource limits the sandbox otherwise enforces. Turn it off with `/config` → Sandbox → GPU access, `OPENDATASCI_GPU_ACCESS=false`, or `gpu_access: false` under `desktop:` in a config file. On Windows code isn't sandboxed, so this setting has no effect.
 
 Libraries the agent's code needs (e.g. `yfinance` for the built-in **`finance-yahoo-com`** skill) are not extras: the agent installs them into its own Python environment when needed.
 
@@ -447,6 +447,7 @@ Create `.opendatasci/skills/` in your workspace and add skill folders in the ope
 | `OPENDATASCI_DESKTOP_CODE_EXEC_TIMEOUT` | Max seconds for one sandbox execution (default: `1800`) |
 | `OPENDATASCI_DESKTOP_NOTEBOOK_CELL_TIMEOUT` | Max seconds a notebook cell runs before it is interrupted (default: `1800`) |
 | `OPENDATASCI_SANDBOX_ALLOWED_DOMAINS` | Domains sandboxed code may reach without asking, as a JSON list (default: GitHub, Hugging Face, arXiv, Yahoo Finance) |
+| `OPENDATASCI_GPU_ACCESS` | Let sandboxed code use the machine's GPU, on Linux (default: `true`) |
 | `OPENDATASCI_DEEP_LEARNING` | Include the deep-learning frameworks in the desktop Python environment (default: `false`) |
 
 A `.env` file in the current working directory is loaded automatically on startup.

@@ -31,10 +31,10 @@ class DesktopIPythonNotebookManager(BaseNotebookManager):
         workspace_path: The workspace the notebooks belong to.
         timeout: Seconds a cell may run before it is interrupted.
         python_env: The Python environment cells run with, which needs
-            ``ipython``; they get the GPU/NPU when it has a deep
-            learning framework. ``None`` uses the host's own interpreter.
+            ``ipython``. ``None`` uses the host's own interpreter.
         allowed_domains: Domains cells may reach (see
             :class:`~opendatasci.sandbox.desktop.DesktopSandboxPolicy`).
+        gpu_access: Give cells the machine's GPU/NPU (Linux and macOS).
         session_temp_dir: The session's temp folder, whose tool results cells
             may read. ``None`` gives each kernel a folder of its own.
         operating_system: This machine's, e.g. the config's ``operating_system``.
@@ -51,6 +51,7 @@ class DesktopIPythonNotebookManager(BaseNotebookManager):
         timeout: float | None = None,
         python_env: BasePythonEnv | None = None,
         allowed_domains: Sequence[str] = (),
+        gpu_access: bool = True,
         session_temp_dir: Path | None = None,
         operating_system: OperatingSystem | None,
     ) -> None:
@@ -58,6 +59,7 @@ class DesktopIPythonNotebookManager(BaseNotebookManager):
         self._session_temp_dir = session_temp_dir
         self._operating_system = operating_system
         self._allowed_domains = list(allowed_domains)
+        self._gpu_access = gpu_access
         self._workspace_path = workspace_path
         self._folder = workspace_path / NOTEBOOKS_PATH
         self._workspace = DesktopWorkspace(workspace_path)
@@ -96,12 +98,12 @@ class DesktopIPythonNotebookManager(BaseNotebookManager):
 
     @override
     async def _new_kernel(self, name: str) -> BaseStatefulSandbox:
-        python_executable, expose_accelerators = await sandbox_python(self._python_env)
+        python_executable = await sandbox_python(self._python_env)
         return DesktopIPythonSandbox(
             self._workspace_path,
             timeout=self._timeout,
             python_executable=python_executable,
-            expose_accelerators=expose_accelerators,
+            gpu_access=self._gpu_access,
             allowed_domains=self._allowed_domains,
             session_temp_dir=self._session_temp_dir,
             operating_system=self._operating_system,

@@ -173,6 +173,19 @@ class TestCreateDesktopAgentPythonEnv:
         assert "torch" in gpu._python_env._trusted
 
 
+class TestCreateDesktopAgentGpuAccess:
+    @pytest.mark.parametrize("gpu_access", [True, False])
+    def test_code_and_notebooks_follow_the_config(self, tmp_path: Path, gpu_access: bool) -> None:
+        from opendatasci.agents.agents_factory import create_desktop_agent
+        from opendatasci.configs import OpenDataSciConfig
+
+        config = OpenDataSciConfig(desktop={"gpu_access": gpu_access})
+        agent = create_desktop_agent(str(tmp_path), config=config)
+
+        assert agent._sandbox_factory._gpu_access is gpu_access
+        assert agent._notebook_manager._gpu_access is gpu_access
+
+
 class TestCreateDesktopAgentNotebooks:
     def test_notebooks_live_in_the_workspace_and_use_its_environment(self, tmp_path: Path) -> None:
         from opendatasci.agents.agents_factory import create_desktop_agent

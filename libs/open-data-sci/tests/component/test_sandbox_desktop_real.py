@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from opendatasci._utils.accelerator_utils import discover_accelerator_devices
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.sandbox import desktop as desktop_module
 from opendatasci.sandbox.desktop import (
@@ -107,6 +108,19 @@ async def test_sandboxed_code_cannot_write_internal_state(tmp_path: Path) -> Non
     assert not (tmp_path / ".opendatasci" / "agents" / "inbox").exists()
     assert allowed.success
     assert (tmp_path / "opendatasci" / "artifacts" / "out.txt").read_text() == "ok"
+
+
+@pytest.mark.skipif(not discover_accelerator_devices(), reason="needs a GPU or NPU")
+@pytest.mark.parametrize("gpu_access", [True, False])
+async def test_the_gpu_is_visible_only_with_gpu_access(tmp_path: Path, gpu_access: bool) -> None:
+    factory = DesktopSandboxFactory(
+        gpu_access=gpu_access, operating_system=OpenDataSciConfig().operating_system
+    )
+    async with factory.create(workspace=str(tmp_path)) as sandbox:
+        result = await sandbox.execute_command("ls " + " ".join(discover_accelerator_devices()))
+        modeset = await sandbox.execute_command("ls /dev/nvidia-modeset")
+    assert result.success is gpu_access
+    assert not modeset.success
 
 
 async def test_sandboxed_code_cannot_touch_agent_messaging(tmp_path: Path) -> None:

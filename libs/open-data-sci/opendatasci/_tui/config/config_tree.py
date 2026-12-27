@@ -44,7 +44,8 @@ PROVIDER_FIELDS: tuple[RequiredField, ...] = tuple(
 #   optional_path  "" -> None, otherwise Path
 #   optional_float "" -> None, otherwise float
 #   positive_int   int > 0
-FieldKind = Literal["optional_str", "optional_path", "optional_float", "positive_int"]
+#   bool           "true" / "false"
+FieldKind = Literal["optional_str", "optional_path", "optional_float", "positive_int", "bool"]
 FIELD_KINDS: dict[str, FieldKind] = {
     **{
         field.field: "optional_str"
@@ -56,6 +57,7 @@ FIELD_KINDS: dict[str, FieldKind] = {
     "autocompaction_threshold": "positive_int",
     "desktop_code_exec_timeout": "positive_int",
     "desktop_notebook_cell_timeout": "positive_int",
+    "gpu_access": "bool",
 }
 
 # Provider credentials and endpoints: what onboarding collects.  /config
@@ -71,6 +73,8 @@ def coerce_value(field_name: str, raw: str) -> object:
 
 def _coerce(kind: FieldKind, raw: str) -> object:
     value = raw.strip()
+    if kind == "bool":
+        return value == "true"
     if not value:
         if kind == "positive_int":
             raise ValueError("a value is required")
@@ -253,6 +257,17 @@ def build_tool_calls_leaf() -> ConfigLeaf:
         static_options=[
             ConfigOption("on", "On", "Show each tool the agent runs"),
             ConfigOption("off", "Off", "Show only what the agent says it is doing"),
+        ],
+    )
+
+
+def build_gpu_access_leaf() -> ConfigLeaf:
+    return ConfigLeaf(
+        field="gpu_access",
+        kind="toggle",
+        static_options=[
+            ConfigOption("true", "On", "Sandboxed code can use this machine's GPU (Linux, macOS)"),
+            ConfigOption("false", "Off", "Keep the GPU and its driver out of the sandbox"),
         ],
     )
 
@@ -542,6 +557,7 @@ def build_config_tree(tools: Mapping[str, str] | None = None) -> ConfigNode:
                             validate=_validate_positive_int,
                         ),
                     ),
+                    ConfigNode(key="gpu_access", label="GPU access", leaf=build_gpu_access_leaf()),
                 ],
             ),
             ConfigNode(
@@ -565,6 +581,8 @@ def _as_text(value: object) -> str:
         return ""
     if isinstance(value, SecretStr):
         return value.get_secret_value()
+    if isinstance(value, bool):
+        return "true" if value else "false"
     if isinstance(value, float):
         return _format_number(value)
     return str(value)
