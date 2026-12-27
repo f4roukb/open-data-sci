@@ -11,7 +11,7 @@ A playbook for deep learning with JAX/Flax NNX/Optax, or PyTorch where the GPU n
 Check the machine's accelerator before writing model code, since it decides the framework:
 
 - **Mac with Apple Silicon**: PyTorch, on device `mps`, whenever training needs the GPU. JAX runs only on the CPU there, so keep it for small models.
-- **NVIDIA GPU on Linux**: JAX, this skill's default, or PyTorch; both use the GPU.
+- **NVIDIA GPU on Linux**: JAX or PyTorch; both use the GPU. This skill's examples are mostly JAX.
 - **No GPU either can use**: JAX or PyTorch on the CPU; keep models small.
 - **Any machine**: PyTorch when the model, checkpoint or library only exists for it, or the user works in it.
 

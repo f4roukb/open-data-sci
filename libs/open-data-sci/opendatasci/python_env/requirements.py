@@ -38,7 +38,7 @@ _ON_DEMAND_PACKAGES: tuple[str, ...] = (
     "yfinance",
     "interpret",
     "pyarrow",
-    # AutoML: searches over models and their settings (see the automl skill).
+    # AutoML: searches over models and their settings (see the machine-learning skill).
     "flaml",
     "mljar-supervised",
     "statsforecast",

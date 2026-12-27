@@ -1,12 +1,14 @@
 ---
-name: competitive-data-science
+name: data-science-competitions
 description: A phased playbook for high-stakes data science competitions, built around incremental delivery. Each phase opens with planning so direction is set before work begins, and the high-leverage phases close with a review so signals from the current phase loop back into earlier decisions when warranted. The wiring at the end of the document spells out the most common loop-backs explicitly. Use when competing in a Kaggle-style data science competition.
 ---
-# Competitive Data Science Skill
+# Data Science Competitions Skill
 
 A phased playbook for high-stakes data science competitions, built around incremental delivery. Each phase opens with planning so direction is set before work begins, and the high-leverage phases close with a review so signals from the current phase loop back into earlier decisions when warranted. The wiring at the end of the document spells out the most common loop-backs explicitly.
 
 The phases describe what tends to matter at each stage, the knowledge that informs the choices, and the tricks that experienced competitors rely on. They do not prescribe a single path — flexibility to adapt the order, skip a step, or revisit a phase is part of the playbook.
+
+The `machine-learning` and `deep-learning` skills cover the underlying practice, and `kaggle-com` how to find information on Kaggle; this one covers what competing adds.
 
 Each phase below is detailed in its own skill file. Load the file for a phase when you are actively working that phase — its Planning / Knowledge & Information / Tricks (and, where present, Review) content is the substance; what follows here is only the pointer.
 
@@ -14,7 +16,7 @@ Each phase below is detailed in its own skill file. Load the file for a phase wh
 
 - file: references/reconnaissance.md
 
-Campaign planning (timeline, compute/hardware/team budgets), pre-competition research (metric quirks, prior editions, forums, submission format), and harness tricks (v0 submission, experiment log, naming conventions, seed fixing); load at the very start of a competition, before any pipeline exists.
+Campaign planning (timeline, compute/hardware/team budgets), what the rules allow, pre-competition research (metric quirks, prior editions, forums, submission format), and harness tricks (v0 submission, experiment log, naming conventions, seed fixing); load at the very start of a competition, before any pipeline exists.
 
 ## Phase 1 — Exploratory Data Analysis
 
@@ -56,7 +58,7 @@ Setting a tuning budget and search strategy, the high-leverage hyperparameters p
 
 - file: references/ensembling.md
 
-Blending and stacking diverse base models, weight optimisation, diversity diagnostics, and a phase-close review checklist; load once multiple base models (and their OOF predictions) are available.
+Blending, hill climbing and stacking diverse base models, weight optimisation, diversity diagnostics, and a phase-close review checklist; load once multiple base models (and their OOF predictions) are available.
 
 ## Phase 8 — Final Submission Selection
 

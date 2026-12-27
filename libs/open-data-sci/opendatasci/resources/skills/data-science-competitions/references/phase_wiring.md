@@ -1,10 +1,11 @@
-# Competitive Data Science — Phase Wiring
+# Data Science Competitions — Phase Wiring
 
 When signals from a later phase challenge the assumptions of an earlier one, looping back is part of the playbook rather than a sign of failure. The most common patterns:
 
-- **Consistent CV-LB gap that diverges after introducing new features** → return to Phase 4's review; if unresolved, return to Phase 2 to redesign the CV scheme
-- **Adversarial validation easily separates train from test** → return to Phase 1 to inspect the responsible features and to Phase 4 to engineer around them (or remove them)
+- **A CV-LB gap that was stable and widens after introducing new features** → return to Phase 4's review; if unresolved, return to Phase 2 to redesign the CV scheme
+- **Adversarial validation easily separates train from test** → return to Phase 1 to inspect the responsible features and whether the model depends on them, then to Phase 4 to transform or remove those that hurt
 - **A single feature dominates importance with implausibly high signal** → return to Phase 4 to trace feature provenance for leakage before trusting any downstream metric
+- **Experiments stop paying off for several iterations** → return to Phase 1 with an error analysis of the current best model; the worst predictions usually suggest the next idea better than another round of tuning
 - **Ensemble does not improve over the best single model** → return to Phase 5 to build genuinely different model families, or to Phase 4 to construct alternative feature subsets
 - **Hyperparameter tuning yields large CV gains that do not appear on LB** → return to Phase 2 (CV scheme may not reflect test) or Phase 4 (features may be CV-specific)
 - **Final-week consolidation reveals brittleness in the pipeline** → reserve compute for stability over additional features and return to Phase 0 to harden the harness

@@ -12,7 +12,7 @@ How the Python environment behind code execution works and how to extend it: cod
 
 - file: references/automl.md
 
-FLAML and mljar-supervised for automatic model and hyperparameter search on tabular data, and statsforecast for automatic forecasting models; load before installing an AutoML library, since FLAML must be installed without its `automl` extra. For when and how to run a search, see the `automl` skill.
+FLAML and mljar-supervised for automatic model and hyperparameter search on tabular data, and statsforecast for automatic forecasting models; load before installing an AutoML library, since FLAML must be installed without its `automl` extra. For when and how to run a search, see the `machine-learning` skill's automated search and forecasting references.
 
 ## Cloud Services (AWS)
 

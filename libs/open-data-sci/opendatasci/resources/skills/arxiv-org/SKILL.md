@@ -10,16 +10,16 @@ Curated entry points into arxiv.org — how to search it effectively, how to rea
 
 - file: references/searching.md
 
-How to scope a search by category and date range, use cross-listed categories to find adjacent subfields, and check daily/weekly listing pages for the newest submissions; load before running a broad keyword search.
+How to query the API by field, category and date, find the right vocabulary, follow references in both directions, and check listing pages for the newest submissions; load before running a broad keyword search.
 
 ## Reading a Paper
 
 - file: references/reading_papers.md
 
-Why the abstract page is the right first stop rather than the PDF, how to read its revision history, and how to check for released code/checkpoints before trusting a result; load when opening a specific paper.
+Why the abstract page is the right first stop rather than the PDF, where to get readable full text, how to read in passes, and how to tell what a paper shows from what it claims; load when opening a specific paper.
 
 ## Judging Credibility
 
 - file: references/credibility.md
 
-How to weigh a paper's Comments field, citation count, version history, and reproducibility given arXiv's lack of peer review; load before citing or acting on a specific paper's claims.
+How to weigh a paper's venue, citations, experiments and reproducibility given arXiv's lack of peer review; load before citing or acting on a specific paper's claims.

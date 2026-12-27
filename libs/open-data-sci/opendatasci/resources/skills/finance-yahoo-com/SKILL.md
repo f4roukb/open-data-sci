@@ -10,4 +10,4 @@ Curated entry point into pulling market data via `finance.yahoo.com` — in prac
 
 - file: references/yfinance_basics.md
 
-The 20% of `yfinance` that covers 80% of tasks: fetching single/multi-ticker price history, pulling fundamentals and corporate actions, and the reliability caveats (inconsistent `.info` coverage, silent failures on bad symbols, unofficial-API throttling) that come with an unofficial API; load before pulling any Yahoo Finance data.
+Finding symbols, fetching price history for one or many, pulling fundamentals and corporate actions, and what the numbers mean: adjusted prices, look-ahead and survivorship traps, currencies, silent failures on bad symbols, and throttling; load before pulling any Yahoo Finance data.

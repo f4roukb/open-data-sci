@@ -10,16 +10,16 @@ Curated entry points into kaggle.com — the site's structure changes rarely, bu
 
 - file: references/competitions.md
 
-Where the highest-signal information lives across a competition's Data, Leaderboard, Code, and Discussion tabs, how public vs. private leaderboard scores relate, and where the submission-format contract is documented; load when starting work on a specific Kaggle competition.
+What can and can't be read from here, what the rules decide, where the highest-signal information lives across a competition's tabs, and how public vs. private leaderboard scores relate; load when starting work on a specific Kaggle competition.
 
 ## Datasets Catalog
 
 - file: references/datasets.md
 
-How to vet a standalone Kaggle dataset for quality, licensing, and provenance via its Data Card and usability score before reuse; load when sourcing data from Kaggle's Datasets tab rather than a competition.
+How to search and download standalone datasets without an account, and vet them for quality, licensing, and provenance before reuse; load when sourcing data from Kaggle's Datasets tab rather than a competition.
 
 ## Researching Prior Editions & Similar Competitions
 
 - file: references/prior_editions_research.md
 
-How to find and use prior seasons or similar competitions' winning approaches — Rules/Overview pages, top-voted Discussion writeups, and top-voted Code notebooks; load early when planning a new competition to compress independent exploration into reading.
+How to find prior seasons' or similar competitions' winning solutions, read them for what transfers, and turn them into ideas to test; load early when planning a new competition to compress independent exploration into reading.

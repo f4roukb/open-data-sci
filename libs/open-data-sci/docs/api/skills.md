@@ -31,7 +31,7 @@ A store built with a `mode` offers only the skills available in that mode: `crea
 
 ## Built-in skills
 
-The library ships with built-in skills covering data science, machine learning, deep learning, competitive data science, quantitative analysis, data science education, and curated entry points into specific external sites (`kaggle-com`, `arxiv-org`, `huggingface-co`, `github-com`, `paperswithcode-com`, `finance-yahoo-com`). On the desktop there is one more, `python-environment`, which explains the agent's managed Python environment, MLflow experiment tracking and the installable libraries. They are loaded automatically; no configuration is needed.
+The library ships with built-in skills covering data science, machine learning (AutoML included), deep learning, data science competitions, quantitative analysis, and curated entry points into specific external sites (`kaggle-com`, `arxiv-org`, `huggingface-co`, `github-com`, `paperswithcode-co`, `finance-yahoo-com`). On the desktop there is one more, `python-environment`, which explains the agent's managed Python environment, MLflow experiment tracking and the installable libraries. They are loaded automatically; no configuration is needed.
 
 ## Custom skills
 
