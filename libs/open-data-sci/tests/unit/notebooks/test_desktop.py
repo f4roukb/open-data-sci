@@ -312,8 +312,15 @@ async def test_the_kernels_use_the_agents_environment(tmp_path: Path) -> None:
     env = MagicMock(spec=BasePythonEnv)
     env.is_ready = AsyncMock(return_value=True)
     env.python_executable = tmp_path / "bin" / "python"
-    env.installed_packages = AsyncMock(return_value=frozenset({"pandas", "torch"}))
     kernel = await DesktopIPythonNotebookManager(tmp_path, python_env=env)._new_kernel("a.ipynb")
     assert kernel._policy.python_executable == env.python_executable  # type: ignore[attr-defined]
-    assert kernel._policy.expose_accelerators  # type: ignore[attr-defined]
+    kernel._policy.remove()  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize(("kwargs", "expected"), [({}, True), ({"gpu_access": False}, False)])
+async def test_the_kernels_get_the_gpu_unless_told_not_to(
+    tmp_path: Path, kwargs: dict[str, bool], expected: bool
+) -> None:
+    kernel = await DesktopIPythonNotebookManager(tmp_path, **kwargs)._new_kernel("a.ipynb")
+    assert kernel._policy.gpu_access is expected  # type: ignore[attr-defined]
     kernel._policy.remove()  # type: ignore[attr-defined]

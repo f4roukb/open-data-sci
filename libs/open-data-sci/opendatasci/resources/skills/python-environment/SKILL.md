@@ -42,7 +42,7 @@ DuckDB for SQL over files in the workspace, and SQLAlchemy with PostgreSQL, MySQ
 
 - file: references/deep_learning.md
 
-JAX, Flax, Optax, PyTorch, Transformers, Sentence Transformers and Falcata (gradient boosting on an NVIDIA GPU) — available only when the deep-learning option is enabled — and when to reach for each; load before installing or importing a deep-learning framework, or to train tree models on a GPU. For building and training models, see the `deep-learning` skill.
+JAX, Flax, Optax, PyTorch, Transformers and Sentence Transformers — available only when the deep-learning option is enabled — and when to reach for each; load before installing or importing a deep-learning framework. For building and training models, see the `deep-learning` skill.
 
 ## Environment Workflow
 
@@ -78,7 +78,7 @@ NetworkX for building and analysing graphs and deriving graph features; load whe
 
 - file: references/machine_learning.md
 
-scikit-learn, LightGBM, XGBoost, CatBoost, Optuna, MLflow, imbalanced-learn, category-encoders, PyOD and UMAP — which to install for which tabular problem; load when choosing a model library or a helper for imbalance, encoding, outliers or tuning. For the modelling workflow, see the `machine-learning` skill.
+scikit-learn, LightGBM, XGBoost, CatBoost, Falcata (gradient boosting on an NVIDIA GPU), Optuna, MLflow, imbalanced-learn, category-encoders, PyOD and UMAP — which to install for which tabular problem; load when choosing a model library or a helper for imbalance, encoding, outliers or tuning. For the modelling workflow, see the `machine-learning` skill.
 
 ## Time Series and Forecasting
 

@@ -534,6 +534,17 @@ class TestOpenDataSciMode:
 
 
 class TestDeepLearning:
+    def test_gpu_access_is_on_whatever_deep_learning_is(self) -> None:
+        for deep_learning in (True, False):
+            config = OpenDataSciConfig(desktop={"deep_learning": deep_learning})
+            assert config.desktop.gpu_access is True
+
+    def test_gpu_access_can_be_turned_off_in_the_environment(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("OPENDATASCI_GPU_ACCESS", "false")
+        assert OpenDataSciConfig().desktop.gpu_access is False
+
     def test_off_by_default(self) -> None:
         assert OpenDataSciConfig().desktop.deep_learning is False
 
