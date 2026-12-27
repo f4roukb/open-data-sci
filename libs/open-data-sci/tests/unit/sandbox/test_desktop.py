@@ -904,7 +904,7 @@ class TestPinnedBehaviour:
         try:
             with patch(
                 "opendatasci.sandbox.desktop._expose_accelerators",
-                side_effect=lambda wrapped, operating_system: f"GPU[{wrapped}]",
+                side_effect=lambda wrapped, operating_system, temp_dir: f"GPU[{wrapped}]",
             ):
                 await self._run(sandbox, method, arg, run)
         finally:
@@ -919,17 +919,20 @@ class TestAccelerators:
     def _warned(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(desktop_module, "_ACCELERATOR_WARNING_EMITTED", False)
 
-    def test_macos_leaves_an_unexpected_profile_alone(self) -> None:
+    def test_macos_leaves_an_unexpected_profile_alone(self, tmp_path: Path) -> None:
         command = "sandbox-exec -p x"
-        assert desktop_module._expose_accelerators(command, OperatingSystem.MACOS) == command
+        exposed = desktop_module._expose_accelerators(command, OperatingSystem.MACOS, tmp_path)
+        assert exposed == command
 
-    def test_linux_binds_the_devices(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_linux_binds_the_devices(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
         monkeypatch.setattr(
             desktop_module, "discover_accelerator_devices", lambda: ["/dev/nvidia0"]
         )
         with pytest.warns(RuntimeWarning, match="/dev/nvidia0"):
             exposed = desktop_module._expose_accelerators(
-                "bwrap --dev /dev -- bash -c true", OperatingSystem.LINUX
+                "bwrap --dev /dev -- bash -c true", OperatingSystem.LINUX, tmp_path
             )
         assert exposed == ("bwrap --dev /dev --dev-bind /dev/nvidia0 /dev/nvidia0 -- bash -c true")
 

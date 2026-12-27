@@ -89,7 +89,7 @@ The agent can add more from an allowlist of trusted packages (MLflow, LightGBM, 
 
 **Deep learning** (PyTorch, JAX, Flax, Transformers, Sentence-Transformers) is off by default because it adds several gigabytes. The first launch asks whether to include it, or set `OPENDATASCI_DEEP_LEARNING=true` (or `deep_learning: true` under `desktop:` in a config file) before launching. It is required for the **`deep-learning`** skill.
 
-> **GPU access inside the sandbox is opt-in, and it's a real host-kernel exposure.** When the environment contains a deep-learning framework, the sandbox lets code use the machine's GPU (NVIDIA on Linux and WSL2, Apple Silicon on macOS) — a materially different risk than the sandbox's filesystem/network isolation, since it hands sandboxed code direct access to the host kernel's GPU driver. A warning is logged whenever this activates; leave deep learning off to disable it entirely. See the documentation for the full breakdown (what is exposed, which frameworks use the GPU on each platform, and the underlying risk).
+> **GPU access inside the sandbox is opt-in, and it's a real host-kernel exposure.** When the environment contains a deep-learning framework, the sandbox lets code use the machine's GPU (NVIDIA on Linux and WSL2, Apple Silicon on macOS) and NPU (Apple's Neural Engine, Intel's on Linux) — a materially different risk than the sandbox's filesystem/network isolation, since it hands sandboxed code direct access to the host kernel's GPU and NPU drivers. A warning is logged whenever this activates; leave deep learning off to disable it entirely. See the documentation for the full breakdown (what is exposed, which frameworks use the GPU on each platform, and the underlying risk).
 
 ---
 

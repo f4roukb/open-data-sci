@@ -31,7 +31,7 @@ _BUILTIN_REFERENCES: dict[str, set[str]] = {
         "connecting_concepts",
     },
     "deep-learning": {
-        "library_stack", "when_to_use", "sklearn_mlp", "jax_fundamentals", "flax_nnx",
+        "library_stack", "when_to_use", "sklearn_mlp", "pytorch", "npu_inference", "jax_fundamentals", "flax_nnx",
         "optax", "training_loop", "architecture_selection", "regularisation_overfitting",
         "hyperparameter_tuning", "evaluation",
     },
@@ -313,6 +313,15 @@ class TestAutoMLSkill:
         text = (BUILTIN_SKILLS_DIRECTORY / "automl" / "SKILL.md").read_text()
         assert "`machine-learning`" in text
         assert "`python-environment`" in text
+
+
+class TestDeepLearningSkill:
+    """The framework depends on the machine's accelerator, so that choice comes first."""
+
+    def test_the_framework_choice_is_in_the_main_file(self) -> None:
+        text = (BUILTIN_SKILLS_DIRECTORY / "deep-learning" / "SKILL.md").read_text()
+        choice = text.split("## Choosing the Framework")[1].split("\n## ")[0]
+        assert "PyTorch, on device `mps`" in choice
 
 
 class TestPythonEnvironmentSkill:

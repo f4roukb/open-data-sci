@@ -100,7 +100,7 @@ class DesktopConfig(_Settings):
                          session; list a domain here to allow it for good.
         deep_learning:   Include the deep-learning frameworks (PyTorch, JAX,
                          ...) in the Python environment, and let sandboxed code
-                         use the machine's GPU.  A large download.
+                         use the machine's GPU/NPU.  A large download.
         database_connections: Name → SQLAlchemy URL of each database the agent
                          may query.  Queries run outside the sandbox; the
                          agent sees only the names.

@@ -8,13 +8,13 @@ runs in plain subprocesses, as the user, through Git Bash
 Accelerator (GPU/NPU) passthrough for deep-learning frameworks is opt-in — see
 the "Accelerator" section below for how it works on Linux and macOS and the
 security tradeoff it logs a warning about. Tested on native Linux and WSL2 with
-an NVIDIA GPU. On Windows, nothing keeps code from the GPU.
+an NVIDIA GPU. On Windows, nothing keeps code from the accelerators.
 
 The module also holds :class:`DesktopIPythonSandbox`, the stateful sandbox:
 one long-lived IPython interpreter (``_ipython_kernel.py``) wrapped by the same
 :class:`DesktopSandboxPolicy` as :class:`DesktopSandbox`. It may write only the
 workspace (``.opendatasci/`` excepted), reaches only the allowed domains, and
-gets the GPU when deep learning is on. Cells and their outputs travel as JSON lines
+gets the GPU/NPU when deep learning is on. Cells and their outputs travel as JSON lines
 over its stdin/stdout, which work through the sandbox on Linux and macOS,
 unlike Jupyter's ZMQ sockets.
 """
@@ -291,6 +291,11 @@ _ENV_PASSTHROUGH: tuple[str, ...] = (
 # exposes the kernel's GPU driver. Metal's shader caches stay read-only: every
 # app of the user shares them, so code could tamper with what others run.
 #
+# Core ML needs three more to run a model on the Neural Engine, the ones
+# Chromium gives its own Core ML process: opening the engine's driver (the
+# second class is for chips with several engines), reaching its service, and
+# letting that service read the compiled model, which is in the temp folder.
+#
 # Detection lives in ``opendatasci._utils`` (pure, reusable); the
 # bwrap-specific injection and its one-time warning stay here. The warning
 # flag is module-scoped so it fires once per process, not once per sandbox
@@ -315,22 +320,36 @@ _METAL_RULES = """
 (allow iokit-open (iokit-user-client-class "AGXDeviceUserClient"))
 (allow mach-lookup (global-name "com.apple.MTLCompilerService"))"""
 
+_NEURAL_ENGINE_RULES = """
+(allow iokit-open (iokit-user-client-class "H11ANEInDirectPathClient"))
+(allow iokit-open (iokit-user-client-class "H1xANELoadBalancerDirectPathClient"))
+(allow mach-lookup (global-name "com.apple.appleneuralengine"))
+(allow file-issue-extension (require-all (extension-class "com.apple.app-sandbox.read") (subpath {temp_dir})))"""
 
-def _expose_accelerators(wrapped_command: str, operating_system: OperatingSystem | None) -> str:
-    """*wrapped_command* with access to this machine's GPU/NPU."""
+
+def _expose_accelerators(
+    wrapped_command: str, operating_system: OperatingSystem | None, temp_dir: Path
+) -> str:
+    """*wrapped_command*, whose temp folder is *temp_dir*, with access to this
+    machine's GPU/NPU."""
     if operating_system is OperatingSystem.MACOS:
-        return _allow_metal(wrapped_command)
+        return _allow_apple_accelerators(wrapped_command, temp_dir)
     return _inject_accelerator_devices(wrapped_command)
 
 
-def _allow_metal(wrapped_command: str) -> str:
-    """Let a wrapped sandbox-exec command use the Mac's GPU, through Metal."""
+def _allow_apple_accelerators(wrapped_command: str, temp_dir: Path) -> str:
+    """Let a wrapped sandbox-exec command use the Mac's GPU, through Metal, and
+    its Neural Engine, through Core ML."""
     if _PROFILE_MARKER not in wrapped_command:
-        logger.warning("No GPU access: the sandbox profile is not the expected one")
+        logger.warning("No GPU/NPU access: the sandbox profile is not the expected one")
         return wrapped_command
-    _warn_accelerators_exposed("the Mac's GPU")
-    # The profile is in single quotes, which the rules don't contain.
-    return wrapped_command.replace(_PROFILE_MARKER, _PROFILE_MARKER + _METAL_RULES, 1)
+    _warn_accelerators_exposed("the Mac's GPU and Neural Engine")
+    # The profile matches paths with symlinks resolved, as in /var -> /private/var.
+    path = json.dumps(str(temp_dir.resolve()), ensure_ascii=False)
+    rules = _METAL_RULES + _NEURAL_ENGINE_RULES.format(temp_dir=path)
+    # The profile is in single quotes: write the path's own as shlex.quote does.
+    rules = rules.replace("'", "'\"'\"'")
+    return wrapped_command.replace(_PROFILE_MARKER, _PROFILE_MARKER + rules, 1)
 
 
 def _warn_accelerators_exposed(what: str) -> None:
@@ -631,7 +650,7 @@ class DesktopSandboxPolicy:
         wrapped: str = await SandboxManager.wrap_with_sandbox(command, custom_config=self.config())
         if not self.expose_accelerators:
             return wrapped
-        return _expose_accelerators(wrapped, self.operating_system)
+        return _expose_accelerators(wrapped, self.operating_system, self.session_dir)
 
     async def spawn(self, wrapped: str, **kwargs: Any) -> asyncio.subprocess.Process:
         """Start *wrapped*, a shell command from :meth:`wrap`, in a process group

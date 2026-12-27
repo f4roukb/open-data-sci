@@ -9,6 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 
 - Deep learning on more GPUs: PyTorch uses Apple Silicon GPUs from inside the sandbox on macOS, and JAX uses NVIDIA GPUs on Linux and WSL2 (it ran on CPU). An environment built before this needs recreating for JAX.
+- NPUs: with deep learning on, the agent can run trained models on Apple's Neural Engine (ONNX Runtime) and Intel NPUs (OpenVINO), libraries it installs when needed. Not yet tested on a real NPU.
+- The `deep-learning` skill picks the framework for the machine's GPU, and covers PyTorch (Macs included) and running models on an NPU.
 - `OpenDataSciConfig.mode` (`desktop`, the default, or `cloud`) and `OpenDataSciConfig.operating_system` (an `OperatingSystem`, `None` in cloud mode).
 - Windows support, **without a sandbox**: the agent's code runs as you, through Git Bash. Use WSL2 to run it in the sandbox ([details](libs/open-data-sci/docs/getting-started.md#windows)).
 - Claude Opus 5.6 and Sonnet 5.6 on Anthropic and AWS Bedrock. `/config` and the startup wizard offer them, Opus 5.5 and Sonnet 5.5 along with the defaults. Opus 5.6 requires 30-day data retention: under zero data retention, use `claude-opus-5-5`.
