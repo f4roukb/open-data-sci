@@ -63,8 +63,9 @@ class ProviderSpec:
     default_secondary_model: str
     # The package extra that installs its client; ``None`` if the package has it.
     extra: str | None
-    # "module:function" called with the config and ``secondary``. Imported when the
-    # provider is used, as its client may not be installed.
+    # "module:function" called with the model's name, ``secondary`` and the config's
+    # ``required_fields``, by name. Imported when the provider is used, as its client
+    # may not be installed.
     constructor: str
     # "module:function" marking the system prompt for caching, for providers that
     # don't cache prompt prefixes by themselves.

@@ -1,6 +1,8 @@
 ---
 name: github-com
 description: 'Curated usage patterns for working with GitHub without a browser — `git clone` in `execute` for a repository''s code, and GitHub''s REST API (`https://api.github.com/...`, read with `fetch_url`) for everything else: a repo''s vitals, single files, releases, issues, pull requests and search. Load a reference here before scraping GitHub''s pages, which carry nothing the API doesn''t. These skills teach which endpoint or command to reach for and why; GitHub''s REST API reference is the authority on exact parameters and fields.'
+metadata:
+  app-modes: desktop
 ---
 # github.com Skill
 

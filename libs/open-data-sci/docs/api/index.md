@@ -47,7 +47,7 @@ Some need an [extra](../getting-started.md#extras): `create_desktop_agent` and t
 | `opendatasci.communication` | `AgentInfo`, `AgentType`, `BaseCrossSessionCommunicationManager`, `InterAgentMessage`, `new_agent_id` |
 | `opendatasci.communication.desktop` | `DesktopCrossSessionCommunicationManager`, `agent_messaging_dir` |
 | `opendatasci.computer_use` | `App`, `AppNotFoundError`, `BaseComputerUseManager`, `ComputerUseError`, `LinuxComputerUseManager`, `MacOSComputerUseManager`, `Window`, `choose_app`, `create_computer_use_manager` |
-| `opendatasci.configs` | `DesktopConfig`, `OpenDataSciConfig`, `OpenDataSciMode` |
+| `opendatasci.configs` | `DesktopConfig`, `OpenDataSciConfig`, `OpenDataSciMode`, `OperatingSystem` |
 | `opendatasci.context` | `BaseContextStore` |
 | `opendatasci.context.aws` | `DynamoDBContextStore`, `create_table` |
 | `opendatasci.context.desktop` | `DesktopContextStore` |

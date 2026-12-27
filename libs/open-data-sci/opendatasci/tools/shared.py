@@ -1,12 +1,13 @@
 """The tools the main agent and its workers both have."""
 
+from collections.abc import Mapping
 from pathlib import Path
 
 from langchain_core.tools import BaseTool
+from pydantic import SecretStr
 
 from opendatasci._utils.fs_utils import TOOL_RESULTS_DIR
 from opendatasci._utils.pydantic_utils import reveal
-from opendatasci.configs import OpenDataSciConfig
 from opendatasci.human_inputs.human_approval import BaseHumanApprovalManager
 from opendatasci.sandbox.base import BaseStatelessSandbox
 from opendatasci.skills.base import BaseSkillStore
@@ -26,7 +27,7 @@ def create_shared_tools(
     skill_store: BaseSkillStore,
     tool_outputs: ToolOutputQueue,
     session_temp_dir: Path | None,
-    datasci_config: OpenDataSciConfig,
+    fetch_url_credentials: Mapping[str, SecretStr],
     *,
     agent_messaging: bool,
     list_packages: bool,
@@ -69,7 +70,5 @@ def create_shared_tools(
         tools.extend(create_workspace_tools(directory))
         tools.append(GrepTool(workspace_path=directory))
     if results_dir is not None:
-        tools.extend(
-            create_web_tools(results_dir, credentials=reveal(datasci_config.fetch_url_credentials))
-        )
+        tools.extend(create_web_tools(results_dir, credentials=reveal(fetch_url_credentials)))
     return tools

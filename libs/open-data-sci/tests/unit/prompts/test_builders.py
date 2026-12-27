@@ -9,8 +9,8 @@ selection and provider caching markers.
 import pytest
 from langchain_core.messages import SystemMessage
 
-from opendatasci.configs import OpenDataSciConfig
 from opendatasci.entities.modes import AgentMode
+from opendatasci.entities.providers import Provider
 from opendatasci.prompts.builders import SystemContextBuilder, modes_prompt
 from opendatasci.prompts.prompt_templates import MAIN_SYSTEM_PROMPT, PLAN_MODE_SYSTEM_PROMPT
 from opendatasci.tools.modes import DEFAULT_MODES, MODE_SPECS, ModeSpec
@@ -27,8 +27,9 @@ def _build(
     agent_messaging: bool = False,
 ) -> list[SystemMessage]:
     """The prompt of an agent in *mode*, which has *extra_modes* besides the default ones."""
-    config = OpenDataSciConfig(provider=provider)  # type: ignore[arg-type]
-    builder = SystemContextBuilder(config, _specs(*extra_modes), agent_messaging=agent_messaging)
+    builder = SystemContextBuilder(
+        "Sai", Provider(provider), _specs(*extra_modes), agent_messaging=agent_messaging
+    )
     return builder.build(MODE_SPECS[mode])
 
 

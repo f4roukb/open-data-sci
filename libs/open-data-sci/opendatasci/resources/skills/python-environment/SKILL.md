@@ -2,7 +2,7 @@
 name: python-environment
 description: 'How the Python environment behind code execution works and how to extend it: code runs in one shared environment whose packages it cannot install itself, so packages beyond the preinstalled core stack are added up front with install_from_pypi (only trusted packages are allowed). Sections, one per area — AutoML, cloud services, data science core, visualisation, database connectivity, deep learning, explainability, finance, graphs, machine learning, time series — list each installable library with when to use it, its package and import names, its documentation and its popular extras. Load before importing anything that may not be installed, when choosing a library for a task, or when setting up experiment tracking.'
 metadata:
-  opendatasci-modes: desktop
+  app-modes: desktop
 ---
 # Python Environment Skill
 
@@ -12,7 +12,7 @@ How the Python environment behind code execution works and how to extend it: cod
 
 - file: references/automl.md
 
-FLAML and mljar-supervised for automatic model and hyperparameter search on tabular data, and statsforecast for automatic forecasting models; load before installing an AutoML library, since FLAML must be installed without its `automl` extra. For when and how to run a search, see the `automl` skill.
+FLAML and mljar-supervised for automatic model and hyperparameter search on tabular data, and statsforecast for automatic forecasting models; load before installing an AutoML library, since FLAML must be installed without its `automl` extra. For when and how to run a search, see the `machine-learning` skill's automated search and forecasting references.
 
 ## Cloud Services (AWS)
 

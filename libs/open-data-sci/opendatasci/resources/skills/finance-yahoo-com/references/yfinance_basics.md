@@ -1,9 +1,22 @@
 # finance.yahoo.com — Pulling Data with `yfinance`
 
-- `yfinance` (optional — install it with `install_from_pypi` first, if the `python-environment` skill is available; it also needs to reach Yahoo Finance, which code can on the desktop) is the interface to use, not `finance.yahoo.com`'s pages directly — it wraps Yahoo Finance's unofficial, undocumented API so callers don't have to
-- `yf.Ticker("AAPL").history(period="1y")` (or `start=`/`end=` for an exact range) gets one symbol's price history; prices are split/dividend-adjusted by default (`auto_adjust=True`), which is almost always what's wanted for return calculations — set it `False` explicitly if raw unadjusted closes are actually needed
-- `yf.download(["AAPL", "MSFT", "GOOG"], period="1y")` fetches multiple tickers in one batched call — prefer this over looping individual `Ticker.history()` calls, which is slower and more likely to hit rate limits
-- `Ticker.info` (a dict of company/market metadata) is inconsistent in coverage across tickers and drifts over time — treat any given key's presence as best-effort, and check for its existence rather than assuming every ticker has the same fields populated
-- `Ticker.financials` / `.balance_sheet` / `.cashflow` (and their `.quarterly_*` counterparts) give fundamental statements; `Ticker.dividends` / `.splits` give corporate-action history — these are the right calls for fundamentals rather than trying to parse them out of `.info`
-- Because this is an unofficial API, expect occasional empty results, missing fields, or throttling under heavy use — validate that a returned DataFrame isn't empty before proceeding, and avoid tight request loops without spacing them out
-- A wrong or delisted ticker symbol often fails silently (empty DataFrame) rather than raising — confirm a guessed symbol resolves to the intended company (e.g. via `Ticker.info.get("longName")`) before trusting downstream results built on it
+**Fetching**
+- `yfinance` is the interface to use, not `finance.yahoo.com`'s pages directly; install it with `install_from_pypi` first. It wraps an unofficial, undocumented API that changes, so prefer a recent version, and check its documentation (https://ranaroussi.github.io/yfinance/) when a call fails
+- `yf.Search("Apple").quotes` finds symbols from a name; confirm the company, exchange and currency, since the same company trades under several symbols
+- `yf.Ticker("AAPL").history(period="1y")` (or `start=`/`end=`, the end date not included) gets one symbol's prices, dividends and splits
+- `yf.download(["AAPL", "MSFT"], period="1y")` fetches several symbols in one call, which is faster and less likely to be throttled than a loop. Its columns have two levels, `(field, symbol)`, even for one symbol: `data["Close"]` gives one column per symbol, and `multi_level_index=False` flattens a single one
+- Daily data goes back decades; intraday intervals (`interval="1h"`, `"5m"`, `"1m"`) only cover a recent window, shorter for finer ones
+- `Ticker.income_stmt`, `.balance_sheet`, `.cashflow` (and their `.quarterly_*` counterparts) give fundamental statements for the last few periods only; `Ticker.dividends` / `.splits` give corporate actions
+- `Ticker.info` is a snapshot of today with uneven coverage: read keys with `.get`, and never use it as if it were historical
+
+**What the numbers mean**
+- Prices are adjusted for splits and dividends by default (`auto_adjust=True`), which suits return calculations; use `auto_adjust=False` for the prices actually quoted, with the adjusted ones in `Adj Close`
+- Adjusted history changes with every new dividend or split, so the same request gives different values later: save the data used, with its date
+- Statement columns are dated by the end of the period, not by publication weeks later; treating them as known on that date is look-ahead bias
+- Delisted companies are mostly missing, so a study of today's symbols only sees survivors
+- Currencies differ by exchange, and some prices are in hundredths (London's in pence); markets have different holidays and time zones, so align them deliberately rather than filling gaps by default
+
+**Checking**
+- A wrong or delisted symbol returns an empty table rather than an error: check for empty results, then dates, missing days and implausible jumps before computing anything; `repair=True` corrects some known price errors
+- When throttled, wait and fetch less; save what was fetched to the workspace instead of asking again
+- Prices can be delayed and are not guaranteed; for decisions with money at stake, say so and suggest confirming with an official source. Yahoo's terms restrict the data to personal use

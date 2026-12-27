@@ -10,7 +10,7 @@ LOCK_DIR = Path(__file__).parent / "locks"
 
 
 def _read_requirements(name: str) -> tuple[str, ...]:
-    lines = (line.strip() for line in (LOCK_DIR / name).read_text().splitlines())
+    lines = (line.strip() for line in (LOCK_DIR / name).read_text(encoding="utf-8").splitlines())
     return tuple(line for line in lines if line and not line.startswith("#"))
 
 
@@ -39,7 +39,7 @@ _ON_DEMAND_PACKAGES: tuple[str, ...] = (
     "yfinance",
     "interpret",
     "pyarrow",
-    # AutoML: searches over models and their settings (see the automl skill).
+    # AutoML: searches over models and their settings (see the machine-learning skill).
     "flaml",
     "mljar-supervised",
     "statsforecast",
@@ -59,6 +59,15 @@ _ON_DEMAND_PACKAGES: tuple[str, ...] = (
     "sagemaker",
 )
 
+# Installed on demand too, but only when ``deep_learning`` is enabled, without
+# which the sandbox doesn't open the NPU: what runs a trained model on one.
+_NPU_PACKAGES: tuple[str, ...] = (
+    "onnxruntime",  # Apple's Neural Engine, through Core ML
+    "onnx",
+    "onnxscript",  # with onnx, what PyTorch needs to export a model to ONNX
+    "openvino",  # Intel NPUs
+)
+
 
 def _names(requirements: Sequence[str]) -> frozenset[str]:
     return frozenset(canonicalize_name(Requirement(spec).name) for spec in requirements)
@@ -67,15 +76,15 @@ def _names(requirements: Sequence[str]) -> frozenset[str]:
 DEEP_LEARNING_PACKAGES: frozenset[str] = _names(DEEP_LEARNING_REQUIREMENTS)
 
 TRUSTED_PACKAGES: frozenset[str] = _names(
-    (*BASE_REQUIREMENTS, *DEEP_LEARNING_REQUIREMENTS, *_ON_DEMAND_PACKAGES)
+    (*BASE_REQUIREMENTS, *DEEP_LEARNING_REQUIREMENTS, *_ON_DEMAND_PACKAGES, *_NPU_PACKAGES)
 )
 
 
 def trusted_packages(*, deep_learning: bool) -> frozenset[str]:
-    """Names the agent may install; the deep-learning frameworks only when *deep_learning*."""
+    """Names the agent may install; deep-learning and NPU ones only when *deep_learning*."""
     if deep_learning:
         return TRUSTED_PACKAGES
-    return TRUSTED_PACKAGES - DEEP_LEARNING_PACKAGES
+    return TRUSTED_PACKAGES - DEEP_LEARNING_PACKAGES - _names(_NPU_PACKAGES)
 
 
 class UntrustedRequirementError(ValueError):

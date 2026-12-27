@@ -13,6 +13,7 @@ from uuid import UUID
 
 from annotated_types import MaxLen, MinLen
 from langchain_core.callbacks.manager import adispatch_custom_event
+from langchain_core.language_models import BaseChatModel
 from langchain_core.runnables.config import RunnableConfig, ensure_config
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel, Field
@@ -115,6 +116,8 @@ Args:
 
     workspace: BaseWorkspace
     datasci_config: OpenDataSciConfig
+    # The model workers run on.
+    llm: BaseChatModel
     sandbox_factory: BaseStatelessSandboxFactory
     skill_store: BaseSkillStore
     background_task_manager: BaseBackgroundTaskManager
@@ -203,7 +206,7 @@ Args:
                     self.skill_store,
                     tool_outputs,
                     self.session_temp_dir,
-                    self.datasci_config,
+                    self.datasci_config.fetch_url_credentials,
                     agent_messaging=self.cross_session_manager is not None,
                     list_packages=True,
                 ),
@@ -212,7 +215,9 @@ Args:
 
             agent = WorkerAgent(
                 tools=tools,
-                config=self.datasci_config,
+                llm=self.llm,
+                provider=self.datasci_config.provider,
+                disabled_tools=self.datasci_config.disabled_tools,
                 # With messaging, the worker is an agent others can list and message.
                 cross_session_manager=self.cross_session_manager,
                 agent_id=worker_id,
@@ -319,6 +324,7 @@ Args:
 def create_task_tools(
     workspace: BaseWorkspace,
     datasci_config: OpenDataSciConfig,
+    llm: BaseChatModel,
     sandbox_factory: BaseStatelessSandboxFactory,
     background_task_manager: BaseBackgroundTaskManager,
     skill_store: BaseSkillStore,
@@ -336,7 +342,9 @@ def create_task_tools(
 
     Args:
         workspace:       Workspace the workers operate on.
-        datasci_config:  LLM configuration forwarded to each worker.
+        datasci_config:  Its worker timeout, disabled tools, provider and
+                         ``fetch_url`` credentials apply to the workers.
+        llm:             Model the workers run on, of the config's provider.
         sandbox_factory: Factory used to create an isolated sandbox for each worker.
         background_task_manager:    Shared task manager used to submit and track background
                          (``run_mode="background"``) task runs. Callers should share
@@ -356,6 +364,7 @@ def create_task_tools(
         TaskTool(
             workspace=workspace,
             datasci_config=datasci_config,
+            llm=llm,
             sandbox_factory=sandbox_factory,
             skill_store=skill_store,
             background_task_manager=background_task_manager,

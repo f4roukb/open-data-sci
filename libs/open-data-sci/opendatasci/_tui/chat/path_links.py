@@ -10,7 +10,6 @@ Textual's Markdown hands clicked links to ``App.open_url``, which reveals
 ``file:`` links with ``reveal_in_file_manager``.
 """
 
-import platform
 import re
 import subprocess
 from collections.abc import Callable
@@ -19,6 +18,8 @@ from pathlib import Path
 from markdown_it import MarkdownIt
 from markdown_it.rules_core import StateCore
 from markdown_it.token import Token
+
+from opendatasci.entities.operating_systems import OperatingSystem
 
 # A path in prose has a separator or a file extension. Segments don't end in
 # a dot, so a sentence's full stop isn't taken as part of the path.
@@ -105,17 +106,16 @@ def path_link_parser(root: Path) -> Callable[[], MarkdownIt]:
     return factory
 
 
-def reveal_in_file_manager(path: Path) -> None:
+def reveal_in_file_manager(path: Path, operating_system: OperatingSystem | None) -> None:
     """Show *path* in the file manager: a folder opened, a file selected in its folder.
 
     Raises:
         OSError: When no file manager could be started.
     """
-    system = platform.system()
-    if system == "Darwin":
+    if operating_system is OperatingSystem.MACOS:
         # ``open`` on a folder would launch it if it's an app bundle; ask for Finder.
         argv = ["open", "-a", "Finder", str(path)] if path.is_dir() else ["open", "-R", str(path)]
-    elif system == "Windows":
+    elif operating_system is OperatingSystem.WINDOWS:
         argv = ["explorer", str(path)] if path.is_dir() else ["explorer", f"/select,{path}"]
     elif path.is_dir():
         argv = ["xdg-open", str(path)]

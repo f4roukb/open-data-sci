@@ -188,12 +188,14 @@ async def _build_entered_service(
     sandbox: BaseStatelessSandbox,
     path: str,
     config: OpenDataSciConfig,
+    worker_llm: Any = None,
 ) -> tuple[OpenDataSciTuiService, Agent]:
     """Build a real ``Agent`` driven by *llm* and wrap it in the TUI service.
 
     The agent's external boundaries are mocked: ``create_model`` returns *llm*,
     ``create_secondary_model`` returns ``None`` (no summarizer), ``with_retry``
-    is identity, and the command-approval model is a stub.  Tools are built explicitly
+    is identity, and the command-approval model is a stub.  Workers run on
+    *worker_llm* (one that answers nothing when omitted).  Tools are built explicitly
     (with a sandbox factory, context store, and session id) so worker spawning
     and plan-mode persistence work end-to-end.
     """
@@ -208,24 +210,20 @@ async def _build_entered_service(
     coding_llm = MagicMock()
     coding_llm.with_structured_output = MagicMock(return_value=AsyncMock())
 
-    with (
-        patch(
-            "opendatasci.human_inputs.human_approval.create_secondary_model",
-            return_value=coding_llm,
-        ),
-    ):
-        tool_outputs = ToolOutputQueue()
-        tools = create_agent_tools(
-            workspace,
-            sandbox,
-            context_store,
-            sandbox_factory=factory,
-            skill_store=skill_store,
-            background_task_manager=task_manager,
-            tool_outputs=tool_outputs,
-            session_temp_dir=session_temp_dir(session_id),
-            datasci_config=config,
-        )
+    tool_outputs = ToolOutputQueue()
+    tools = create_agent_tools(
+        workspace,
+        sandbox,
+        context_store,
+        sandbox_factory=factory,
+        skill_store=skill_store,
+        background_task_manager=task_manager,
+        tool_outputs=tool_outputs,
+        session_temp_dir=session_temp_dir(session_id),
+        llm=worker_llm or _ScriptedChatModel(messages=iter([])),
+        secondary_llm=coding_llm,
+        datasci_config=config,
+    )
 
     with (
         patch("opendatasci.agents.agents.create_model", return_value=llm),
@@ -274,9 +272,16 @@ async def make_scripted_service(mock_sandbox, datasci_config):
     """
     agents: list[Agent] = []
 
-    async def _build(scripted_messages: Iterable[AIMessage], path: str) -> OpenDataSciTuiService:
+    async def _build(
+        scripted_messages: Iterable[AIMessage],
+        path: str,
+        worker_messages: Iterable[AIMessage] = (),
+    ) -> OpenDataSciTuiService:
         llm = _ScriptedChatModel(messages=iter(list(scripted_messages)))
-        service, agent = await _build_entered_service(llm, mock_sandbox, path, datasci_config)
+        worker_llm = _ScriptedChatModel(messages=iter(list(worker_messages)))
+        service, agent = await _build_entered_service(
+            llm, mock_sandbox, path, datasci_config, worker_llm
+        )
         agents.append(agent)
         return service
 
@@ -290,7 +295,9 @@ async def make_scripted_service(mock_sandbox, datasci_config):
 async def loaded_scripted_service(make_scripted_service, data_file):
     """Factory returning a *loaded* TUI service driven by scripted AIMessages."""
 
-    async def _load(scripted_messages: Iterable[AIMessage]) -> OpenDataSciTuiService:
-        return await make_scripted_service(scripted_messages, str(data_file))
+    async def _load(
+        scripted_messages: Iterable[AIMessage], worker_messages: Iterable[AIMessage] = ()
+    ) -> OpenDataSciTuiService:
+        return await make_scripted_service(scripted_messages, str(data_file), worker_messages)
 
     return _load

@@ -11,7 +11,8 @@ which pass through the sandbox where Jupyter's ZMQ sockets can't:
 
 Cells run on the main thread; a reader thread takes requests, so an interrupt
 can arrive while a cell runs. Output written straight to file descriptor 1
-(C extensions, child processes) goes to stderr, never into the replies.
+(C extensions, child processes) goes to stderr, never into the replies, and
+cells find file descriptor 0 empty rather than reading the requests.
 """
 
 import importlib.util
@@ -37,6 +38,13 @@ def _append_stream(name: str, text: str) -> None:
         last["text"] += text
     else:
         _outputs.append({"output_type": "stream", "name": name, "text": text})
+
+
+def _interrupt_main_thread() -> None:
+    if sys.platform == "win32":
+        signal.raise_signal(signal.SIGINT)  # its handler runs on the main thread
+    elif (main_thread := threading.main_thread().ident) is not None:
+        signal.pthread_kill(main_thread, signal.SIGINT)
 
 
 class _Stream:
@@ -116,6 +124,12 @@ class _Shell(InteractiveShell):
 def main() -> None:
     replies = os.fdopen(os.dup(1), "w", encoding="utf-8")
     os.dup2(2, 1)
+    # Besides keeping cells off the requests: on Windows, loading some libraries
+    # (NumPy among them) hangs while another thread waits on file descriptor 0.
+    incoming = os.fdopen(os.dup(0), encoding="utf-8")
+    empty = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(empty, 0)
+    os.close(empty)
     sys.path.insert(0, "")  # like Jupyter: the workspace's own modules are importable
 
     shell = _Shell.instance(
@@ -126,14 +140,13 @@ def main() -> None:
 
     requests: queue.Queue[dict[str, Any] | None] = queue.Queue()
     running = threading.Lock()
-    main_thread = threading.main_thread().ident
 
     def read_requests() -> None:
-        for line in sys.stdin:
+        for line in incoming:
             request = json.loads(line)
             if request.get("interrupt"):
-                if running.locked() and main_thread is not None:
-                    signal.pthread_kill(main_thread, signal.SIGINT)
+                if running.locked():
+                    _interrupt_main_thread()
             else:
                 requests.put(request)
         requests.put(None)  # stdin closed: the host is done with this kernel

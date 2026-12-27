@@ -19,6 +19,7 @@ from textual.widgets import ProgressBar
 
 import opendatasci._tui.screens.setup_screen as setup_screen_module
 from opendatasci._tui.screens.setup_screen import SetupScreen
+from opendatasci.entities.operating_systems import OperatingSystem
 from opendatasci.python_env.base import BasePythonEnv, PythonEnvSetupError
 from opendatasci.sandbox.desktop import SystemDependencyStatus
 from tests.component.test_startup_wizard_screen import Host, option_ids, static_text
@@ -79,7 +80,7 @@ class System:
         self.fail_install = False
         self.installs: list[list[str]] = []
 
-    def status(self) -> SystemDependencyStatus:
+    def status(self, operating_system: OperatingSystem) -> SystemDependencyStatus:
         return SystemDependencyStatus(
             satisfied=self.installed,
             platform="linux",
@@ -88,7 +89,7 @@ class System:
             manual_install_hint="sudo apt-get install -y socat",
         )
 
-    def missing_clipboard_package(self) -> str | None:
+    def missing_clipboard_package(self, operating_system: OperatingSystem) -> str | None:
         return None if self.clipboard_installed else "wl-clipboard"
 
     def clipboard_install_command(self, packages: list[str]) -> list[str] | None:
@@ -139,6 +140,7 @@ class Harness:
         self.screen = SetupScreen(
             install_system_packages=install_system_packages,
             clipboard_package=clipboard_package,
+            operating_system=OperatingSystem.LINUX,
             python_env=python_env,
             on_done=self._done,
             on_back=self._back,

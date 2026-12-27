@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 import nbformat
 import pytest
 
+from opendatasci.configs import OpenDataSciConfig
 from opendatasci.notebooks.base import CellChangedError
 from opendatasci.notebooks.desktop import DesktopIPythonNotebookManager
 from opendatasci.python_env.base import BasePythonEnv
@@ -46,7 +47,7 @@ class FakeKernel(BaseStatefulSandbox):
 
 class FakeKernels(DesktopIPythonNotebookManager):
     def __init__(self, workspace: Path) -> None:
-        super().__init__(workspace)
+        super().__init__(workspace, operating_system=OpenDataSciConfig().operating_system)
         self.kernels: dict[str, FakeKernel] = {}
 
     async def _new_kernel(self, name: str) -> BaseStatefulSandbox:
@@ -301,7 +302,9 @@ class TestRunning:
 
 
 async def test_the_desktop_kernels_run_in_the_workspace(tmp_path: Path) -> None:
-    manager = DesktopIPythonNotebookManager(tmp_path, timeout=9)
+    manager = DesktopIPythonNotebookManager(
+        tmp_path, timeout=9, operating_system=OpenDataSciConfig().operating_system
+    )
     kernel = await manager._new_kernel("a.ipynb")
     assert kernel._policy.workspace_path == tmp_path  # type: ignore[attr-defined]
     assert kernel._timeout == 9  # type: ignore[attr-defined]
@@ -312,7 +315,9 @@ async def test_the_kernels_use_the_agents_environment(tmp_path: Path) -> None:
     env = MagicMock(spec=BasePythonEnv)
     env.is_ready = AsyncMock(return_value=True)
     env.python_executable = tmp_path / "bin" / "python"
-    kernel = await DesktopIPythonNotebookManager(tmp_path, python_env=env)._new_kernel("a.ipynb")
+    kernel = await DesktopIPythonNotebookManager(
+        tmp_path, python_env=env, operating_system=OpenDataSciConfig().operating_system
+    )._new_kernel("a.ipynb")
     assert kernel._policy.python_executable == env.python_executable  # type: ignore[attr-defined]
     kernel._policy.remove()  # type: ignore[attr-defined]
 
@@ -321,6 +326,8 @@ async def test_the_kernels_use_the_agents_environment(tmp_path: Path) -> None:
 async def test_the_kernels_get_the_gpu_unless_told_not_to(
     tmp_path: Path, kwargs: dict[str, bool], expected: bool
 ) -> None:
-    kernel = await DesktopIPythonNotebookManager(tmp_path, **kwargs)._new_kernel("a.ipynb")
+    kernel = await DesktopIPythonNotebookManager(
+        tmp_path, operating_system=OpenDataSciConfig().operating_system, **kwargs
+    )._new_kernel("a.ipynb")
     assert kernel._policy.gpu_access is expected  # type: ignore[attr-defined]
     kernel._policy.remove()  # type: ignore[attr-defined]

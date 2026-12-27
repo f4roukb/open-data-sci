@@ -30,7 +30,7 @@ class TestCreateDesktopAgent:
 
         with (
             patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x),
-            patch("opendatasci.agents.agents.create_agent_tools", return_value=[]),
+            patch("opendatasci.agents.agents.create_agent_tools", return_value=[]) as create_tools,
             patch("opendatasci.agents.agents.AgentGraphFactory"),
             patch("opendatasci.agents.agents.create_model") as create_primary_mock,
             patch("opendatasci.agents.agents.create_secondary_model") as create_secondary_mock,
@@ -38,12 +38,17 @@ class TestCreateDesktopAgent:
             llm_stub = MagicMock()
             llm_stub.bind_tools.side_effect = lambda _tools: MagicMock()
             create_primary_mock.return_value = llm_stub
-            create_secondary_mock.return_value = llm_stub
 
             async with agent:
                 assert agent._workspace.get_reference() == str(tmp_path.resolve())
                 assert agent._sandbox is sandbox_stub
                 assert isinstance(agent._context_store, DesktopContextStore)
+                # Workers run on the primary model, approvals on the secondary one.
+                assert create_tools.call_args.kwargs["llm"] is llm_stub
+                assert (
+                    create_tools.call_args.kwargs["secondary_llm"]
+                    is create_secondary_mock.return_value
+                )
 
     def test_sandbox_honours_the_code_execution_timeout(self, tmp_path: Path) -> None:
         from opendatasci.agents.agents_factory import create_desktop_agent
@@ -209,10 +214,35 @@ class TestCreateDesktopAgentNetwork:
         assert agent._notebook_manager._allowed_domains == ["data.gov"]
 
 
+class TestCreateDesktopAgentMode:
+    def test_refuses_a_cloud_config(self, tmp_path: Path) -> None:
+        from opendatasci import OpenDataSciConfig
+        from opendatasci.agents.agents_factory import create_desktop_agent
+
+        with pytest.raises(ValueError, match="needs mode 'desktop', not 'cloud'"):
+            create_desktop_agent(str(tmp_path), config=OpenDataSciConfig(mode="cloud"))
+
+
+class TestCreateDesktopAgentOperatingSystem:
+    def test_everything_gets_the_configs(self, tmp_path: Path) -> None:
+        from opendatasci.agents.agents_factory import create_desktop_agent
+        from opendatasci.configs import OpenDataSciConfig, OperatingSystem
+
+        windows = OperatingSystem.WINDOWS
+        with patch.object(OpenDataSciConfig, "operating_system", windows):
+            agent = create_desktop_agent(str(tmp_path))
+
+        assert agent._sandbox_factory._operating_system is windows
+        assert agent._notebook_manager._operating_system is windows
+        assert agent._python_env.python_executable.name == "python.exe"
+        assert agent._computer_use_manager is None
+
+
 class TestCreateDesktopAgentComputerUse:
     def test_uses_this_computer_with_screenshots_in_the_sessions_temp_folder(
         self, tmp_path: Path
     ) -> None:
+        from opendatasci import OpenDataSciConfig
         from opendatasci._utils.fs_utils import SCREENSHOTS_DIR, session_temp_dir
         from opendatasci.agents.agents_factory import create_desktop_agent
 
@@ -222,7 +252,7 @@ class TestCreateDesktopAgentComputerUse:
         ) as create:
             agent = create_desktop_agent(str(tmp_path), session_id="s1")
         own = session_temp_dir("s1")
-        create.assert_called_once_with(own / SCREENSHOTS_DIR)
+        create.assert_called_once_with(own / SCREENSHOTS_DIR, OpenDataSciConfig().operating_system)
         assert agent._notebook_manager._session_temp_dir == own
         assert agent._computer_use_manager is computer
 

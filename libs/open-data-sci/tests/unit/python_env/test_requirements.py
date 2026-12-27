@@ -100,6 +100,13 @@ class TestTrustedPackages:
         with pytest.raises(UntrustedRequirementError):
             validate_requirements(["torch"], trusted_packages(deep_learning=False))
 
+    @pytest.mark.parametrize("name", ["onnxruntime", "onnx", "onnxscript", "openvino"])
+    def test_npu_libraries_come_with_deep_learning_but_not_preinstalled(self, name: str) -> None:
+        # The sandbox opens the NPU only when deep learning is on.
+        assert name in trusted_packages(deep_learning=True)
+        assert name not in trusted_packages(deep_learning=False)
+        assert name not in DEEP_LEARNING_PACKAGES
+
     def test_everything_else_is_trusted_either_way(self) -> None:
         without = trusted_packages(deep_learning=False)
         assert {"mlflow", "scikit-learn", "lightgbm"} <= without
@@ -140,6 +147,12 @@ class TestLockFiles:
     def test_the_deep_learning_lock_pins_both(self) -> None:
         pins = _pins(lock_file(deep_learning=True))
         assert _names_of((*BASE_REQUIREMENTS, *DEEP_LEARNING_REQUIREMENTS)) <= pins.keys()
+
+    def test_jax_gets_cuda_on_linux_only(self) -> None:
+        lines = lock_file(deep_learning=True).read_text().splitlines()
+        cuda = [line for line in lines if line.startswith(("jax-cuda", "nvidia-"))]
+        assert any(line.startswith("jax-cuda13-plugin==") for line in cuda)
+        assert all("sys_platform == 'linux'" in line for line in cuda)
 
     def test_both_locks_pin_the_base_requirements_alike(self) -> None:
         base, deep = _pins(lock_file(deep_learning=False)), _pins(lock_file(deep_learning=True))

@@ -15,7 +15,7 @@ from pydantic import BaseModel
 
 from opendatasci.agents.workers import WorkerAgent
 from opendatasci.communication.desktop import DesktopCrossSessionCommunicationManager
-from opendatasci.configs import OpenDataSciConfig
+from opendatasci.entities.providers import Provider
 from opendatasci.memory.messages import AgentToAgentMessage, SkillMessage
 from opendatasci.skills.base import Skill
 from opendatasci.tools.base import ToolOutputQueue
@@ -47,7 +47,7 @@ def _recording_llm(*replies: AIMessage) -> tuple[MagicMock, list[list[Any]]]:
 
 async def test_starts_with_its_skill_after_the_task() -> None:
     llm, calls = _recording_llm(AIMessage(content="done"))
-    worker = WorkerAgent(tools=[], llm=llm)
+    worker = WorkerAgent(tools=[], llm=llm, provider=Provider.ANTHROPIC)
     skill = Skill(name="s", content="skill body")
     assert await worker.ainvoke("task", "prompt", initial_active_skills=[skill]) == "done"
 
@@ -71,7 +71,7 @@ async def test_a_skill_it_loads_follows_the_step_and_keeps_the_system_prompt() -
         AIMessage(content="", tool_calls=[{"name": "load", "args": {}, "id": "1"}]),
         AIMessage(content="done"),
     )
-    worker = WorkerAgent(tools=[load], llm=llm, tool_outputs=outputs)
+    worker = WorkerAgent(tools=[load], llm=llm, provider=Provider.ANTHROPIC, tool_outputs=outputs)
     assert await worker.ainvoke("task", "prompt") == "done"
 
     assert calls[1][0] == calls[0][0]
@@ -93,7 +93,11 @@ async def test_receives_messages_from_other_agents_between_steps(tmp_path: Path)
         llm = MagicMock()
         llm.bind_tools.return_value.ainvoke = _respond
         worker = WorkerAgent(
-            tools=[_tool("noop")], llm=llm, agent_id="w1", cross_session_manager=main
+            tools=[_tool("noop")],
+            llm=llm,
+            provider=Provider.ANTHROPIC,
+            agent_id="w1",
+            cross_session_manager=main,
         )
         assert await worker.ainvoke("task", "prompt") == "done"
 
@@ -111,7 +115,8 @@ def test_has_no_disabled_tools(tmp_path: Path) -> None:
     WorkerAgent(
         tools=[_tool("execute"), _tool("web_search")],
         llm=llm,
-        config=OpenDataSciConfig(disabled_tools=["web_search", "message_agent"]),
+        provider=Provider.ANTHROPIC,
+        disabled_tools=["web_search", "message_agent"],
         cross_session_manager=DesktopCrossSessionCommunicationManager(tmp_path).for_agent("main"),
     )
     [bound] = llm.bind_tools.call_args.args

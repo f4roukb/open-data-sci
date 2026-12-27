@@ -266,7 +266,7 @@ def build_gpu_access_leaf() -> ConfigLeaf:
         field="gpu_access",
         kind="toggle",
         static_options=[
-            ConfigOption("true", "On", "Sandboxed code can use this machine's GPU (Linux)"),
+            ConfigOption("true", "On", "Sandboxed code can use this machine's GPU (Linux, macOS)"),
             ConfigOption("false", "Off", "Keep the GPU and its driver out of the sandbox"),
         ],
     )

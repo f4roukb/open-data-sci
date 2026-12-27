@@ -17,6 +17,7 @@ from opendatasci._utils.fs_utils import (
     atomic_write,
     opendatasci_temp_dir,
 )
+from opendatasci._utils.process_utils import is_running
 from opendatasci.communication.base import (
     AgentInfo,
     AgentType,
@@ -47,16 +48,6 @@ class _Presence(BaseModel):
     workspace: str
     agent_type: AgentType = AgentType.AGENT
     started_at: datetime
-
-
-def _is_running(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
 
 
 class DesktopCrossSessionCommunicationManager(BaseCrossSessionCommunicationManager):
@@ -184,7 +175,7 @@ class DesktopCrossSessionCommunicationManager(BaseCrossSessionCommunicationManag
                 presence = _Presence.model_validate_json((folder / _PRESENCE_FILE).read_bytes())
             except (OSError, ValueError):
                 continue  # starting up, or not an agent folder
-            if not _is_running(presence.pid):
+            if not is_running(presence.pid):
                 shutil.rmtree(folder, ignore_errors=True)
                 continue
             if presence.workspace != str(self._workspace_path):

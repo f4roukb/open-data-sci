@@ -17,7 +17,7 @@
 Give OpenDataSci your data and a goal. It explores, engineers features, trains and evaluates models, and hands you notebooks, charts and files you can open and check. Use it from your terminal, call it from Python, or deploy it as a multi-tenant service in your AWS account.
 
 - **Your model.** Anthropic, OpenAI, Gemini, Bedrock, Vertex AI, Azure, or a model you host yourself.
-- **Your infrastructure.** Linux, macOS or AWS, under the MIT license.
+- **Your infrastructure.** Linux, macOS, Windows or AWS, under the MIT license.
 - **Made for data work.** Live notebooks, dataset profiles, database queries and a ready-made Python environment.
 
 One instruction and no further guidance took it to the **top 30% of 3,000+ teams** in a live Kaggle competition ([details](#benchmark)).
@@ -60,7 +60,7 @@ General coding agents can write a pandas script. OpenDataSci is built around wha
 | **Work in notebooks** | Runs cells one by one in a live, sandboxed kernel and saves a standard `.ipynb` with its outputs. If you edit the notebook meanwhile, your changes are kept |
 | **Stop re-explaining your data** | Saves a profile and notes for each dataset as Markdown files in your workspace, and reads them in later sessions |
 | **Query a database without sharing its password** | The agent sees connection names, never URLs or passwords. Results are saved as Parquet, ready to analyse |
-| **Limit what generated code can reach** | Commands and notebook cells run in a sandbox that blocks writes outside your workspace (apart from temporary files and caches) and sites you haven't allowed. They can still change or delete files in the workspace, so [keep a copy of your data](https://opendatasci.readthedocs.io/en/latest/getting-started/#what-the-sandbox-does-not-protect) |
+| **Limit what generated code can reach** | Commands and notebook cells run in a sandbox that blocks writes outside your workspace (apart from temporary files and caches) and sites you haven't allowed. Not on Windows, where [code isn't sandboxed](https://opendatasci.readthedocs.io/en/latest/getting-started/#windows) unless you use WSL2. They can still change or delete files in the workspace, so [keep a copy of your data](https://opendatasci.readthedocs.io/en/latest/getting-started/#what-the-sandbox-does-not-protect) |
 | **Build it into your product** | An async Python SDK, A2A routes for your own web app, and AWS backends that keep tenants apart |
 
 ---

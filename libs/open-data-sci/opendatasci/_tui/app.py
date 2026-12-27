@@ -134,6 +134,7 @@ class OpenDataSciApp(App[None]):
     ) -> None:
         super().__init__()
         self._initial_datasci_config = datasci_config
+        self._operating_system = datasci_config.operating_system
         # Builds the Python environment for a deep-learning choice. ``None``: the
         # app does not manage one (e.g. the sandbox brings its own interpreter).
         self._create_python_env = create_python_env
@@ -189,13 +190,13 @@ class OpenDataSciApp(App[None]):
         """Work out what the setup has to ask and do."""
         config = self._initial_datasci_config
         self._secrets = load_secrets()
-        self._dependency_status = get_system_dependency_status()
+        self._dependency_status = get_system_dependency_status(self._operating_system)
         self._install_packages = (
             self._dependency_status.supported and not self._dependency_status.satisfied
         )
         # Installed along with the rest of the setup, but no reason by itself to
         # set up: without it, only copy and paste may not work.
-        self._clipboard_package = system_clipboard.missing_package()
+        self._clipboard_package = system_clipboard.missing_package(self._operating_system)
         self._build_python_env = (
             self._create_python_env is not None
             and not await self._create_python_env(config.desktop.deep_learning).is_ready()
@@ -326,6 +327,7 @@ class OpenDataSciApp(App[None]):
             SetupScreen(
                 install_system_packages=self._install_packages,
                 clipboard_package=self._clipboard_package,
+                operating_system=self._operating_system,
                 python_env=python_env,
                 on_done=lambda: self._finish_setup(staged),
                 on_back=lambda: self._back_to_wizard(staged),
@@ -400,7 +402,7 @@ class OpenDataSciApp(App[None]):
     @work(thread=True, exit_on_error=False)
     def _reveal(self, path: Path) -> None:
         try:
-            reveal_in_file_manager(path)
+            reveal_in_file_manager(path, self._operating_system)
         except OSError as exc:
             self.call_from_thread(
                 self.notify, f"Couldn't open the file manager: {exc}", severity="error"
@@ -471,9 +473,9 @@ class OpenDataSciApp(App[None]):
         """Copy through the terminal and through the desktop's clipboard tool too,
         since some terminals (GNOME's, built on VTE) ignore the terminal's way."""
         super().copy_to_clipboard(text)
-        if system_clipboard.copy(text):
+        if system_clipboard.copy(text, self._operating_system):
             self.notify("Copied", timeout=2)
-        elif package := system_clipboard.missing_package():
+        elif package := system_clipboard.missing_package(self._operating_system):
             self.notify(
                 f"Copied, if your terminal allows it. Install {package} to be sure it does.",
                 severity="warning",
@@ -483,7 +485,7 @@ class OpenDataSciApp(App[None]):
     @property
     def clipboard(self) -> str:
         """What Ctrl+V pastes: the system clipboard, else what was last copied here."""
-        pasted = system_clipboard.paste()
+        pasted = system_clipboard.paste(self._operating_system)
         return self._clipboard if pasted is None else pasted
 
     def on_text_selected(self, event: events.TextSelected) -> None:
@@ -624,7 +626,7 @@ def _load_yaml_dict(path: str) -> dict[str, object]:
     it sets explicitly (OpenDataSciConfig.from_yaml doesn't expose that)."""
     import yaml
 
-    with open(path) as fh:
+    with open(path, encoding="utf-8") as fh:
         data = yaml.safe_load(fh) or {}
     return data if isinstance(data, dict) else {}
 
@@ -703,7 +705,7 @@ Examples:
         datasci_config=datasci_config,
         missing_selection=missing_selection,
         create_python_env=lambda deep_learning: create_desktop_python_env(
-            deep_learning=deep_learning
+            deep_learning=deep_learning, operating_system=datasci_config.operating_system
         ),
         show_tool_calls=settings.get("show_tool_calls") is True,
         # Not whether ~/.opendatasci exists: a sandbox's cache or an interrupted

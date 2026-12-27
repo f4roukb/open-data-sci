@@ -1,22 +1,22 @@
 ---
 name: machine-learning
-description: 'The core practice of building and evaluating predictive models: framing the prediction task, splitting data soundly, engineering and selecting features, choosing model complexity, tuning hyperparameters, diagnosing overfitting, evaluating rigorously, handling class imbalance, and interpreting what a model has learned. Load the reference that matches the stage of the modelling workflow you''re in.'
+description: 'The core practice of building and evaluating predictive models: framing the prediction task, splitting data soundly, engineering and selecting features, choosing model complexity, tuning hyperparameters, diagnosing overfitting, evaluating rigorously, handling class imbalance, interpreting what a model has learned, and searching for models automatically (AutoML), on tabular data and for forecasting. Load the reference that matches the stage of the modelling workflow you''re in.'
 ---
 # Machine Learning Skill
 
-The core practice of building and evaluating predictive models: framing the prediction task, splitting data soundly, engineering and selecting features, choosing model complexity, tuning hyperparameters, diagnosing overfitting, evaluating rigorously, handling class imbalance, and interpreting what a model has learned. Load the reference that matches the stage of the modelling workflow you're in.
+The core practice of building and evaluating predictive models: framing the prediction task, splitting data soundly, engineering and selecting features, choosing model complexity, tuning hyperparameters, diagnosing overfitting, evaluating rigorously, handling class imbalance, interpreting what a model has learned, and searching for models automatically (AutoML), on tabular data and for forecasting. Load the reference that matches the stage of the modelling workflow you're in.
 
 ## Problem Framing
 
 - file: references/problem_framing.md
 
-Defining the prediction task precisely, assessing label quality, matching approach to data modality and volume, and tracing feature provenance for leakage; load before writing any modelling code.
+Defining the prediction task precisely from the decision it serves, assessing label quality, matching approach to data modality and volume, and tracing feature provenance for leakage; load before writing any modelling code.
 
 ## Splitting Strategy
 
 - file: references/splitting_strategy.md
 
-Choosing time-ordered, entity-aware, or stratified splits to match the real-world prediction setting, and treating the test set as a one-time evaluation; load before any training or validation begins.
+Choosing time-ordered, entity-aware, or stratified splits to match the real-world prediction setting, leaving gaps, checking the split, and treating the test set as a one-time evaluation; load before any training or validation begins.
 
 ## Feature Engineering & Selection
 
@@ -46,16 +46,28 @@ Reading the train/validation gap, matching regularisation technique to model fam
 
 - file: references/evaluation_diagnostics.md
 
-Slicing metrics by subgroup, doing direct error analysis, choosing classification thresholds deliberately, calibration, residual analysis, and reading CV spread; load when evaluating a trained model beyond the headline metric.
+Choosing the metric, slicing by subgroup, doing direct error analysis, choosing classification thresholds deliberately, calibration, prediction intervals, and what to suspect when a score looks wrong; load when evaluating a trained model beyond the headline metric.
 
 ## Class Imbalance
 
 - file: references/class_imbalance.md
 
-Threshold adjustment, class weighting, fold-safe resampling, and reframing extreme-imbalance problems; load whenever the target classes are meaningfully imbalanced.
+Which metrics to trust, threshold adjustment, class weighting and its effect on probabilities, fold-safe resampling, and reframing extreme-imbalance problems; load whenever the target classes are meaningfully imbalanced.
 
 ## Interpretability
 
 - file: references/interpretability.md
 
-Global versus local explanations, the pitfalls of impurity-based importance versus permutation and gradient-based methods, and factoring interpretability into model choice; load when a model's behaviour needs to be explained.
+Global versus local explanations, the pitfalls of each importance measure, correlated features, and factoring interpretability into model choice; load when a model's behaviour needs to be explained.
+
+## Automated Model Search
+
+- file: references/automated_search.md
+
+When an AutoML search is worth running, validating it so its winner is not chosen on leaked or reused data, running FLAML or mljar-supervised within a time budget, and checking and keeping what it found; load when the user asks for AutoML, or when many model families should be compared on a tabular problem.
+
+## Automated Forecasting
+
+- file: references/automated_forecasting.md
+
+statsforecast's automatic models on one or many series: the data layout, seasonal lengths, cross-validation against a seasonal-naive reference, and prediction intervals; load when forecasting with automatic model selection.

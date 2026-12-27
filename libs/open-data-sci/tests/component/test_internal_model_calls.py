@@ -23,7 +23,7 @@ from opendatasci.streaming.processors import AgentTurnStreamProcessor
 )
 async def test_only_the_primary_model_speaks_to_the_user(create, shown) -> None:
     fake = GenericFakeChatModel(messages=iter([AIMessage(content='{"description": "Deletes it"}')]))
-    with patch.object(factory, "import_function", return_value=lambda config, secondary: fake):
+    with patch.object(factory, "import_function", return_value=lambda *_, **__: fake):
         llm = create(OpenDataSciConfig(provider="anthropic"))
     chain = llm | JsonOutputParser()  # as structured output is parsed
 

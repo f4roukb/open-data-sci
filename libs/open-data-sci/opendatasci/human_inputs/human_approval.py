@@ -9,13 +9,13 @@ work), and resumes with the user's yes/no decision.
 import logging
 from abc import ABC, abstractmethod
 
+from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
 from opendatasci._utils.pydantic_utils import FrozenStrictBaseModel
 from opendatasci.agents.interrupts import ApprovalRequest, ask_user
-from opendatasci.configs import OpenDataSciConfig
-from opendatasci.models.factory import bind_structured_output, create_secondary_model
+from opendatasci.models.factory import bind_structured_output
 
 logger = logging.getLogger(__name__)
 
@@ -116,10 +116,10 @@ class BaseHumanApprovalManager(ABC):
 class HumanApprovalManager(BaseHumanApprovalManager):
     """LLM-backed approval manager using LangGraph's ``interrupt()`` mechanism.
 
-    The secondary model generates a :class:`CommandImpactAssessment` for the
-    command, then the graph is paused with an interrupt payload carrying the
-    assessment; the caller resumes it with the user's answer.  The cheaper
-    secondary model is used because the assessment is a short, auxiliary task.
+    *llm* generates a :class:`CommandImpactAssessment` for the command, then the
+    graph is paused with an interrupt payload carrying the assessment; the caller
+    resumes it with the user's answer.  Pass the cheaper secondary model: the
+    assessment is a short, auxiliary task.
 
     If the assessment call fails, approval is still requested — the prompt
     falls back to showing the raw command with a warning instead of silently
@@ -130,8 +130,8 @@ class HumanApprovalManager(BaseHumanApprovalManager):
     when the user answers; the replayed assessment is never shown.
     """
 
-    def __init__(self, config: OpenDataSciConfig) -> None:
-        self._llm = bind_structured_output(create_secondary_model(config), _CommandImpactAssessment)
+    def __init__(self, llm: BaseChatModel) -> None:
+        self._llm = bind_structured_output(llm, _CommandImpactAssessment)
 
     async def ask_for_command_approval(self, command: str) -> bool:
         try:

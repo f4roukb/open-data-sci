@@ -4,7 +4,7 @@ from opendatasci._utils.frontmatter import split_frontmatter
 from opendatasci._utils.pydantic_utils import FrozenStrictBaseModel
 from opendatasci.entities.modes import OpenDataSciMode
 
-MODES_METADATA_KEY = "opendatasci-modes"
+MODES_METADATA_KEY = "app-modes"
 """``metadata`` entry listing, space-separated, the only modes a skill is available in."""
 
 
@@ -15,7 +15,7 @@ class Skill(FrozenStrictBaseModel):
         name: Unique skill identifier — the skill's folder name.
         description: What the skill does and when to use it (frontmatter).
         content: The Markdown body of ``SKILL.md``, without its frontmatter.
-        modes: The only modes the skill is available in (``metadata.opendatasci-modes``);
+        modes: The only modes the skill is available in (``metadata.app-modes``);
             empty for every mode.
     """
 
@@ -29,7 +29,7 @@ class Skill(FrozenStrictBaseModel):
         """Build the skill called *name* from the text of its ``SKILL.md``.
 
         Raises:
-            ValueError: If ``metadata.opendatasci-modes`` names an unknown mode.
+            ValueError: If ``metadata.app-modes`` names an unknown mode.
         """
         meta, body = split_frontmatter(text)
         description = meta.get("description")

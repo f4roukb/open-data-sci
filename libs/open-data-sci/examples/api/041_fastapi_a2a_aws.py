@@ -61,6 +61,7 @@ RPC_URL = "/a2a"
 ddb = boto3.client("dynamodb")
 
 config = OpenDataSciConfig(
+    mode=OpenDataSciMode.CLOUD,
     provider="bedrock",
     secondary_provider="bedrock",
     # Decides where the data is processed, and so the default models (us. or eu.).

@@ -14,6 +14,7 @@ import uv
 from packaging.utils import canonicalize_name
 
 from opendatasci._utils.fs_utils import opendatasci_home_dir
+from opendatasci.entities.operating_systems import OperatingSystem
 from opendatasci.python_env.base import NOT_SET_UP_MESSAGE, BasePythonEnv, PythonEnvSetupError
 from opendatasci.python_env.requirements import (
     TRUSTED_PACKAGES,
@@ -35,6 +36,8 @@ _PASSTHROUGH = frozenset(
         "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE",
         "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
         "http_proxy", "https_proxy", "no_proxy",
+        # Windows
+        "SYSTEMROOT", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP",
     }
 )  # fmt: skip
 
@@ -71,7 +74,7 @@ async def run_command(
     lines: list[str] = []
     try:
         async for raw in proc.stdout:
-            line = raw.decode(errors="replace").rstrip("\n")
+            line = raw.decode(errors="replace").rstrip("\r\n")
             lines.append(line)
             if on_line is not None:
                 on_line(line)
@@ -101,6 +104,7 @@ class DesktopPythonEnv(BasePythonEnv):
         requirements_file: The pinned packages installed when the environment is created.
         trusted: Names of the packages :meth:`install` accepts.
         python: Interpreter the environment is created from.
+        operating_system: This machine's, which decides the environment's layout.
         run: Executes the ``uv`` commands; injectable for testing.
     """
 
@@ -112,6 +116,7 @@ class DesktopPythonEnv(BasePythonEnv):
         requirements_file: Path,
         trusted: frozenset[str] = TRUSTED_PACKAGES,
         python: str | None = None,
+        operating_system: OperatingSystem | None,
         run: CommandRunner = run_command,
     ) -> None:
         self._root = root
@@ -120,12 +125,15 @@ class DesktopPythonEnv(BasePythonEnv):
         self._trusted = trusted
         self._python = python or sys.executable
         self._run = run
+        self._on_windows = operating_system is OperatingSystem.WINDOWS
         # Installs mutate shared state, so they run one at a time.
         self._lock = asyncio.Lock()
 
     @property
     @override
     def python_executable(self) -> Path:
+        if self._on_windows:
+            return self._root / "Scripts" / "python.exe"
         return self._root / "bin" / "python"
 
     @override
@@ -133,7 +141,8 @@ class DesktopPythonEnv(BasePythonEnv):
         return await asyncio.to_thread(self._installed_packages)
 
     def _installed_packages(self) -> frozenset[str]:
-        site_packages = [str(path) for path in self._root.glob("lib/python*/site-packages")]
+        pattern = "Lib/site-packages" if self._on_windows else "lib/python*/site-packages"
+        site_packages = [str(path) for path in self._root.glob(pattern)]
         return frozenset(
             canonicalize_name(dist.metadata["Name"])
             for dist in importlib.metadata.distributions(path=site_packages)
@@ -191,17 +200,24 @@ class DesktopPythonEnv(BasePythonEnv):
         return result.output.strip()
 
 
-def create_desktop_python_env(*, deep_learning: bool, root: Path | None = None) -> DesktopPythonEnv:
+def create_desktop_python_env(
+    *,
+    deep_learning: bool,
+    root: Path | None = None,
+    operating_system: OperatingSystem | None,
+) -> DesktopPythonEnv:
     """The user's default environment, shared by every workspace on this machine.
 
     Args:
         deep_learning: Include the deep-learning frameworks among the base packages.
         root: Where to create it. Defaults to ``~/.opendatasci/pyenvs/default``,
             outside every workspace, so sandboxed code can read but not alter it.
+        operating_system: This machine's, e.g. the config's ``operating_system``.
     """
     return DesktopPythonEnv(
         root or opendatasci_home_dir() / "pyenvs" / "default",
         uv_bin=Path(uv.find_uv_bin()),
         requirements_file=lock_file(deep_learning=deep_learning),
         trusted=trusted_packages(deep_learning=deep_learning),
+        operating_system=operating_system,
     )

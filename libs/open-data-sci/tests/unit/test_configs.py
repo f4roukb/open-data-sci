@@ -13,6 +13,7 @@ from opendatasci.configs import (
     DesktopConfig,
     OpenDataSciConfig,
     OpenDataSciMode,
+    OperatingSystem,
 )
 from opendatasci.entities.mcp import MCPServerSpec
 from opendatasci.entities.providers import PROVIDER_SPECS, Provider
@@ -526,11 +527,32 @@ class TestOpenDataSciMode:
     def test_values_are_the_plain_words(self) -> None:
         assert [mode.value for mode in OpenDataSciMode] == ["desktop", "cloud"]
 
-    def test_is_not_a_config_setting(self, tmp_path) -> None:
-        # The skill store says which mode it serves; old config files still load.
-        f = tmp_path / "cfg.yaml"
-        f.write_text("opendatasci_mode: cloud\n")
-        assert not hasattr(OpenDataSciConfig.from_yaml(f), "opendatasci_mode")
+    def test_a_config_is_for_the_desktop_by_default(self) -> None:
+        assert OpenDataSciConfig().mode is OpenDataSciMode.DESKTOP
+
+    def test_reads_the_environment_variable(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("OPENDATASCI_MODE", "cloud")
+        assert OpenDataSciConfig().mode is OpenDataSciMode.CLOUD
+
+
+class TestOperatingSystem:
+    @pytest.mark.parametrize(
+        ("platform", "expected"),
+        [
+            ("linux", OperatingSystem.LINUX),
+            ("darwin", OperatingSystem.MACOS),
+            ("win32", OperatingSystem.WINDOWS),
+            ("freebsd14", None),
+        ],
+    )
+    def test_is_this_machines_in_desktop_mode(
+        self, monkeypatch: pytest.MonkeyPatch, platform: str, expected: OperatingSystem | None
+    ) -> None:
+        monkeypatch.setattr("sys.platform", platform)
+        assert OpenDataSciConfig().operating_system is expected
+
+    def test_none_in_cloud_mode(self) -> None:
+        assert OpenDataSciConfig(mode="cloud").operating_system is None
 
 
 class TestDeepLearning:

@@ -72,15 +72,20 @@ def create_desktop_agent(
 
     Raises:
         FileNotFoundError: If *path* does not exist.
+        ValueError: If *config* is for cloud mode.
     """
+    config = config or OpenDataSciConfig()
+    if config.mode is not OpenDataSciMode.DESKTOP:
+        raise ValueError(f"create_desktop_agent needs mode 'desktop', not '{config.mode}'.")
     workspace = DesktopWorkspace(path)
     directory = workspace.local_directory
-    config = config or OpenDataSciConfig()
     desktop = config.desktop
     session_id = session_id or uuid.uuid4().hex
     tenant_id = desktop_tenant_id()
     temp_dir = session_temp_dir(session_id)
-    python_env = create_desktop_python_env(deep_learning=desktop.deep_learning)
+    python_env = create_desktop_python_env(
+        deep_learning=desktop.deep_learning, operating_system=config.operating_system
+    )
     skill_directories = [
         config.builtin_skills_directory,
         directory / OPENDATASCI_DIRNAME / WORKSPACE_SKILLS_DIRNAME,
@@ -103,6 +108,7 @@ def create_desktop_agent(
             python_env=python_env,
             allowed_domains=desktop.sandbox_allowed_domains,
             gpu_access=desktop.gpu_access,
+            operating_system=config.operating_system,
         ),
         checkpointer=open_desktop_checkpointer(directory, session_id),
         durability="exit",
@@ -117,7 +123,10 @@ def create_desktop_agent(
             allowed_domains=desktop.sandbox_allowed_domains,
             gpu_access=desktop.gpu_access,
             session_temp_dir=temp_dir,
+            operating_system=config.operating_system,
         ),
-        computer_use_manager=create_computer_use_manager(temp_dir / SCREENSHOTS_DIR),
+        computer_use_manager=create_computer_use_manager(
+            temp_dir / SCREENSHOTS_DIR, config.operating_system
+        ),
         pull_user_messages=pull_user_messages,
     )

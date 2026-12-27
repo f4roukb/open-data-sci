@@ -10,9 +10,10 @@ on macOS. Over SSH, the desktop is the remote one, so there is none to use.
 import os
 import shutil
 import subprocess
-import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
+
+from opendatasci.entities.operating_systems import OperatingSystem
 
 _TIMEOUT_SECONDS = 2
 
@@ -31,13 +32,14 @@ _X11 = _Tool(
 _MACOS = _Tool("", ("pbcopy",), ("pbpaste",))  # part of macOS: nothing to install
 
 
-def _tool(environ: Mapping[str, str] | None, platform: str | None) -> _Tool | None:
+def _tool(
+    operating_system: OperatingSystem | None, environ: Mapping[str, str] | None
+) -> _Tool | None:
     """The tool for this desktop, or ``None`` when there's no desktop here."""
     environ = os.environ if environ is None else environ
-    platform = sys.platform if platform is None else platform
-    if platform == "darwin":
+    if operating_system is OperatingSystem.MACOS:
         return _MACOS
-    if not platform.startswith("linux") or "SSH_CONNECTION" in environ:
+    if operating_system is not OperatingSystem.LINUX or "SSH_CONNECTION" in environ:
         return None
     if environ.get("WAYLAND_DISPLAY"):
         return _WAYLAND
@@ -53,20 +55,23 @@ def _installed(tool: _Tool | None) -> _Tool | None:
 
 
 def missing_package(
-    *, environ: Mapping[str, str] | None = None, platform: str | None = None
+    operating_system: OperatingSystem | None, *, environ: Mapping[str, str] | None = None
 ) -> str | None:
     """The system package to install for copy and paste, or ``None`` if none is needed."""
-    tool = _tool(environ, platform)
+    tool = _tool(operating_system, environ)
     if tool is None or not tool.package or _installed(tool) is not None:
         return None
     return tool.package
 
 
 def copy(
-    text: str, *, environ: Mapping[str, str] | None = None, platform: str | None = None
+    text: str,
+    operating_system: OperatingSystem | None,
+    *,
+    environ: Mapping[str, str] | None = None,
 ) -> bool:
     """Put *text* on the system clipboard; ``False`` when that wasn't possible."""
-    tool = _installed(_tool(environ, platform))
+    tool = _installed(_tool(operating_system, environ))
     if tool is None:
         return False
     try:
@@ -84,9 +89,11 @@ def copy(
     return result.returncode == 0
 
 
-def paste(*, environ: Mapping[str, str] | None = None, platform: str | None = None) -> str | None:
+def paste(
+    operating_system: OperatingSystem | None, *, environ: Mapping[str, str] | None = None
+) -> str | None:
     """The text on the system clipboard, or ``None`` when it can't be read or holds none."""
-    tool = _installed(_tool(environ, platform))
+    tool = _installed(_tool(operating_system, environ))
     if tool is None:
         return None
     try:

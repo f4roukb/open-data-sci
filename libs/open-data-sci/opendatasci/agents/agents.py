@@ -373,6 +373,8 @@ class Agent(BaseOpenDataSciAgent):
                 self._context_store,
                 self._sandbox_factory,
                 skill_store=self._skill_store,
+                llm=self._llm,
+                secondary_llm=self._summarizer_llm,
                 datasci_config=self._config,
                 background_task_manager=self._background_task_manager,
                 cross_session_manager=self._cross_session_manager,
@@ -390,7 +392,8 @@ class Agent(BaseOpenDataSciAgent):
         self._bind_tools(self._tools)
 
         self._system_context_builder = SystemContextBuilder(
-            config=self._config,
+            name=self._config.name,
+            provider=self._config.provider,
             agent_messaging=self._cross_session_manager is not None,
             modes=[spec for mode, spec in MODE_SPECS.items() if mode in self._modes],
         )

@@ -1,10 +1,23 @@
 ---
 name: deep-learning
-description: 'A JAX/Flax NNX/Optax-based playbook for deep learning: when it''s the right tool, the library stack and its primitives, architecture selection, training loop design, regularisation, tuning, and evaluation. Load the reference for the piece of the workflow you''re actively working on.'
+description: 'A playbook for deep learning with JAX/Flax NNX/Optax, or PyTorch where the GPU needs it (as on a Mac): when it''s the right tool, choosing the framework for the machine''s GPU or NPU, the library stack and its primitives, architecture selection, training loop design, regularisation, tuning, and evaluation. Load the reference for the piece of the workflow you''re actively working on.'
+metadata:
+  app-modes: desktop
 ---
 # Deep Learning Skill
 
-A JAX/Flax NNX/Optax-based playbook for deep learning: when it's the right tool, the library stack and its primitives, architecture selection, training loop design, regularisation, tuning, and evaluation. Load the reference for the piece of the workflow you're actively working on.
+A playbook for deep learning with JAX/Flax NNX/Optax, or PyTorch where the GPU needs it: when it's the right tool, the library stack and its primitives, architecture selection, training loop design, regularisation, tuning, and evaluation. Load the reference for the piece of the workflow you're actively working on.
+
+## Choosing the Framework
+
+Check the machine's accelerator before writing model code, since it decides the framework:
+
+- **Mac with Apple Silicon**: PyTorch, on device `mps`, whenever training needs the GPU. JAX runs only on the CPU there, so keep it for small models.
+- **NVIDIA GPU on Linux**: JAX or PyTorch; both use the GPU. This skill's examples are mostly JAX.
+- **No GPU either can use**: JAX or PyTorch on the CPU; keep models small.
+- **Any machine**: PyTorch when the model, checkpoint or library only exists for it, or the user works in it.
+
+With PyTorch, load its reference in place of the JAX, Flax and Optax ones; the rest of this skill applies to both. NPUs only run trained models, whichever machine it is.
 
 ## Library Stack
 
@@ -41,6 +54,18 @@ Module basics, built-in layers, state management, and train/eval mode switching 
 - file: references/optax.md
 
 Optimiser selection, learning rate schedules, gradient transformations, loss functions, and optimiser state management via Optax; load while setting up or adjusting the optimisation pipeline.
+
+## PyTorch
+
+- file: references/pytorch.md
+
+Picking the device (`cuda`, `mps` or `cpu`), the training loop, and the limits of a Mac's GPU, such as no float64; load before writing any PyTorch model code.
+
+## Running on an NPU
+
+- file: references/npu_inference.md
+
+Exporting a trained model to ONNX and running it on Apple's Neural Engine or an Intel NPU; load when scoring many inputs on a machine that has one, or when the user asks for it.
 
 ## Training Loop Design
 

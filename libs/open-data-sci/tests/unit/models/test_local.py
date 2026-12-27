@@ -9,9 +9,8 @@ import pytest
 import opendatasci.models.local as local_module
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.entities.providers import SECONDARY_MAX_TOKENS, ModelListUnavailableError
+from opendatasci.models.factory import create_model, create_secondary_model
 from opendatasci.models.local import (
-    create_ollama_model,
-    create_openai_compatible_model,
     list_openai_compatible_models,
 )
 
@@ -49,72 +48,72 @@ def fake_chat_openai_compatible(monkeypatch):
 class TestCreateOllamaPrimaryModel:
     def test_uses_resolved_model(self, fake_chat_ollama) -> None:
         config = OpenDataSciConfig(provider="ollama", model="llama3-test")  # type: ignore[arg-type]
-        create_ollama_model(config)
+        create_model(config)
         assert fake_chat_ollama["model"] == "llama3-test"
 
     def test_falls_back_to_provider_default(self, fake_chat_ollama) -> None:
         config = OpenDataSciConfig(provider="ollama")  # type: ignore[arg-type]
-        create_ollama_model(config)
+        create_model(config)
         assert fake_chat_ollama["model"] == config.model
 
     def test_temperature_not_sent(self, fake_chat_ollama) -> None:
         config = OpenDataSciConfig(provider="ollama")  # type: ignore[arg-type]
-        create_ollama_model(config)
+        create_model(config)
         assert "temperature" not in fake_chat_ollama
 
     def test_base_url_from_config(self, fake_chat_ollama, monkeypatch) -> None:
         monkeypatch.delenv("OPENDATASCI_LLM_SERVER_BASE_URL", raising=False)
         config = OpenDataSciConfig(provider="ollama", llm_server_base_url="http://custom:11434")  # type: ignore[arg-type]
-        create_ollama_model(config)
+        create_model(config)
         assert fake_chat_ollama["base_url"] == "http://custom:11434"
 
     def test_base_url_from_env_var(self, fake_chat_ollama, monkeypatch) -> None:
         monkeypatch.setenv("OPENDATASCI_LLM_SERVER_BASE_URL", "http://env-host:11434")
         config = OpenDataSciConfig(provider="ollama")  # type: ignore[arg-type]
-        create_ollama_model(config)
+        create_model(config)
         assert fake_chat_ollama["base_url"] == "http://env-host:11434"
 
     def test_base_url_defaults_to_localhost(self, fake_chat_ollama, monkeypatch) -> None:
         monkeypatch.delenv("OPENDATASCI_LLM_SERVER_BASE_URL", raising=False)
         config = OpenDataSciConfig(provider="ollama")  # type: ignore[arg-type]
-        create_ollama_model(config)
+        create_model(config)
         assert fake_chat_ollama["base_url"] == "http://localhost:11434"
 
 
 class TestCreateOllamaSecondaryModel:
     def test_uses_resolved_secondary_model(self, fake_chat_ollama) -> None:
         config = OpenDataSciConfig(provider="ollama", secondary_model="phi3-test")  # type: ignore[arg-type]
-        create_ollama_model(config, secondary=True)
+        create_secondary_model(config)
         assert fake_chat_ollama["model"] == "phi3-test"
 
     def test_temperature_not_sent(self, fake_chat_ollama) -> None:
-        create_ollama_model(OpenDataSciConfig(provider="ollama"), secondary=True)  # type: ignore[arg-type]
+        create_secondary_model(OpenDataSciConfig(provider="ollama"))  # type: ignore[arg-type]
         assert "temperature" not in fake_chat_ollama
 
     def test_num_predict_capped(self, fake_chat_ollama) -> None:
-        create_ollama_model(OpenDataSciConfig(provider="ollama"), secondary=True)  # type: ignore[arg-type]
+        create_secondary_model(OpenDataSciConfig(provider="ollama"))  # type: ignore[arg-type]
         assert fake_chat_ollama["num_predict"] == SECONDARY_MAX_TOKENS
 
     def test_base_url_defaults_to_localhost(self, fake_chat_ollama, monkeypatch) -> None:
         monkeypatch.delenv("OPENDATASCI_LLM_SERVER_BASE_URL", raising=False)
-        create_ollama_model(OpenDataSciConfig(provider="ollama"), secondary=True)  # type: ignore[arg-type]
+        create_secondary_model(OpenDataSciConfig(provider="ollama"))  # type: ignore[arg-type]
         assert fake_chat_ollama["base_url"] == "http://localhost:11434"
 
 
 class TestCreateOpenAICompatiblePrimaryModel:
     def test_uses_resolved_model(self, fake_chat_openai_compatible) -> None:
         config = OpenDataSciConfig(provider="openai_compatible_server", model="llama-test")  # type: ignore[arg-type]
-        create_openai_compatible_model(config)
+        create_model(config)
         assert fake_chat_openai_compatible["model"] == "llama-test"
 
     def test_falls_back_to_provider_default(self, fake_chat_openai_compatible) -> None:
         config = OpenDataSciConfig(provider="openai_compatible_server")  # type: ignore[arg-type]
-        create_openai_compatible_model(config)
+        create_model(config)
         assert fake_chat_openai_compatible["model"] == config.model
 
     def test_temperature_not_sent(self, fake_chat_openai_compatible) -> None:
         config = OpenDataSciConfig(provider="openai_compatible_server")  # type: ignore[arg-type]
-        create_openai_compatible_model(config)
+        create_model(config)
         assert "temperature" not in fake_chat_openai_compatible
 
     def test_base_url_from_config(self, fake_chat_openai_compatible, monkeypatch) -> None:
@@ -122,39 +121,39 @@ class TestCreateOpenAICompatiblePrimaryModel:
         config = OpenDataSciConfig(
             provider="openai_compatible_server", llm_server_base_url="http://custom:8000/v1"
         )  # type: ignore[arg-type]
-        create_openai_compatible_model(config)
+        create_model(config)
         assert fake_chat_openai_compatible["base_url"] == "http://custom:8000/v1"
 
     def test_base_url_from_env_var(self, fake_chat_openai_compatible, monkeypatch) -> None:
         monkeypatch.setenv("OPENDATASCI_LLM_SERVER_BASE_URL", "http://gpu-server:8000/v1")
         config = OpenDataSciConfig(provider="openai_compatible_server")  # type: ignore[arg-type]
-        create_openai_compatible_model(config)
+        create_model(config)
         assert fake_chat_openai_compatible["base_url"] == "http://gpu-server:8000/v1"
 
     def test_base_url_defaults_to_localhost(self, fake_chat_openai_compatible, monkeypatch) -> None:
         monkeypatch.delenv("OPENDATASCI_LLM_SERVER_BASE_URL", raising=False)
         monkeypatch.delenv("OPENAI_API_KEY", raising=False)
         config = OpenDataSciConfig(provider="openai_compatible_server")  # type: ignore[arg-type]
-        create_openai_compatible_model(config)
+        create_model(config)
         assert fake_chat_openai_compatible["base_url"] == "http://localhost:8000/v1"
 
     def test_api_key_defaults_to_empty(self, fake_chat_openai_compatible, monkeypatch) -> None:
         monkeypatch.delenv("OPENAI_API_KEY", raising=False)
         config = OpenDataSciConfig(provider="openai_compatible_server")  # type: ignore[arg-type]
-        create_openai_compatible_model(config)
+        create_model(config)
         assert fake_chat_openai_compatible["api_key"].get_secret_value() == "EMPTY"
 
     def test_api_key_is_the_servers_own(self, fake_chat_openai_compatible) -> None:
         config = OpenDataSciConfig(
             provider="openai_compatible_server", llm_server_api_key="my-server-token"
         )  # type: ignore[arg-type]
-        create_openai_compatible_model(config)
+        create_model(config)
         assert fake_chat_openai_compatible["api_key"].get_secret_value() == "my-server-token"
 
     def test_api_key_from_env_var(self, fake_chat_openai_compatible, monkeypatch) -> None:
         monkeypatch.setenv("OPENDATASCI_LLM_SERVER_API_KEY", "env-token")
         config = OpenDataSciConfig(provider="openai_compatible_server")  # type: ignore[arg-type]
-        create_openai_compatible_model(config)
+        create_model(config)
         assert fake_chat_openai_compatible["api_key"].get_secret_value() == "env-token"
 
     def test_the_openai_key_is_never_sent_to_the_server(
@@ -162,7 +161,7 @@ class TestCreateOpenAICompatiblePrimaryModel:
     ) -> None:
         monkeypatch.setenv("OPENAI_API_KEY", "sk-real-openai-key")
         config = OpenDataSciConfig(provider="openai_compatible_server")  # type: ignore[arg-type]
-        create_openai_compatible_model(config)
+        create_model(config)
         assert fake_chat_openai_compatible["api_key"].get_secret_value() == "EMPTY"
 
 
@@ -171,26 +170,20 @@ class TestCreateOpenAICompatibleSecondaryModel:
         config = OpenDataSciConfig(
             provider="openai_compatible_server", secondary_model="llama-mini-test"
         )  # type: ignore[arg-type]
-        create_openai_compatible_model(config, secondary=True)
+        create_secondary_model(config)
         assert fake_chat_openai_compatible["model"] == "llama-mini-test"
 
     def test_temperature_not_sent(self, fake_chat_openai_compatible) -> None:
-        create_openai_compatible_model(
-            OpenDataSciConfig(provider="openai_compatible_server"), secondary=True
-        )  # type: ignore[arg-type]
+        create_secondary_model(OpenDataSciConfig(provider="openai_compatible_server"))  # type: ignore[arg-type]
         assert "temperature" not in fake_chat_openai_compatible
 
     def test_max_tokens_capped(self, fake_chat_openai_compatible) -> None:
-        create_openai_compatible_model(
-            OpenDataSciConfig(provider="openai_compatible_server"), secondary=True
-        )  # type: ignore[arg-type]
+        create_secondary_model(OpenDataSciConfig(provider="openai_compatible_server"))  # type: ignore[arg-type]
         assert fake_chat_openai_compatible["max_tokens"] == SECONDARY_MAX_TOKENS
 
     def test_base_url_defaults_to_localhost(self, fake_chat_openai_compatible, monkeypatch) -> None:
         monkeypatch.delenv("OPENDATASCI_LLM_SERVER_BASE_URL", raising=False)
-        create_openai_compatible_model(
-            OpenDataSciConfig(provider="openai_compatible_server"), secondary=True
-        )  # type: ignore[arg-type]
+        create_secondary_model(OpenDataSciConfig(provider="openai_compatible_server"))  # type: ignore[arg-type]
         assert fake_chat_openai_compatible["base_url"] == "http://localhost:8000/v1"
 
 

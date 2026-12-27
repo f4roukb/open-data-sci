@@ -38,14 +38,17 @@ from opendatasci.workspace.desktop import DesktopWorkspace
 RPC_URL = "/a2a"
 WORKSPACES = Path("workspaces")
 
-config = OpenDataSciConfig(provider="anthropic")
+config = OpenDataSciConfig(mode=OpenDataSciMode.CLOUD, provider="anthropic")
 
 # The agent is rebuilt for every request, so state that must outlive a request
 # lives outside it. The checkpointer holds a conversation paused on a question
 # or an approval; an in-memory one serves a single process. With several
 # replicas use a shared one (see 041_fastapi_a2a_aws.py).
 checkpointer = MemorySaver()
-sandbox_factory = DesktopSandboxFactory()
+# operating_system is None in cloud mode, and this sandbox needs the server's: ask in desktop mode.
+sandbox_factory = DesktopSandboxFactory(
+    operating_system=OpenDataSciConfig(mode=OpenDataSciMode.DESKTOP).operating_system
+)
 # Served to others: no desktop-only skills.
 skill_store = DesktopSkillStore(mode=OpenDataSciMode.CLOUD)
 

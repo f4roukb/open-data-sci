@@ -51,13 +51,15 @@ This installs the terminal app and the Python SDK, with Claude as the model. For
 
 **Requirements:**
 - Python: 3.12
-- Platform: macOS or Linux (Windows is not supported)
+- Platform: macOS, Linux or Windows
+
+> **On Windows, the agent's code is not sandboxed.** It runs as you, so it can read, change and delete anything your account can, and reach any site. To run it in a sandbox, use OpenDataSci in WSL2, which we recommend ([how](https://opendatasci.readthedocs.io/en/latest/getting-started/#windows)).
 
 **You don't need to configure anything before running the TUI.** `opendatasci` alone launches an interactive setup wizard the first time it runs — see [First Launch](#first-launch-the-setup-wizard). The steps below matter if you want everything ready ahead of time (scripted installs, containers, CI), or if you're embedding OpenDataSci as a library rather than running the TUI.
 
 ### System dependencies
 
-The sandbox that runs model-generated code shells out to native binaries that `pip` cannot install: `ripgrep` everywhere, plus `bubblewrap` and `socat` on Linux. **The TUI detects a missing dependency on first launch and offers to install it for you** — you only need to install them by hand if you're setting things up ahead of time (scripted installs, containers, CI). See the documentation for the exact command per platform.
+The sandbox that runs model-generated code shells out to native binaries that `pip` cannot install: `ripgrep` everywhere, plus `bubblewrap` and `socat` on Linux. Windows has no sandbox and needs only [Git for Windows](https://git-scm.com/downloads/win), whose Git Bash runs the commands. **The TUI detects a missing dependency on first launch and offers to install it for you** — you only need to install them by hand if you're setting things up ahead of time (scripted installs, containers, CI). See the documentation for the exact command per platform.
 
 ### Extras
 
@@ -87,7 +89,7 @@ The agent can add more from an allowlist of trusted packages (MLflow, LightGBM, 
 
 **Deep learning** (PyTorch, JAX, Flax, Transformers, Sentence-Transformers) is off by default because it adds several gigabytes. The first launch asks whether to include it, or set `OPENDATASCI_DEEP_LEARNING=true` (or `deep_learning: true` under `desktop:` in a config file) before launching. It is required for the **`deep-learning`** skill.
 
-> **Sandboxed code can use your GPU (Linux), which exposes the host kernel's GPU driver to it.** That is a different risk than the sandbox's filesystem and network limits, and nothing caps how much of the GPU code uses. Turn it off with `/config` → Sandbox → GPU access, `OPENDATASCI_GPU_ACCESS=false`, or `gpu_access: false` under `desktop:` in a config file. See the documentation for the full breakdown (device nodes, per-platform coverage, and the underlying risk).
+> **Sandboxed code can use your GPU, which exposes the host kernel's GPU driver to it.** This covers NVIDIA on Linux and WSL2, Apple Silicon on macOS, and NPUs (Intel's on Linux, Apple's Neural Engine). It is a different risk than the sandbox's filesystem and network limits, and nothing caps how much of the GPU code uses. Turn it off with `/config` → Sandbox → GPU access, `OPENDATASCI_GPU_ACCESS=false`, or `gpu_access: false` under `desktop:` in a config file. See the documentation for the full breakdown (what is exposed, which frameworks use the GPU on each platform, and the underlying risk).
 
 ---
 
@@ -516,6 +518,7 @@ Each variable below is also settable as a field on `OpenDataSciConfig` directly 
 
 | Variable | Description |
 |----------|-------------|
+| `OPENDATASCI_MODE` | `desktop` (default), on your own machine, or `cloud`, for an agent served to others |
 | `OPENDATASCI_PROVIDER` | LLM provider for the primary model (default: `anthropic`) |
 | `OPENDATASCI_MODEL` | Primary model identifier (default: provider default) |
 | `OPENDATASCI_SECONDARY_PROVIDER` | Provider for the secondary model (default: same as `OPENDATASCI_PROVIDER`) |
@@ -543,7 +546,7 @@ Each variable below is also settable as a field on `OpenDataSciConfig` directly 
 | `OPENDATASCI_DESKTOP_CODE_EXEC_TIMEOUT` | Max seconds for a single sandboxed command (default: `1800`) |
 | `OPENDATASCI_DESKTOP_NOTEBOOK_CELL_TIMEOUT` | Max seconds a notebook cell runs before it is interrupted (default: `1800`) |
 | `OPENDATASCI_SANDBOX_ALLOWED_DOMAINS` | Domains sandboxed code may reach without asking, as a JSON list (default: GitHub, Hugging Face, arXiv, Yahoo Finance) |
-| `OPENDATASCI_GPU_ACCESS` | Let sandboxed code use the machine's GPU, on Linux (default: `true`) |
+| `OPENDATASCI_GPU_ACCESS` | Let sandboxed code use the machine's GPU or NPU, on Linux and macOS (default: `true`) |
 | `OPENDATASCI_DEEP_LEARNING` | Include the deep-learning frameworks in the desktop Python environment (default: `false`) |
 
 A `.env` file in the working directory is loaded automatically at startup. A `--config` YAML file's fields take precedence over environment variables and `.env`, which in turn take precedence over whatever the setup wizard has saved to `~/.opendatasci/settings/global.yaml` and `~/.opendatasci/secrets/api.yaml`.

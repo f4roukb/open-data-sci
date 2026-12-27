@@ -1,4 +1,4 @@
-import fcntl
+import errno
 import glob
 import os
 import re
@@ -8,6 +8,11 @@ import tempfile
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
+
+if sys.platform == "win32":
+    import msvcrt
+else:
+    import fcntl
 
 
 def _interpreter_startup_paths() -> list[str]:
@@ -161,11 +166,42 @@ def locked(lock_file: Path) -> Iterator[None]:
     """Hold an exclusive lock on *lock_file*, across processes, for the block."""
     lock_file.parent.mkdir(parents=True, exist_ok=True)
     with open(lock_file, "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        _lock(lock.fileno())
         try:
             yield
         finally:
-            fcntl.flock(lock, fcntl.LOCK_UN)
+            _unlock(lock.fileno())
+
+
+if sys.platform == "win32":
+
+    def _lock(fd: int) -> None:
+        os.lseek(fd, 0, os.SEEK_SET)
+        while True:
+            try:
+                msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+                return
+            except OSError as exc:  # it gives up after 10 seconds: keep waiting
+                if exc.errno != errno.EDEADLK:
+                    raise
+
+    def _unlock(fd: int) -> None:
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+
+    def _user_id() -> int:
+        return 0  # every file's st_uid there; the temp folder is the user's own
+
+else:
+
+    def _lock(fd: int) -> None:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+
+    def _unlock(fd: int) -> None:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+
+    def _user_id() -> int:
+        return os.getuid()
 
 
 def opendatasci_home_dir() -> Path:
@@ -203,7 +239,7 @@ def _private_dir(path: Path) -> Path:
     """
     path.mkdir(mode=0o700, exist_ok=True)
     info = path.lstat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != _user_id():
         raise PermissionError(f"{path} is not a folder of this user's: remove it")
     if stat.S_IMODE(info.st_mode) != 0o700:
         path.chmod(0o700)
@@ -221,7 +257,7 @@ def opendatasci_temp_dir() -> Path:
     Raises:
         PermissionError: If another user took the name.
     """
-    return _private_dir(Path(tempfile.gettempdir()) / f"{_TEMP_DIR_PREFIX}{os.getuid()}")
+    return _private_dir(Path(tempfile.gettempdir()) / f"{_TEMP_DIR_PREFIX}{_user_id()}")
 
 
 def session_temp_dir(session_id: str) -> Path:
@@ -237,7 +273,7 @@ def session_temp_dir(session_id: str) -> Path:
             and ``-``), or is the user's ID, whose folder all sessions share.
         PermissionError: If another user took the name.
     """
-    if not _SESSION_ID.fullmatch(session_id) or session_id == str(os.getuid()):
+    if not _SESSION_ID.fullmatch(session_id) or session_id == str(_user_id()):
         raise ValueError(f"invalid session ID {session_id!r}")
     return _private_dir(Path(tempfile.gettempdir()) / f"{_TEMP_DIR_PREFIX}{session_id}")
 
@@ -262,4 +298,4 @@ def _is_own_dir(path: Path) -> bool:
         info = path.lstat()
     except OSError:
         return False
-    return stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid()
+    return stat.S_ISDIR(info.st_mode) and info.st_uid == _user_id()

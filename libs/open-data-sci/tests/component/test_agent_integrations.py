@@ -31,33 +31,14 @@ def _ai_with_tool_call(name: str, args: dict, call_id: str = "call_1") -> AIMess
 class TestSpawnWorkersFlow:
     """End-to-end task exercising tools/workers.py + agent/worker.py.
 
-    Patches ``opendatasci.agents.workers.create_model`` so the spawned
-    :class:`WorkerAgent` uses a scripted LLM rather than calling a real provider.
+    The spawned :class:`WorkerAgent` uses a scripted LLM rather than calling a real
+    provider.
     The WorkerAgent has no tools required for the test — it just returns a
     final text on its first LLM call.
     """
 
     async def test_task_runs_real_worker_agent(self, loaded_scripted_service):
-        from tests.component.conftest import _ScriptedChatModel  # local import to avoid cycle
-
-        # The worker LLM yields a single message: a final text response with no tool_calls,
-        # so WorkerAgent's loop exits after one iteration.
-        worker_msgs = [
-            AIMessage(content="Worker 1: found 2 columns."),
-            AIMessage(content="Worker 2: rev=300."),
-        ]
-        # `iter(worker_msgs)` is shared, but each WorkerAgent constructs its own
-        # scripted model via create_model — we need a fresh scripted model per worker.
-        # Use a factory side_effect.
-        worker_iter = iter(worker_msgs)
-
-        def _worker_llm(_config):
-            return _ScriptedChatModel(messages=iter([next(worker_iter)]))
-
-        with (
-            patch("opendatasci.agents.workers.create_model", side_effect=_worker_llm),
-            patch("opendatasci.agents.workers.with_retry", side_effect=lambda x: x),
-        ):
+        with patch("opendatasci.agents.workers.with_retry", side_effect=lambda x: x):
             svc = await loaded_scripted_service(
                 [
                     _ai_with_tool_call(
@@ -83,7 +64,12 @@ class TestSpawnWorkersFlow:
                         call_id="sw_1",
                     ),
                     AIMessage(content="Workers complete. The data has 2 columns and revenue=300."),
-                ]
+                ],
+                # Each worker takes one: a final text without tool calls, so it stops there.
+                worker_messages=[
+                    AIMessage(content="Worker 1: found 2 columns."),
+                    AIMessage(content="Worker 2: rev=300."),
+                ],
             )
 
             events = [e async for e in svc.astream(Invocation.from_text("analyse in parallel"))]

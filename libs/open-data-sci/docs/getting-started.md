@@ -11,11 +11,11 @@ This installs the terminal app and the Python SDK, with Claude as the model. For
 **Requirements:**
 
 - Python 3.12
-- macOS or Linux (Windows is not supported)
+- macOS, Linux or Windows, where the agent's code [is not sandboxed](#windows) unless you use WSL2
 
 ### System dependencies
 
-The sandbox that runs agent-generated code shells out to native binaries that `pip` cannot install: `ripgrep` everywhere, plus `bubblewrap` and `socat` on Linux. **The TUI detects a missing dependency on first launch and offers to install it for you** — you only need to do this by hand if you're setting things up ahead of time (scripted installs, containers, CI). If you've cloned the repository, `make install-system-dependencies` runs the right command for your platform automatically:
+The sandbox that runs agent-generated code shells out to native binaries that `pip` cannot install: `ripgrep` everywhere, plus `bubblewrap` and `socat` on Linux. Windows [needs only Git](#windows). **The TUI detects a missing dependency on first launch and offers to install it for you** — you only need to do this by hand if you're setting things up ahead of time (scripted installs, containers, CI). If you've cloned the repository, `make install-system-dependencies` runs the right command for your platform automatically:
 
 ```bash
 # macOS
@@ -30,6 +30,19 @@ sudo dnf install -y bubblewrap socat ripgrep
 # Linux (Arch)
 sudo pacman -S --noconfirm bubblewrap socat ripgrep
 ```
+
+### Windows
+
+> **On Windows, the agent's code is not sandboxed.** Its commands and notebook cells run as you: they can read, change and delete anything your account can, credentials included, and reach any site. None of the limits under [What the sandbox allows](#what-the-sandbox-allows) apply, `sandbox_allowed_domains` included. The API keys you give OpenDataSci still aren't passed to them, but code could read the file they are saved in.
+
+**We recommend WSL2**, which is Linux and so runs the agent's code in the sandbox:
+
+1. In PowerShell as administrator, run `wsl --install`, then restart if asked. This installs Ubuntu on [WSL2](https://learn.microsoft.com/windows/wsl/install).
+2. Open Ubuntu and follow the Linux instructions on this page there, Python 3.12 included.
+
+WSL1 isn't enough: `wsl -l -v` shows which version a distribution uses, and `wsl --set-version <distribution> 2` converts it. Your Windows files are under `/mnt/c/`, but files kept in the Linux home folder are faster to work with.
+
+**To run without a sandbox**, install [Git for Windows](https://git-scm.com/downloads/win) (`winget install --id Git.Git -e`), whose Git Bash runs the agent's commands, then install OpenDataSci as above. Computer use isn't available there.
 
 ### What the sandbox allows
 
@@ -80,9 +93,19 @@ On your own machine, the agent's code runs in a Python environment of its own, c
 
 The agent can add more from an allowlist of trusted packages (MLflow, LightGBM, XGBoost, Falcata, Optuna, SHAP, ...) with its `install_from_pypi` tool. Only plain PyPI requirements are accepted, installed as prebuilt wheels with your API keys withheld from the installer. The built-in **`python-environment`** skill documents the environment and the installable libraries, including MLflow experiment tracking. This applies on the desktop; an agent served from the cloud runs code in a sandbox that brings its own packages, which the agent can list with `list_python_packages` but not change.
 
-**Deep learning** (PyTorch, JAX, Flax, Transformers, Sentence-Transformers) is off by default because it adds several gigabytes. The first launch asks whether to include it; or set `OPENDATASCI_DEEP_LEARNING=true` (or `deep_learning: true` under `desktop:` in a config file). It is required for the built-in **`deep-learning`** skill. It needs Linux, or macOS 14+ on Apple Silicon: PyTorch has no wheels for Intel Macs.
+**Deep learning** (PyTorch, JAX, Flax, Transformers, Sentence-Transformers) is off by default because it adds several gigabytes. The first launch asks whether to include it; or set `OPENDATASCI_DEEP_LEARNING=true` (or `deep_learning: true` under `desktop:` in a config file). It is required for the built-in **`deep-learning`** skill. It needs Linux, Windows, or macOS 14+ on Apple Silicon: PyTorch has no wheels for Intel Macs.
 
-> **Sandboxed code can use your GPU (Linux), which exposes the host kernel's GPU driver to it.** The sandbox bind-mounts the machine's compute device nodes (`/dev/nvidia*` except `nvidia-modeset`, `/dev/dri/renderD*`, `/dev/dxg` for WSL2, and `/dev/accel/*` for NPUs), whatever packages are installed. This is a materially different risk than the sandbox's filesystem/network isolation: it hands sandboxed code direct `ioctl` access to the GPU driver (GPU driver ioctl surfaces have a real CVE history), and there's no GPU-equivalent of the CPU/memory resource limits the sandbox otherwise enforces. Turn it off with `/config` → Sandbox → GPU access, `OPENDATASCI_GPU_ACCESS=false`, or `gpu_access: false` under `desktop:` in a config file. On macOS there is no accelerator passthrough, so code runs on CPU only.
+**GPUs.** Of the deep-learning frameworks, these can use your GPU:
+
+| | PyTorch | JAX |
+|---|---|---|
+| Linux and WSL2, NVIDIA | GPU | GPU |
+| macOS, Apple Silicon | GPU (`mps`) | CPU: JAX has no maintained plugin for Apple GPUs that works with current versions |
+| Windows | CPU: PyPI has no GPU build for Windows; use WSL2 for an NVIDIA GPU | CPU |
+
+**NPUs** run trained models, not training. With deep learning on, the agent can export a model to ONNX and run it on Apple's Neural Engine with ONNX Runtime (macOS), or on an Intel NPU with OpenVINO (Linux and Windows, with [Intel's driver](https://docs.openvino.ai/2026/get-started/install-openvino/configurations/configurations-intel-npu.html) installed). It installs these libraries when it needs them; the `deep-learning` skill covers how. Neither has been tested on a real NPU yet.
+
+> **Sandboxed code can use your GPU, which exposes the host kernel's GPU driver to it.** This is on by default, whatever packages are installed. On Linux the sandbox bind-mounts the machine's compute device nodes (`/dev/nvidia*` except `nvidia-modeset`, `/dev/dri/renderD*`, `/dev/dxg` for WSL2, and `/dev/accel/*` for NPUs). On macOS it allows Metal, that is opening Apple's GPU driver and the service that compiles shaders, and the Neural Engine, that is its driver and service, which may read the sandbox's temporary folder. This is a materially different risk than the sandbox's filesystem/network isolation: it hands sandboxed code direct access to the GPU driver (GPU drivers have a real CVE history), and there's no GPU-equivalent of the CPU/memory resource limits the sandbox otherwise enforces. Turn it off with `/config` → Sandbox → GPU access, `OPENDATASCI_GPU_ACCESS=false`, or `gpu_access: false` under `desktop:` in a config file. On Windows code isn't sandboxed, so this setting has no effect.
 
 Libraries the agent's code needs (e.g. `yfinance` for the built-in **`finance-yahoo-com`** skill) are not extras: the agent installs them into its own Python environment when needed.
 
@@ -397,6 +420,7 @@ Create `.opendatasci/skills/` in your workspace and add skill folders in the ope
 
 | Variable | Description |
 |----------|-------------|
+| `OPENDATASCI_MODE` | `desktop` (default), on your own machine, or `cloud`, for an agent served to others |
 | `OPENDATASCI_PROVIDER` | LLM provider for the primary model (default: `anthropic`) |
 | `OPENDATASCI_MODEL` | Primary model identifier (default: provider default) |
 | `OPENDATASCI_SECONDARY_PROVIDER` | Provider for the secondary model (default: same as `OPENDATASCI_PROVIDER`) |

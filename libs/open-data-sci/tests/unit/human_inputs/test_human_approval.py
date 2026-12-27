@@ -13,8 +13,6 @@ from opendatasci.human_inputs.human_approval import (
     _CommandImpactAssessment,
 )
 
-_MODULE = "opendatasci.human_inputs.human_approval"
-
 
 def _make_manager(
     description: str = "Lists files.",
@@ -31,8 +29,7 @@ def _make_manager(
     mock_structured_llm.ainvoke = AsyncMock(return_value=raw)
     mock_base_llm = MagicMock()
     mock_base_llm.with_structured_output.return_value = mock_structured_llm
-    with patch(f"{_MODULE}.create_secondary_model", return_value=mock_base_llm):
-        manager = HumanApprovalManager(MagicMock())
+    manager = HumanApprovalManager(mock_base_llm)
     return manager, mock_structured_llm
 
 
@@ -47,19 +44,9 @@ class TestBaseManagerContract:
 
 
 class TestManagerConstruction:
-    def test_creates_secondary_model_from_config_once(self) -> None:
-        """The secondary model must be used: structured output forces tool_choice,
-        which providers such as Anthropic reject when extended thinking is
-        enabled (as it is on the primary model)."""
-        config = MagicMock()
-        with patch(f"{_MODULE}.create_secondary_model") as mock_create:
-            HumanApprovalManager(config)
-        mock_create.assert_called_once_with(config)
-
     def test_with_structured_output_uses_private_schema(self) -> None:
         mock_base_llm = MagicMock()
-        with patch(f"{_MODULE}.create_secondary_model", return_value=mock_base_llm):
-            HumanApprovalManager(MagicMock())
+        HumanApprovalManager(mock_base_llm)
         mock_base_llm.with_structured_output.assert_called_once_with(_CommandImpactAssessment)
 
 

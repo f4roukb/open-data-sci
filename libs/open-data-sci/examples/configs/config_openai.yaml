@@ -6,6 +6,10 @@
 # Set your API key:
 #   export OPENAI_API_KEY=sk-...
 
+# ── Where the agent runs ──────────────────────────────────────────────────────
+# desktop (your own machine) or cloud (served to others).
+mode: desktop
+
 # ── Primary model ─────────────────────────────────────────────────────────────
 provider: openai
 model: gpt-6.2-sol
@@ -70,7 +74,7 @@ desktop:
   # Maximum seconds for one command, and for one notebook cell.
   code_exec_timeout: 1800
   notebook_cell_timeout: 1800
-  # Let sandboxed code use this machine's GPU (Linux).
+  # Let sandboxed code use this machine's GPU or NPU (Linux and macOS).
   gpu_access: true
   # Domains sandboxed code may reach: host names, or *.example.com for its
   # subdomains.  The agent asks you before reaching any other, for the session;

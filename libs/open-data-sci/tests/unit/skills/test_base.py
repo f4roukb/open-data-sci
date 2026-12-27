@@ -5,7 +5,7 @@ import pytest
 from opendatasci.configs import OpenDataSciMode
 from opendatasci.skills import BaseSkillStore, Skill, SkillFile
 
-_DESKTOP_ONLY = Skill.parse("d", "---\nmetadata:\n  opendatasci-modes: desktop\n---\nBody.")
+_DESKTOP_ONLY = Skill.parse("d", "---\nmetadata:\n  app-modes: desktop\n---\nBody.")
 
 
 class _DictSkillStore(BaseSkillStore):
@@ -33,7 +33,7 @@ class TestParse:
 
 
 class TestModes:
-    """``metadata.opendatasci-modes`` restricts a skill to some modes; by default it has every mode."""
+    """``metadata.app-modes`` restricts a skill to some modes; by default it has every mode."""
 
     def test_every_mode_by_default(self) -> None:
         skill = Skill.parse("s", "---\ndescription: d\n---\nBody.")
@@ -46,12 +46,12 @@ class TestModes:
         assert not _DESKTOP_ONLY.available_in(OpenDataSciMode.CLOUD)
 
     def test_modes_are_space_separated(self) -> None:
-        skill = Skill.parse("s", "---\nmetadata:\n  opendatasci-modes: desktop cloud\n---\nB")
+        skill = Skill.parse("s", "---\nmetadata:\n  app-modes: desktop cloud\n---\nB")
         assert skill.modes == frozenset(OpenDataSciMode)
 
     def test_unknown_mode_is_rejected(self) -> None:
         with pytest.raises(ValueError):
-            Skill.parse("s", "---\nmetadata:\n  opendatasci-modes: server\n---\nBody.")
+            Skill.parse("s", "---\nmetadata:\n  app-modes: server\n---\nBody.")
 
 
 class TestBaseSkillStore:

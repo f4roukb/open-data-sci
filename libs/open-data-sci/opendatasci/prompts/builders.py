@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 
 from langchain_core.messages import SystemMessage
 
-from opendatasci.configs import OpenDataSciConfig
+from opendatasci.entities.providers import Provider
 from opendatasci.prompts.caching import cached_system_prompt
 from opendatasci.prompts.prompt_templates import (
     AGENT_MESSAGING_PROMPT,
@@ -37,11 +37,13 @@ class SystemContextBuilder:
 
     def __init__(
         self,
-        config: OpenDataSciConfig,
+        name: str,
+        provider: Provider,
         modes: list[ModeSpec],
         agent_messaging: bool = False,
     ) -> None:
-        self._config = config
+        self._name = name
+        self._provider = provider
         # Guidance for list_agents / message_agent, when the agent has them.
         self._agent_messaging = agent_messaging
         # The modes the agent has.
@@ -60,11 +62,11 @@ class SystemContextBuilder:
         base_msg = SystemMessage(
             content=cached_system_prompt(
                 prompt.format(
-                    name=self._config.name,
+                    name=self._name,
                     modes=modes_prompt(self._modes),
                 )
                 + (AGENT_MESSAGING_PROMPT if self._agent_messaging else ""),
-                self._config.provider,
+                self._provider,
             )  # type: ignore[arg-type]
         )
         return [base_msg]

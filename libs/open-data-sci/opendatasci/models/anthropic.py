@@ -1,8 +1,8 @@
 from typing import Any
 
 from langchain_core.language_models import BaseChatModel
+from pydantic import SecretStr
 
-from opendatasci.configs import OpenDataSciConfig
 from opendatasci.entities.providers import SECONDARY_MAX_TOKENS
 
 # Only Claude 5.5 and 5.6 models (Opus / Sonnet 5.6, Opus / Sonnet / Haiku 5.5)
@@ -29,7 +29,12 @@ ADAPTIVE_THINKING_NO_DISPLAY = {
 THINKING_BINDING_BETA = "thinking-binding-controls-2026-08-01"
 
 
-def create_anthropic_model(config: OpenDataSciConfig, *, secondary: bool = False) -> BaseChatModel:
+def create_anthropic_model(
+    model: str,
+    *,
+    anthropic_api_key: SecretStr | None,
+    secondary: bool = False,
+) -> BaseChatModel:
     """Instantiate a ``ChatAnthropic`` model with adaptive thinking at ``medium`` effort.
 
     The *secondary* model too: thinking can't be turned off on current Claude models.
@@ -37,8 +42,8 @@ def create_anthropic_model(config: OpenDataSciConfig, *, secondary: bool = False
     from langchain_anthropic import ChatAnthropic
 
     return ChatAnthropic(
-        model=config.secondary_model if secondary else config.model,
-        api_key=config.anthropic_api_key,
+        model=model,
+        api_key=anthropic_api_key,
         max_tokens=SECONDARY_MAX_TOKENS if secondary else 16000,
         thinking=ADAPTIVE_THINKING_NO_DISPLAY,
         betas=[THINKING_BINDING_BETA],

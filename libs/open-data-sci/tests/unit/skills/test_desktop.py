@@ -12,10 +12,7 @@ from opendatasci.skills.desktop import DesktopSkillStore
 
 # Built-in skills and the reference files each one bundles.
 _BUILTIN_REFERENCES: dict[str, set[str]] = {
-    "automl": {
-        "when_to_use", "tabular_search", "forecasting", "validation_leakage", "after_the_search",
-    },
-    "competitive-data-science": {
+    "data-science-competitions": {
         "reconnaissance", "eda", "validation", "baseline", "feature_engineering",
         "model_development", "hyperparameter_tuning", "ensembling", "final_submission",
         "phase_wiring",
@@ -25,13 +22,8 @@ _BUILTIN_REFERENCES: dict[str, set[str]] = {
         "causality_confounding", "granularity_aggregation", "statistical_testing",
         "modeling_evaluation", "communicating_findings",
     },
-    "data-science-education": {
-        "diagnosing_understanding", "building_intuition", "structuring_explanations",
-        "worked_examples_code", "calibrating_depth", "feedback_correction",
-        "connecting_concepts",
-    },
     "deep-learning": {
-        "library_stack", "when_to_use", "sklearn_mlp", "jax_fundamentals", "flax_nnx",
+        "library_stack", "when_to_use", "sklearn_mlp", "pytorch", "npu_inference", "jax_fundamentals", "flax_nnx",
         "optax", "training_loop", "architecture_selection", "regularisation_overfitting",
         "hyperparameter_tuning", "evaluation",
     },
@@ -39,6 +31,7 @@ _BUILTIN_REFERENCES: dict[str, set[str]] = {
         "problem_framing", "splitting_strategy", "feature_engineering_selection",
         "model_selection_complexity", "hyperparameter_tuning", "overfitting_regularisation",
         "evaluation_diagnostics", "class_imbalance", "interpretability",
+        "automated_search", "automated_forecasting",
     },
     "quantitative-analysis": {
         "problem_formulation", "mathematical_statistical_foundations",
@@ -47,9 +40,9 @@ _BUILTIN_REFERENCES: dict[str, set[str]] = {
     },
     "kaggle-com": {"competitions", "datasets", "prior_editions_research"},
     "arxiv-org": {"searching", "reading_papers", "credibility"},
-    "huggingface-co": {"leaderboards"},
+    "huggingface-co": {"leaderboards", "choosing_models", "datasets"},
     "github-com": {"repository_reconnaissance", "issues_and_prs", "code_and_repo_search"},
-    "paperswithcode-com": {"sota_leaderboards"},
+    "paperswithcode-co": {"papers_and_code", "sota_leaderboards"},
     "finance-yahoo-com": {"yfinance_basics"},
     "python-environment": {
         "environment_workflow", "mlflow", "automl", "cloud_services_aws", "data_science_core",
@@ -146,7 +139,7 @@ class TestModes:
 
     async def test_store_hides_skills_of_other_modes(self, tmp_path: Path) -> None:
         _write_skill(tmp_path, "everywhere")
-        _write_skill(tmp_path, "desktop-only", metadata="{opendatasci-modes: desktop}")
+        _write_skill(tmp_path, "desktop-only", metadata="{app-modes: desktop}")
         (tmp_path / "desktop-only" / "notes.md").write_text("Notes.")
         store = DesktopSkillStore([tmp_path], mode=OpenDataSciMode.CLOUD)
         assert set(await store.list_skills()) == {"everywhere"}
@@ -154,12 +147,12 @@ class TestModes:
         assert await store.load_file("desktop-only", "notes.md") is None
 
     async def test_store_shows_skills_of_its_mode(self, tmp_path: Path) -> None:
-        _write_skill(tmp_path, "desktop-only", metadata="{opendatasci-modes: desktop}")
+        _write_skill(tmp_path, "desktop-only", metadata="{app-modes: desktop}")
         store = DesktopSkillStore([tmp_path], mode=OpenDataSciMode.DESKTOP)
         assert set(await store.list_skills()) == {"desktop-only"}
 
     async def test_store_without_a_mode_shows_every_skill(self, tmp_path: Path) -> None:
-        _write_skill(tmp_path, "desktop-only", metadata="{opendatasci-modes: desktop}")
+        _write_skill(tmp_path, "desktop-only", metadata="{app-modes: desktop}")
         assert set(await DesktopSkillStore([tmp_path]).list_skills()) == {"desktop-only"}
 
 
@@ -232,6 +225,23 @@ class TestBuiltinSkills:
             assert "::" not in path.read_text(), path
 
 
+async def test_builtin_skills_available_in_each_mode() -> None:
+    desktop = await DesktopSkillStore(mode=OpenDataSciMode.DESKTOP).list_skills()
+    assert desktop.keys() == _BUILTIN_REFERENCES.keys()
+    # The cloud gets only those that need neither the web nor the desktop's Python environment.
+    cloud = await DesktopSkillStore(mode=OpenDataSciMode.CLOUD).list_skills()
+    assert cloud.keys() == {"data-science", "machine-learning", "quantitative-analysis"}
+
+
+def test_every_skill_mentioned_by_another_exists() -> None:
+    # "the `x` skill", "`x`/`y` skills", "See `x`" and the like.
+    pattern = re.compile(r"((?:`[a-z][a-z0-9-]+`(?:/|, | and ))*`[a-z][a-z0-9-]+`)(?:'s)? skills?\b")
+    for path in BUILTIN_SKILLS_DIRECTORY.rglob("*.md"):
+        for mention in pattern.findall(path.read_text()):
+            for name in re.findall(r"`([a-z0-9-]+)`", mention):
+                assert name in _BUILTIN_REFERENCES, (path, name)
+
+
 class TestExperimentTrackingGuidance:
     """Modelling skills point the agent at MLflow tracking, set up via python-environment."""
 
@@ -242,8 +252,8 @@ class TestExperimentTrackingGuidance:
             "machine-learning/references/model_selection_complexity.md",
             "deep-learning/references/training_loop.md",
             "deep-learning/references/hyperparameter_tuning.md",
-            "competitive-data-science/references/reconnaissance.md",
-            "competitive-data-science/references/baseline.md",
+            "data-science-competitions/references/reconnaissance.md",
+            "data-science-competitions/references/baseline.md",
         ],
     )
     def test_reference_covers_experiment_tracking(self, path: str) -> None:
@@ -277,21 +287,8 @@ _LIBRARY_REFERENCES = (
 )
 
 
-class TestAutoMLSkill:
-    """AutoML leans on the machine-learning practice and on the libraries python-environment lists."""
-
-    async def test_available_wherever_the_agent_models(self) -> None:
-        for mode in OpenDataSciMode:
-            assert "automl" in await DesktopSkillStore(mode=mode).list_skills()
-
-    async def test_skill_md_and_references_point_at_each_other(self) -> None:
-        store = DesktopSkillStore([BUILTIN_SKILLS_DIRECTORY])
-        skill = await store.load("automl")
-        assert skill is not None
-        pointers = set(re.findall(r"^- file: (\S+)$", skill.content, flags=re.MULTILINE))
-        assert pointers == {f"references/{name}.md" for name in _BUILTIN_REFERENCES["automl"]}
-        for pointer in pointers:
-            assert await store.load_file("automl", pointer) is not None
+class TestAutoML:
+    """AutoML is part of the machine-learning skill; python-environment lists its libraries."""
 
     @pytest.mark.parametrize("package", ["flaml", "mljar-supervised", "statsforecast"])
     def test_its_libraries_are_installable_and_documented(self, package: str) -> None:
@@ -304,36 +301,23 @@ class TestAutoMLSkill:
 
     def test_flaml_is_never_installed_with_its_automl_extra(self) -> None:
         # flaml[automl] pins xgboost below 3, which would downgrade a shared environment.
-        for path in (BUILTIN_SKILLS_DIRECTORY / "automl").rglob("*.md"):
+        for path in BUILTIN_SKILLS_DIRECTORY.rglob("*.md"):
             assert 'install_from_pypi(["flaml[automl]"' not in path.read_text(), path
         text = (_PYTHON_ENVIRONMENT_REFERENCES / "automl.md").read_text()
         assert "xgboost" in text and "`flaml[automl]`" in text
 
-    def test_points_at_the_machine_learning_and_python_environment_skills(self) -> None:
-        text = (BUILTIN_SKILLS_DIRECTORY / "automl" / "SKILL.md").read_text()
-        assert "`machine-learning`" in text
-        assert "`python-environment`" in text
+
+class TestDeepLearningSkill:
+    """The framework depends on the machine's accelerator, so that choice comes first."""
+
+    def test_the_framework_choice_is_in_the_main_file(self) -> None:
+        text = (BUILTIN_SKILLS_DIRECTORY / "deep-learning" / "SKILL.md").read_text()
+        choice = text.split("## Choosing the Framework")[1].split("\n## ")[0]
+        assert "PyTorch, on device `mps`" in choice
 
 
 class TestPythonEnvironmentSkill:
     """Desktop-only: the cloud sandbox brings its own packages."""
-
-    def test_is_restricted_to_desktop(self) -> None:
-        skill = Skill.parse(
-            "python-environment",
-            (BUILTIN_SKILLS_DIRECTORY / "python-environment" / "SKILL.md").read_text(),
-        )
-        assert skill.modes == frozenset({OpenDataSciMode.DESKTOP})
-
-    async def test_hidden_in_cloud_mode(self) -> None:
-        assert (
-            "python-environment"
-            in await DesktopSkillStore(mode=OpenDataSciMode.DESKTOP).list_skills()
-        )
-        assert (
-            "python-environment"
-            not in await DesktopSkillStore(mode=OpenDataSciMode.CLOUD).list_skills()
-        )
 
     async def test_skill_md_and_references_point_at_each_other(self) -> None:
         store = DesktopSkillStore([BUILTIN_SKILLS_DIRECTORY])

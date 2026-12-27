@@ -8,15 +8,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- Deep learning on more GPUs: PyTorch uses Apple Silicon GPUs from inside the sandbox on macOS, and JAX uses NVIDIA GPUs on Linux and WSL2 (it ran on CPU). An environment built before this needs recreating for JAX.
+- NPUs: with deep learning on, the agent can run trained models on Apple's Neural Engine (ONNX Runtime) and Intel NPUs (OpenVINO), libraries it installs when needed. Not yet tested on a real NPU.
+- The `deep-learning` skill picks the framework for the machine's GPU, and covers PyTorch (Macs included) and running models on an NPU.
+- `OpenDataSciConfig.mode` (`desktop`, the default, or `cloud`) and `OpenDataSciConfig.operating_system` (an `OperatingSystem`, `None` in cloud mode).
+- Windows support, **without a sandbox**: the agent's code runs as you, through Git Bash. Use WSL2 to run it in the sandbox ([details](libs/open-data-sci/docs/getting-started.md#windows)).
 - Claude Opus 5.6 and Sonnet 5.6 on Anthropic and AWS Bedrock. `/config` and the startup wizard offer them, Opus 5.5 and Sonnet 5.5 along with the defaults. Opus 5.6 requires 30-day data retention: under zero data retention, use `claude-opus-5-5`.
 - Copy and paste work in terminals that ignore the terminal's way of copying (GNOME's, built on VTE): copying also goes through the desktop's clipboard tool (`wl-copy`, `xclip` or `pbcopy`) and says "Copied", and Ctrl+V pastes from the system clipboard instead of only what was copied in OpenDataSci. When the tool is missing, the setup installs it (`wl-clipboard` on Wayland, `xclip` on X11) along with the rest, as a step you can skip; it never opens the setup by itself.
-- AutoML: the agent may install FLAML, mljar-supervised and statsforecast, the `python-environment` skill documents them with their docs, and a new `automl` skill covers when to run a search, running it, validating it without leakage and checking what it found.
+- AutoML: the agent may install FLAML, mljar-supervised and statsforecast, the `python-environment` skill documents them with their docs, and the `machine-learning` skill covers when to run a search, running it, validating it without leakage and checking what it found.
 - The startup wizard asks for the server URL when you pick an OpenAI-compatible server or Ollama, starting at the server's usual localhost address and refusing anything that isn't an `http(s)://` URL. `/config` → Providers shows the same Server URL under each of the two providers, in place of the separate "Local / self-hosted" section.
 - For an OpenAI-compatible server, the startup wizard also asks for an optional API key (`llm_server_api_key`, `OPENDATASCI_LLM_SERVER_API_KEY`), then offers the models the server lists at `/v1/models`. When the server can't list them, the wizard and `/config` say why (nothing answers at the URL, the API key was refused, …) and take a typed name. `/config` offers the same list.
 - Inboxes (`opendatasci.inboxes`): `BaseInbox[T]`, where messages for one reader wait until read, `MemoryInbox` and `DesktopInbox` (one file per message, deleted when read). Background task managers take an `updates_inbox`, and `ToolOutputQueue` an inbox; on the desktop both are kept in the session's temp folder (`inbox/task_updates/`, `inbox/tool_outputs/<agent_id>/`), so they outlive the agent and the process.
 - `query_database` tool: on the desktop, the agent queries your databases (`desktop.database_connections`, name → SQLAlchemy URL) outside the sandbox and gets results as Parquet in the workspace; it never sees the credentials.
 - Managed `uv` Python environment for desktop runs, built on first launch with the core data science stack and optional deep-learning frameworks (`desktop.deep_learning` config, off by default).
-- `desktop.gpu_access` (`OPENDATASCI_GPU_ACCESS`, `/config` → Sandbox → GPU access), on by default: whether sandboxed code can use the machine's GPU or NPU, on Linux.
+- `desktop.gpu_access` (`OPENDATASCI_GPU_ACCESS`, `/config` → Sandbox → GPU access), on by default: whether sandboxed code can use the machine's GPU or NPU, on Linux and macOS.
 - The agent may install [Falcata](https://mechafauna.ai/blog/falcata-1.3.0) (gradient boosting on NVIDIA GPUs, Linux x86_64), and the `python-environment` skill documents it.
 - `install_from_pypi` tool to add packages from a trusted allowlist, and a `python-environment` skill (desktop only) describing the environment.
 - `view_image` tool: on the desktop, the agent looks at image files, such as the charts it makes.
@@ -26,7 +31,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `assume_role_session` runs the AWS sandbox and stores with a tenant's own IAM role.
 - Serve an agent over the A2A protocol (`opendatasci.api.a2a`, `a2a` extra).
 - The agent can write and improve skills under `.opendatasci/skills/`.
-- Skills can be limited to some modes with `opendatasci-modes: desktop` in their metadata.
+- Skills can be limited to some modes with `app-modes: desktop` in their metadata.
 - Workers can search and list the workspace's files and list the Python packages they have, and on the desktop search the web and fetch URLs.
 - `available_to` says who gets an MCP server's tools: `agent` (the default), `workers` or `all`, in `mcp.json`, `MCPServerSpec` or `/config`.
 - MCP servers can be limited to some agentic modes with `modes`, a list of `execution`, `plan`, `self_review`, `notebook` and `computer_use` (all of them by default), in `mcp.json`, `MCPServerSpec` or the TUI's `/config` → Integrations → MCP Servers, where selecting a server now opens its modes and Remove.
@@ -57,6 +62,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **BREAKING:** built-in skills: `competitive-data-science` is now `data-science-competitions`, `paperswithcode-com` is `paperswithcode-co` (the site closed; Hugging Face runs its successor there), and `automl` is part of `machine-learning`. Custom skills that override one of these need the new name.
+- **BREAKING:** in cloud mode, the built-in skills are `data-science`, `machine-learning` and `quantitative-analysis`; the others are only available on the desktop.
+- The built-in skills are reviewed and updated: more on study design, experiments, backtesting, risk, splitting and calibration; working API addresses for arXiv, Kaggle, Hugging Face and Papers with Code; how to choose models and datasets on Hugging Face; and corrected JAX, Flax and Optax guidance.
+- **BREAKING:** the desktop's own classes and functions need the operating system, `operating_system=config.operating_system`: `DesktopSandboxFactory`, `DesktopSandbox`, `DesktopSandboxPolicy`, `DesktopIPythonSandbox`, `DesktopIPythonNotebookManager`, `DesktopPythonEnv` and `create_desktop_python_env`. `create_desktop_agent()` passes it for you.
+- **BREAKING:** classes take what they use instead of the whole config. `HumanApprovalManager(llm)` takes the model that assesses commands (the secondary one), and `WorkerAgent` takes `llm`, `provider` and `disabled_tools`. Workers share the agent's model instead of each creating its own.
 - **BREAKING:** an OpenAI-compatible server no longer gets `openai_api_key` (`OPENAI_API_KEY`): it gets `llm_server_api_key` (`OPENDATASCI_LLM_SERVER_API_KEY`), so your OpenAI key is never sent to a self-hosted server. If your server needs a key, set the new one.
 - **BREAKING:** `BaseBackgroundTaskManager` is now only the interface. The one implementation, `BackgroundTaskManager` (`opendatasci.tasks`), is the same on the desktop and in the cloud: it runs tasks in-process and keeps their records, monitors and updates in the `BaseBackgroundTaskDetailsStore` it is given, beside its `updates_inbox`. `DesktopBackgroundTaskManager(output_root=...)` becomes `BackgroundTaskManager(DesktopBackgroundTaskDetailsStore(output_root=...))`, and `DynamoDBBackgroundTaskManager(...)` becomes `BackgroundTaskManager(DynamoDBBackgroundTaskDetailsStore(...))`, with the same arguments but `updates_inbox`, which goes to the manager.
 - **BREAKING:** `BaseBackgroundTaskManager.has_task_updates()` is async.
@@ -154,6 +164,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Removed
 
+- The built-in `data-science-education` skill.
 - **BREAKING:** `MessageEvent`, which `Agent` never sent.
 - `BaseSandbox.reset()`, `get_history()`, `reset_session()`, `create_worker_agent_tools()` and the `persist` flag of `ProfileDatasetTool`.
 - **BREAKING:** `ToolName` enum (use each tool's `TOOL_NAME`), and `SKILL_LABELS`.

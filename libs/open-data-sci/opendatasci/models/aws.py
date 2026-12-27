@@ -4,7 +4,6 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessageChunk
 from langchain_core.outputs import ChatGenerationChunk
 
-from opendatasci.configs import OpenDataSciConfig
 from opendatasci.entities.providers import SECONDARY_MAX_TOKENS
 from opendatasci.models.anthropic import ADAPTIVE_THINKING_NO_DISPLAY, THINKING_BINDING_BETA
 
@@ -50,18 +49,23 @@ else:
     _CustomBedrockConverse = None  # type: ignore[assignment,misc]
 
 
-def create_bedrock_model(config: OpenDataSciConfig, *, secondary: bool = False) -> BaseChatModel:
+def create_bedrock_model(
+    model: str,
+    *,
+    aws_region: str | None,
+    secondary: bool = False,
+) -> BaseChatModel:
     """Instantiate a Bedrock Converse model with adaptive thinking and streaming enabled."""
     if _CustomBedrockConverse is None:
         raise ModuleNotFoundError("langchain-aws is not installed", name="langchain_aws")
-    if not config.aws_region:
+    if not aws_region:
         raise ValueError(
             "AWS Bedrock needs a region, which decides where your data is processed: set "
             "aws_region (OPENDATASCI_AWS_REGION), e.g. us-east-1 or eu-west-1"
         )
     return _CustomBedrockConverse(
-        model=config.secondary_model if secondary else config.model,
-        region_name=config.aws_region,
+        model=model,
+        region_name=aws_region,
         max_tokens=SECONDARY_MAX_TOKENS if secondary else 16000,
         additional_model_request_fields={
             "thinking": ADAPTIVE_THINKING_NO_DISPLAY,

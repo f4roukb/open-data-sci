@@ -78,6 +78,31 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: libs/open-data-sci/coverage/unit-junit.xml
 
+  windows-tests:
+    name: windows tests
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: libs/open-data-sci
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --extra anthropic
+
+      - name: Import the package and the terminal app
+        run: uv run python -c "import opendatasci._tui.app; opendatasci.create_desktop_agent"
+
+      - name: Run the tests of what differs on Windows
+        run: uv run pytest tests/component/test_sandbox_windows.py tests/unit/_utils/test_process_utils.py
+
   check-docs-build:
     name: check docs build
     runs-on: ubuntu-24.04

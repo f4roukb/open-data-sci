@@ -16,14 +16,16 @@ Most providers accept images only in user messages, and a user message can't com
 
 ## Wiring
 
-`create_computer_use_manager(screenshots_dir)` returns the manager for the current OS, or `None` when there's no desktop. Pass it as `Agent(computer_use_manager=...)`. The tools also need a workspace with a `local_directory`: only its files can be opened.
+`create_computer_use_manager(screenshots_dir, operating_system)` returns the manager for that OS (see [`config.operating_system`](config.md#where-the-agent-runs)), or `None` when there's no desktop. Pass it as `Agent(computer_use_manager=...)`. The tools also need a workspace with a `local_directory`: only its files can be opened.
 
 ```python
 from opendatasci.computer_use import create_computer_use_manager
 
 agent = Agent(
     ...,
-    computer_use_manager=create_computer_use_manager(Path("/tmp/my-screenshots")),
+    computer_use_manager=create_computer_use_manager(
+        Path("/tmp/my-screenshots"), config.operating_system
+    ),
 )
 ```
 
@@ -34,9 +36,12 @@ You can also use a manager on its own:
 ```python
 from pathlib import Path
 
+from opendatasci import OpenDataSciConfig
 from opendatasci.computer_use import AppNotFoundError, create_computer_use_manager
 
-computer = create_computer_use_manager(Path("/tmp/my-screenshots"))
+computer = create_computer_use_manager(
+    Path("/tmp/my-screenshots"), OpenDataSciConfig().operating_system
+)
 apps = await computer.list_apps(Path("churn.ipynb"))  # the default app first
 try:
     app = await computer.open_file(Path("churn.ipynb"), "code.desktop")
