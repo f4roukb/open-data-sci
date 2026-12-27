@@ -14,7 +14,7 @@
 - Nearest neighbours, support vector machines and Gaussian processes remain good options on small data, the last with uncertainty included; their cost grows quickly with rows
 
 **Starting points by modality** — to be tested against each other, not assumed
-- Tabular: regularised linear models, random forests and gradient boosting (LightGBM, XGBoost, CatBoost, scikit-learn's `HistGradientBoosting`) cover most needs; recent neural architectures and pre-trained tabular models are now competitive, particularly on small to medium tables, where they can be installed and their licence allows it
+- Tabular: regularised linear models, random forests and gradient boosting (Falcata, LightGBM, XGBoost, CatBoost, scikit-learn's `HistGradientBoosting`) cover most needs; recent neural architectures and pre-trained tabular models are now competitive, particularly on small to medium tables, where they can be installed and their licence allows it
 - Text: TF-IDF with a linear classifier is a strong, cheap baseline; embeddings from a pre-trained model with a simple classifier need little training; a fine-tuned encoder raises the ceiling at a higher cost; a prompted language model suits tasks with few labels
 - Time series: seasonal-naive and statistical methods (ETS, ARIMA, Theta) are often sufficient when series are short or few; models with lagged features add value with many related series or informative outside signals; pre-trained forecasters can be tried without training
 - Images: features from a pre-trained backbone with a simple classifier are quick; fine-tuning the backbone usually does better when labels allow
@@ -23,5 +23,5 @@
 **Comparing**
 - Compare candidates on the same folds with comparable tuning effort; an untuned competitor makes any favourite look good
 - Judge the difference fold by fold: a gain smaller than its variation between folds or seeds is not a reason to choose the more complex model
-- Ensembling helps most when the members make different mistakes — different families, features or data samples; close relatives (e.g., XGBoost, LightGBM, CatBoost) agree more, so expect a smaller gain, and weigh it against the cost of running several models
+- Ensembling helps most when the members make different mistakes — different families, features or data samples; close relatives (e.g., Falcata, XGBoost, LightGBM, CatBoost) agree more, so expect a smaller gain, and weigh it against the cost of running several models
 - Log the baseline and each candidate model as separate MLflow runs under one experiment (model class, hyperparameters, feature set, CV scheme, metric mean and standard deviation) so the case for escalating complexity rests on recorded comparisons; setup is in the `python-environment` skill when that skill is available (skip tracking if MLflow isn't importable)

@@ -3,7 +3,7 @@
 Explaining what a model learned, globally and per prediction. The `machine-learning` skill's interpretability reference covers which explanation to trust and how to present it.
 
 ### SHAP
-- When: Shapley-value attributions for any model — exact and fast for tree ensembles (`TreeExplainer` for XGBoost, LightGBM, CatBoost, random forests), with summary, dependence and waterfall plots
+- When: Shapley-value attributions for any model — exact and fast for tree ensembles (`TreeExplainer` for XGBoost, LightGBM, CatBoost, random forests), with summary, dependence and waterfall plots. `TreeExplainer` rejects Falcata models: get the same values from `booster.predict(X, pred_contrib=True)` (one column per feature, then the base value) and pass them to SHAP's plots
 - Package: `shap` (import `shap`)
 - Docs: https://shap.readthedocs.io/en/latest/
 - Popular extras: none in common use (`cuda` builds GPU tree explanations)

@@ -1,9 +1,15 @@
 # Python Environment — AutoML
 
-Libraries that search over models and their hyperparameters automatically. The `machine-learning` skill's automated search and automated forecasting references cover when a search is worth running, how to validate it and what to do with the winner.
+Libraries that search over models and their hyperparameters automatically. The `machine-learning` skill's automated search and automated forecasting references cover when a search is worth running, how to validate it and what to do with the winner; with an NVIDIA GPU start with Falcata for binary classification and regression, otherwise with FLAML, and reach for mljar-supervised when a report of every model tried is wanted.
+
+### Falcata
+- When: AutoML over tree models for binary classification and regression, best with an NVIDIA GPU — `falcata.DiverseEnsemble` trains many tree families, keeps the useful ones and returns one model. Not for multiclass
+- Package: `falcata` (import `falcata`) — install `"falcata>=1.4.0"`; Linux x86_64 only. The Machine Learning section has the details
+- Docs: https://docs.mechafauna.ai/Falcata/
+- Popular extras: none needed
 
 ### FLAML
-- When: tabular classification and regression when the best model within a time budget is wanted — a fast, budget-aware search over LightGBM, XGBoost, random forests, extra trees and linear models that returns the best fitted model with its configuration; accepts any scikit-learn splitter (`GroupKFold`, `TimeSeriesSplit`) as `split_type`
+- When: the first AutoML choice for multiclass problems or without an NVIDIA GPU — a fast, budget-aware search over LightGBM, XGBoost, random forests, extra trees and linear models that returns the best fitted model with its configuration; accepts any scikit-learn splitter (`GroupKFold`, `TimeSeriesSplit`) as `split_type`
 - Package: `flaml` (import `flaml`; `from flaml import AutoML`) — install it with `lightgbm` and `xgboost`: `install_from_pypi(["flaml", "lightgbm", "xgboost"])`, adding `catboost` to have it searched too
 - Docs: https://microsoft.github.io/FLAML/docs/Getting-Started
 - Popular extras: none to use here — `flaml[automl]`, the extra its docs show, pins `xgboost` below 3 and would downgrade it in the shared environment; installing `lightgbm` and `xgboost` yourself gives the same search

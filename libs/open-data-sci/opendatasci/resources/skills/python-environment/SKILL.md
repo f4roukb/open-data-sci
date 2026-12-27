@@ -12,7 +12,7 @@ How the Python environment behind code execution works and how to extend it: cod
 
 - file: references/automl.md
 
-FLAML and mljar-supervised for automatic model and hyperparameter search on tabular data, and statsforecast for automatic forecasting models; load before installing an AutoML library, since FLAML must be installed without its `automl` extra. For when and how to run a search, see the `machine-learning` skill's automated search and forecasting references.
+Falcata, FLAML and mljar-supervised for automatic model and hyperparameter search on tabular data, and statsforecast for automatic forecasting models; load before installing an AutoML library, since FLAML must be installed without its `automl` extra. For when and how to run a search, see the `machine-learning` skill's automated search and forecasting references.
 
 ## Cloud Services (AWS)
 
@@ -78,7 +78,7 @@ NetworkX for building and analysing graphs and deriving graph features; load whe
 
 - file: references/machine_learning.md
 
-scikit-learn, LightGBM, XGBoost, CatBoost, Falcata (gradient boosting on an NVIDIA GPU), Optuna, MLflow, imbalanced-learn, category-encoders, PyOD and UMAP — which to install for which tabular problem; load when choosing a model library or a helper for imbalance, encoding, outliers or tuning. For the modelling workflow, see the `machine-learning` skill.
+scikit-learn, Falcata (the default for gradient boosting and random forests), LightGBM (for AMD GPUs, macOS and ARM Linux), XGBoost, CatBoost, Optuna, MLflow, imbalanced-learn, category-encoders, PyOD and UMAP — which to install for which tabular problem; load when choosing a model library or a helper for imbalance, encoding, outliers or tuning. For the modelling workflow, see the `machine-learning` skill.
 
 ## Time Series and Forecasting
 
