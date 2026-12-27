@@ -16,7 +16,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Inboxes (`opendatasci.inboxes`): `BaseInbox[T]`, where messages for one reader wait until read, `MemoryInbox` and `DesktopInbox` (one file per message, deleted when read). Background task managers take an `updates_inbox`, and `ToolOutputQueue` an inbox; on the desktop both are kept in the session's temp folder (`inbox/task_updates/`, `inbox/tool_outputs/<agent_id>/`), so they outlive the agent and the process.
 - `query_database` tool: on the desktop, the agent queries your databases (`desktop.database_connections`, name → SQLAlchemy URL) outside the sandbox and gets results as Parquet in the workspace; it never sees the credentials.
 - Managed `uv` Python environment for desktop runs, built on first launch with the core data science stack and optional deep-learning frameworks (`desktop.deep_learning` config, off by default).
-- The optional deep-learning packages include [Falcata](https://mechafauna.ai/blog/falcata-1.3.0) (gradient boosting on NVIDIA GPUs) on Linux x86_64, and the `python-environment` skill documents it. An environment that already exists doesn't gain it by itself; the agent can add it with `install_from_pypi`.
+- `desktop.gpu_access` (`OPENDATASCI_GPU_ACCESS`, `/config` → Sandbox → GPU access), on by default: whether sandboxed code can use the machine's GPU or NPU, on Linux.
+- The agent may install [Falcata](https://mechafauna.ai/blog/falcata-1.3.0) (gradient boosting on NVIDIA GPUs, Linux x86_64), and the `python-environment` skill documents it.
 - `install_from_pypi` tool to add packages from a trusted allowlist, and a `python-environment` skill (desktop only) describing the environment.
 - `view_image` tool: on the desktop, the agent looks at image files, such as the charts it makes.
 - `read_file`, `edit_file` and `write_file` tools, which refuse to overwrite changes the agent hasn't read.
@@ -139,7 +140,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Changing settings in `/config` started a new conversation while the old one stayed on screen; the agent now carries it on.
 - After a change in `/config`, a background task that finished while the agent was idle no longer started a turn; it does again, after `/resume` too.
 - Sandboxed commands could not reach GitHub, despite its hosts being allowed, and git failed outright; commands no longer wait on the TUI's input.
-- Commands the agent runs (`python3 train.py`) get the GPU too, when deep learning is on; only the host's own Python code did.
+- Commands the agent runs (`python3 train.py`) get the GPU too; only the host's own Python code did.
 - `create_desktop_agent()` honours the code execution timeout, and `deep_learning: false` saved by the TUI is read back correctly.
 - The agent sees an MCP server's tool schemas as published: nested objects, enums and array item types are no longer dropped, and arguments are sent under their own names.
 - An MCP server entry with an invalid `type`, `available_to` or `modes` is left out with a warning, and kept in `mcp.json`, instead of being used with defaults. These warnings go to the log, not to stderr, and `streamable-http` is accepted as `http`.

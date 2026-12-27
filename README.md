@@ -127,7 +127,7 @@ No setup friction. On the desktop, the agent's code runs in a managed Python env
 |--|--|
 | Preinstalled | Polars, Pandas, DuckDB, NumPy, SciPy, scikit-learn, statsmodels, matplotlib, seaborn, plotly, Excel/Parquet/Feather readers, lxml |
 | Installed by the agent when needed | LightGBM, XGBoost, CatBoost, Optuna, SHAP, MLflow, Prophet, PyOD, imbalanced-learn, UMAP, NetworkX, category-encoders, InterpretML, and database/cloud clients |
-| Deep learning *(optional)* | PyTorch, JAX, Flax, Optax, Transformers, Sentence-Transformers, Falcata (Linux x86_64) |
+| Deep learning *(optional)* | PyTorch, JAX, Flax, Optax, Transformers, Sentence-Transformers |
 
 ---
 
