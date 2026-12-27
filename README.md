@@ -7,7 +7,7 @@
 [![CI](https://github.com/f4roukb/open-data-sci/actions/workflows/continuous-integration.yaml/badge.svg)](https://github.com/f4roukb/open-data-sci/actions/workflows/continuous-integration.yaml)
 [![PyPI version](https://img.shields.io/pypi/v/open-data-sci.svg)](https://pypi.org/project/open-data-sci/)
 [![Python versions](https://img.shields.io/pypi/pyversions/open-data-sci.svg)](https://pypi.org/project/open-data-sci/)
-[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![GitHub release](https://img.shields.io/github/v/release/f4roukb/open-data-sci.svg)](https://github.com/f4roukb/open-data-sci/releases)
 
 </div>
@@ -17,7 +17,7 @@
 Give OpenDataSci your data and a goal. It explores, engineers features, trains and evaluates models, and hands you notebooks, charts and files you can open and check. Use it from your terminal, call it from Python, or deploy it as a multi-tenant service in your AWS account.
 
 - **Your model.** Anthropic, OpenAI, Gemini, Bedrock, Vertex AI, Azure, or a model you host yourself.
-- **Your infrastructure.** Linux, macOS or AWS, under the Apache 2.0 license.
+- **Your infrastructure.** Linux, macOS or AWS, under the MIT license.
 - **Made for data work.** Live notebooks, dataset profiles, database queries and a ready-made Python environment.
 
 One instruction and no further guidance took it to the **top 30% of 3,000+ teams** in a live Kaggle competition ([details](#benchmark)).
@@ -166,5 +166,5 @@ OpenDataSci takes on the repetitive part of the job: first-pass exploration, bas
 ---
 
 <div align="center">
-  <sub>Licensed under Apache 2.0 · Copyright 2027 Farouk Boukil</sub>
+  <sub>Licensed under MIT · Copyright 2027 Farouk Boukil</sub>
 </div>
