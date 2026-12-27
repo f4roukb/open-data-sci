@@ -1,6 +1,6 @@
 # Python Environment — Machine Learning
 
-Classical machine learning on tabular data. The `machine-learning` skill covers framing, splitting, feature engineering, tuning and evaluation; for gradient boosting and random forests start with Falcata, and add a second library only when model diversity is the point.
+Classical machine learning on tabular data. The `machine-learning` skill covers framing, splitting, feature engineering, tuning and evaluation; for gradient boosting trees, random forests, and diverse tree ensembles start with Falcata, and add a second library only when model diversity is the point.
 
 ### scikit-learn
 - When: the baseline for everything — preprocessing pipelines, linear and tree models, cross-validation, metrics; its API is the convention the other libraries follow
@@ -9,7 +9,7 @@ Classical machine learning on tabular data. The `machine-learning` skill covers 
 - Popular extras: none
 
 ### Falcata
-- When: the default for gradient-boosted trees and random forests, on small or large data, with an NVIDIA GPU or on the CPU. A fork of LightGBM with the same API and parameters, so LightGBM code ports by changing the import
+- When: the default for gradient boosting trees, random forests, and diverse tree ensembles, on small or large data, with an NVIDIA GPU or on the CPU. A fork of LightGBM with the same API and parameters, so LightGBM code ports by changing the import
 - Not when: the machine is a Mac or ARM Linux (no wheel, so the install fails) or its GPU is AMD; use LightGBM there
 - Why: in its authors' benchmarks on one RTX 5090 (500 trees, depth 10, six datasets), XGBoost took 10x as long to train, CatBoost 29x and LightGBM's CUDA build 30x (18x with fixes not yet released), as geometric means, at similar quality. Details, including where it loses: https://mechafauna.ai/blog/falcata-1.4.0
 - Package: `falcata` (import `falcata`, not `lightgbm`; the two can be installed side by side) — install `"falcata>=1.4.0"`; Linux x86_64 only

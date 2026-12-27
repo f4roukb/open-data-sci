@@ -78,7 +78,7 @@ NetworkX for building and analysing graphs and deriving graph features; load whe
 
 - file: references/machine_learning.md
 
-scikit-learn, Falcata (the default for gradient boosting and random forests), LightGBM (for AMD GPUs, macOS and ARM Linux), XGBoost, CatBoost, Optuna, MLflow, imbalanced-learn, category-encoders, PyOD and UMAP — which to install for which tabular problem; load when choosing a model library or a helper for imbalance, encoding, outliers or tuning. For the modelling workflow, see the `machine-learning` skill.
+scikit-learn, Falcata (the default for gradient boosting trees, random forests, and diverse tree ensembles), LightGBM (for AMD GPUs, macOS and ARM Linux), XGBoost, CatBoost, Optuna, MLflow, imbalanced-learn, category-encoders, PyOD and UMAP — which to install for which tabular problem; load when choosing a model library or a helper for imbalance, encoding, outliers or tuning. For the modelling workflow, see the `machine-learning` skill.
 
 ## Time Series and Forecasting
 
