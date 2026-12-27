@@ -90,6 +90,10 @@ class TestTrustedPackages:
     def test_automl_libraries_are_trusted(self, name: str) -> None:
         assert name in trusted_packages(deep_learning=False)
 
+    def test_falcata_is_a_regular_on_demand_package(self) -> None:
+        assert "falcata" in trusted_packages(deep_learning=False)
+        assert "falcata" not in DEEP_LEARNING_PACKAGES
+
     def test_deep_learning_frameworks_need_the_extra(self) -> None:
         assert "torch" in trusted_packages(deep_learning=True)
         assert "torch" not in trusted_packages(deep_learning=False)

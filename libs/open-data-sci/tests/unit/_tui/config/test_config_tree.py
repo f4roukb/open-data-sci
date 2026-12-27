@@ -176,7 +176,7 @@ class TestConfigCoverage:
             worker_timeout_seconds=None,
             autocompaction_threshold=50000,
             skills_directory=Path("/tmp/skills"),
-            desktop={"code_exec_timeout": 60},
+            desktop={"code_exec_timeout": 60, "gpu_access": False},
         )
         values = initial_values(cfg, "dark")
         assert values["azure_api_key"] == "k"
@@ -187,6 +187,7 @@ class TestConfigCoverage:
         assert values["worker_timeout_seconds"] == ""
         assert values["autocompaction_threshold"] == "50000"
         assert values["desktop_code_exec_timeout"] == "60"
+        assert values["gpu_access"] == "false"
 
 
 class TestCoerceValue:
@@ -203,6 +204,8 @@ class TestCoerceValue:
             ("autocompaction_threshold", "64000", 64000),
             ("desktop_code_exec_timeout", "600", 600),
             ("desktop_notebook_cell_timeout", "3600", 3600),
+            ("gpu_access", "true", True),
+            ("gpu_access", "false", False),
             ("aws_region", "eu-west-1", "eu-west-1"),
             ("name", "Ada", "Ada"),
         ],

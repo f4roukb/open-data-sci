@@ -5,17 +5,16 @@ Linux. Windows is unsupported: ``sandbox_runtime`` imports the Unix-only
 ``resource`` module at import time, so this module fails to import at all on
 Windows; the sandboxes here are therefore exercised only under mocks on such hosts.
 
-Accelerator (GPU/NPU) passthrough for deep-learning frameworks is Linux
-only and opt-in — see the "Accelerator" section below for the mechanism
-and the security tradeoff it logs a warning about. Tested on native Linux and
-WSL2 with an NVIDIA GPU; macOS has no accelerator passthrough, so deep
-learning there runs on CPU only.
+Accelerator (GPU/NPU) passthrough is Linux only and on by default
+(``gpu_access``) — see the "Accelerator" section below for the mechanism and
+the security tradeoff. Tested on native Linux and WSL2 with an NVIDIA GPU;
+macOS has no accelerator passthrough, so code there runs on CPU only.
 
 The module also holds :class:`DesktopIPythonSandbox`, the stateful sandbox:
 one long-lived IPython interpreter (``_ipython_kernel.py``) wrapped by the same
 :class:`DesktopSandboxPolicy` as :class:`DesktopSandbox`. It may write only the
 workspace (``.opendatasci/`` excepted), reaches only the allowed domains, and
-gets the GPU when deep learning is on. Cells and their outputs travel as JSON lines
+gets the GPU with ``gpu_access``. Cells and their outputs travel as JSON lines
 over its stdin/stdout, which work through the sandbox on Linux and macOS,
 unlike Jupyter's ZMQ sockets.
 """
@@ -52,13 +51,11 @@ from opendatasci._utils.fs_utils import (
     sandbox_cache_dir,
     sessions_temp_dirs,
 )
-from opendatasci._utils.package_extras_utils import host_has_deep_learning_framework
 from opendatasci._utils.system_dependency_utils import (
     build_linux_install_command,
     build_macos_brew_install_command,
 )
 from opendatasci.python_env.base import NOT_SET_UP_MESSAGE, BasePythonEnv, PythonEnvSetupError
-from opendatasci.python_env.requirements import DEEP_LEARNING_PACKAGES
 from opendatasci.sandbox.base import (
     PAYLOAD_SENTINEL,
     RUNNER_SCRIPT,
@@ -218,26 +215,15 @@ _ENV_PASSTHROUGH: tuple[str, ...] = (
 
 
 # ---------------------------------------------------------------------------
-# Accelerator (GPU/NPU) passthrough (Linux only; only with a deep-learning framework)
+# Accelerator (GPU/NPU) passthrough (Linux only)
 # ---------------------------------------------------------------------------
 #
 # ``sandbox_runtime`` (0.2.x) unconditionally runs ``bwrap --dev /dev`` on
 # Linux, which mounts only standard nodes (null, zero, random) and drops real
 # accelerator devices (/dev/nvidia*, /dev/dri/*, /dev/accel/*) with no config
-# knob to restore them. We work around that below by activating only when a
-# deep-learning framework (torch/jax/transformers/sentence-transformers) is
-# installed in the environment the code runs in, since it hands sandboxed code
-# direct ioctl access to the host kernel's accelerator driver (a real CVE surface, e.g.
-# nvidia-container-toolkit) with no resource limiting the way CPU/memory
-# have — hence the one-time warning below. Only compute-capable nodes are
-# ever bound, never /dev/dri/card* (display/KMS).
-#
-# Detection lives in ``opendatasci._utils`` (pure, reusable); the
-# bwrap-specific injection and its one-time warning stay here. The warning
-# flag is module-scoped so it fires once per process, not once per sandbox
-# instance.
-
-_ACCELERATOR_WARNING_EMITTED: bool = False
+# knob to restore them, so with ``gpu_access`` we bind them ourselves. The cost:
+# sandboxed code gets direct ioctl access to the host kernel's accelerator
+# driver (a real CVE surface), and nothing limits how much of the device it uses.
 
 # The argument ``sandbox_runtime`` always gives bwrap on Linux after its own
 # filesystem mounts: bwrap mounts in order, so what is added after it wins.
@@ -265,23 +251,6 @@ def _inject_accelerator_devices(wrapped_command: str) -> str:
     devices = discover_accelerator_devices()
     if not devices:
         return wrapped_command
-
-    if _MOUNTS_MARKER not in wrapped_command:
-        return wrapped_command
-
-    global _ACCELERATOR_WARNING_EMITTED
-    if not _ACCELERATOR_WARNING_EMITTED:
-        _ACCELERATOR_WARNING_EMITTED = True
-        warnings.warn(
-            "opendatasci: the sandbox now has access to this machine's accelerator "
-            f"device(s) ({', '.join(devices)}), needed for deep-learning frameworks to run "
-            "deep learning on your GPU/NPU. This expands what sandboxed code can "
-            "reach on your machine. Set OPENDATASCI_DEEP_LEARNING=false (and recreate the environment) to disable it.",
-            RuntimeWarning,
-            stacklevel=2,
-        )
-        logger.warning("Accelerator passthrough active: bind-mounting %s into the sandbox", devices)
-
     bind_args = " ".join(f"--dev-bind {shlex.quote(d)} {shlex.quote(d)}" for d in devices)
     return _add_mounts(wrapped_command, bind_args)
 
@@ -469,8 +438,7 @@ class DesktopSandboxPolicy:
             makes a new one, deleted with the sandbox.
         python_executable: The interpreter code runs with; ``python3`` on the
             ``PATH`` is this one. Defaults to the host's own.
-        expose_accelerators: Bind the machine's GPU/NPU devices into the
-            sandbox (Linux), for deep-learning frameworks.
+        gpu_access: Bind the machine's GPU/NPU devices into the sandbox (Linux).
         allowed_domains: Domains code may reach: host names, or
             ``*.example.com`` for subdomains. Added to the process's allowlist.
     """
@@ -480,13 +448,13 @@ class DesktopSandboxPolicy:
         workspace_path: Path | None = None,
         *,
         python_executable: Path | None = None,
-        expose_accelerators: bool = False,
+        gpu_access: bool = True,
         allowed_domains: Sequence[str] = (),
         session_temp_dir: Path | None = None,
     ) -> None:
         self.workspace_path = workspace_path
         self.python_executable = python_executable or Path(sys.executable)
-        self.expose_accelerators = expose_accelerators
+        self.gpu_access = gpu_access
         self._owns_temp_dir = session_temp_dir is None
         self.session_temp_dir = session_temp_dir or new_session_temp_dir()
         sandboxes = self.session_temp_dir / SANDBOXES_DIR
@@ -524,9 +492,9 @@ class DesktopSandboxPolicy:
         return _disallowed_domains(domains)
 
     async def wrap(self, command: str) -> str:
-        """*command* wrapped in the sandbox, with the accelerators when exposed."""
+        """*command* wrapped in the sandbox, with the GPU/NPU when it has access."""
         wrapped = await SandboxManager.wrap_with_sandbox(command, custom_config=self.config())
-        return _inject_accelerator_devices(wrapped) if self.expose_accelerators else wrapped
+        return _inject_accelerator_devices(wrapped) if self.gpu_access else wrapped
 
     def env(self) -> dict[str, str]:
         """The allowlisted host environment, with :attr:`python_executable`
@@ -641,7 +609,7 @@ class DesktopSandbox(BaseStatelessSandbox):
             killed. Defaults to 30 minutes.
         python_executable: The interpreter code runs with, first on the
             ``PATH`` as ``python3``. Defaults to the host's own.
-        expose_accelerators: Give code the GPU/NPU (Linux), for deep learning.
+        gpu_access: Give code the GPU/NPU (Linux).
         allowed_domains: Domains code may reach, added to the process's
             allowlist (see :class:`DesktopSandboxPolicy`); more with
             :meth:`allow_domains`. None by default.
@@ -654,14 +622,14 @@ class DesktopSandbox(BaseStatelessSandbox):
         *,
         command_timeout: int | None = None,
         python_executable: Path | None = None,
-        expose_accelerators: bool = False,
+        gpu_access: bool = True,
         allowed_domains: Sequence[str] = (),
         session_temp_dir: Path | None = None,
     ) -> None:
         self._policy = DesktopSandboxPolicy(
             workspace_path,
             python_executable=python_executable,
-            expose_accelerators=expose_accelerators,
+            gpu_access=gpu_access,
             allowed_domains=allowed_domains,
             session_temp_dir=session_temp_dir,
         )
@@ -930,23 +898,19 @@ class DesktopSandbox(BaseStatelessSandbox):
             policy.remove()
 
 
-async def sandbox_python(python_env: BasePythonEnv | None) -> tuple[Path | None, bool]:
-    """The interpreter sandboxed code runs with (``None``: the host's own), and
-    whether it gets the GPU/NPU, which it does when it has a deep learning
-    framework.
+async def sandbox_python(python_env: BasePythonEnv | None) -> Path | None:
+    """The interpreter sandboxed code runs with (``None``: the host's own).
 
     Raises:
         PythonEnvSetupError: If *python_env* is not set up.
     """
     if python_env is None:
-        return None, host_has_deep_learning_framework()
+        return None
     # Building takes minutes and downloads gigabytes: the user opts in
     # during TUI setup (or calls ``python_env.ensure()``), never mid-run.
     if not await python_env.is_ready():
         raise PythonEnvSetupError(NOT_SET_UP_MESSAGE)
-    return python_env.python_executable, bool(
-        await python_env.installed_packages() & DEEP_LEARNING_PACKAGES
-    )
+    return python_env.python_executable
 
 
 class DesktopSandboxFactory(BaseStatelessSandboxFactory):
@@ -969,6 +933,7 @@ class DesktopSandboxFactory(BaseStatelessSandboxFactory):
         allowed_domains: Domains sandboxed code may reach (see
             :class:`DesktopSandboxPolicy`), e.g. the config's
             ``desktop.sandbox_allowed_domains``. None by default.
+        gpu_access: Give sandboxed code the machine's GPU/NPU (Linux).
 
     Raises:
         RuntimeError: From :meth:`create`, if the host is missing a required
@@ -983,22 +948,24 @@ class DesktopSandboxFactory(BaseStatelessSandboxFactory):
         command_timeout: int | None = None,
         python_env: BasePythonEnv | None = None,
         allowed_domains: Sequence[str] = (),
+        gpu_access: bool = True,
     ) -> None:
         self._command_timeout = command_timeout
         self._python_env = python_env
         self._allowed_domains = list(allowed_domains)
+        self._gpu_access = gpu_access
 
     @asynccontextmanager
     async def create(
         self, workspace: str | None = None, *, session_temp_dir: Path | None = None
     ) -> AsyncIterator[DesktopSandbox]:
         check_sandbox_dependencies()
-        python_executable, expose_accelerators = await sandbox_python(self._python_env)
+        python_executable = await sandbox_python(self._python_env)
         sandbox = DesktopSandbox(
             workspace_path=Path(workspace) if workspace is not None else None,
             command_timeout=self._command_timeout,
             python_executable=python_executable,
-            expose_accelerators=expose_accelerators,
+            gpu_access=self._gpu_access,
             allowed_domains=self._allowed_domains,
             session_temp_dir=session_temp_dir,
         )
@@ -1040,7 +1007,7 @@ class DesktopIPythonSandbox(BaseStatefulSandbox):
         timeout: Seconds a cell may run before it is interrupted.
         python_executable: The agent environment's interpreter, which needs
             ``ipython``. Defaults to the host's own.
-        expose_accelerators: Give cells the GPU/NPU (Linux), for deep learning.
+        gpu_access: Give cells the GPU/NPU (Linux).
         allowed_domains: Domains cells may reach (see :class:`DesktopSandboxPolicy`).
         session_temp_dir: The session's temp folder (see :class:`DesktopSandboxPolicy`).
     """
@@ -1051,14 +1018,14 @@ class DesktopIPythonSandbox(BaseStatefulSandbox):
         *,
         timeout: float | None = None,
         python_executable: Path | None = None,
-        expose_accelerators: bool = False,
+        gpu_access: bool = True,
         allowed_domains: Sequence[str] = (),
         session_temp_dir: Path | None = None,
     ) -> None:
         self._policy = DesktopSandboxPolicy(
             workspace_path,
             python_executable=python_executable,
-            expose_accelerators=expose_accelerators,
+            gpu_access=gpu_access,
             allowed_domains=allowed_domains,
             session_temp_dir=session_temp_dir,
         )

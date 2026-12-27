@@ -47,11 +47,12 @@ def _isolated_sandbox_state(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
 ) -> Path:
     """Keep the real ~/.opendatasci untouched and the process-wide network
-    state (allowlist, runtime manager) fresh for every test."""
+    state (allowlist, runtime manager) fresh for every test, on a machine without a GPU."""
     cache = tmp_path_factory.mktemp("cache")
     monkeypatch.setattr(desktop_module, "sandbox_cache_dir", lambda: cache)
     monkeypatch.setattr(desktop_module, "_manager_initialized", False)
     monkeypatch.setattr(desktop_module, "_allowed_domains", [])
+    monkeypatch.setattr(desktop_module, "discover_accelerator_devices", list)
     monkeypatch.setattr(desktop_module, "_host_git_identity", AsyncMock(return_value={}))
     monkeypatch.setattr(desktop_module.SandboxManager, "initialize", AsyncMock())
     monkeypatch.setattr(desktop_module.SandboxManager, "update_config", MagicMock())
@@ -246,70 +247,15 @@ class TestPythonExecutable:
 
         assert python_env.ensure_calls == 0
 
-    @pytest.mark.parametrize(
-        ("packages", "expected"),
-        [
-            (frozenset({"numpy"}), False),
-            (frozenset({"numpy", "torch"}), True),
-            (frozenset({"jax"}), True),
-        ],
-    )
-    async def test_factory_exposes_accelerators_when_the_environment_has_a_framework(
-        self, packages: frozenset[str], expected: bool
+    @pytest.mark.parametrize("python_env", [None, _FakePythonEnv(frozenset({"numpy"}))])
+    @pytest.mark.parametrize(("kwargs", "expected"), [({}, True), ({"gpu_access": False}, False)])
+    async def test_factory_gives_the_gpu_unless_told_not_to(
+        self, python_env: BasePythonEnv | None, kwargs: dict[str, bool], expected: bool
     ) -> None:
-        factory = DesktopSandboxFactory(python_env=_FakePythonEnv(packages))
-        with (
-            patch("opendatasci.sandbox.desktop.check_sandbox_dependencies"),
-            patch("opendatasci.sandbox.desktop.DesktopSandbox") as sandbox_cls,
-        ):
-            sandbox_cls.return_value.close = AsyncMock()
-            async with factory.create(workspace=None):
-                pass
-
-        assert sandbox_cls.call_args.kwargs["expose_accelerators"] is expected
-
-    async def test_without_an_environment_accelerators_follow_the_host_frameworks(self) -> None:
-        factory = DesktopSandboxFactory()
-        with (
-            patch("opendatasci.sandbox.desktop.check_sandbox_dependencies"),
-            patch("opendatasci.sandbox.desktop.DesktopSandbox") as sandbox_cls,
-            patch(
-                "opendatasci.sandbox.desktop.host_has_deep_learning_framework",
-                return_value=True,
-            ),
-        ):
-            sandbox_cls.return_value.close = AsyncMock()
-            async with factory.create(workspace=None):
-                pass
-
-        assert sandbox_cls.call_args.kwargs["expose_accelerators"] is True
-
-    @pytest.mark.parametrize("expose", [True, False])
-    async def test_only_exposes_accelerators_when_asked(self, expose: bool) -> None:
-        sandbox = DesktopSandbox(workspace_path=None, expose_accelerators=expose)
-        payload = json.dumps({"success": True, "stdout": "", "result": None})
-        try:
-            with (
-                patch.object(sandbox, "_ensure_initialized", AsyncMock()),
-                patch.object(
-                    sandbox,
-                    "_run_subprocess",
-                    AsyncMock(return_value=(PAYLOAD_SENTINEL + payload, "", 0)),
-                ),
-                patch(
-                    "opendatasci.sandbox.desktop.SandboxManager.wrap_with_sandbox",
-                    AsyncMock(return_value="wrapped"),
-                ),
-                patch(
-                    "opendatasci.sandbox.desktop._inject_accelerator_devices",
-                    return_value="injected",
-                ) as inject,
-            ):
-                await sandbox.execute_python("pass")
-
-            assert inject.called is expose
-        finally:
-            shutil.rmtree(sandbox._policy.session_dir, ignore_errors=True)
+        factory = DesktopSandboxFactory(python_env=python_env, **kwargs)
+        with patch("opendatasci.sandbox.desktop.check_sandbox_dependencies"):
+            async with factory.create(workspace=None) as sandbox:
+                assert sandbox._policy.gpu_access is expected
 
     async def test_factory_without_an_environment_uses_the_host_interpreter(self) -> None:
         factory = DesktopSandboxFactory()
@@ -323,6 +269,27 @@ class TestPythonExecutable:
                 pass
 
         assert sandbox_cls.call_args.kwargs["python_executable"] is None
+
+
+class TestInjectAcceleratorDevices:
+    @pytest.fixture(autouse=True)
+    def _devices(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        devices = ["/dev/nvidia0", "/dev/nvidiactl"]
+        monkeypatch.setattr(desktop_module, "discover_accelerator_devices", lambda: devices)
+
+    def test_binds_each_device_over_the_runtimes_dev(self) -> None:
+        assert desktop_module._inject_accelerator_devices("bwrap --dev /dev -- cmd") == (
+            "bwrap --dev /dev --dev-bind /dev/nvidia0 /dev/nvidia0"
+            " --dev-bind /dev/nvidiactl /dev/nvidiactl -- cmd"
+        )
+
+    def test_leaves_other_commands_alone(self) -> None:
+        assert desktop_module._inject_accelerator_devices("sandbox-exec cmd") == "sandbox-exec cmd"
+
+    def test_without_devices_changes_nothing(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(desktop_module, "discover_accelerator_devices", list)
+        command = "bwrap --dev /dev -- cmd"
+        assert desktop_module._inject_accelerator_devices(command) == command
 
 
 # ---------------------------------------------------------------------------
@@ -841,11 +808,11 @@ class TestPinnedBehaviour:
             ("execute_command", "python3 train.py", "out"),
         ],
     )
-    @pytest.mark.parametrize("expose", [True, False])
-    async def test_both_pass_accelerators_through_when_exposed(
-        self, tmp_path: Path, method: str, arg: str, stdout: str, expose: bool
+    @pytest.mark.parametrize("gpu_access", [True, False])
+    async def test_both_get_the_gpu_only_with_gpu_access(
+        self, tmp_path: Path, method: str, arg: str, stdout: str, gpu_access: bool
     ) -> None:
-        sandbox = DesktopSandbox(workspace_path=tmp_path, expose_accelerators=expose)
+        sandbox = DesktopSandbox(workspace_path=tmp_path, gpu_access=gpu_access)
         run = AsyncMock(return_value=(stdout, "", 0))
         try:
             with patch(
@@ -855,7 +822,7 @@ class TestPinnedBehaviour:
                 await self._run(sandbox, method, arg, run)
         finally:
             shutil.rmtree(sandbox._policy.session_dir, ignore_errors=True)
-        assert run.await_args.args[0].startswith("GPU[") is expose
+        assert run.await_args.args[0].startswith("GPU[") is gpu_access
 
 
 # ---------------------------------------------------------------------------

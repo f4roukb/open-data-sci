@@ -82,6 +82,8 @@ desktop:
   # Maximum seconds for one command, and for one notebook cell.
   code_exec_timeout: 1800
   notebook_cell_timeout: 1800
+  # Let sandboxed code use this machine's GPU (Linux).
+  gpu_access: true
   # Domains sandboxed code may reach: host names, or *.example.com for its
   # subdomains.  The agent asks you before reaching any other, for the session;
   # list a domain here to allow it for good.  Defaults to these.
@@ -98,9 +100,8 @@ desktop:
   #   - fc.yahoo.com
 
   # Python environment:
-  # Include the deep-learning frameworks (PyTorch, JAX, ...) and let sandboxed
-  # code use the GPU; a large download.  Defaults to false.  Left unset, the TUI
-  # asks on first launch.
+  # Include the deep-learning frameworks (PyTorch, JAX, ...), a large download.
+  # Defaults to false.  Left unset, the TUI asks on first launch.
   # deep_learning: false
 
   # Databases:

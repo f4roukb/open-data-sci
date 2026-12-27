@@ -5,6 +5,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 
 class TestCreateDesktopAgent:
     async def test_create_desktop_agent_constructs_components_from_path(
@@ -164,6 +166,19 @@ class TestCreateDesktopAgentPythonEnv:
 
         assert "torch" not in plain._python_env._trusted
         assert "torch" in gpu._python_env._trusted
+
+
+class TestCreateDesktopAgentGpuAccess:
+    @pytest.mark.parametrize("gpu_access", [True, False])
+    def test_code_and_notebooks_follow_the_config(self, tmp_path: Path, gpu_access: bool) -> None:
+        from opendatasci.agents.agents_factory import create_desktop_agent
+        from opendatasci.configs import OpenDataSciConfig
+
+        config = OpenDataSciConfig(desktop={"gpu_access": gpu_access})
+        agent = create_desktop_agent(str(tmp_path), config=config)
+
+        assert agent._sandbox_factory._gpu_access is gpu_access
+        assert agent._notebook_manager._gpu_access is gpu_access
 
 
 class TestCreateDesktopAgentNotebooks:
