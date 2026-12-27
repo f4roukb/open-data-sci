@@ -1,7 +1,7 @@
 # finance.yahoo.com — Pulling Data with `yfinance`
 
 **Fetching**
-- `yfinance` is the interface to use, not `finance.yahoo.com`'s pages directly; install it with `install_from_pypi` first, if the `python-environment` skill is available. It wraps an unofficial, undocumented API that changes, so prefer a recent version, and check its documentation (https://ranaroussi.github.io/yfinance/) when a call fails
+- `yfinance` is the interface to use, not `finance.yahoo.com`'s pages directly; install it with `install_from_pypi` first. It wraps an unofficial, undocumented API that changes, so prefer a recent version, and check its documentation (https://ranaroussi.github.io/yfinance/) when a call fails
 - `yf.Search("Apple").quotes` finds symbols from a name; confirm the company, exchange and currency, since the same company trades under several symbols
 - `yf.Ticker("AAPL").history(period="1y")` (or `start=`/`end=`, the end date not included) gets one symbol's prices, dividends and splits
 - `yf.download(["AAPL", "MSFT"], period="1y")` fetches several symbols in one call, which is faster and less likely to be throttled than a loop. Its columns have two levels, `(field, symbol)`, even for one symbol: `data["Close"]` gives one column per symbol, and `multi_level_index=False` flattens a single one

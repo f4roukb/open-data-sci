@@ -1,6 +1,8 @@
 ---
 name: deep-learning
 description: 'A playbook for deep learning with JAX/Flax NNX/Optax, or PyTorch where the GPU needs it (as on a Mac): when it''s the right tool, choosing the framework for the machine''s GPU or NPU, the library stack and its primitives, architecture selection, training loop design, regularisation, tuning, and evaluation. Load the reference for the piece of the workflow you''re actively working on.'
+metadata:
+  app-modes: desktop
 ---
 # Deep Learning Skill
 

@@ -139,7 +139,7 @@ class TestModes:
 
     async def test_store_hides_skills_of_other_modes(self, tmp_path: Path) -> None:
         _write_skill(tmp_path, "everywhere")
-        _write_skill(tmp_path, "desktop-only", metadata="{opendatasci-modes: desktop}")
+        _write_skill(tmp_path, "desktop-only", metadata="{app-modes: desktop}")
         (tmp_path / "desktop-only" / "notes.md").write_text("Notes.")
         store = DesktopSkillStore([tmp_path], mode=OpenDataSciMode.CLOUD)
         assert set(await store.list_skills()) == {"everywhere"}
@@ -147,12 +147,12 @@ class TestModes:
         assert await store.load_file("desktop-only", "notes.md") is None
 
     async def test_store_shows_skills_of_its_mode(self, tmp_path: Path) -> None:
-        _write_skill(tmp_path, "desktop-only", metadata="{opendatasci-modes: desktop}")
+        _write_skill(tmp_path, "desktop-only", metadata="{app-modes: desktop}")
         store = DesktopSkillStore([tmp_path], mode=OpenDataSciMode.DESKTOP)
         assert set(await store.list_skills()) == {"desktop-only"}
 
     async def test_store_without_a_mode_shows_every_skill(self, tmp_path: Path) -> None:
-        _write_skill(tmp_path, "desktop-only", metadata="{opendatasci-modes: desktop}")
+        _write_skill(tmp_path, "desktop-only", metadata="{app-modes: desktop}")
         assert set(await DesktopSkillStore([tmp_path]).list_skills()) == {"desktop-only"}
 
 
@@ -223,6 +223,14 @@ class TestBuiltinSkills:
     async def test_no_legacy_qualified_names_remain(self) -> None:
         for path in BUILTIN_SKILLS_DIRECTORY.rglob("*.md"):
             assert "::" not in path.read_text(), path
+
+
+async def test_builtin_skills_available_in_each_mode() -> None:
+    desktop = await DesktopSkillStore(mode=OpenDataSciMode.DESKTOP).list_skills()
+    assert desktop.keys() == _BUILTIN_REFERENCES.keys()
+    # The cloud gets only those that need neither the web nor the desktop's Python environment.
+    cloud = await DesktopSkillStore(mode=OpenDataSciMode.CLOUD).list_skills()
+    assert cloud.keys() == {"data-science", "machine-learning", "quantitative-analysis"}
 
 
 def test_every_skill_mentioned_by_another_exists() -> None:
@@ -310,23 +318,6 @@ class TestDeepLearningSkill:
 
 class TestPythonEnvironmentSkill:
     """Desktop-only: the cloud sandbox brings its own packages."""
-
-    def test_is_restricted_to_desktop(self) -> None:
-        skill = Skill.parse(
-            "python-environment",
-            (BUILTIN_SKILLS_DIRECTORY / "python-environment" / "SKILL.md").read_text(),
-        )
-        assert skill.modes == frozenset({OpenDataSciMode.DESKTOP})
-
-    async def test_hidden_in_cloud_mode(self) -> None:
-        assert (
-            "python-environment"
-            in await DesktopSkillStore(mode=OpenDataSciMode.DESKTOP).list_skills()
-        )
-        assert (
-            "python-environment"
-            not in await DesktopSkillStore(mode=OpenDataSciMode.CLOUD).list_skills()
-        )
 
     async def test_skill_md_and_references_point_at_each_other(self) -> None:
         store = DesktopSkillStore([BUILTIN_SKILLS_DIRECTORY])

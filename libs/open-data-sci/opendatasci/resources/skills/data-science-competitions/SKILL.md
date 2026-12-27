@@ -1,6 +1,8 @@
 ---
 name: data-science-competitions
 description: A phased playbook for high-stakes data science competitions, built around incremental delivery. Each phase opens with planning so direction is set before work begins, and the high-leverage phases close with a review so signals from the current phase loop back into earlier decisions when warranted. The wiring at the end of the document spells out the most common loop-backs explicitly. Use when competing in a Kaggle-style data science competition.
+metadata:
+  app-modes: desktop
 ---
 # Data Science Competitions Skill
 

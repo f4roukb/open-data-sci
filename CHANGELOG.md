@@ -29,7 +29,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `assume_role_session` runs the AWS sandbox and stores with a tenant's own IAM role.
 - Serve an agent over the A2A protocol (`opendatasci.api.a2a`, `a2a` extra).
 - The agent can write and improve skills under `.opendatasci/skills/`.
-- Skills can be limited to some modes with `opendatasci-modes: desktop` in their metadata.
+- Skills can be limited to some modes with `app-modes: desktop` in their metadata.
 - Workers can search and list the workspace's files and list the Python packages they have, and on the desktop search the web and fetch URLs.
 - `available_to` says who gets an MCP server's tools: `agent` (the default), `workers` or `all`, in `mcp.json`, `MCPServerSpec` or `/config`.
 - MCP servers can be limited to some agentic modes with `modes`, a list of `execution`, `plan`, `self_review`, `notebook` and `computer_use` (all of them by default), in `mcp.json`, `MCPServerSpec` or the TUI's `/config` → Integrations → MCP Servers, where selecting a server now opens its modes and Remove.
@@ -61,6 +61,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 
 - **BREAKING:** built-in skills: `competitive-data-science` is now `data-science-competitions`, `paperswithcode-com` is `paperswithcode-co` (the site closed; Hugging Face runs its successor there), and `automl` is part of `machine-learning`. Custom skills that override one of these need the new name.
+- **BREAKING:** in cloud mode, the built-in skills are `data-science`, `machine-learning` and `quantitative-analysis`; the others are only available on the desktop.
 - The built-in skills are reviewed and updated: more on study design, experiments, backtesting, risk, splitting and calibration; working API addresses for arXiv, Kaggle, Hugging Face and Papers with Code; how to choose models and datasets on Hugging Face; and corrected JAX, Flax and Optax guidance.
 - **BREAKING:** the desktop's own classes and functions need the operating system, `operating_system=config.operating_system`: `DesktopSandboxFactory`, `DesktopSandbox`, `DesktopSandboxPolicy`, `DesktopIPythonSandbox`, `DesktopIPythonNotebookManager`, `DesktopPythonEnv` and `create_desktop_python_env`. `create_desktop_agent()` passes it for you.
 - **BREAKING:** classes take what they use instead of the whole config. `HumanApprovalManager(llm)` takes the model that assesses commands (the secondary one), and `WorkerAgent` takes `llm`, `provider` and `disabled_tools`. Workers share the agent's model instead of each creating its own.

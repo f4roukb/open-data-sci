@@ -23,7 +23,7 @@ class AgentMode(StrEnum):
 
 class OpenDataSciMode(StrEnum):
     """Where an agent runs. A skill can be restricted to some modes
-    (``metadata.opendatasci-modes``), and a skill store built for a mode offers
+    (``metadata.app-modes``), and a skill store built for a mode offers
     only the skills available in it."""
 
     # On the user's own machine (the TUI, a script, a notebook): see create_desktop_agent.

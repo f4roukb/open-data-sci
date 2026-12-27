@@ -1,12 +1,14 @@
 ---
 name: huggingface-co
 description: Curated entry points into huggingface.co — its models, datasets and leaderboards shift often enough that general knowledge goes stale fast. Load a reference here when picking a model or a dataset rather than relying on trained-in knowledge of what was state of the art.
+metadata:
+  app-modes: desktop
 ---
 # huggingface.co Skill
 
 Curated entry points into huggingface.co — its models, datasets and leaderboards shift often enough that general knowledge goes stale fast. Load a reference here when picking a model or a dataset rather than relying on trained-in knowledge of what was state of the art.
 
-The Hub's API answers in JSON without an account: read it with `fetch_url`. Where code can reach huggingface.co, as on the desktop, libraries such as `transformers` download public models by themselves.
+The Hub's API answers in JSON without an account: read it with `fetch_url`. Code can reach huggingface.co too, so libraries such as `transformers` download public models by themselves.
 
 ## Leaderboards
 

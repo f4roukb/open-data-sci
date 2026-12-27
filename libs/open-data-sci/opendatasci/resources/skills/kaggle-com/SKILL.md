@@ -1,6 +1,8 @@
 ---
 name: kaggle-com
 description: Curated entry points into kaggle.com — the site's structure changes rarely, but where the highest-signal information lives on it, and which of its parts to trust, is not something general knowledge captures well. Load a reference here when working with a specific Kaggle competition or dataset rather than rediscovering the site's layout by trial and error.
+metadata:
+  app-modes: desktop
 ---
 # kaggle.com Skill
 

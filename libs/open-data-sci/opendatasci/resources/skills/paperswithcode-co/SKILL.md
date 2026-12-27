@@ -1,6 +1,8 @@
 ---
 name: paperswithcode-co
 description: Curated entry points into paperswithcode.co, Hugging Face's successor to the original Papers with Code (paperswithcode.com, closed in 2025) — it links papers and state-of-the-art claims to running code, which is the piece the `arxiv-org` skill alone doesn't give. Load a reference here when the goal is finding a reproducible method for a task, not just reading about one.
+metadata:
+  app-modes: desktop
 ---
 # paperswithcode.co Skill
 

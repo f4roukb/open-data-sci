@@ -2,7 +2,7 @@
 name: python-environment
 description: 'How the Python environment behind code execution works and how to extend it: code runs in one shared environment whose packages it cannot install itself, so packages beyond the preinstalled core stack are added up front with install_from_pypi (only trusted packages are allowed). Sections, one per area — AutoML, cloud services, data science core, visualisation, database connectivity, deep learning, explainability, finance, graphs, machine learning, time series — list each installable library with when to use it, its package and import names, its documentation and its popular extras. Load before importing anything that may not be installed, when choosing a library for a task, or when setting up experiment tracking.'
 metadata:
-  opendatasci-modes: desktop
+  app-modes: desktop
 ---
 # Python Environment Skill
 

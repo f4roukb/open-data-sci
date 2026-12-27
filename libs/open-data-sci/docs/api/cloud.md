@@ -127,7 +127,7 @@ A file's version is its ETag, and `write_file` uses S3 conditional writes (`If-N
 
 ### Skills — `S3SkillStore`
 
-Reads Agent Skills folders (`<name>/SKILL.md` plus any files) from S3. Pass `fallback=DesktopSkillStore()` to keep the built-in skills; a skill in S3 wins over a fallback skill of the same name.
+Reads Agent Skills folders (`<name>/SKILL.md` plus any files) from S3. Pass `fallback=DesktopSkillStore()` to keep the built-in skills available in cloud mode (`data-science`, `machine-learning` and `quantitative-analysis`); a skill in S3 wins over a fallback skill of the same name.
 
 ### Dataset knowledge — `DynamoDBContextStore`
 

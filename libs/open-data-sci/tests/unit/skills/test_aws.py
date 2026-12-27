@@ -140,7 +140,7 @@ class TestModes:
     async def test_hides_skills_of_other_modes_including_the_fallbacks(
         self, client: Any, tmp_path: Path
     ) -> None:
-        desktop_only = "---\nmetadata:\n  opendatasci-modes: desktop\n---\nBody."
+        desktop_only = "---\nmetadata:\n  app-modes: desktop\n---\nBody."
         _put(client, "t1/skills/s3-desktop/SKILL.md", desktop_only)
         _put(client, "t1/skills/s3-everywhere/SKILL.md", _skill_md("E"))
         (tmp_path / "fallback-desktop").mkdir()

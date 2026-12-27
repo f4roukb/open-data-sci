@@ -1,6 +1,8 @@
 ---
 name: arxiv-org
 description: Curated entry points into arxiv.org — how to search it effectively, how to read what it returns, and how to judge what it returns given that none of it is peer-reviewed. Load a reference here when researching recent literature rather than relying on general knowledge that may predate a paper or miss a revision.
+metadata:
+  app-modes: desktop
 ---
 # arxiv.org Skill
 
