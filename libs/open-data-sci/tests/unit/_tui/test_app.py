@@ -201,7 +201,9 @@ class TestMainArgparse:
         create_python_env = self._run_main(["data.csv"]).call_args[1]["create_python_env"]
         with patch("opendatasci._tui.app.create_desktop_python_env") as create:
             create_python_env(True)
-        create.assert_called_once_with(deep_learning=True)
+        create.assert_called_once_with(
+            deep_learning=True, operating_system=OpenDataSciConfig().operating_system
+        )
 
 
 # ---------------------------------------------------------------------------

@@ -44,27 +44,18 @@ def runs(monkeypatch: pytest.MonkeyPatch) -> Runs:
 class TestMissingPackage:
     def test_wayland_needs_wl_clipboard(self, installed: set[str]) -> None:
         installed -= {"wl-copy", "wl-paste"}
-        assert (
-            clipboard.missing_package(environ=_WAYLAND, operating_system=OperatingSystem.LINUX)
-            == "wl-clipboard"
-        )
+        assert clipboard.missing_package(OperatingSystem.LINUX, environ=_WAYLAND) == "wl-clipboard"
 
     def test_x11_needs_xclip(self, installed: set[str]) -> None:
         installed.discard("xclip")
-        assert (
-            clipboard.missing_package(environ=_X11, operating_system=OperatingSystem.LINUX)
-            == "xclip"
-        )
+        assert clipboard.missing_package(OperatingSystem.LINUX, environ=_X11) == "xclip"
 
     def test_nothing_is_missing_once_the_tool_is_installed(self, installed: set[str]) -> None:
-        assert (
-            clipboard.missing_package(environ=_WAYLAND, operating_system=OperatingSystem.LINUX)
-            is None
-        )
+        assert clipboard.missing_package(OperatingSystem.LINUX, environ=_WAYLAND) is None
 
     def test_macos_always_has_its_tool(self, installed: set[str]) -> None:
         installed.clear()
-        assert clipboard.missing_package(environ={}, operating_system=OperatingSystem.MACOS) is None
+        assert clipboard.missing_package(OperatingSystem.MACOS, environ={}) is None
 
     @pytest.mark.parametrize(
         "environ",
@@ -77,38 +68,35 @@ class TestMissingPackage:
         self, installed: set[str], environ: dict[str, str]
     ) -> None:
         installed.clear()
-        assert (
-            clipboard.missing_package(environ=environ, operating_system=OperatingSystem.LINUX)
-            is None
-        )
+        assert clipboard.missing_package(OperatingSystem.LINUX, environ=environ) is None
 
 
 class TestCopy:
     def test_wayland_copies_with_wl_copy(self, installed: set[str], runs: Runs) -> None:
-        assert clipboard.copy("héllo", environ=_WAYLAND, operating_system=OperatingSystem.LINUX)
+        assert clipboard.copy("héllo", OperatingSystem.LINUX, environ=_WAYLAND)
         argv, kwargs = runs.calls[0]
         assert argv == ["wl-copy"]
         assert kwargs["input"] == "héllo"
 
     def test_x11_copies_with_xclip(self, installed: set[str], runs: Runs) -> None:
-        assert clipboard.copy("x", environ=_X11, operating_system=OperatingSystem.LINUX)
+        assert clipboard.copy("x", OperatingSystem.LINUX, environ=_X11)
         assert runs.calls[0][0] == ["xclip", "-selection", "clipboard"]
 
     def test_macos_copies_with_pbcopy(self, installed: set[str], runs: Runs) -> None:
-        assert clipboard.copy("x", environ={}, operating_system=OperatingSystem.MACOS)
+        assert clipboard.copy("x", OperatingSystem.MACOS, environ={})
         assert runs.calls[0][0] == ["pbcopy"]
 
     def test_the_tools_output_is_not_waited_on(self, installed: set[str], runs: Runs) -> None:
         # wl-copy and xclip stay in the background to serve the clipboard: reading
         # their output would wait for them to exit.
-        clipboard.copy("x", environ=_WAYLAND, operating_system=OperatingSystem.LINUX)
+        clipboard.copy("x", OperatingSystem.LINUX, environ=_WAYLAND)
         _argv, kwargs = runs.calls[0]
         assert kwargs["stdout"] is subprocess.DEVNULL
         assert kwargs["stderr"] is subprocess.DEVNULL
 
     def test_no_copy_without_the_tool(self, installed: set[str], runs: Runs) -> None:
         installed.clear()
-        assert not clipboard.copy("x", environ=_WAYLAND, operating_system=OperatingSystem.LINUX)
+        assert not clipboard.copy("x", OperatingSystem.LINUX, environ=_WAYLAND)
         assert runs.calls == []
 
     @pytest.mark.parametrize(
@@ -123,7 +111,7 @@ class TestCopy:
         self, installed: set[str], monkeypatch: pytest.MonkeyPatch, fake: Runs
     ) -> None:
         monkeypatch.setattr(clipboard.subprocess, "run", fake)
-        assert not clipboard.copy("x", environ=_WAYLAND, operating_system=OperatingSystem.LINUX)
+        assert not clipboard.copy("x", OperatingSystem.LINUX, environ=_WAYLAND)
 
 
 class TestPaste:
@@ -132,7 +120,7 @@ class TestPaste:
     ) -> None:
         fake = Runs(stdout="sk-123")
         monkeypatch.setattr(clipboard.subprocess, "run", fake)
-        assert clipboard.paste(environ=_WAYLAND, operating_system=OperatingSystem.LINUX) == "sk-123"
+        assert clipboard.paste(OperatingSystem.LINUX, environ=_WAYLAND) == "sk-123"
         assert fake.calls[0][0] == ["wl-paste", "--no-newline"]
 
     def test_x11_pastes_with_xclip(
@@ -140,14 +128,14 @@ class TestPaste:
     ) -> None:
         fake = Runs(stdout="a\nb")
         monkeypatch.setattr(clipboard.subprocess, "run", fake)
-        assert clipboard.paste(environ=_X11, operating_system=OperatingSystem.LINUX) == "a\nb"
+        assert clipboard.paste(OperatingSystem.LINUX, environ=_X11) == "a\nb"
         assert fake.calls[0][0] == ["xclip", "-selection", "clipboard", "-o"]
 
     def test_no_paste_without_the_tool(self, installed: set[str], runs: Runs) -> None:
         installed.clear()
-        assert clipboard.paste(environ=_WAYLAND, operating_system=OperatingSystem.LINUX) is None
+        assert clipboard.paste(OperatingSystem.LINUX, environ=_WAYLAND) is None
 
     def test_an_empty_clipboard_is_no_paste(self, installed: set[str], runs: Runs) -> None:
         # wl-paste fails when the clipboard holds nothing (or nothing textual).
         runs.returncode = 1
-        assert clipboard.paste(environ=_WAYLAND, operating_system=OperatingSystem.LINUX) is None
+        assert clipboard.paste(OperatingSystem.LINUX, environ=_WAYLAND) is None

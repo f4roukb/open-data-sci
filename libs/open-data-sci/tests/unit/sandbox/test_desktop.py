@@ -11,7 +11,6 @@ import sys
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -60,11 +59,6 @@ def _isolated_sandbox_state(
     return cache
 
 
-def _on(system: str) -> Any:
-    """Run as if on *system*."""
-    return patch.object(OperatingSystem, "current", return_value=OperatingSystem(system))
-
-
 def _mock_proc(stdout_lines: list[bytes], stderr: bytes = b"", returncode: int = 0) -> MagicMock:
     """Build a MagicMock standing in for asyncio.subprocess.Process, wired for
     the streaming read path _run_subprocess now uses (readline()/read()/wait()
@@ -90,7 +84,7 @@ class TestCheckSandboxDependencies:
             "opendatasci.sandbox.desktop.SandboxManager.check_dependencies",
             return_value=True,
         ):
-            check_sandbox_dependencies()  # must not raise
+            check_sandbox_dependencies(OperatingSystem.LINUX)  # must not raise
 
     def test_raises_on_unsupported_platform(self) -> None:
         with (
@@ -101,7 +95,7 @@ class TestCheckSandboxDependencies:
             patch("sys.platform", "freebsd"),
         ):
             with pytest.raises(RuntimeError, match="not supported on platform 'freebsd'"):
-                check_sandbox_dependencies()
+                check_sandbox_dependencies(None)
 
     def test_raises_with_macos_install_hint(self) -> None:
         with (
@@ -109,10 +103,9 @@ class TestCheckSandboxDependencies:
                 "opendatasci.sandbox.desktop.SandboxManager.check_dependencies",
                 return_value=False,
             ),
-            _on("macos"),
         ):
             with pytest.raises(RuntimeError) as exc_info:
-                check_sandbox_dependencies()
+                check_sandbox_dependencies(OperatingSystem.MACOS)
             message = str(exc_info.value)
             assert "ripgrep (rg)" in message
             assert "brew install ripgrep" in message
@@ -123,10 +116,9 @@ class TestCheckSandboxDependencies:
                 "opendatasci.sandbox.desktop.SandboxManager.check_dependencies",
                 return_value=False,
             ),
-            _on("linux"),
         ):
             with pytest.raises(RuntimeError) as exc_info:
-                check_sandbox_dependencies()
+                check_sandbox_dependencies(OperatingSystem.LINUX)
             message = str(exc_info.value)
             assert "bubblewrap (bwrap)" in message
             assert "socat" in message
@@ -698,25 +690,22 @@ class TestSessionsAreIsolated:
         sandbox._policy.remove()
         assert not own.exists()
 
-    @pytest.mark.parametrize("platform", ["linux", "macos"])
-    def test_hides_what_sessions_share_and_each_other_session(self, platform: str) -> None:
+    def test_hides_what_sessions_share_and_each_other_session(self) -> None:
         sandbox = DesktopSandbox(session_temp_dir=session_temp_dir("s"))
-        with _on(platform):
-            self._filesystem(sandbox)
-            later = session_temp_dir("later")  # seen although the rules were built before
-            filesystem = self._filesystem(sandbox)
+        self._filesystem(sandbox)
+        later = session_temp_dir("later")  # seen although the rules were built before
+        filesystem = self._filesystem(sandbox)
         for rule in ("deny_read", "deny_write"):
             assert {str(later), str(opendatasci_temp_dir())} <= set(filesystem[rule])
             assert str(sandbox._policy.session_temp_dir) not in filesystem[rule]
 
     async def test_linux_mounts_nothing_more(self) -> None:
         # Its own session's folder isn't in a hidden one: nothing to show again.
-        sandbox = DesktopSandbox(session_temp_dir=session_temp_dir("s"))
+        sandbox = DesktopSandbox(
+            session_temp_dir=session_temp_dir("s"), operating_system=OperatingSystem.LINUX
+        )
         wrap = AsyncMock(return_value="bwrap --tmpfs /x --dev /dev -- bash -c true")
-        with (
-            _on("linux"),
-            patch.object(desktop_module.SandboxManager, "wrap_with_sandbox", wrap),
-        ):
+        with patch.object(desktop_module.SandboxManager, "wrap_with_sandbox", wrap):
             wrapped = await sandbox._policy.wrap("true")
         assert wrapped == "bwrap --tmpfs /x --dev /dev -- bash -c true"
 
@@ -760,8 +749,7 @@ class TestPinnedBehaviour:
         self, sandbox: DesktopSandbox, tmp_path: Path, _isolated_sandbox_state: Path
     ) -> None:
         cache = _isolated_sandbox_state
-        with _on("linux"):
-            filesystem = self._config(sandbox)["filesystem"]
+        filesystem = self._config(sandbox)["filesystem"]
         hidden = str(opendatasci_temp_dir())
         assert filesystem == {
             "deny_read": [
@@ -845,7 +833,7 @@ class TestPinnedBehaviour:
         try:
             with patch(
                 "opendatasci.sandbox.desktop._expose_accelerators",
-                side_effect=lambda wrapped: f"GPU[{wrapped}]",
+                side_effect=lambda wrapped, operating_system: f"GPU[{wrapped}]",
             ):
                 await self._run(sandbox, method, arg, run)
         finally:
@@ -861,15 +849,17 @@ class TestAccelerators:
         monkeypatch.setattr(desktop_module, "_ACCELERATOR_WARNING_EMITTED", False)
 
     def test_macos_leaves_an_unexpected_profile_alone(self) -> None:
-        with _on("macos"):
-            assert desktop_module._expose_accelerators("sandbox-exec -p x") == "sandbox-exec -p x"
+        command = "sandbox-exec -p x"
+        assert desktop_module._expose_accelerators(command, OperatingSystem.MACOS) == command
 
     def test_linux_binds_the_devices(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(
             desktop_module, "discover_accelerator_devices", lambda: ["/dev/nvidia0"]
         )
-        with _on("linux"), pytest.warns(RuntimeWarning, match="/dev/nvidia0"):
-            exposed = desktop_module._expose_accelerators("bwrap --dev /dev -- bash -c true")
+        with pytest.warns(RuntimeWarning, match="/dev/nvidia0"):
+            exposed = desktop_module._expose_accelerators(
+                "bwrap --dev /dev -- bash -c true", OperatingSystem.LINUX
+            )
         assert exposed == ("bwrap --dev /dev --dev-bind /dev/nvidia0 /dev/nvidia0 -- bash -c true")
 
     @pytest.mark.parametrize("expose", [True, False])
@@ -1105,7 +1095,7 @@ def _free_port() -> int:
 
 class TestExposePort:
     async def _serve(
-        self, sandbox: DesktopSandbox, port: int, platform: str = "linux"
+        self, sandbox: DesktopSandbox, port: int, system: OperatingSystem = OperatingSystem.LINUX
     ) -> tuple[AsyncMock, AsyncMock, object]:
         wrap = AsyncMock(side_effect=lambda command: f"WRAPPED[{command}]")
         run = AsyncMock(return_value=("", "", 0))
@@ -1113,7 +1103,7 @@ class TestExposePort:
             patch.object(sandbox, "_ensure_initialized", AsyncMock()),
             patch.object(sandbox, "_run_subprocess", run),
             patch.object(sandbox._policy, "wrap", wrap),
-            _on(platform),
+            patch.object(sandbox._policy, "operating_system", system),
         ):
             result = await sandbox.execute_command("streamlit run app.py", expose_port=port)
         return wrap, run, result
@@ -1149,7 +1139,7 @@ class TestExposePort:
             patch.object(sandbox, "_ensure_initialized", AsyncMock()),
             patch.object(sandbox, "_run_subprocess", side_effect=run),
             patch.object(sandbox._policy, "wrap", AsyncMock(side_effect=lambda c: c)),
-            _on("linux"),
+            patch.object(sandbox._policy, "operating_system", OperatingSystem.LINUX),
         ):
             await sandbox.execute_command("serve", expose_port=port)
         assert seen == [("127.0.0.1", port)]
@@ -1169,7 +1159,7 @@ class TestExposePort:
 
     async def test_macos_needs_no_relay(self, sandbox: DesktopSandbox) -> None:
         # sandbox-exec shares the host's network: the server binds localhost itself.
-        wrap, run, result = await self._serve(sandbox, _free_port(), platform="macos")
+        wrap, run, result = await self._serve(sandbox, _free_port(), system=OperatingSystem.MACOS)
         assert wrap.await_args.args[0] == "streamlit run app.py"
         assert run.await_args.kwargs["pass_fds"] == ()
 

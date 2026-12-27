@@ -628,7 +628,7 @@ class DesktopSandboxPolicy:
 
     async def wrap(self, command: str) -> str:
         """*command* wrapped in the sandbox, with the accelerators when exposed."""
-        wrapped = await SandboxManager.wrap_with_sandbox(command, custom_config=self.config())
+        wrapped: str = await SandboxManager.wrap_with_sandbox(command, custom_config=self.config())
         if not self.expose_accelerators:
             return wrapped
         return _expose_accelerators(wrapped, self.operating_system)

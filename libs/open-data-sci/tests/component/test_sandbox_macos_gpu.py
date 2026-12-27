@@ -2,7 +2,6 @@
 
 import shlex
 import sys
-from unittest.mock import patch
 
 import pytest
 
@@ -24,11 +23,8 @@ def test_only_the_two_metal_rules_are_added_to_the_profile(
     wrapped = wrap_command_macos(
         MacOSSandboxParams(command=command, needs_network_restriction=True)
     )
-    with (
-        patch.object(OperatingSystem, "current", return_value=OperatingSystem.MACOS),
-        pytest.warns(RuntimeWarning, match="the Mac's GPU"),
-    ):
-        exposed = desktop._expose_accelerators(wrapped)
+    with pytest.warns(RuntimeWarning, match="the Mac's GPU"):
+        exposed = desktop._expose_accelerators(wrapped, OperatingSystem.MACOS)
 
     before, after = shlex.split(wrapped), shlex.split(exposed)
     profile = before.index("-p") + 1

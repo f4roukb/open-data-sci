@@ -96,11 +96,10 @@ class TestRevealInFileManager:
             return MagicMock()
 
         with (
-            patch.object(OperatingSystem, "current", return_value=system),
             patch.object(path_links.subprocess, "run", side_effect=run),
             patch.object(path_links.subprocess, "Popen", side_effect=popen),
         ):
-            reveal_in_file_manager(path)
+            reveal_in_file_manager(path, system)
         return calls
 
     def test_macos_selects_a_file_in_finder(self, workspace: Path) -> None:

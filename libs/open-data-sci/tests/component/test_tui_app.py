@@ -40,6 +40,7 @@ from opendatasci._tui.chat.widgets import (
 from opendatasci._tui.screens.setup_screen import SetupScreen
 from opendatasci._tui.screens.startup_wizard_screen import StartupWizardScreen
 from opendatasci.configs import OpenDataSciConfig
+from opendatasci.entities.operating_systems import OperatingSystem
 from opendatasci.entities.providers import PROVIDER_SPECS, Provider
 from opendatasci.sandbox.desktop import SystemDependencyStatus
 
@@ -161,7 +162,7 @@ class TestAppShell:
         ):
             app.copy_to_clipboard("The revenue grew.")
 
-        copy.assert_called_once_with("The revenue grew.")
+        copy.assert_called_once_with("The revenue grew.", OperatingSystem.current())
         assert notify.call_args.args == ("Copied",)
 
     async def test_copying_without_the_desktop_tool_says_what_to_install(self, running_app) -> None:
@@ -213,7 +214,7 @@ class TestAppShell:
             app.open_url(file.as_uri())
             await app.workers.wait_for_complete()
 
-        reveal.assert_called_once_with(file)
+        reveal.assert_called_once_with(file, OperatingSystem.current())
 
     async def test_a_web_link_opens_in_the_browser(self, running_app) -> None:
         app, _, _ = running_app
@@ -240,7 +241,7 @@ class TestAppShell:
             await pilot.click(paragraph, offset=(len("Saved to "), 0))
             await app.workers.wait_for_complete()
 
-        reveal.assert_called_once_with(tmp_path / "report.md")
+        reveal.assert_called_once_with(tmp_path / "report.md", OperatingSystem.current())
 
     async def test_a_click_without_a_selection_copies_nothing(self, running_app) -> None:
         app, pilot, _ = running_app

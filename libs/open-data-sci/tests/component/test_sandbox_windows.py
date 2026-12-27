@@ -31,16 +31,13 @@ def _windows() -> Iterator[None]:
         return
     bash = shutil.which("bash")
     assert bash is not None
-    with (
-        patch.object(OperatingSystem, "current", return_value=OperatingSystem.WINDOWS),
-        patch.object(desktop, "find_git_bash", return_value=Path(bash)),
-    ):
+    with patch.object(desktop, "find_git_bash", return_value=Path(bash)):
         yield
 
 
 @pytest.fixture
 def sandbox(tmp_path: Path) -> DesktopSandbox:
-    return DesktopSandbox(workspace_path=tmp_path)
+    return DesktopSandbox(workspace_path=tmp_path, operating_system=OperatingSystem.WINDOWS)
 
 
 async def test_commands_run_in_the_workspace(sandbox: DesktopSandbox, tmp_path: Path) -> None:
@@ -75,7 +72,9 @@ async def test_api_keys_stay_out_of_commands(
 
 
 async def test_a_command_past_its_timeout_is_stopped_with_its_children(tmp_path: Path) -> None:
-    sandbox = DesktopSandbox(workspace_path=tmp_path, command_timeout=2)
+    sandbox = DesktopSandbox(
+        workspace_path=tmp_path, operating_system=OperatingSystem.WINDOWS, command_timeout=2
+    )
     late = "import time, pathlib; time.sleep(4); pathlib.Path('late').touch()"
     result = await sandbox.execute_command(f'python3 -c "{late}"; true')
     assert "timed out" in (result.error or "")
@@ -90,7 +89,9 @@ async def test_there_is_no_network_control(sandbox: DesktopSandbox) -> None:
 
 
 async def test_notebook_cells_keep_state_and_can_be_interrupted(tmp_path: Path) -> None:
-    kernel = DesktopIPythonSandbox(workspace_path=tmp_path, timeout=60)
+    kernel = DesktopIPythonSandbox(
+        workspace_path=tmp_path, operating_system=OperatingSystem.WINDOWS, timeout=60
+    )
     try:
         await kernel.execute_python("import numpy, time; x = 41")
         running = asyncio.create_task(kernel.execute_python("time.sleep(50)"))
@@ -105,9 +106,9 @@ async def test_notebook_cells_keep_state_and_can_be_interrupted(tmp_path: Path) 
 
 
 def test_git_bash_is_the_only_dependency() -> None:
-    assert get_system_dependency_status().satisfied
+    assert get_system_dependency_status(OperatingSystem.WINDOWS).satisfied
     with patch.object(desktop, "find_git_bash", return_value=None):
-        status = get_system_dependency_status()
+        status = get_system_dependency_status(OperatingSystem.WINDOWS)
     assert (status.satisfied, status.supported) == (False, True)
     assert "Git.Git" in (status.manual_install_hint or "")
 

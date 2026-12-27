@@ -205,6 +205,21 @@ class TestCreateDesktopAgentMode:
             create_desktop_agent(str(tmp_path), config=OpenDataSciConfig(mode="cloud"))
 
 
+class TestCreateDesktopAgentOperatingSystem:
+    def test_everything_gets_the_configs(self, tmp_path: Path) -> None:
+        from opendatasci.agents.agents_factory import create_desktop_agent
+        from opendatasci.configs import OpenDataSciConfig, OperatingSystem
+
+        windows = OperatingSystem.WINDOWS
+        with patch.object(OpenDataSciConfig, "operating_system", windows):
+            agent = create_desktop_agent(str(tmp_path))
+
+        assert agent._sandbox_factory._operating_system is windows
+        assert agent._notebook_manager._operating_system is windows
+        assert agent._python_env.python_executable.name == "python.exe"
+        assert agent._computer_use_manager is None
+
+
 class TestCreateDesktopAgentComputerUse:
     def test_uses_this_computer_with_screenshots_in_the_sessions_temp_folder(
         self, tmp_path: Path
