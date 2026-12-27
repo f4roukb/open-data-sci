@@ -16,6 +16,7 @@ import uv
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
+from opendatasci.configs import OpenDataSciConfig
 from opendatasci.python_env.desktop import create_desktop_python_env
 from opendatasci.python_env.requirements import (
     BASE_REQUIREMENTS,
@@ -82,7 +83,11 @@ def _names(requirements: tuple[str, ...]) -> set[str]:
 
 
 async def test_the_base_environment_is_created_and_works(tmp_path: Path) -> None:
-    env = create_desktop_python_env(deep_learning=False, root=tmp_path / "env")
+    env = create_desktop_python_env(
+        deep_learning=False,
+        root=tmp_path / "env",
+        operating_system=OpenDataSciConfig().operating_system,
+    )
 
     await env.ensure()
 
@@ -102,7 +107,11 @@ async def test_the_base_environment_is_created_and_works(tmp_path: Path) -> None
     reason="downloads several GB; set OPENDATASCI_TEST_DEEP_LEARNING=1",
 )
 async def test_the_deep_learning_environment_is_created_and_works(tmp_path: Path) -> None:
-    env = create_desktop_python_env(deep_learning=True, root=tmp_path / "env")
+    env = create_desktop_python_env(
+        deep_learning=True,
+        root=tmp_path / "env",
+        operating_system=OpenDataSciConfig().operating_system,
+    )
 
     await env.ensure()
 

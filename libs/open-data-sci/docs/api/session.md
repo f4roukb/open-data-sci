@@ -27,11 +27,14 @@ The agent's `execute` tool runs any shell command through `sandbox.execute_comma
 A sandbox may control its network per domain (`controls_network`): `disallowed_domains(domains)` says which of them code can't reach yet, and `allow_domains(domains)` opens them; the agent's `execute` calls it once the user approves. Each `SandboxExecResult` lists in `blocked_domains` the hosts the run tried but wasn't allowed. A sandbox that `can_expose_ports` runs `execute_command(command, expose_port=8501)` with a server the command starts reachable at `http://127.0.0.1:8501` on the user's machine while it runs.
 
 ```python
+from opendatasci import OpenDataSciConfig
 from opendatasci.sandbox.desktop import DesktopSandboxFactory
 
-async with DesktopSandboxFactory(allowed_domains=["github.com", "*.hf.co"]).create(
-    workspace="/data/project"
-) as sandbox:
+factory = DesktopSandboxFactory(
+    allowed_domains=["github.com", "*.hf.co"],
+    operating_system=OpenDataSciConfig().operating_system,
+)
+async with factory.create(workspace="/data/project") as sandbox:
     result = await sandbox.execute_command("curl -sI https://data.gov")
     print(result.blocked_domains)  # ['data.gov']
     await sandbox.allow_domains(["data.gov"])  # every desktop sandbox in the process
@@ -44,9 +47,12 @@ A `BaseStatefulSandbox` keeps its interpreter between calls, as a notebook's ker
 On the desktop, `DesktopIPythonSandbox` runs an IPython shell in the same OS sandbox as `DesktopSandbox`, with the same filesystem rules and allowed domains. Figures appear inline as PNG `display_data`. A cell that runs past its timeout is interrupted and the variables are kept; if it can't be interrupted, the kernel is restarted and the outputs say so.
 
 ```python
+from opendatasci import OpenDataSciConfig
 from opendatasci.sandbox.desktop import DesktopIPythonSandbox
 
-sandbox = DesktopIPythonSandbox(workspace_path="/data/project")
+sandbox = DesktopIPythonSandbox(
+    workspace_path="/data/project", operating_system=OpenDataSciConfig().operating_system
+)
 try:
     await sandbox.execute_python("import pandas as pd\ndf = pd.read_csv('sales.csv')")
     result = await sandbox.execute_python("len(df)")

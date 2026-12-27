@@ -25,6 +25,7 @@ from opendatasci.context.base import BaseContextStore
 from opendatasci.context.desktop import DesktopContextStore
 from opendatasci.entities.mcp import MCPServerSpec
 from opendatasci.entities.modes import AgentMode
+from opendatasci.entities.providers import Provider
 from opendatasci.entities.subagents import SUBAGENT_TAG
 from opendatasci.inboxes import MemoryInbox
 from opendatasci.integrations.base import BaseMCPServerStore
@@ -1302,7 +1303,7 @@ def _make_agent(
     mock_llm.bind_tools.return_value = mock_bound
 
     with patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x):
-        agent = WorkerAgent(tools=tools, llm=mock_llm)
+        agent = WorkerAgent(tools=tools, llm=mock_llm, provider=Provider.ANTHROPIC)
 
     return agent, mock_bound
 
@@ -1312,7 +1313,12 @@ class TestWorkerAgentIdentity:
         agent, _ = _make_agent()
         assert len(agent.agent_id) == 8
         with patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x):
-            assert WorkerAgent(tools=[], llm=MagicMock(), agent_id="w1").agent_id == "w1"
+            assert (
+                WorkerAgent(
+                    tools=[], llm=MagicMock(), provider=Provider.ANTHROPIC, agent_id="w1"
+                ).agent_id
+                == "w1"
+            )
 
     async def test_listed_as_a_worker_and_messageable_while_it_runs(self, tmp_path: Path) -> None:
         from opendatasci.communication import AgentType
@@ -1328,7 +1334,13 @@ class TestWorkerAgentIdentity:
 
             mock_llm = MagicMock()
             mock_llm.bind_tools.return_value.ainvoke = _respond
-            worker = WorkerAgent(tools=[], llm=mock_llm, agent_id="w1", cross_session_manager=main)
+            worker = WorkerAgent(
+                tools=[],
+                llm=mock_llm,
+                provider=Provider.ANTHROPIC,
+                agent_id="w1",
+                cross_session_manager=main,
+            )
             assert await worker.ainvoke("task", "prompt") == "done"
             (tools,), _ = mock_llm.bind_tools.call_args
             assert {"list_agents", "message_agent"} <= {t.name for t in tools}
@@ -1343,7 +1355,13 @@ class TestWorkerAgentIdentity:
             mock_llm.bind_tools.return_value.ainvoke = AsyncMock(
                 return_value=AIMessage(content="done")
             )
-            worker = WorkerAgent(tools=[], llm=mock_llm, agent_id="w1", cross_session_manager=main)
+            worker = WorkerAgent(
+                tools=[],
+                llm=mock_llm,
+                provider=Provider.ANTHROPIC,
+                agent_id="w1",
+                cross_session_manager=main,
+            )
             await worker.ainvoke("task", "base prompt")
         messages = mock_llm.bind_tools.return_value.ainvoke.await_args.args[0]
         system_prompt = str(messages[0].content)
@@ -1402,7 +1420,7 @@ class TestWorkerAgentRun:
         mock_llm.bind_tools.return_value = mock_bound
 
         with patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x):
-            agent = WorkerAgent(tools=[tool], llm=mock_llm)
+            agent = WorkerAgent(tools=[tool], llm=mock_llm, provider=Provider.ANTHROPIC)
 
         result = await agent.ainvoke("task", "system")
         assert result == "final after tool"
@@ -1440,7 +1458,7 @@ class TestWorkerAgentRun:
         mock_llm.bind_tools.return_value = mock_bound
 
         with patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x):
-            agent = WorkerAgent(tools=[tool], llm=mock_llm)
+            agent = WorkerAgent(tools=[tool], llm=mock_llm, provider=Provider.ANTHROPIC)
 
         result = await agent.ainvoke("task", "system")
         assert result == "recovered from failure"
@@ -1460,7 +1478,7 @@ class TestWorkerAgentRun:
         mock_llm.bind_tools.return_value = mock_bound
 
         with patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x):
-            agent = WorkerAgent(tools=[tool], llm=mock_llm)
+            agent = WorkerAgent(tools=[tool], llm=mock_llm, provider=Provider.ANTHROPIC)
 
         await agent.ainvoke("task", "system")
         # Second call to ainvoke should receive the ToolMessage
@@ -1484,7 +1502,7 @@ class TestWorkerAgentRun:
         mock_llm.bind_tools.return_value = mock_bound
 
         with patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x):
-            agent = WorkerAgent(tools=[tool], llm=mock_llm)
+            agent = WorkerAgent(tools=[tool], llm=mock_llm, provider=Provider.ANTHROPIC)
 
         # GraphRecursionError subclasses RecursionError -> RuntimeError.
         with pytest.raises(RuntimeError):
@@ -1507,7 +1525,7 @@ class TestWorkerAgentCallbacks:
         mock_llm.bind_tools.return_value = mock_bound
 
         with patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x):
-            agent = WorkerAgent(tools=[tool], llm=mock_llm)
+            agent = WorkerAgent(tools=[tool], llm=mock_llm, provider=Provider.ANTHROPIC)
 
         events: list[tuple] = []
 
@@ -1535,7 +1553,7 @@ class TestWorkerAgentCallbacks:
         mock_llm.bind_tools.return_value = mock_bound
 
         with patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x):
-            agent = WorkerAgent(tools=[tool], llm=mock_llm)
+            agent = WorkerAgent(tools=[tool], llm=mock_llm, provider=Provider.ANTHROPIC)
 
         events: list[tuple] = []
         await agent.ainvoke("task", "system", on_event=lambda t, c, m: events.append((t, c, m)))
@@ -1558,7 +1576,7 @@ class TestWorkerAgentCallbacks:
         mock_llm.bind_tools.return_value = mock_bound
 
         with patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x):
-            agent = WorkerAgent(tools=[tool], llm=mock_llm)
+            agent = WorkerAgent(tools=[tool], llm=mock_llm, provider=Provider.ANTHROPIC)
 
         events: list[tuple] = []
         await agent.ainvoke("task", "system", on_event=lambda t, c, m: events.append((t, c, m)))
@@ -1587,7 +1605,7 @@ class TestWorkerAgentCallbacks:
         mock_llm.bind_tools.return_value = mock_bound
 
         with patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x):
-            agent = WorkerAgent(tools=[tool], llm=mock_llm)
+            agent = WorkerAgent(tools=[tool], llm=mock_llm, provider=Provider.ANTHROPIC)
 
         result = await agent.ainvoke("task", "system")
         assert result == "done"
@@ -1629,7 +1647,7 @@ class TestWorkerAgentSubagentTagging:
         mock_llm.bind_tools.return_value = mock_bound
 
         with patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x):
-            agent = WorkerAgent(tools=[tool], llm=mock_llm)
+            agent = WorkerAgent(tools=[tool], llm=mock_llm, provider=Provider.ANTHROPIC)
 
         await agent.ainvoke("task", "system")
         assert mock_bound.ainvoke.call_count == 2
@@ -1651,7 +1669,7 @@ class TestWorkerAgentSubagentTagging:
         mock_llm.bind_tools.return_value = mock_bound
 
         with patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x):
-            agent = WorkerAgent(tools=[tool], llm=mock_llm)
+            agent = WorkerAgent(tools=[tool], llm=mock_llm, provider=Provider.ANTHROPIC)
 
         await agent.ainvoke("task", "system")
         tool.ainvoke.assert_called_once()
@@ -1699,9 +1717,8 @@ def _make_agent_with_provider(
     mock_bound = AsyncMock()
     mock_bound.ainvoke = AsyncMock(side_effect=llm_responses)
     mock_llm.bind_tools.return_value = mock_bound
-    config = OpenDataSciConfig(provider=provider)  # type: ignore[arg-type]
     with patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x):
-        agent = WorkerAgent(tools=[], config=config, llm=mock_llm)
+        agent = WorkerAgent(tools=[], llm=mock_llm, provider=Provider(provider))
     return agent, mock_bound
 
 

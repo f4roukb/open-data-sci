@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from opendatasci.configs import OpenDataSciConfig
 from opendatasci.sandbox import desktop as desktop_module
 from opendatasci.sandbox.desktop import (
     DesktopIPythonSandbox,
@@ -28,7 +29,7 @@ def _srt_available() -> bool:
     if getattr(sys.modules.get("sandbox_runtime"), "__file__", None) is None:
         return False  # a test stub, not the real runtime
     try:
-        check_sandbox_dependencies()
+        check_sandbox_dependencies(OpenDataSciConfig().operating_system)
     except RuntimeError:
         return False
     return True
@@ -92,7 +93,9 @@ _GET = "python3 -c 'import urllib.request, sys; print(urllib.request.urlopen(sys
 
 async def test_sandboxed_code_cannot_write_internal_state(tmp_path: Path) -> None:
     (tmp_path / ".opendatasci" / "agents").mkdir(parents=True)
-    async with DesktopSandboxFactory().create(workspace=str(tmp_path)) as sandbox:
+    async with DesktopSandboxFactory(operating_system=OpenDataSciConfig().operating_system).create(
+        workspace=str(tmp_path)
+    ) as sandbox:
         denied = await sandbox.execute_python(
             "open('.opendatasci/agents/inbox', 'w').write('fake')"
         )
@@ -112,7 +115,9 @@ async def test_sandboxed_code_cannot_touch_agent_messaging(tmp_path: Path) -> No
     secret = agent_messaging_dir() / "other" / "inbox" / "1-m.json"
     secret.parent.mkdir(parents=True)
     secret.write_text('{"content": "private"}')
-    async with DesktopSandboxFactory().create(workspace=str(tmp_path)) as sandbox:
+    async with DesktopSandboxFactory(operating_system=OpenDataSciConfig().operating_system).create(
+        workspace=str(tmp_path)
+    ) as sandbox:
         read = await sandbox.execute_python(f"print(open({str(secret)!r}).read())")
         write = await sandbox.execute_python(
             f"open({str(secret.parent / '2-fake.json')!r}, 'w').write('fake')"
@@ -132,7 +137,7 @@ async def test_sessions_cannot_read_each_others_temp_folder(tmp_path: Path) -> N
         return file
 
     own, other = download("own"), download("other")
-    async with DesktopSandboxFactory().create(
+    async with DesktopSandboxFactory(operating_system=OpenDataSciConfig().operating_system).create(
         workspace=str(tmp_path), session_temp_dir=own.parent.parent
     ) as sandbox:
         later = download("later")  # a session started after this one
@@ -160,7 +165,9 @@ async def test_sessions_cannot_read_each_others_temp_folder(tmp_path: Path) -> N
 
 
 async def test_commands_run_python_from_its_environment(tmp_path: Path) -> None:
-    async with DesktopSandboxFactory().create(workspace=str(tmp_path)) as sandbox:
+    async with DesktopSandboxFactory(operating_system=OpenDataSciConfig().operating_system).create(
+        workspace=str(tmp_path)
+    ) as sandbox:
         result = await sandbox.execute_command(
             "python3 -c 'import sys; print(sys.prefix); print(1 > 0)' && ls"
         )
@@ -170,7 +177,9 @@ async def test_commands_run_python_from_its_environment(tmp_path: Path) -> None:
 
 async def test_commands_cannot_write_internal_state_either(tmp_path: Path) -> None:
     (tmp_path / ".opendatasci").mkdir()
-    async with DesktopSandboxFactory().create(workspace=str(tmp_path)) as sandbox:
+    async with DesktopSandboxFactory(operating_system=OpenDataSciConfig().operating_system).create(
+        workspace=str(tmp_path)
+    ) as sandbox:
         denied = await sandbox.execute_command("echo fake > .opendatasci/inbox")
         allowed = await sandbox.execute_command(
             "mkdir -p opendatasci/artifacts && echo ok > opendatasci/artifacts/out.txt"
@@ -183,7 +192,9 @@ async def test_commands_cannot_write_internal_state_either(tmp_path: Path) -> No
 
 async def test_the_ipython_kernel_keeps_state_inside_the_sandbox(tmp_path: Path) -> None:
     (tmp_path / ".opendatasci").mkdir()
-    sandbox = DesktopIPythonSandbox(workspace_path=tmp_path, timeout=60)
+    sandbox = DesktopIPythonSandbox(
+        workspace_path=tmp_path, timeout=60, operating_system=OpenDataSciConfig().operating_system
+    )
     try:
         await sandbox.execute_python("rows = [1, 2, 3]")
         kept = await sandbox.execute_python("sum(rows)")
@@ -204,7 +215,9 @@ async def test_notebooks_run_their_cells_in_the_sandbox(tmp_path: Path) -> None:
 
     from opendatasci.notebooks.desktop import DesktopIPythonNotebookManager
 
-    async with DesktopIPythonNotebookManager(tmp_path) as notebooks:
+    async with DesktopIPythonNotebookManager(
+        tmp_path, operating_system=OpenDataSciConfig().operating_system
+    ) as notebooks:
         load = await notebooks.edit_cell("sales", "rows = [1, 2, 3]")
         total = await notebooks.edit_cell("sales", "print(sum(rows))")
         await notebooks.run_cell("sales", load)
@@ -222,7 +235,9 @@ async def test_notebooks_run_their_cells_in_the_sandbox(tmp_path: Path) -> None:
 
 
 async def test_a_host_not_allowed_is_blocked_and_reported(tmp_path: Path) -> None:
-    async with DesktopSandboxFactory().create(workspace=str(tmp_path)) as sandbox:
+    async with DesktopSandboxFactory(operating_system=OpenDataSciConfig().operating_system).create(
+        workspace=str(tmp_path)
+    ) as sandbox:
         result = await sandbox.execute_command(f"{_GET} https://blocked.example.com/")
     assert not result.success
     assert result.blocked_domains == ["blocked.example.com"]
@@ -232,7 +247,9 @@ async def test_an_allowed_host_is_reachable(tmp_path: Path, host_server: int) ->
     # A host the test controls: the host's localhost, reached through the proxy
     # (the runtime sends localhost direct by default, inside the sandbox).
     get = f"NO_PROXY= no_proxy= {_GET} http://localhost:{host_server}/"
-    async with DesktopSandboxFactory().create(workspace=str(tmp_path)) as sandbox:
+    async with DesktopSandboxFactory(operating_system=OpenDataSciConfig().operating_system).create(
+        workspace=str(tmp_path)
+    ) as sandbox:
         before = await sandbox.execute_command(get)
         await sandbox.allow_domains(["localhost"])
         after = await sandbox.execute_command(get)
@@ -247,7 +264,9 @@ async def test_git_works_in_the_workspace_as_the_user(
 ) -> None:
     identity = AsyncMock(return_value={"name": "Ada Lovelace", "email": "ada@example.com"})
     monkeypatch.setattr(desktop_module, "_host_git_identity", identity)
-    async with DesktopSandboxFactory().create(workspace=str(tmp_path)) as sandbox:
+    async with DesktopSandboxFactory(operating_system=OpenDataSciConfig().operating_system).create(
+        workspace=str(tmp_path)
+    ) as sandbox:
         result = await sandbox.execute_command(
             "git init -q && echo x > a.txt && git add a.txt && git commit -qm first "
             "&& git log --format='%an <%ae>'"
@@ -259,9 +278,13 @@ async def test_git_works_in_the_workspace_as_the_user(
 async def test_caches_outlive_the_session_and_secrets_stay_hidden(
     tmp_path: Path, home: Path
 ) -> None:
-    async with DesktopSandboxFactory().create(workspace=str(tmp_path)) as first:
+    async with DesktopSandboxFactory(operating_system=OpenDataSciConfig().operating_system).create(
+        workspace=str(tmp_path)
+    ) as first:
         wrote = await first.execute_command('echo kept > "$XDG_CACHE_HOME/probe"')
-    async with DesktopSandboxFactory().create(workspace=str(tmp_path)) as second:
+    async with DesktopSandboxFactory(operating_system=OpenDataSciConfig().operating_system).create(
+        workspace=str(tmp_path)
+    ) as second:
         read = await second.execute_command('cat "$XDG_CACHE_HOME/probe"')
         secrets = await second.execute_command(f"cat {home}/.opendatasci/secrets/api.yaml")
     assert wrote.success, wrote.stdout
@@ -272,7 +295,9 @@ async def test_caches_outlive_the_session_and_secrets_stay_hidden(
 
 
 async def test_temporary_files_work(tmp_path: Path) -> None:
-    async with DesktopSandboxFactory().create(workspace=str(tmp_path)) as sandbox:
+    async with DesktopSandboxFactory(operating_system=OpenDataSciConfig().operating_system).create(
+        workspace=str(tmp_path)
+    ) as sandbox:
         result = await sandbox.execute_python(
             "import tempfile\nwith tempfile.NamedTemporaryFile() as f:\n    f.write(b'x')"
         )
@@ -283,7 +308,9 @@ async def test_temporary_files_work(tmp_path: Path) -> None:
 async def test_a_served_port_is_reachable_from_the_host(tmp_path: Path) -> None:
     port = _free_port()
     (tmp_path / "index.html").write_text("served")
-    async with DesktopSandboxFactory().create(workspace=str(tmp_path)) as sandbox:
+    async with DesktopSandboxFactory(operating_system=OpenDataSciConfig().operating_system).create(
+        workspace=str(tmp_path)
+    ) as sandbox:
         serving = asyncio.create_task(
             sandbox.execute_command(
                 f"python3 -m http.server {port} --bind 127.0.0.1", expose_port=port

@@ -52,7 +52,7 @@ class DesktopIPythonNotebookManager(BaseNotebookManager):
         python_env: BasePythonEnv | None = None,
         allowed_domains: Sequence[str] = (),
         session_temp_dir: Path | None = None,
-        operating_system: OperatingSystem | None = OperatingSystem.current(),
+        operating_system: OperatingSystem | None,
     ) -> None:
         super().__init__()
         self._session_temp_dir = session_temp_dir

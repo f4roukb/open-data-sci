@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID, uuid4
 
 import pytest
+from langchain_core.language_models import FakeListChatModel
 from langchain_core.tools import BaseTool
 
 from opendatasci.configs import OpenDataSciConfig
@@ -418,6 +419,7 @@ class TestCreateTaskToolsStructure:
             _make_workspace(),
             session_temp_dir=Path("/session"),
             datasci_config=OpenDataSciConfig(),
+            llm=FakeListChatModel(responses=[]),
             sandbox_factory=_make_sandbox_factory(),
             background_task_manager=BackgroundTaskManager(DesktopBackgroundTaskDetailsStore()),
             skill_store=_make_store(),
@@ -429,6 +431,7 @@ class TestCreateTaskToolsStructure:
             _make_workspace(),
             session_temp_dir=Path("/session"),
             datasci_config=OpenDataSciConfig(),
+            llm=FakeListChatModel(responses=[]),
             sandbox_factory=_make_sandbox_factory(),
             background_task_manager=BackgroundTaskManager(DesktopBackgroundTaskDetailsStore()),
             skill_store=_make_store(),
@@ -444,6 +447,7 @@ def _make_tool(**overrides) -> TaskTool:
         "workspace": _make_workspace(),
         "session_temp_dir": Path("/session"),
         "datasci_config": OpenDataSciConfig(),
+        "llm": FakeListChatModel(responses=[]),
         "sandbox_factory": _make_sandbox_factory(),
         "skill_store": _make_store(),
         "background_task_manager": BackgroundTaskManager(DesktopBackgroundTaskDetailsStore()),
@@ -678,6 +682,7 @@ class TestTaskTool:
             _make_workspace(),
             session_temp_dir=Path("/session"),
             datasci_config=datasci_config or OpenDataSciConfig(),
+            llm=FakeListChatModel(responses=[]),
             sandbox_factory=_make_sandbox_factory(),
             skill_store=store or _make_store(),
             background_task_manager=BackgroundTaskManager(DesktopBackgroundTaskDetailsStore()),
@@ -805,6 +810,7 @@ class TestTaskTool:
             _make_workspace(),
             session_temp_dir=Path("/session"),
             datasci_config=OpenDataSciConfig(),
+            llm=FakeListChatModel(responses=[]),
             sandbox_factory=_make_sandbox_factory(),
             skill_store=mock_store,
             background_task_manager=BackgroundTaskManager(DesktopBackgroundTaskDetailsStore()),
@@ -1060,7 +1066,7 @@ class TestWorkerTools:
             _make_store(),
             ToolOutputQueue(),
             Path("/session"),
-            OpenDataSciConfig(),
+            {},
             agent_messaging=False,
             list_packages=True,
         )

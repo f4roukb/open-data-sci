@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from pathlib import Path
 
+from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import BaseTool
 
 from opendatasci._utils.fs_utils import TOOL_RESULTS_DIR
@@ -53,6 +54,8 @@ def create_agent_tools(
     background_task_manager: BaseBackgroundTaskManager,
     tool_outputs: ToolOutputQueue,
     session_temp_dir: Path | None,
+    llm: BaseChatModel,
+    secondary_llm: BaseChatModel,
     datasci_config: OpenDataSciConfig | None = None,
     cross_session_manager: BaseCrossSessionCommunicationManager | None = None,
     python_env: BasePythonEnv | None = None,
@@ -64,6 +67,9 @@ def create_agent_tools(
 
     :func:`mode_tools` gives the subset the model sees in each mode. Bind this
     full list to the graph's tool-executing node.
+
+    Workers run on *llm*, the config's primary model; *secondary_llm*, its
+    secondary one, explains to the user the commands that need their approval.
 
     With a *cross_session_manager*, the agent can also list and message the
     other agents in its workspace. With a *python_env*, it can install packages
@@ -88,7 +94,7 @@ def create_agent_tools(
     """
     datasci_config = datasci_config or OpenDataSciConfig()
     results_dir = session_temp_dir / TOOL_RESULTS_DIR if session_temp_dir is not None else None
-    approval_manager = HumanApprovalManager(datasci_config)
+    approval_manager = HumanApprovalManager(secondary_llm)
     tools: list[BaseTool] = [
         *create_shared_tools(
             workspace,
@@ -96,7 +102,7 @@ def create_agent_tools(
             skill_store,
             tool_outputs,
             session_temp_dir,
-            datasci_config,
+            datasci_config.fetch_url_credentials,
             agent_messaging=cross_session_manager is not None,
             list_packages=python_env is None,
             background_task_manager=background_task_manager,
@@ -152,6 +158,7 @@ def create_agent_tools(
         create_task_tools(
             workspace,
             datasci_config,
+            llm,
             skill_store=skill_store,
             sandbox_factory=sandbox_factory,
             background_task_manager=background_task_manager,

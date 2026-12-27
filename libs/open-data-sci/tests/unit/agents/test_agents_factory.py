@@ -30,7 +30,7 @@ class TestCreateDesktopAgent:
 
         with (
             patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x),
-            patch("opendatasci.agents.agents.create_agent_tools", return_value=[]),
+            patch("opendatasci.agents.agents.create_agent_tools", return_value=[]) as create_tools,
             patch("opendatasci.agents.agents.AgentGraphFactory"),
             patch("opendatasci.agents.agents.create_model") as create_primary_mock,
             patch("opendatasci.agents.agents.create_secondary_model") as create_secondary_mock,
@@ -38,12 +38,17 @@ class TestCreateDesktopAgent:
             llm_stub = MagicMock()
             llm_stub.bind_tools.side_effect = lambda _tools: MagicMock()
             create_primary_mock.return_value = llm_stub
-            create_secondary_mock.return_value = llm_stub
 
             async with agent:
                 assert agent._workspace.get_reference() == str(tmp_path.resolve())
                 assert agent._sandbox is sandbox_stub
                 assert isinstance(agent._context_store, DesktopContextStore)
+                # Workers run on the primary model, approvals on the secondary one.
+                assert create_tools.call_args.kwargs["llm"] is llm_stub
+                assert (
+                    create_tools.call_args.kwargs["secondary_llm"]
+                    is create_secondary_mock.return_value
+                )
 
     def test_sandbox_honours_the_code_execution_timeout(self, tmp_path: Path) -> None:
         from opendatasci.agents.agents_factory import create_desktop_agent

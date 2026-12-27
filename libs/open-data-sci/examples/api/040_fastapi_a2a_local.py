@@ -45,7 +45,10 @@ config = OpenDataSciConfig(mode=OpenDataSciMode.CLOUD, provider="anthropic")
 # or an approval; an in-memory one serves a single process. With several
 # replicas use a shared one (see 041_fastapi_a2a_aws.py).
 checkpointer = MemorySaver()
-sandbox_factory = DesktopSandboxFactory()
+# operating_system is None in cloud mode, and this sandbox needs the server's: ask in desktop mode.
+sandbox_factory = DesktopSandboxFactory(
+    operating_system=OpenDataSciConfig(mode=OpenDataSciMode.DESKTOP).operating_system
+)
 # Served to others: no desktop-only skills.
 skill_store = DesktopSkillStore(mode=OpenDataSciMode.CLOUD)
 

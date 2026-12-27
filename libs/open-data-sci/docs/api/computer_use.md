@@ -36,10 +36,12 @@ You can also use a manager on its own:
 ```python
 from pathlib import Path
 
+from opendatasci import OpenDataSciConfig
 from opendatasci.computer_use import AppNotFoundError, create_computer_use_manager
-from opendatasci.configs import OperatingSystem
 
-computer = create_computer_use_manager(Path("/tmp/my-screenshots"), OperatingSystem.current())
+computer = create_computer_use_manager(
+    Path("/tmp/my-screenshots"), OpenDataSciConfig().operating_system
+)
 apps = await computer.list_apps(Path("churn.ipynb"))  # the default app first
 try:
     app = await computer.open_file(Path("churn.ipynb"), "code.desktop")

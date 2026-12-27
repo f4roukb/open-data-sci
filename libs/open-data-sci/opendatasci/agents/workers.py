@@ -5,6 +5,7 @@
 # WorkerAgent directly at module level without an import cycle.
 
 import logging
+from collections.abc import Collection
 from contextlib import nullcontext
 from typing import Any, Callable
 
@@ -22,11 +23,11 @@ from opendatasci.communication.base import (
     BaseCrossSessionCommunicationManager,
     new_agent_id,
 )
-from opendatasci.configs import OpenDataSciConfig
+from opendatasci.entities.providers import Provider
 from opendatasci.entities.skills import Skill
 from opendatasci.entities.subagents import SUBAGENT_TAG
 from opendatasci.memory.messages import AgentToAgentMessage, SkillMessage
-from opendatasci.models.factory import create_model, with_retry
+from opendatasci.models.factory import with_retry
 from opendatasci.prompts.caching import cached_system_prompt
 from opendatasci.prompts.prompt_templates import WORKER_MESSAGING_PROMPT
 from opendatasci.tools.base import ToolOutputQueue
@@ -50,7 +51,8 @@ class WorkerAgent:
     when omitted), listed to the other agents in the workspace as a worker,
     able to list and message them, and receiving their messages between steps.
 
-    The config's ``disabled_tools`` are left out, as for the main agent.
+    *provider* is the one *llm* is from: it decides how the system prompt is cached.
+    *disabled_tools* are left out, as for the main agent.
 
     Its tools leave what the model gets after their step (a loaded skill) in
     *tool_outputs*: pass the queue they were made with.
@@ -59,8 +61,9 @@ class WorkerAgent:
     def __init__(
         self,
         tools: list[BaseTool],
-        config: OpenDataSciConfig | None = None,
-        llm: BaseChatModel | None = None,
+        llm: BaseChatModel,
+        provider: Provider,
+        disabled_tools: Collection[str] = (),
         cross_session_manager: BaseCrossSessionCommunicationManager | None = None,
         agent_id: str | None = None,
         tool_outputs: ToolOutputQueue | None = None,
@@ -74,10 +77,9 @@ class WorkerAgent:
             self._messaging_prompt = WORKER_MESSAGING_PROMPT.format(
                 worker_id=self.agent_id, parent_id=cross_session_manager.agent_id
             )
-        self._config = config or OpenDataSciConfig()
-        tools = [tool for tool in tools if tool.name not in self._config.disabled_tools]
-        _llm = llm if llm is not None else create_model(self._config)
-        _llm_with_tools = with_retry(_llm.bind_tools(tools))
+        self._provider = provider
+        tools = [tool for tool in tools if tool.name not in disabled_tools]
+        _llm_with_tools = with_retry(llm.bind_tools(tools))
         self._current_system_prompt: str = ""
 
         self._graph = WorkerGraphFactory(
@@ -98,7 +100,7 @@ class WorkerAgent:
     def _build_system_context(self, state: AgentState) -> list[SystemMessage]:
         return [
             SystemMessage(
-                content=cached_system_prompt(self._current_system_prompt, self._config.provider)  # type: ignore[arg-type]
+                content=cached_system_prompt(self._current_system_prompt, self._provider)  # type: ignore[arg-type]
             )
         ]
 

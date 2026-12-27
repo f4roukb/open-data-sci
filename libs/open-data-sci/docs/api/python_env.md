@@ -5,16 +5,22 @@ On the desktop, the agent's code runs in a Python environment of its own rather 
 The environment is built only by an explicit setup, never in the middle of a run: the TUI does it on first launch behind a progress bar, and scripts call `await python_env.ensure()` once. Running code or installing a package before that raises `PythonEnvSetupError`. `create_desktop_agent()` wires an environment in for you on the desktop; with `Agent` directly, pass one to both the agent (for the install tool) and the sandbox factory (to run code with its interpreter):
 
 ```python
-from opendatasci import Agent
+from opendatasci import Agent, OpenDataSciConfig
 from opendatasci.python_env.desktop import create_desktop_python_env
 from opendatasci.sandbox.desktop import DesktopSandboxFactory
 
-python_env = create_desktop_python_env(deep_learning=False)
+config = OpenDataSciConfig()
+python_env = create_desktop_python_env(
+    deep_learning=False, operating_system=config.operating_system
+)
 await python_env.ensure()  # one-time download; the TUI does this on first launch
 async with Agent(
     workspace=workspace,
     python_env=python_env,
-    sandbox_factory=DesktopSandboxFactory(python_env=python_env),
+    sandbox_factory=DesktopSandboxFactory(
+        python_env=python_env, operating_system=config.operating_system
+    ),
+    config=config,
     # ...and the other dependencies, as in Agent
 ) as agent:
     ...

@@ -5,6 +5,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from langchain_core.language_models import FakeListChatModel
 from langchain_core.tools import BaseTool
 
 from opendatasci.communication import BaseCrossSessionCommunicationManager
@@ -68,6 +69,8 @@ def _tools(
         "background_task_manager", BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
     )
     kwargs.setdefault("tool_outputs", ToolOutputQueue())
+    kwargs.setdefault("llm", FakeListChatModel(responses=[]))
+    kwargs.setdefault("secondary_llm", MagicMock())
     kwargs.setdefault("session_temp_dir", Path("/session"))
     return create_agent_tools(
         workspace or _make_workspace(),
@@ -243,13 +246,13 @@ class TestCreateMainAgentTools:
         assert "mcp" not in " ".join(_names(datasci_config=OpenDataSciConfig())).lower()
 
     def test_execute_has_run_mode_and_request_approval_args(self) -> None:
-        config = OpenDataSciConfig()
+        secondary_llm = MagicMock()
         with patch(
             "opendatasci.tools.factory.HumanApprovalManager",
             return_value=MagicMock(spec=BaseHumanApprovalManager),
         ) as mock_manager_cls:
-            tools = _tools(datasci_config=config)
-        mock_manager_cls.assert_called_once_with(config)
+            tools = _tools(secondary_llm=secondary_llm)
+        mock_manager_cls.assert_called_once_with(secondary_llm)
         execute = next(t for t in tools if t.name == ExecuteTool.TOOL_NAME)
         assert {"run_mode", "request_approval"} <= set(execute.args)
 

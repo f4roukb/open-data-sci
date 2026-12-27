@@ -1,6 +1,7 @@
 """Configuration for OpenDataSci."""
 
 import logging
+import sys
 from pathlib import Path
 from typing import Any, List, Mapping
 
@@ -315,7 +316,13 @@ class OpenDataSciConfig(_Settings):
     def operating_system(self) -> OperatingSystem | None:
         """The user's operating system in desktop mode. ``None`` in cloud mode,
         and on a system OpenDataSci doesn't support."""
-        return OperatingSystem.current() if self.mode is OpenDataSciMode.DESKTOP else None
+        if self.mode is not OpenDataSciMode.DESKTOP:
+            return None
+        return {
+            "linux": OperatingSystem.LINUX,
+            "darwin": OperatingSystem.MACOS,
+            "win32": OperatingSystem.WINDOWS,
+        }.get(sys.platform)
 
     @classmethod
     def settings_customise_sources(

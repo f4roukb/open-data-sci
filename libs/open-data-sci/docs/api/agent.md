@@ -30,6 +30,7 @@ from opendatasci.tasks.desktop import DesktopBackgroundTaskDetailsStore, worker_
 from opendatasci.tasks import BackgroundTaskManager
 from opendatasci.workspace.desktop import DesktopWorkspace
 
+config = OpenDataSciConfig(provider="anthropic")
 path = Path("./data").resolve()
 async with Agent(
     workspace=DesktopWorkspace(path),
@@ -40,9 +41,9 @@ async with Agent(
     background_task_manager=BackgroundTaskManager(
         DesktopBackgroundTaskDetailsStore(output_root=worker_outputs_dir("s1"))
     ),
-    sandbox_factory=DesktopSandboxFactory(),
+    sandbox_factory=DesktopSandboxFactory(operating_system=config.operating_system),
     checkpointer=MemorySaver(),  # in memory: use a shared one with several replicas
-    config=OpenDataSciConfig(provider="anthropic"),
+    config=config,
 ) as agent:
     async for event in agent.astream(Invocation.from_text("Analyse sales trends")):
         ...

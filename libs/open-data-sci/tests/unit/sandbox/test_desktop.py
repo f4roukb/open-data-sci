@@ -21,6 +21,7 @@ from opendatasci._utils.fs_utils import (
     session_temp_dir,
     sessions_temp_dirs,
 )
+from opendatasci.configs import OpenDataSciConfig
 from opendatasci.entities.operating_systems import OperatingSystem
 from opendatasci.python_env.base import BasePythonEnv, PythonEnvSetupError
 from opendatasci.sandbox import desktop as desktop_module
@@ -132,7 +133,7 @@ class TestCheckSandboxDependencies:
 
 class TestDesktopSandboxFactoryCreate:
     async def test_create_raises_before_constructing_sandbox_when_deps_missing(self) -> None:
-        factory = DesktopSandboxFactory()
+        factory = DesktopSandboxFactory(operating_system=OpenDataSciConfig().operating_system)
         with patch(
             "opendatasci.sandbox.desktop.check_sandbox_dependencies",
             side_effect=RuntimeError("missing deps"),
@@ -142,7 +143,7 @@ class TestDesktopSandboxFactoryCreate:
                     pytest.fail("sandbox should never be yielded when dependencies are missing")
 
     async def test_create_yields_sandbox_when_deps_available(self) -> None:
-        factory = DesktopSandboxFactory()
+        factory = DesktopSandboxFactory(operating_system=OpenDataSciConfig().operating_system)
         with (
             patch("opendatasci.sandbox.desktop.check_sandbox_dependencies"),
             patch("opendatasci.sandbox.desktop.DesktopSandbox") as sandbox_cls,
@@ -180,7 +181,11 @@ class _FakePythonEnv(BasePythonEnv):
 
 class TestPythonExecutable:
     async def test_runs_code_with_the_given_interpreter(self) -> None:
-        sandbox = DesktopSandbox(workspace_path=None, python_executable=Path("/envs/x/bin/python"))
+        sandbox = DesktopSandbox(
+            workspace_path=None,
+            python_executable=Path("/envs/x/bin/python"),
+            operating_system=OpenDataSciConfig().operating_system,
+        )
         payload = json.dumps({"success": True, "stdout": "", "result": None})
         try:
             with (
@@ -203,7 +208,9 @@ class TestPythonExecutable:
             shutil.rmtree(sandbox._policy.session_dir, ignore_errors=True)
 
     def test_defaults_to_the_host_interpreter(self) -> None:
-        sandbox = DesktopSandbox(workspace_path=None)
+        sandbox = DesktopSandbox(
+            workspace_path=None, operating_system=OpenDataSciConfig().operating_system
+        )
         try:
             assert sandbox._policy.python_executable == Path(sys.executable)
         finally:
@@ -211,7 +218,9 @@ class TestPythonExecutable:
 
     async def test_factory_uses_the_environments_interpreter(self) -> None:
         python_env = _FakePythonEnv()
-        factory = DesktopSandboxFactory(python_env=python_env)
+        factory = DesktopSandboxFactory(
+            python_env=python_env, operating_system=OpenDataSciConfig().operating_system
+        )
         with (
             patch("opendatasci.sandbox.desktop.check_sandbox_dependencies"),
             patch("opendatasci.sandbox.desktop.DesktopSandbox") as sandbox_cls,
@@ -225,7 +234,9 @@ class TestPythonExecutable:
 
     async def test_factory_never_builds_the_environment(self) -> None:
         python_env = _FakePythonEnv(ready=False)
-        factory = DesktopSandboxFactory(python_env=python_env)
+        factory = DesktopSandboxFactory(
+            python_env=python_env, operating_system=OpenDataSciConfig().operating_system
+        )
         with patch("opendatasci.sandbox.desktop.check_sandbox_dependencies"):
             with pytest.raises(PythonEnvSetupError, match="not set up"):
                 async with factory.create(workspace=None):
@@ -244,7 +255,10 @@ class TestPythonExecutable:
     async def test_factory_exposes_accelerators_when_the_environment_has_a_framework(
         self, packages: frozenset[str], expected: bool
     ) -> None:
-        factory = DesktopSandboxFactory(python_env=_FakePythonEnv(packages))
+        factory = DesktopSandboxFactory(
+            python_env=_FakePythonEnv(packages),
+            operating_system=OpenDataSciConfig().operating_system,
+        )
         with (
             patch("opendatasci.sandbox.desktop.check_sandbox_dependencies"),
             patch("opendatasci.sandbox.desktop.DesktopSandbox") as sandbox_cls,
@@ -256,7 +270,7 @@ class TestPythonExecutable:
         assert sandbox_cls.call_args.kwargs["expose_accelerators"] is expected
 
     async def test_without_an_environment_accelerators_follow_the_host_frameworks(self) -> None:
-        factory = DesktopSandboxFactory()
+        factory = DesktopSandboxFactory(operating_system=OpenDataSciConfig().operating_system)
         with (
             patch("opendatasci.sandbox.desktop.check_sandbox_dependencies"),
             patch("opendatasci.sandbox.desktop.DesktopSandbox") as sandbox_cls,
@@ -273,7 +287,11 @@ class TestPythonExecutable:
 
     @pytest.mark.parametrize("expose", [True, False])
     async def test_only_exposes_accelerators_when_asked(self, expose: bool) -> None:
-        sandbox = DesktopSandbox(workspace_path=None, expose_accelerators=expose)
+        sandbox = DesktopSandbox(
+            workspace_path=None,
+            expose_accelerators=expose,
+            operating_system=OpenDataSciConfig().operating_system,
+        )
         payload = json.dumps({"success": True, "stdout": "", "result": None})
         try:
             with (
@@ -299,7 +317,7 @@ class TestPythonExecutable:
             shutil.rmtree(sandbox._policy.session_dir, ignore_errors=True)
 
     async def test_factory_without_an_environment_uses_the_host_interpreter(self) -> None:
-        factory = DesktopSandboxFactory()
+        factory = DesktopSandboxFactory(operating_system=OpenDataSciConfig().operating_system)
         with (
             patch("opendatasci.sandbox.desktop.check_sandbox_dependencies"),
             patch("opendatasci.sandbox.desktop.DesktopSandbox") as sandbox_cls,
@@ -319,7 +337,11 @@ class TestPythonExecutable:
 
 class TestCommands:
     async def _run(self, command: str, **kwargs: object) -> tuple[DesktopSandbox, AsyncMock]:
-        sandbox = DesktopSandbox(workspace_path=None, python_executable=Path("/envs/x/bin/python"))
+        sandbox = DesktopSandbox(
+            workspace_path=None,
+            python_executable=Path("/envs/x/bin/python"),
+            operating_system=OpenDataSciConfig().operating_system,
+        )
         run = AsyncMock(return_value=("out", "", 0))
         with (
             patch.object(sandbox, "_ensure_initialized", AsyncMock()),
@@ -349,19 +371,23 @@ class TestCommands:
         _, run = await self._run("ls", on_stdout_line=on_line)
         assert run.await_args.kwargs["on_stdout_line"] is on_line
 
-    @pytest.mark.parametrize(("platform", "name"), [("darwin", "macOS"), ("linux", "Linux")])
-    def test_names_its_platform(self, platform: str, name: str) -> None:
-        sandbox = DesktopSandbox(workspace_path=None)
-        try:
-            with patch.object(sys, "platform", platform):
-                assert sandbox.platform == name
-        finally:
-            shutil.rmtree(sandbox._policy.session_dir, ignore_errors=True)
+    @pytest.mark.parametrize(
+        ("system", "name"),
+        [
+            (OperatingSystem.LINUX, "Linux"),
+            (OperatingSystem.MACOS, "macOS"),
+            (OperatingSystem.WINDOWS, "Windows (Git Bash)"),
+        ],
+    )
+    def test_names_its_platform(self, tmp_path: Path, system: OperatingSystem, name: str) -> None:
+        assert DesktopSandbox(tmp_path, operating_system=system).platform == name
 
 
 class TestRunSubprocessCancellation:
     async def test_cancellation_terminates_process_tree_before_propagating(self) -> None:
-        sandbox = DesktopSandbox(workspace_path=None)
+        sandbox = DesktopSandbox(
+            workspace_path=None, operating_system=OpenDataSciConfig().operating_system
+        )
         try:
             proc = _mock_proc(stdout_lines=[])
             proc.stdout.readline = AsyncMock(side_effect=asyncio.CancelledError())
@@ -385,7 +411,11 @@ class TestRunSubprocessCancellation:
     async def test_timeout_still_terminates_process_tree(self) -> None:
         """Regression guard: the pre-existing timeout path must keep working
         alongside the new cancellation handling."""
-        sandbox = DesktopSandbox(workspace_path=None, command_timeout=0.01)
+        sandbox = DesktopSandbox(
+            workspace_path=None,
+            command_timeout=0.01,
+            operating_system=OpenDataSciConfig().operating_system,
+        )
         try:
             proc = _mock_proc(stdout_lines=[])
 
@@ -416,7 +446,9 @@ class TestRunSubprocessStdin:
     async def test_commands_get_no_stdin(self) -> None:
         # Not the TUI's terminal: a prompting command would hang on it or
         # steal the user's keystrokes.
-        sandbox = DesktopSandbox(workspace_path=None)
+        sandbox = DesktopSandbox(
+            workspace_path=None, operating_system=OpenDataSciConfig().operating_system
+        )
         try:
             spawn = AsyncMock(return_value=_mock_proc(stdout_lines=[]))
             with patch("opendatasci.sandbox.desktop.asyncio.create_subprocess_shell", spawn):
@@ -435,7 +467,9 @@ class TestRunSubprocessStdin:
 
 class TestDrainStdout:
     async def test_forwards_each_line_to_callback_in_order(self) -> None:
-        sandbox = DesktopSandbox(workspace_path=None)
+        sandbox = DesktopSandbox(
+            workspace_path=None, operating_system=OpenDataSciConfig().operating_system
+        )
         try:
             stream = MagicMock()
             stream.readline = AsyncMock(side_effect=[b"first\n", b"second\n", b""])
@@ -452,7 +486,9 @@ class TestDrainStdout:
             shutil.rmtree(sandbox._policy.session_dir, ignore_errors=True)
 
     async def test_payload_sentinel_line_is_not_forwarded(self) -> None:
-        sandbox = DesktopSandbox(workspace_path=None)
+        sandbox = DesktopSandbox(
+            workspace_path=None, operating_system=OpenDataSciConfig().operating_system
+        )
         try:
             payload_line = f'{PAYLOAD_SENTINEL}{{"success": true}}\n'.encode()
             stream = MagicMock()
@@ -470,7 +506,9 @@ class TestDrainStdout:
             shutil.rmtree(sandbox._policy.session_dir, ignore_errors=True)
 
     async def test_lines_after_sentinel_are_still_captured_but_not_forwarded(self) -> None:
-        sandbox = DesktopSandbox(workspace_path=None)
+        sandbox = DesktopSandbox(
+            workspace_path=None, operating_system=OpenDataSciConfig().operating_system
+        )
         try:
             payload_line = f'{PAYLOAD_SENTINEL}{{"success": true}}\n'.encode()
             stream = MagicMock()
@@ -488,7 +526,9 @@ class TestDrainStdout:
             shutil.rmtree(sandbox._policy.session_dir, ignore_errors=True)
 
     async def test_no_callback_still_returns_full_text(self) -> None:
-        sandbox = DesktopSandbox(workspace_path=None)
+        sandbox = DesktopSandbox(
+            workspace_path=None, operating_system=OpenDataSciConfig().operating_system
+        )
         try:
             stream = MagicMock()
             stream.readline = AsyncMock(side_effect=[b"a\n", b"b\n", b""])
@@ -500,7 +540,9 @@ class TestDrainStdout:
             shutil.rmtree(sandbox._policy.session_dir, ignore_errors=True)
 
     async def test_blank_lines_are_not_forwarded(self) -> None:
-        sandbox = DesktopSandbox(workspace_path=None)
+        sandbox = DesktopSandbox(
+            workspace_path=None, operating_system=OpenDataSciConfig().operating_system
+        )
         try:
             stream = MagicMock()
             stream.readline = AsyncMock(side_effect=[b"\n", b"real\n", b""])
@@ -518,7 +560,9 @@ class TestDrainStdout:
 
 class TestRunSubprocessStreaming:
     async def test_streams_lines_and_returns_full_stdout_and_returncode(self) -> None:
-        sandbox = DesktopSandbox(workspace_path=None)
+        sandbox = DesktopSandbox(
+            workspace_path=None, operating_system=OpenDataSciConfig().operating_system
+        )
         try:
             proc = _mock_proc(stdout_lines=[b"one\n", b"two\n"], returncode=0)
             seen: list[str] = []
@@ -543,7 +587,9 @@ class TestRunSubprocessStreaming:
             shutil.rmtree(sandbox._policy.session_dir, ignore_errors=True)
 
     async def test_stderr_is_drained_independently_of_stdout(self) -> None:
-        sandbox = DesktopSandbox(workspace_path=None)
+        sandbox = DesktopSandbox(
+            workspace_path=None, operating_system=OpenDataSciConfig().operating_system
+        )
         try:
             proc = _mock_proc(stdout_lines=[b"out\n"], stderr=b"warn", returncode=1)
 
@@ -562,7 +608,9 @@ class TestRunSubprocessStreaming:
             shutil.rmtree(sandbox._policy.session_dir, ignore_errors=True)
 
     async def test_no_callback_omits_forwarding_but_keeps_full_stdout(self) -> None:
-        sandbox = DesktopSandbox(workspace_path=None)
+        sandbox = DesktopSandbox(
+            workspace_path=None, operating_system=OpenDataSciConfig().operating_system
+        )
         try:
             proc = _mock_proc(stdout_lines=[b"quiet output\n"])
 
@@ -633,7 +681,9 @@ class TestInternalStateIsReadOnly:
         return cls._config(sandbox)["filesystem"]
 
     def test_config_denies_writes_to_opendatasci(self, tmp_path: Path) -> None:
-        sandbox = DesktopSandbox(workspace_path=tmp_path)
+        sandbox = DesktopSandbox(
+            workspace_path=tmp_path, operating_system=OpenDataSciConfig().operating_system
+        )
         try:
             filesystem = self._filesystem(sandbox)
             assert str(tmp_path / ".opendatasci") in filesystem["deny_write"]
@@ -643,7 +693,9 @@ class TestInternalStateIsReadOnly:
 
     def test_opendatasci_exists_so_the_deny_rule_applies(self, tmp_path: Path) -> None:
         # The sandbox runtime skips deny rules for paths that don't exist yet.
-        sandbox = DesktopSandbox(workspace_path=tmp_path)
+        sandbox = DesktopSandbox(
+            workspace_path=tmp_path, operating_system=OpenDataSciConfig().operating_system
+        )
         try:
             self._filesystem(sandbox)
             assert (tmp_path / ".opendatasci").is_dir()
@@ -656,7 +708,11 @@ class TestInternalStateIsReadOnly:
         monkeypatch.setenv("HOME", str(tmp_path))
         env = tmp_path / ".opendatasci" / "pyenvs" / "default"
         (env / "bin").mkdir(parents=True)
-        sandbox = DesktopSandbox(workspace_path=None, python_executable=env / "bin" / "python")
+        sandbox = DesktopSandbox(
+            workspace_path=None,
+            python_executable=env / "bin" / "python",
+            operating_system=OpenDataSciConfig().operating_system,
+        )
         try:
             deny_read = self._filesystem(sandbox)["deny_read"]
             assert not any(str(env).startswith(path) for path in deny_read)
@@ -677,21 +733,26 @@ class TestSessionsAreIsolated:
 
     def test_its_folder_is_in_the_sessions(self) -> None:
         session = session_temp_dir("s")
-        sandbox = DesktopSandbox(session_temp_dir=session)
+        sandbox = DesktopSandbox(
+            session_temp_dir=session, operating_system=OpenDataSciConfig().operating_system
+        )
         assert sandbox._policy.session_dir.parent == session / "sandboxes"
         sandbox._policy.remove()
         assert session.is_dir()
         assert not sandbox._policy.session_dir.exists()
 
     def test_without_a_session_it_gets_a_folder_removed_with_it(self) -> None:
-        sandbox = DesktopSandbox()
+        sandbox = DesktopSandbox(operating_system=OpenDataSciConfig().operating_system)
         own = sandbox._policy.session_temp_dir
         assert own in sessions_temp_dirs()
         sandbox._policy.remove()
         assert not own.exists()
 
     def test_hides_what_sessions_share_and_each_other_session(self) -> None:
-        sandbox = DesktopSandbox(session_temp_dir=session_temp_dir("s"))
+        sandbox = DesktopSandbox(
+            session_temp_dir=session_temp_dir("s"),
+            operating_system=OpenDataSciConfig().operating_system,
+        )
         self._filesystem(sandbox)
         later = session_temp_dir("later")  # seen although the rules were built before
         filesystem = self._filesystem(sandbox)
@@ -721,7 +782,9 @@ class TestPinnedBehaviour:
     @pytest.fixture
     def sandbox(self, tmp_path: Path) -> Iterator[DesktopSandbox]:
         sandbox = DesktopSandbox(
-            workspace_path=tmp_path, python_executable=Path("/envs/x/bin/python")
+            workspace_path=tmp_path,
+            python_executable=Path("/envs/x/bin/python"),
+            operating_system=OpenDataSciConfig().operating_system,
         )
         yield sandbox
         shutil.rmtree(sandbox._policy.session_dir, ignore_errors=True)
@@ -809,7 +872,11 @@ class TestPinnedBehaviour:
     async def test_timeouts_are_reported(
         self, tmp_path: Path, method: str, arg: str, message: str
     ) -> None:
-        sandbox = DesktopSandbox(workspace_path=tmp_path, command_timeout=7)
+        sandbox = DesktopSandbox(
+            workspace_path=tmp_path,
+            command_timeout=7,
+            operating_system=OpenDataSciConfig().operating_system,
+        )
         try:
             _, result = await self._run(sandbox, method, arg, AsyncMock(side_effect=TimeoutError))
         finally:
@@ -828,7 +895,11 @@ class TestPinnedBehaviour:
     async def test_both_pass_accelerators_through_when_exposed(
         self, tmp_path: Path, method: str, arg: str, stdout: str, expose: bool
     ) -> None:
-        sandbox = DesktopSandbox(workspace_path=tmp_path, expose_accelerators=expose)
+        sandbox = DesktopSandbox(
+            workspace_path=tmp_path,
+            expose_accelerators=expose,
+            operating_system=OpenDataSciConfig().operating_system,
+        )
         run = AsyncMock(return_value=(stdout, "", 0))
         try:
             with patch(
@@ -864,7 +935,11 @@ class TestAccelerators:
 
     @pytest.mark.parametrize("expose", [True, False])
     def test_jax_shares_the_gpus_memory(self, tmp_path: Path, expose: bool) -> None:
-        policy = DesktopSandboxPolicy(tmp_path, expose_accelerators=expose)
+        policy = DesktopSandboxPolicy(
+            tmp_path,
+            expose_accelerators=expose,
+            operating_system=OpenDataSciConfig().operating_system,
+        )
         assert policy.env().get("XLA_PYTHON_CLIENT_PREALLOCATE") == ("false" if expose else None)
         policy.remove()
 
@@ -880,6 +955,7 @@ def sandbox(tmp_path: Path) -> Iterator[DesktopSandbox]:
         workspace_path=tmp_path,
         python_executable=Path("/envs/x/bin/python"),
         allowed_domains=["github.com", "*.hf.co"],
+        operating_system=OpenDataSciConfig().operating_system,
     )
     yield sandbox
     shutil.rmtree(sandbox._policy.session_dir, ignore_errors=True)
@@ -907,7 +983,9 @@ class TestNetwork:
         # The runtime sends code's requests through its filtering proxy only when
         # some domain is allowed; without it they fail before the filter, and the
         # run can't say what was blocked. A reserved name keeps it wired.
-        bare = DesktopSandbox(workspace_path=tmp_path)
+        bare = DesktopSandbox(
+            workspace_path=tmp_path, operating_system=OpenDataSciConfig().operating_system
+        )
         try:
             assert _network(bare._policy)["allowed_domains"] == ["nothing.invalid"]
             assert bare.disallowed_domains(["nothing.invalid"]) == ["nothing.invalid"]
@@ -937,7 +1015,9 @@ class TestNetwork:
     async def test_allowed_domains_apply_to_every_sandbox_in_the_process(
         self, sandbox: DesktopSandbox, tmp_path: Path
     ) -> None:
-        other = DesktopSandbox(workspace_path=tmp_path)
+        other = DesktopSandbox(
+            workspace_path=tmp_path, operating_system=OpenDataSciConfig().operating_system
+        )
         try:
             await sandbox.allow_domains(["data.gov"])
             assert other.disallowed_domains(["data.gov", "github.com"]) == []
@@ -1175,7 +1255,9 @@ class TestExposePort:
         assert run.await_args.kwargs["pass_fds"] == ()
 
     async def test_subprocesses_inherit_the_passed_descriptors(self) -> None:
-        sandbox = DesktopSandbox(workspace_path=None)
+        sandbox = DesktopSandbox(
+            workspace_path=None, operating_system=OpenDataSciConfig().operating_system
+        )
         try:
             spawn = AsyncMock(return_value=_mock_proc(stdout_lines=[]))
             with patch("opendatasci.sandbox.desktop.asyncio.create_subprocess_shell", spawn):

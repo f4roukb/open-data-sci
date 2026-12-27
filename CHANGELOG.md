@@ -58,6 +58,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **BREAKING:** the desktop's own classes and functions need the operating system, `operating_system=config.operating_system`: `DesktopSandboxFactory`, `DesktopSandbox`, `DesktopSandboxPolicy`, `DesktopIPythonSandbox`, `DesktopIPythonNotebookManager`, `DesktopPythonEnv` and `create_desktop_python_env`. `create_desktop_agent()` passes it for you.
+- **BREAKING:** classes take what they use instead of the whole config. `HumanApprovalManager(llm)` takes the model that assesses commands (the secondary one), and `WorkerAgent` takes `llm`, `provider` and `disabled_tools`. Workers share the agent's model instead of each creating its own.
 - **BREAKING:** an OpenAI-compatible server no longer gets `openai_api_key` (`OPENAI_API_KEY`): it gets `llm_server_api_key` (`OPENDATASCI_LLM_SERVER_API_KEY`), so your OpenAI key is never sent to a self-hosted server. If your server needs a key, set the new one.
 - **BREAKING:** `BaseBackgroundTaskManager` is now only the interface. The one implementation, `BackgroundTaskManager` (`opendatasci.tasks`), is the same on the desktop and in the cloud: it runs tasks in-process and keeps their records, monitors and updates in the `BaseBackgroundTaskDetailsStore` it is given, beside its `updates_inbox`. `DesktopBackgroundTaskManager(output_root=...)` becomes `BackgroundTaskManager(DesktopBackgroundTaskDetailsStore(output_root=...))`, and `DynamoDBBackgroundTaskManager(...)` becomes `BackgroundTaskManager(DynamoDBBackgroundTaskDetailsStore(...))`, with the same arguments but `updates_inbox`, which goes to the manager.
 - **BREAKING:** `BaseBackgroundTaskManager.has_task_updates()` is async.

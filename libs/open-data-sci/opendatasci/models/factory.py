@@ -86,7 +86,11 @@ def _with_rejection_logging(llm: BaseChatModel) -> BaseChatModel:
 def _create(provider: Provider, config: OpenDataSciConfig, *, secondary: bool) -> BaseChatModel:
     spec = PROVIDER_SPECS[provider]
     try:
-        llm = import_function(spec.constructor)(config, secondary=secondary)
+        llm = import_function(spec.constructor)(
+            config.secondary_model if secondary else config.model,
+            secondary=secondary,
+            **{setting.field: getattr(config, setting.field) for setting in spec.required_fields},
+        )
     except ModuleNotFoundError as exc:
         if spec.extra is None:
             raise

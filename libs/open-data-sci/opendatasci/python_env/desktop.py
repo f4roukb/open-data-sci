@@ -116,7 +116,7 @@ class DesktopPythonEnv(BasePythonEnv):
         requirements_file: Path,
         trusted: frozenset[str] = TRUSTED_PACKAGES,
         python: str | None = None,
-        operating_system: OperatingSystem | None = OperatingSystem.current(),
+        operating_system: OperatingSystem | None,
         run: CommandRunner = run_command,
     ) -> None:
         self._root = root
@@ -204,7 +204,7 @@ def create_desktop_python_env(
     *,
     deep_learning: bool,
     root: Path | None = None,
-    operating_system: OperatingSystem | None = OperatingSystem.current(),
+    operating_system: OperatingSystem | None,
 ) -> DesktopPythonEnv:
     """The user's default environment, shared by every workspace on this machine.
 

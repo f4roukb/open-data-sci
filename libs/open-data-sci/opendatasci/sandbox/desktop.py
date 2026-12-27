@@ -584,7 +584,7 @@ class DesktopSandboxPolicy:
         expose_accelerators: bool = False,
         allowed_domains: Sequence[str] = (),
         session_temp_dir: Path | None = None,
-        operating_system: OperatingSystem | None = OperatingSystem.current(),
+        operating_system: OperatingSystem | None,
     ) -> None:
         self.workspace_path = workspace_path
         self.python_executable = python_executable or Path(sys.executable)
@@ -831,7 +831,7 @@ class DesktopSandbox(BaseStatelessSandbox):
         expose_accelerators: bool = False,
         allowed_domains: Sequence[str] = (),
         session_temp_dir: Path | None = None,
-        operating_system: OperatingSystem | None = OperatingSystem.current(),
+        operating_system: OperatingSystem | None,
     ) -> None:
         self._policy = _new_policy(
             workspace_path,
@@ -1135,7 +1135,7 @@ class DesktopSandboxFactory(BaseStatelessSandboxFactory):
 
     Usage::
 
-        factory = DesktopSandboxFactory()
+        factory = DesktopSandboxFactory(operating_system=config.operating_system)
         async with factory.create(workspace=str(path)) as sandbox:
             result = await sandbox.execute_python(code)
         # sandbox is closed here
@@ -1165,7 +1165,7 @@ class DesktopSandboxFactory(BaseStatelessSandboxFactory):
         command_timeout: int | None = None,
         python_env: BasePythonEnv | None = None,
         allowed_domains: Sequence[str] = (),
-        operating_system: OperatingSystem | None = OperatingSystem.current(),
+        operating_system: OperatingSystem | None,
     ) -> None:
         self._command_timeout = command_timeout
         self._python_env = python_env
@@ -1240,7 +1240,7 @@ class DesktopIPythonSandbox(BaseStatefulSandbox):
         expose_accelerators: bool = False,
         allowed_domains: Sequence[str] = (),
         session_temp_dir: Path | None = None,
-        operating_system: OperatingSystem | None = OperatingSystem.current(),
+        operating_system: OperatingSystem | None,
     ) -> None:
         self._policy = _new_policy(
             workspace_path,

@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from opendatasci.configs import OpenDataSciConfig
 from opendatasci.sandbox import desktop as desktop_sandbox
 from opendatasci.sandbox.base import StatefulExecResult
 from opendatasci.sandbox.desktop import DesktopIPythonSandbox
@@ -21,7 +22,9 @@ from opendatasci.sandbox.desktop import DesktopIPythonSandbox
 
 @pytest.fixture
 async def kernel(tmp_path: Path) -> AsyncIterator[DesktopIPythonSandbox]:
-    sandbox = DesktopIPythonSandbox(workspace_path=tmp_path, timeout=20)
+    sandbox = DesktopIPythonSandbox(
+        workspace_path=tmp_path, timeout=20, operating_system=OpenDataSciConfig().operating_system
+    )
     with (
         patch.object(sandbox._policy, "wrap", AsyncMock(side_effect=lambda command, **_: command)),
         patch.object(sandbox._policy, "prepare", AsyncMock()),

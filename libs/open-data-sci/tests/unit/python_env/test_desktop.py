@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 import uv
 
+from opendatasci.configs import OpenDataSciConfig
 from opendatasci.python_env.base import PythonEnvSetupError
 from opendatasci.python_env.desktop import (
     CommandResult,
@@ -57,6 +58,7 @@ def _env(tmp_path: Path, runner: FakeRunner, **kwargs: object) -> DesktopPythonE
         requirements_file=LOCK,
         python="/usr/bin/python3",
         run=runner,
+        operating_system=OpenDataSciConfig().operating_system,
         **kwargs,  # type: ignore[arg-type]
     )
 
@@ -233,7 +235,13 @@ class TestInstall:
                 Path(argv[-1]).mkdir(parents=True)
             return CommandResult(0, "ok")
 
-        python_env = DesktopPythonEnv(tmp_path / "env", uv_bin=UV, requirements_file=LOCK, run=run)
+        python_env = DesktopPythonEnv(
+            tmp_path / "env",
+            uv_bin=UV,
+            requirements_file=LOCK,
+            run=run,
+            operating_system=OpenDataSciConfig().operating_system,
+        )
         await python_env.ensure()
         await asyncio.gather(python_env.install(["mlflow"]), python_env.install(["optuna"]))
 
@@ -271,7 +279,9 @@ class TestCreateDesktopPythonEnv:
     ) -> None:
         monkeypatch.setattr(Path, "home", lambda: tmp_path)
 
-        env = create_desktop_python_env(deep_learning=False)
+        env = create_desktop_python_env(
+            deep_learning=False, operating_system=OpenDataSciConfig().operating_system
+        )
 
         assert (
             env.python_executable
@@ -279,13 +289,25 @@ class TestCreateDesktopPythonEnv:
         )
 
     def test_uses_the_bundled_uv(self, tmp_path: Path) -> None:
-        env = create_desktop_python_env(deep_learning=False, root=tmp_path / "env")
+        env = create_desktop_python_env(
+            deep_learning=False,
+            root=tmp_path / "env",
+            operating_system=OpenDataSciConfig().operating_system,
+        )
 
         assert Path(env._uv) == Path(uv.find_uv_bin())
 
     def test_deep_learning_flag_selects_the_lock_file(self, tmp_path: Path) -> None:
-        plain = create_desktop_python_env(deep_learning=False, root=tmp_path / "a")
-        gpu = create_desktop_python_env(deep_learning=True, root=tmp_path / "b")
+        plain = create_desktop_python_env(
+            deep_learning=False,
+            root=tmp_path / "a",
+            operating_system=OpenDataSciConfig().operating_system,
+        )
+        gpu = create_desktop_python_env(
+            deep_learning=True,
+            root=tmp_path / "b",
+            operating_system=OpenDataSciConfig().operating_system,
+        )
 
         assert plain._requirements_file == lock_file(deep_learning=False)
         assert gpu._requirements_file == lock_file(deep_learning=True)
@@ -293,8 +315,16 @@ class TestCreateDesktopPythonEnv:
     def test_deep_learning_frameworks_are_installable_only_with_the_extra(
         self, tmp_path: Path
     ) -> None:
-        plain = create_desktop_python_env(deep_learning=False, root=tmp_path / "a")
-        gpu = create_desktop_python_env(deep_learning=True, root=tmp_path / "b")
+        plain = create_desktop_python_env(
+            deep_learning=False,
+            root=tmp_path / "a",
+            operating_system=OpenDataSciConfig().operating_system,
+        )
+        gpu = create_desktop_python_env(
+            deep_learning=True,
+            root=tmp_path / "b",
+            operating_system=OpenDataSciConfig().operating_system,
+        )
 
         assert "torch" not in plain._trusted
         assert "torch" in gpu._trusted
