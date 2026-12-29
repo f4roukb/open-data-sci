@@ -235,7 +235,9 @@ async def test_builtin_skills_available_in_each_mode() -> None:
 
 def test_every_skill_mentioned_by_another_exists() -> None:
     # "the `x` skill", "`x`/`y` skills", "See `x`" and the like.
-    pattern = re.compile(r"((?:`[a-z][a-z0-9-]+`(?:/|, | and ))*`[a-z][a-z0-9-]+`)(?:'s)? skills?\b")
+    pattern = re.compile(
+        r"((?:`[a-z][a-z0-9-]+`(?:/|, | and ))*`[a-z][a-z0-9-]+`)(?:'s)? skills?\b"
+    )
     for path in BUILTIN_SKILLS_DIRECTORY.rglob("*.md"):
         for mention in pattern.findall(path.read_text()):
             for name in re.findall(r"`([a-z0-9-]+)`", mention):

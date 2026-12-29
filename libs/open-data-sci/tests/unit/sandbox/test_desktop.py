@@ -321,7 +321,7 @@ class TestCommands:
     async def test_any_command_runs_including_python_code(self) -> None:
         command = "python3 -c 'import sys; print(1 > 0)' && cat < data.csv"
         _, run = await self._run(command)
-        assert run.await_args.args[0] == command
+        assert run.await_args.args[0].endswith(f"; {command}")
 
     async def test_python_finds_the_environments_interpreter_first(self) -> None:
         _, run = await self._run("python3 --version")
@@ -805,9 +805,11 @@ class TestPinnedBehaviour:
         run = AsyncMock(return_value=(f'{PAYLOAD_SENTINEL}{{"success": true}}', "", 0))
         wrap, result = await self._run(sandbox, "execute_python", "print(1)", run)
         assert result.success  # type: ignore[attr-defined]
-        assert wrap.await_args.args[0] == f"/envs/x/bin/python {sandbox._runner_path}"
+        command = f"export TMPDIR={sandbox._policy.session_dir}; "
+        command += f"/envs/x/bin/python {sandbox._runner_path}"
+        assert wrap.await_args.args[0] == command
         assert wrap.await_args.kwargs["custom_config"] == self._config(sandbox)
-        assert run.await_args.args[0] == f"WRAPPED[/envs/x/bin/python {sandbox._runner_path}]"
+        assert run.await_args.args[0] == f"WRAPPED[{command}]"
         assert run.await_args.kwargs["cwd"] == str(tmp_path)
         env = run.await_args.kwargs["env"]
         assert {**env, **runner_env("print(1)", str(tmp_path))} == env
@@ -820,9 +822,10 @@ class TestPinnedBehaviour:
         run = AsyncMock(return_value=("out", "", 0))
         wrap, result = await self._run(sandbox, "execute_command", "ls -la", run)
         assert result.success  # type: ignore[attr-defined]
-        assert wrap.await_args.args[0] == "ls -la"
+        command = f"export TMPDIR={sandbox._policy.session_dir}; ls -la"
+        assert wrap.await_args.args[0] == command
         assert wrap.await_args.kwargs["custom_config"] == self._config(sandbox)
-        assert run.await_args.args[0] == "WRAPPED[ls -la]"
+        assert run.await_args.args[0] == f"WRAPPED[{command}]"
         assert run.await_args.kwargs["cwd"] == str(tmp_path)
         assert "OPENAI_API_KEY" not in run.await_args.kwargs["env"]
 
