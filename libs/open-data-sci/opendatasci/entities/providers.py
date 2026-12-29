@@ -248,3 +248,12 @@ def regional_spec(provider: Provider, aws_region: str | None) -> ProviderSpec:
     if provider is Provider.BEDROCK and (aws_region or "").startswith("eu-"):
         return _BEDROCK_EU
     return PROVIDER_SPECS[provider]
+
+
+def self_hosted_url(provider: Provider, base_url: str | None) -> str | None:
+    """Where *provider*'s server listens when the user runs it, ``None`` for the others."""
+    default = {
+        Provider.OLLAMA: OLLAMA_DEFAULT_BASE_URL,
+        Provider.OPENAI_COMPATIBLE_SERVER: OPENAI_COMPATIBLE_DEFAULT_BASE_URL,
+    }.get(provider)
+    return default and (base_url or default)

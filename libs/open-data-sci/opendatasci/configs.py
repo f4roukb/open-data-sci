@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, List, Mapping
 
 import yaml
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import (
     BaseSettings,
     DotEnvSettingsSource,
@@ -14,6 +14,7 @@ from pydantic_settings import (
     SettingsConfigDict,
 )
 
+from opendatasci._utils.domain_utils import is_domain_pattern
 from opendatasci.entities.mcp import MCPServerSpec
 from opendatasci.entities.modes import OpenDataSciMode
 from opendatasci.entities.operating_systems import OperatingSystem
@@ -127,6 +128,18 @@ class DesktopConfig(_Settings):
     deep_learning: bool = Field(default=False)
     database_connections: dict[str, SecretStr] = Field(default_factory=dict)
     mcp_servers: List[MCPServerSpec] = Field(default_factory=list)
+
+    @field_validator("sandbox_allowed_domains")
+    @classmethod
+    def _check_domains(cls, domains: list[str]) -> list[str]:
+        """As the sandbox runtime would, which is only once the agent starts."""
+        for domain in domains:
+            if not is_domain_pattern(domain):
+                raise ValueError(
+                    f"{domain!r} is not a domain: give a host name such as 'example.com', "
+                    "or '*.example.com' for its subdomains, without 'https://', port or path"
+                )
+        return domains
 
 
 DESKTOP_SETTINGS: dict[str, str] = {
@@ -308,9 +321,7 @@ class OpenDataSciConfig(_Settings):
     )
 
     # ── Worker configuration ───────────────────────────────────────────────────────
-    worker_timeout_seconds: float | None = Field(
-        default=300.0,
-    )
+    worker_timeout_seconds: float | None = Field(default=300.0, gt=0)
 
     # ── Desktop ───────────────────────────────────────────────────────────────────
     desktop: DesktopConfig = Field(default_factory=DesktopConfig)

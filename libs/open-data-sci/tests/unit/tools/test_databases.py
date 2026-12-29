@@ -164,44 +164,67 @@ class TestOnlyReads:
     commit by itself, and some databases commit every statement."""
 
     @pytest.mark.parametrize(
-        "sql",
+        ("sql", "named"),
         [
-            "delete from orders; commit; select 1",
-            "select 1; delete from orders",
-            "delete from orders",
-            "DROP TABLE orders",
-            "commit",
-            "-- select\ndrop table orders",
-            "/* select */ update orders set amount = 0",
-            "/*! delete from orders */",
-            "call purge()",
-            "",
-            ";",
+            ("delete from orders", "DELETE"),
+            ("DROP TABLE orders", "DROP"),
+            ("/* select */ update orders set amount = 0", "UPDATE"),
+            ("with x as (delete from orders returning id) select * from x", "DELETE"),
+            ("select * into copy_of_orders from orders", "INTO"),
+            ("explain (analyze, buffers) delete from orders", "DELETE"),
+            ("truncate orders", "TRUNCATE"),
+            ("copy (select 1) to program 'true'", "COPY"),
+            ("call purge()", "CALL"),
+            ("vacuum", "VACUUM"),
+            ("commit", "COMMIT"),
+            ("set role admin", "SET"),
         ],
     )
-    async def test_anything_but_one_query_is_refused(
-        self, tmp_path: Path, runs: list[dict[str, Any]], sql: str
+    async def test_the_agent_is_told_what_is_not_allowed(
+        self, tmp_path: Path, runs: list[dict[str, Any]], sql: str, named: str
     ) -> None:
         result = await _query(_tool(tmp_path), sql=sql)
-        assert "one read-only query" in result
+        assert "only reads" in result
+        assert f"allow {named}" in result
+        assert runs == []
+
+    @pytest.mark.parametrize("sql", ["delete from orders; commit; select 1", "", ";", "-- x"])
+    async def test_a_script_is_refused(
+        self, tmp_path: Path, runs: list[dict[str, Any]], sql: str
+    ) -> None:
+        assert "exactly one query" in await _query(_tool(tmp_path), sql=sql)
+        assert runs == []
+
+    async def test_what_cannot_be_checked_does_not_run(
+        self, tmp_path: Path, runs: list[dict[str, Any]]
+    ) -> None:
+        assert "didn't run" in await _query(_tool(tmp_path), sql="select from where (")
         assert runs == []
 
     @pytest.mark.parametrize(
         "sql",
         [
-            "SELECT 1",
             "select 1;\n",
-            "-- the orders\n/* all of\nthem */ select * from orders",
+            "-- the orders\nselect * from orders where note = 'a; delete from b'",
             "WITH o AS (SELECT 1) SELECT * FROM o",
             "(select 1) union (select 2)",
-            "SHOW TABLES",
-            "explain select 1",
-            "describe orders",
+            "select '{\"a\": 1}'::jsonb ->> 'a'",
+            "SHOW search_path",
+            "explain analyze select 1",
+            "values (1), (2)",
         ],
     )
     async def test_queries_run(self, tmp_path: Path, runs: list[dict[str, Any]], sql: str) -> None:
         assert (await _query(_tool(tmp_path), sql=sql)).startswith("Saved")
         assert len(runs) == 1
+
+    async def test_the_sql_is_read_as_its_database_does(
+        self, tmp_path: Path, runs: list[dict[str, Any]]
+    ) -> None:
+        tool = _tool(tmp_path, sales="mysql+pymysql://u:p@h/db")
+        assert (await _query(tool, sql="select `a` from `orders`")).startswith("Saved")
+        tool = _tool(tmp_path, sales="somedb://u:p@h/db")  # one the parser doesn't know
+        assert (await _query(tool, sql="select a from orders")).startswith("Saved")
 
 
 class TestDatabaseFiles:

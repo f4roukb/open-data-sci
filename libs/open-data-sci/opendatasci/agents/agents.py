@@ -39,6 +39,7 @@ from opendatasci.configs import OpenDataSciConfig
 from opendatasci.context.base import BaseContextStore
 from opendatasci.entities.mcp import MCPServerSpec
 from opendatasci.entities.modes import AgentMode
+from opendatasci.entities.providers import self_hosted_url
 from opendatasci.integrations.base import BaseMCPServerStore
 from opendatasci.memory.chat_memory import ChatHistoryCompactor, ChatTurnSummary
 from opendatasci.memory.messages import (
@@ -75,6 +76,7 @@ from opendatasci.tools.factory import (
     create_agent_tools,
     mode_tools,
     toggleable_tools,
+    warn_about_unknown_tools,
     without_disabled_tools,
 )
 from opendatasci.tools.mcp import MCPTool, discover_mcp_tools
@@ -386,6 +388,7 @@ class Agent(BaseOpenDataSciAgent):
                 worker_mcp_tools=lambda: self._worker_mcp_tools,
             )
             self._builtin_tools = toggleable_tools(builtin_tools)
+            warn_about_unknown_tools([*self._config.disabled_tools, *self._config.enabled_tools])
             self._non_mcp_tools = without_disabled_tools(builtin_tools, self._config.disabled_tools)
             self._tools = [*self._non_mcp_tools, *(await self._find_mcp_tools() or [])]
 
@@ -713,7 +716,8 @@ class Agent(BaseOpenDataSciAgent):
                 for stream_event in processor.process_event(event):  # type: ignore[arg-type]
                     yield stream_event
         except Exception as exc:
-            yield ErrorEvent(content=format_stream_error(exc))
+            server = self_hosted_url(self._config.provider, self._config.llm_server_base_url)
+            yield ErrorEvent(content=format_stream_error(exc, server))
             return
         if self._clears != clears:
             return

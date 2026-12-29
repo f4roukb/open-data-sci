@@ -62,7 +62,8 @@ dependencies = [
     "langgraph-checkpoint-sqlite>=3.0.0,<4.0.0",
     # OpenAI and OpenAI-compatible servers
     "langchain-openai>=1.8.9,<2.0.0",
-    "sqlglot>=30.41.0",
+    # Checks that the agent's SQL only reads
+    "sqlglot>=30.41.0,<31.0.0",
 ]
 
 [project.optional-dependencies]

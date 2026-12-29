@@ -14,8 +14,11 @@ from pathlib import Path
 from typing import Any, ClassVar, override
 from urllib.parse import urlsplit
 
+import sqlglot
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel, model_validator
+from sqlglot import Dialect, exp
+from sqlglot.errors import SqlglotError
 
 from opendatasci.python_env.base import BasePythonEnv
 from opendatasci.tools.base import OpenDataSciBaseTool
@@ -45,22 +48,53 @@ def _database_file(url: str) -> str:
     return url.partition(":///")[2].partition("?")[0]
 
 
-_COMMENTS = re.compile(r"(\s|--[^\n]*(\n|$)|/\*.*?\*/)+", re.DOTALL)
-_READS = re.compile(r"\(*\s*(select|with|show|describe|desc|explain|values|table)\b", re.IGNORECASE)
+# sqlglot's name of a database, where it isn't the URL's.
+_DIALECTS = {"postgresql": "postgres", "mariadb": "mysql", "mssql": "tsql"}
+# What a statement that reads is, and what it may not contain (``WITH x AS (DELETE ...)``).
+_READS = (exp.Query, exp.Values, exp.Show, exp.Describe)
+_CHANGES = (
+    exp.Insert, exp.Update, exp.Delete, exp.Merge, exp.Into,
+    exp.Create, exp.Drop, exp.Alter, exp.TruncateTable, exp.Copy,
+)  # fmt: skip
+_EXPLAIN_OPTIONS = re.compile(r"\s*(\([^)]*\)|(analyze|verbose)\b)", re.IGNORECASE)
 
 
-def _is_one_read(sql: str) -> bool:
-    """Whether *sql* is a single statement that reads.
+def _refusal(sql: str, database: str) -> str | None:
+    """Why *sql* may not run on *database*, for the agent; ``None`` for one query that reads.
 
-    The runner never commits, which undoes what a statement like
-    ``WITH ... DELETE`` changes. But a script can hold its own ``COMMIT``, and
-    some databases commit schema changes, or every statement, by themselves.
-    Any semicolon but a final one counts as a script, even in a string: where
-    strings end differs between databases, so telling them apart isn't safe.
+    The runner never commits, but that isn't enough: a script can hold its own
+    ``COMMIT``, and some databases commit schema changes, or every statement, by
+    themselves. A query can still call a function that changes something: only a
+    read-only user rules that out.
     """
-    sql = sql.strip().removesuffix(";")
-    start = comments.end() if (comments := _COMMENTS.match(sql)) else 0
-    return ";" not in sql and _READS.match(sql, start) is not None
+    dialect = _DIALECTS.get(database, database)
+    if Dialect.get(dialect) is None:
+        dialect = ""  # the generic one
+    try:
+        statements = [s for s in sqlglot.parse(sql, dialect=dialect) if s is not None]
+    except SqlglotError as exc:
+        detail = str(exc).splitlines()[0]
+        return f"Can't tell whether this query only reads, so it didn't run: {detail}"
+    if len(statements) != 1:
+        return "Give exactly one query per call, not a script."
+    statement = statements[0]
+    if isinstance(statement, exp.Command):  # what sqlglot doesn't look into
+        name, rest = str(statement.this).upper(), statement.text("expression")
+        if name == "SHOW":
+            return None
+        if name == "EXPLAIN":
+            while option := _EXPLAIN_OPTIONS.match(rest):
+                rest = rest[option.end() :]
+            return _refusal(rest, database)
+    else:
+        change = statement.find(*_CHANGES)
+        if change is None and isinstance(statement, _READS):
+            return None
+        name = (change or statement).key.upper()
+    return (
+        f"This tool only reads: it doesn't allow {name}, and nothing ran. If the task needs "
+        "the database changed, tell the user, who can do it themselves."
+    )
 
 
 async def _run_query(argv: list[str], env: dict[str, str], timeout: float) -> tuple[int, str]:
@@ -117,14 +151,14 @@ outside the sandbox with the connection's credentials, which you never see.
 Connections: {names}.
 
 Write SQL in the connection's dialect, and select only the rows and columns the task needs: \
-filter and aggregate large tables in SQL. One query that reads per call: scripts and \
-statements that change the database are refused. It needs sqlalchemy and the database's driver in the environment: when the \
+filter and aggregate large tables in SQL. One query per call, which may only read: \
+statements that change the database (INSERT, UPDATE, DELETE, DROP, ...) are refused. It needs sqlalchemy and the database's driver in the environment: when the \
 result names a missing package, install it with install_from_pypi (the \
 python-environment skill's database reference lists them).
 
 Args:
     connection:    One of the connections above.
-    sql:           The query, without semicolons in it (write chr(59) or char(59) in a string).
+    sql:           The query.
     output:        Workspace-relative path of the Parquet file to write (e.g. "data/orders.parquet").
     summary:       3-4 word status label (e.g. "Querying monthly orders").
     communication: Optional update to the user that follows on from your previous ones:
@@ -171,11 +205,8 @@ Args:
                 f"{connection!r} is a database file, {_database_file(url)}: "
                 "query it with execute instead, opened read-only."
             )
-        if not _is_one_read(sql):
-            return (
-                "Give one read-only query (SELECT, WITH, SHOW, DESCRIBE, EXPLAIN), without "
-                "semicolons in it, not a script or a statement that changes the database."
-            )
+        if refusal := _refusal(sql, _database(url)):
+            return refusal
         path = self._output_path(output)
         if path is None:
             return (

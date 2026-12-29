@@ -16,6 +16,7 @@ import logging
 from typing import Any
 
 from langchain_core.callbacks import BaseCallbackHandler
+from langchain_core.exceptions import ContextOverflowError
 from langchain_core.outputs import LLMResult
 
 logger = logging.getLogger(__name__)
@@ -46,8 +47,24 @@ _TRANSIENT_KEYWORDS = frozenset(
 )
 
 
+# How servers behind the OpenAI API say that a request is longer than the model's
+# context, where LangChain doesn't recognise it.
+_OVERFLOW_KEYWORDS = (
+    "exceeds the available context size",  # llama.cpp
+    "maximum context length",  # vLLM, SGLang
+)
+
+
+def is_context_overflow(exc: BaseException) -> bool:
+    """Whether the model rejected a request for being longer than its context."""
+    text = str(exc).lower()
+    return isinstance(exc, ContextOverflowError) or any(kw in text for kw in _OVERFLOW_KEYWORDS)
+
+
 def is_transient_error(exc: Exception) -> bool:
     """Return True for errors worth retrying (rate limits, overload, connection failures)."""
+    if is_context_overflow(exc):
+        return False  # though its token count may contain "429"
     text = (type(exc).__name__ + " " + str(exc)).lower()
     return any(kw in text for kw in _TRANSIENT_KEYWORDS)
 
@@ -70,6 +87,8 @@ class ApiRejectionLogger(BaseCallbackHandler):
         # A BaseException (cancellation, Ctrl-C) is an interruption, not a rejection.
         if not isinstance(error, Exception) or is_transient_error(error):
             return
+        if is_context_overflow(error):
+            return  # the agent compacts its context and tries again
         logger.error("Model API rejected the request: %s: %s", type(error).__name__, error)
 
 

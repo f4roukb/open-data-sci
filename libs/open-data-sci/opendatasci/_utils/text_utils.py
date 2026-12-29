@@ -4,17 +4,17 @@
 MAX_OUTPUT_CHARS = 30_000
 
 
-def clip_output(text: str) -> str:
-    """*text*, without its middle when it is longer than :data:`MAX_OUTPUT_CHARS`.
+def clip_output(text: str, max_chars: int = MAX_OUTPUT_CHARS) -> str:
+    """*text*, without its middle when it is longer than *max_chars*.
 
     One huge output (a file that is a single long line, a command that prints a
     dataset) would overflow the model's context, and stay in the conversation, so
     that every later request would fail too.
     """
-    left_out = len(text) - MAX_OUTPUT_CHARS
+    left_out = len(text) - max_chars
     if left_out <= 0:
         return text
-    half = MAX_OUTPUT_CHARS // 2
+    half = max_chars // 2
     return (
         f"{text[:half]}\n\n"
         f"[... {left_out:,} characters left out: too long to show whole. If you need them, "

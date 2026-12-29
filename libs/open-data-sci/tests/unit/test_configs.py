@@ -159,6 +159,15 @@ class TestAgentConfigValidation:
         for provider in Provider:
             OpenDataSciConfig(secondary_provider=provider)  # type: ignore[arg-type]
 
+    @pytest.mark.parametrize("seconds", [0, -5])
+    def test_a_worker_timeout_is_positive(self, seconds: float) -> None:
+        with pytest.raises(ValidationError, match="worker_timeout_seconds"):
+            OpenDataSciConfig(worker_timeout_seconds=seconds)
+
+    def test_a_url_is_not_a_sandbox_domain(self) -> None:
+        with pytest.raises(ValidationError, match="'https://pypi.org/' is not a domain"):
+            OpenDataSciConfig(desktop={"sandbox_allowed_domains": ["https://pypi.org/"]})
+
 
 class TestMisspelledSettings:
     def test_an_unknown_argument_raises(self) -> None:

@@ -83,6 +83,13 @@ async def _mcp_session(
                     yield session
 
 
+def _describe(exc: BaseException) -> str:
+    """What went wrong: the transports wrap it in exception groups."""
+    while isinstance(exc, BaseExceptionGroup):
+        exc = exc.exceptions[0]
+    return f"{type(exc).__name__}: {exc}"
+
+
 async def check_mcp_server(server: MCPServerSpec) -> None:
     """Verify *server* is reachable and speaks MCP, raising on failure."""
     async with _mcp_session(server, timeout=_MCP_DISCOVERY_TIMEOUT) as session:
@@ -119,7 +126,7 @@ class MCPTool(OpenDataSciBaseTool):
         except Exception as exc:
             return (
                 f"Error calling MCP tool '{self.mcp_tool_name}' on "
-                f"'{self.server.name}': {type(exc).__name__}: {exc}"
+                f"'{self.server.name}': {_describe(exc)}"
             )
 
         parts = [block.text for block in result.content if isinstance(block, TextContent)]
@@ -147,11 +154,7 @@ async def _discover_server_tools(server: MCPServerSpec) -> list[BaseTool]:
             result = await session.list_tools()
     except Exception as exc:
         logger.warning(
-            "Failed to connect to MCP server %r (%s): %s: %s",
-            server.name,
-            server.url,
-            type(exc).__name__,
-            exc,
+            "Failed to connect to MCP server %r (%s): %s", server.name, server.url, _describe(exc)
         )
         return []
 

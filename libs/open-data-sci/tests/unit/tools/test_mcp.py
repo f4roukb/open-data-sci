@@ -84,6 +84,19 @@ class TestDiscoverMcpTools:
         assert result == []
         assert "Failed to connect to MCP server 'server-a'" in caplog.text
 
+    async def test_the_warning_says_what_went_wrong_inside_an_exception_group(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        @asynccontextmanager
+        async def _boom(server: MCPServerSpec, *, timeout: float = 0.0) -> AsyncIterator[Any]:
+            raise ExceptionGroup("tasks", [ExceptionGroup("t", [ConnectionError("refused")])])
+            yield  # pragma: no cover
+
+        with patch("opendatasci.tools.mcp._mcp_session", _boom):
+            await discover_mcp_tools([_HTTP_SERVER])
+        assert "ConnectionError: refused" in caplog.text
+        assert "ExceptionGroup" not in caplog.text
+
     async def test_wraps_tools_from_reachable_server(self) -> None:
         tool_def = MagicMock(
             description="does a thing",

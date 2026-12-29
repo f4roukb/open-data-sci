@@ -1,3 +1,4 @@
+import logging
 from abc import ABC, abstractmethod
 from collections import defaultdict
 from typing import Any, Awaitable, Callable, Optional
@@ -7,13 +8,14 @@ from langchain_core.messages import BaseMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
 
 from opendatasci._utils.mixins import RenderableMessageMixin
-from opendatasci.agents.chat_history import ChatHistoryBuilder
+from opendatasci.agents.chat_history import MAX_SHRINK, ChatHistoryBuilder
 from opendatasci.agents.states import AgentState
 from opendatasci.communication.base import (
     BaseCrossSessionCommunicationManager,
     to_agent_to_agent_message,
 )
 from opendatasci.memory.messages import AgentMessage
+from opendatasci.models._rejections import is_context_overflow
 from opendatasci.models.factory import RetryRunnable
 from opendatasci.tasks.base import (
     BackgroundTaskUpdate,
@@ -21,6 +23,8 @@ from opendatasci.tasks.base import (
     merge_task_updates,
 )
 from opendatasci.tools.base import ToolOutputQueue
+
+logger = logging.getLogger(__name__)
 
 BuildSystemContext = Callable[[AgentState], list[SystemMessage]]
 
@@ -68,29 +72,39 @@ class AgentNode(BaseNode):
     async def ainvoke(
         self, state: AgentState, config: Optional[RunnableConfig] = None
     ) -> dict[str, Any]:
-        updates: dict[str, Any] = {}
-
-        if self._chat_history_builder is not None:
-            turn_context = await self._chat_history_builder.build(
-                state.messages,
-                state.turn_summaries,
-                state.chat_history_compaction,
-                plan=state.plan,
-            )
-            updates["turn_summaries"] = turn_context.turn_summaries
-            updates["chat_history_compaction"] = turn_context.chat_history_compaction
-            system = self._build_system_context(state)
-            messages = system + turn_context.messages
-        else:
-            system = self._build_system_context(state)
-            messages = system + [
+        if self._chat_history_builder is None:
+            messages = [
                 m.render() if isinstance(m, RenderableMessageMixin) else m for m in state.messages
             ]
+            return {"messages": [await self._call_llm(state, messages, config)]}
 
-        _raw = await self._get_llm_with_tools(state).ainvoke(messages, config)
-        response = AgentMessage.from_langchain(_raw)
-        updates["messages"] = [response]
-        return updates
+        summaries, compaction = state.turn_summaries, state.chat_history_compaction
+        shrink = 0
+        while True:
+            context = await self._chat_history_builder.build(
+                state.messages, summaries, compaction, plan=state.plan, shrink=shrink
+            )
+            summaries, compaction = context.turn_summaries, context.chat_history_compaction
+            try:
+                response = await self._call_llm(state, context.messages, config)
+            except Exception as exc:
+                if shrink == MAX_SHRINK or not is_context_overflow(exc):
+                    raise
+                shrink += 1
+                logger.info("The context is too long for the model: shrinking it (%s)", exc)
+                continue
+            return {
+                "messages": [response],
+                "turn_summaries": summaries,
+                "chat_history_compaction": compaction,
+            }
+
+    async def _call_llm(
+        self, state: AgentState, messages: list[BaseMessage], config: Optional[RunnableConfig]
+    ) -> AgentMessage:
+        system = self._build_system_context(state)
+        response = await self._get_llm_with_tools(state).ainvoke([*system, *messages], config)
+        return AgentMessage.from_langchain(response)
 
 
 class SynchronizationNode(BaseNode):

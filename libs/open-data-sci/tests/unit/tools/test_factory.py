@@ -26,6 +26,7 @@ from opendatasci.tools.factory import (
     create_agent_tools,
     mode_tools,
     toggleable_tools,
+    warn_about_unknown_tools,
     without_disabled_tools,
 )
 from opendatasci.tools.mcp import MCPTool
@@ -474,3 +475,10 @@ def test_load_skill_and_switch_mode_leave_skills_in_the_agents_queue() -> None:
     tools = {t.name: t for t in _tools(tool_outputs=outputs)}
     assert tools["load_skill"].tool_outputs is outputs  # type: ignore[attr-defined]
     assert tools["switch_mode"].tool_outputs is outputs  # type: ignore[attr-defined]
+
+
+def test_a_misspelled_tool_name_is_reported(caplog: pytest.LogCaptureFixture) -> None:
+    warn_about_unknown_tools(["execute", "query_database", "web_serch"])
+    [record] = caplog.records
+    assert "'web_serch'" in record.getMessage()
+    assert "Did you mean 'web_search'?" in record.getMessage()

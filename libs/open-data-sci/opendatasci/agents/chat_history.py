@@ -6,10 +6,11 @@ from abc import ABC, abstractmethod
 from typing import Any
 
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import BaseMessage
+from langchain_core.messages import BaseMessage, ToolMessage
 
 from opendatasci._utils.message_utils import to_text_content_blocks
 from opendatasci._utils.mixins import RenderableMessageMixin
+from opendatasci._utils.text_utils import MAX_OUTPUT_CHARS, clip_output
 from opendatasci.memory.chat_memory import (
     ChatHistoryCompaction,
     ChatTurnContext,
@@ -33,6 +34,16 @@ _CHAT_TURN_SUMMARY_WINDOW_SIZE: int = 10
 # start of the summaries, and the prompt prefix providers cache, changes every
 # few turns rather than every turn.
 _CHAT_TURN_SUMMARY_DROP_BATCH: int = 5
+# How many times a context can be shrunk: by then, tool results are cut down to
+# their first and last few hundred characters, and cutting further gains nothing.
+MAX_SHRINK: int = 7
+
+
+def _with_shorter_result(message: BaseMessage, max_chars: int) -> BaseMessage:
+    """*message*, cut to *max_chars* if it is a tool's result."""
+    if not isinstance(message, ToolMessage) or not isinstance(message.content, str):
+        return message
+    return message.model_copy(update={"content": clip_output(message.content, max_chars)})
 
 
 class BaseChatHistoryBuilder(ABC):
@@ -60,8 +71,14 @@ class BaseChatHistoryBuilder(ABC):
         turn_summaries: list[ChatTurnSummary],
         chat_history_compaction: ChatHistoryCompaction | None,
         plan: Plan | None = None,
+        shrink: int = 0,
     ) -> ChatTurnContext:
-        """Build the :class:`ChatTurnContext` for the current LLM call."""
+        """Build the :class:`ChatTurnContext` for the current LLM call.
+
+        *shrink* is how many times the model rejected this call's context as too
+        long. The first time, the turn's earlier steps are compacted; then the
+        tool results left are cut to half the length each time.
+        """
 
 
 class ChatHistoryBuilder(BaseChatHistoryBuilder):
@@ -168,8 +185,14 @@ class ChatHistoryBuilder(BaseChatHistoryBuilder):
         turn_summaries: list[ChatTurnSummary],
         chat_history_compaction: "ChatHistoryCompaction | None",
         plan: Plan | None = None,
+        shrink: int = 0,
     ) -> ChatTurnContext:
-        """Build the :class:`ChatTurnContext` for the current LLM call."""
+        """Build the :class:`ChatTurnContext` for the current LLM call.
+
+        *shrink* is how many times the model rejected this call's context as too
+        long. The first time, the turn's earlier steps are compacted; then the
+        tool results left are cut to half the length each time.
+        """
         summaries = list(turn_summaries)
 
         record = await self.flush_pending_tasks()
@@ -185,13 +208,15 @@ class ChatHistoryBuilder(BaseChatHistoryBuilder):
             chat_history_compaction = None
 
         messages = list(messages)
-        if (
-            self._loop_compactor is not None
-            and self._autocompaction_threshold is not None
-            and is_ongoing_turn(messages)
-            and self._loop_compactor.estimate_tokens(messages) > self._autocompaction_threshold
-        ):
-            messages = await self._loop_compactor.compact(messages)
+        if self._loop_compactor is not None and is_ongoing_turn(messages):
+            turn, messages = messages, self._loop_compactor.apply(messages)
+            if shrink or (
+                self._autocompaction_threshold is not None
+                and self._loop_compactor.estimate_tokens(messages) > self._autocompaction_threshold
+            ):
+                messages = await self._loop_compactor.compact(turn)
+        if shrink > 1:
+            messages = [_with_shorter_result(m, MAX_OUTPUT_CHARS >> (shrink - 1)) for m in messages]
 
         recap_messages: list[CompactionMessage | SummaryMessage] = []
         if chat_history_compaction is not None:
