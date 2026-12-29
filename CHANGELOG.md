@@ -148,15 +148,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The TUI now uses a `--config` file's `mcp_servers` too, alongside `~/.opendatasci/integrations/mcp.json`, which wins for a server in both.
 - `web_search` failed with "DDGS object has no attribute atext": it now uses the `ddgs` package, whose results match the query (its predecessor's often didn't), and the same search can run twice.
 - A very long tool result (a file that is one long line, a command that prints a dataset) no longer overflows the model's context and leaves the conversation stuck: the agent gets its start and end, and is told how much was left out.
-- `query_database` refuses scripts and statements that change the database, which could commit by themselves. Colons and percent signs in the SQL are no longer read as parameters, and a result Parquet can't hold (two columns of the same name) gives a clear error.
+- When a request is longer than the model's context, the agent compacts the turn and tries again, as often as it takes, instead of failing at every message until `/clear`. This happened on models with less context than `autocompaction_threshold`, such as most local ones. A turn's compaction is now also reused by its next calls instead of being made again each time.
+- `query_database` reads the SQL with a parser (`sqlglot`, a new dependency) and refuses scripts and statements that change the database (`DELETE`, `DROP`, …), which could commit by themselves; the agent is told what isn't allowed. Colons and percent signs in the SQL are no longer read as parameters, and a result Parquet can't hold (two columns of the same name) gives a clear error.
 - The agent is told the path of a SQLite or DuckDB file given as a database connection.
 - `/config` says why changes could not be saved and keeps them unsaved, to fix or discard. It applies all the changes or none, and picking the current provider again keeps its model.
-- OpenDataSci no longer leaves a `socat` process running after it ends, and a script using it stops on Ctrl+C and SIGTERM.
+- OpenDataSci no longer leaves processes running after it ends (`socat`, and the sandboxed command under way when its terminal was closed), and a script using it stops on Ctrl+C and SIGTERM.
 - `mktemp` and `$TMPDIR` work in sandboxed commands.
 - `@file` works for names with spaces: `@"my file.csv"`, which Tab completion writes for you.
 - The setup wizard proposes your main provider for small tasks too, and says so right away when a provider needs an extra that isn't installed.
 - A `--config` file that is missing or has mistakes, or an unknown setting in `.env`, stops the TUI with one line instead of a traceback.
 - The agent is told that its other commands may not reach a server it started for you, so it no longer takes it for down.
+- A served port is free again as soon as its server is stopped.
+- An unreachable model server of your own is named in the error, with what to check, instead of advice about your internet connection and API key. The warning for an unreachable MCP server says why.
+- `sandbox_allowed_domains` refuses what isn't a domain (`https://…`), `worker_timeout_seconds` what isn't above 0, and a name in `disabled_tools` or `enabled_tools` that no tool has is logged with the closest one.
 - Notebooks the agent writes say which kernel and language they use, so Jupyter doesn't ask.
 - The example scripts and notebooks run on a clean install.
 - Changing settings in `/config` started a new conversation while the old one stayed on screen; the agent now carries it on.

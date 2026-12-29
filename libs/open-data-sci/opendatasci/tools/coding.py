@@ -176,8 +176,9 @@ web page, an API), pass the port it listens on as ``serve_port``. It runs in
 the background and the user opens ``http://127.0.0.1:<serve_port>``; stop it
 with ``stop_task``. Have it listen on that port (e.g.
 ``streamlit run app.py --server.port 8501 --server.headless true``).
-Your other commands may not reach it: a refused connection from one doesn't
-mean it is down, so look at the task's activity log instead.
+Don't test it with ``curl`` or the like: your other commands run on a network of
+their own, so they are refused even when it works. It is up if its task is still
+running a few seconds later (``check_task``).
 """
 
     args_schema: type[BaseModel] = CallArgs
@@ -298,8 +299,8 @@ Keep quick commands, and anything you need before going on, in the foreground.
         task_id = await self.background_task_manager.submit_task(_work, summary=summary)
         served = (
             f"The user can open it at http://127.0.0.1:{serve_port} once it is up; "
-            "tell them. To see whether it started, check the task's activity log: "
-            "your other commands may not reach it.\n"
+            "tell them. If the task is still running in a few seconds, it is up. Don't test it "
+            "with your other commands: they can't reach it, even when it works.\n"
             if serve_port is not None
             else ""
         )

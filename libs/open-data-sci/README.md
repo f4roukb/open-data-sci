@@ -543,7 +543,7 @@ Each variable below is also settable as a field on `OpenDataSciConfig` directly 
 | `OPENDATASCI_SKILLS_DIRECTORY` | Path to a directory of user-defined skill folders |
 | `OPENDATASCI_BUILTIN_SKILLS_DIRECTORY` | Path to the built-in skills directory (defaults to the bundled skills) |
 | `OPENDATASCI_WORKER_TIMEOUT_SECONDS` | Max seconds each worker the agent waits for may run (default: `300`) |
-| `OPENDATASCI_AUTOCOMPACTION_THRESHOLD` | Token count at which context is compacted mid-turn (default: `250000`) |
+| `OPENDATASCI_AUTOCOMPACTION_THRESHOLD` | Token count at which context is compacted mid-turn (default: `250000`), or earlier if it no longer fits the model |
 | `OPENDATASCI_DESKTOP_CODE_EXEC_TIMEOUT` | Max seconds for a single sandboxed command (default: `1800`) |
 | `OPENDATASCI_DESKTOP_NOTEBOOK_CELL_TIMEOUT` | Max seconds a notebook cell runs before it is interrupted (default: `1800`) |
 | `OPENDATASCI_SANDBOX_ALLOWED_DOMAINS` | Domains sandboxed code may reach without asking, as a JSON list (default: GitHub, Hugging Face, arXiv, Yahoo Finance) |

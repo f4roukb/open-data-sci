@@ -669,7 +669,9 @@ class DesktopSandboxPolicy:
     async def spawn(self, wrapped: str, **kwargs: Any) -> asyncio.subprocess.Process:
         """Start *wrapped*, a shell command from :meth:`wrap`, in a process group
         of its own; *kwargs* are ``asyncio.create_subprocess_shell``'s."""
-        return await asyncio.create_subprocess_shell(wrapped, **kwargs, **spawn_kwargs())
+        # exec: without a shell in between, bwrap (--die-with-parent) stops the
+        # command when this process ends, however it ends.
+        return await asyncio.create_subprocess_shell(f"exec {wrapped}", **kwargs, **spawn_kwargs())
 
     def env(self) -> dict[str, str]:
         """The allowlisted host environment, with :attr:`python_executable`
@@ -967,6 +969,10 @@ class DesktopSandbox(BaseStatelessSandbox):
             error = f"SRTCLIError: {exc}"
         finally:
             if listener is not None:
+                # Frees the port right away: the forwarder, which holds the socket
+                # too, may still be exiting.
+                with suppress(OSError):
+                    listener.shutdown(socket.SHUT_RDWR)
                 listener.close()
         return SandboxExecResult(success=False, error=error, code=command)
 

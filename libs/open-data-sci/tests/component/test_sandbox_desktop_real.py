@@ -6,6 +6,7 @@ Skipped when the sandbox can't run here, including when the unit suite's stub of
 
 import asyncio
 import http.server
+import os
 import signal
 import socket
 import sys
@@ -377,7 +378,7 @@ async def main():
         children = [t.joinpath("children").read_text() for t in me.iterdir()]
         print(*" ".join(children).split(), flush=True)
         if sys.argv[2] == "wait":
-            await asyncio.sleep(60)
+            await sandbox.execute_command("echo $$ > started; sleep 61.7")
 
 # Python's default, which a test run started in a shell's background doesn't have.
 signal.signal(signal.SIGINT, signal.default_int_handler)
@@ -386,7 +387,9 @@ asyncio.run(main())
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="only Linux has bridge processes")
-@pytest.mark.parametrize("stop", [None, signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
+@pytest.mark.parametrize(
+    "stop", [None, signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGKILL]
+)
 async def test_a_script_leaves_no_process_behind_and_can_be_stopped(
     tmp_path: Path, stop: signal.Signals | None
 ) -> None:
@@ -398,8 +401,16 @@ async def test_a_script_leaves_no_process_behind_and_can_be_stopped(
     children = (await script.stdout.readline()).split()
     assert len(children) >= 2  # the two bridge processes
     if stop is not None:
+        while not (tmp_path / "started").exists():  # its command runs
+            await asyncio.sleep(0.05)
         script.send_signal(stop)
     returncode = await asyncio.wait_for(script.wait(), timeout=20)
     assert (returncode == 0) is (stop is None)
     await asyncio.sleep(0.5)
-    assert [pid for pid in children if Path(f"/proc/{pid.decode()}").exists()] == []
+    if stop is not signal.SIGKILL:  # which leaves no chance to stop them
+        assert [pid for pid in children if Path(f"/proc/{pid.decode()}").exists()] == []
+    else:
+        for pid in children:
+            os.kill(int(pid), signal.SIGTERM)
+    commands = [p.read_bytes() for p in Path("/proc").glob("[0-9]*/cmdline") if p.exists()]
+    assert not any(str(tmp_path).encode() in c and b"sleep 61.7" in c for c in commands)

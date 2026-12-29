@@ -22,6 +22,7 @@ from textual.screen import Screen
 from textual.widgets import Static
 
 import opendatasci._tui.app as app_module
+import opendatasci._tui.config.config_tree as config_tree
 from opendatasci._tui.adapter import SubmitAction
 from opendatasci._tui.app import OpenDataSciApp, main
 from opendatasci._tui.chat.widgets import (
@@ -585,6 +586,8 @@ class _Setup:
                 lambda packages: ["sudo", "apt-get", "install", "-y", *packages],
             ),
             patch.object(app_module, "load_secrets", return_value=self.secrets),
+            # Every provider can be picked, whichever extras are installed here.
+            patch.object(config_tree, "missing_client_message", return_value=None),
             patch.object(app_module, "save_settings_values") as self.save_settings,
             patch.object(app_module, "save_secret_values") as self.save_secrets,
         ):
