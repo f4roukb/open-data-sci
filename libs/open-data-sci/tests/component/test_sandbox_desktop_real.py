@@ -5,6 +5,7 @@ Skipped when the sandbox can't run here, including when the unit suite's stub of
 """
 
 import asyncio
+import contextlib
 import http.server
 import os
 import signal
@@ -412,5 +413,7 @@ async def test_a_script_leaves_no_process_behind_and_can_be_stopped(
     else:
         for pid in children:
             os.kill(int(pid), signal.SIGTERM)
-    commands = [p.read_bytes() for p in Path("/proc").glob("[0-9]*/cmdline") if p.exists()]
-    assert not any(str(tmp_path).encode() in c and b"sleep 61.7" in c for c in commands)
+    for cmdline in Path("/proc").glob("[0-9]*/cmdline"):
+        with contextlib.suppress(OSError):  # it ended meanwhile
+            command = cmdline.read_bytes()
+            assert not (str(tmp_path).encode() in command and b"sleep 61.7" in command)
