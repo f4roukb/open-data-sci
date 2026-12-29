@@ -6,6 +6,7 @@ Skipped when the sandbox can't run here, including when the unit suite's stub of
 
 import asyncio
 import http.server
+import signal
 import socket
 import sys
 import threading
@@ -352,3 +353,53 @@ def _get_when_up(url: str, attempts: int = 50) -> str:
 
             time.sleep(0.2)
     raise AssertionError(f"{url} never answered")
+
+
+async def test_shell_commands_get_a_temp_folder_that_exists(tmp_path: Path) -> None:
+    async with DesktopSandboxFactory(operating_system=OpenDataSciConfig().operating_system).create(
+        workspace=str(tmp_path)
+    ) as sandbox:
+        result = await sandbox.execute_command('mktemp && echo x > "$TMPDIR/file"')
+    assert result.success, result.error
+
+
+_USE_A_SANDBOX = """
+import asyncio, signal, sys
+from pathlib import Path
+from opendatasci.configs import OpenDataSciConfig
+from opendatasci.sandbox.desktop import DesktopSandboxFactory
+
+async def main():
+    factory = DesktopSandboxFactory(operating_system=OpenDataSciConfig().operating_system)
+    async with factory.create(workspace=sys.argv[1]) as sandbox:
+        assert (await sandbox.execute_command("true")).success
+        me = Path("/proc/self/task")
+        children = [t.joinpath("children").read_text() for t in me.iterdir()]
+        print(*" ".join(children).split(), flush=True)
+        if sys.argv[2] == "wait":
+            await asyncio.sleep(60)
+
+# Python's default, which a test run started in a shell's background doesn't have.
+signal.signal(signal.SIGINT, signal.default_int_handler)
+asyncio.run(main())
+"""
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="only Linux has bridge processes")
+@pytest.mark.parametrize("stop", [None, signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
+async def test_a_script_leaves_no_process_behind_and_can_be_stopped(
+    tmp_path: Path, stop: signal.Signals | None
+) -> None:
+    script = await asyncio.create_subprocess_exec(
+        sys.executable, "-c", _USE_A_SANDBOX, str(tmp_path), "wait" if stop else "exit",
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+    )  # fmt: skip
+    assert script.stdout is not None
+    children = (await script.stdout.readline()).split()
+    assert len(children) >= 2  # the two bridge processes
+    if stop is not None:
+        script.send_signal(stop)
+    returncode = await asyncio.wait_for(script.wait(), timeout=20)
+    assert (returncode == 0) is (stop is None)
+    await asyncio.sleep(0.5)
+    assert [pid for pid in children if Path(f"/proc/{pid.decode()}").exists()] == []

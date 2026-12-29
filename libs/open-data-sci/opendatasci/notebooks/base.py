@@ -13,6 +13,12 @@ CellType = Literal["code", "markdown"]
 
 _SUFFIX = ".ipynb"
 
+# So that Jupyter, VS Code and nbconvert know its language and pick a kernel.
+_METADATA = {
+    "kernelspec": {"name": "python3", "display_name": "Python 3", "language": "python"},
+    "language_info": {"name": "python"},
+}
+
 # How many times an edit starts over when someone else saves the notebook meanwhile.
 _SAVE_ATTEMPTS = 5
 
@@ -116,7 +122,7 @@ class BaseNotebookManager(ABC):
             except FileNotFoundError:
                 if not create:
                     raise
-                notebook, expected = nbformat.v4.new_notebook(), None
+                notebook, expected = nbformat.v4.new_notebook(metadata=_METADATA), None
             result = change(notebook)
             try:
                 await self._save(name, notebook, expected_version=expected)

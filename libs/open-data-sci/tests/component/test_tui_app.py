@@ -744,6 +744,16 @@ class TestSetupWizard:
             wizard._choose("eu-west-1")
             assert wizard._staged["model"] == "eu.anthropic.claude-opus-5-5"
 
+    async def test_small_tasks_start_with_the_main_provider(self, tmp_path, datasci_config) -> None:
+        missing = ["provider", "model", "secondary_provider", "secondary_model"]
+        setup = _Setup(tmp_path, datasci_config, missing_selection=missing, secrets=_ANTHROPIC)
+        async with setup.running():
+            wizard = setup.app.screen
+            assert isinstance(wizard, StartupWizardScreen)
+            wizard._choose("openai")
+            assert wizard._staged["secondary_provider"] == "openai"
+            assert wizard._staged["secondary_model"] == "gpt-6-luna"
+
     async def test_the_server_api_key_may_be_left_empty(self, tmp_path, datasci_config) -> None:
         setup = _Setup(tmp_path, datasci_config, missing_selection=["provider"], secrets=_ANTHROPIC)
         async with setup.running():

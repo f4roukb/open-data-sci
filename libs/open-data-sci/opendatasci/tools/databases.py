@@ -9,6 +9,7 @@ to analyse in the sandbox. The agent never sees the URL.
 
 import asyncio
 import os
+import re
 from pathlib import Path
 from typing import Any, ClassVar, override
 from urllib.parse import urlsplit
@@ -37,6 +38,29 @@ _FILE_DATABASES = frozenset({"sqlite", "duckdb"})
 def _database(url: str) -> str:
     """The database a SQLAlchemy URL is for, e.g. ``postgresql`` for ``postgresql+psycopg://...``."""
     return url.split(":", 1)[0].split("+", 1)[0]
+
+
+def _database_file(url: str) -> str:
+    """The file a SQLite or DuckDB URL is for, without its options, which may hold a token."""
+    return url.partition(":///")[2].partition("?")[0]
+
+
+_COMMENTS = re.compile(r"(\s|--[^\n]*(\n|$)|/\*.*?\*/)+", re.DOTALL)
+_READS = re.compile(r"\(*\s*(select|with|show|describe|desc|explain|values|table)\b", re.IGNORECASE)
+
+
+def _is_one_read(sql: str) -> bool:
+    """Whether *sql* is a single statement that reads.
+
+    The runner never commits, which undoes what a statement like
+    ``WITH ... DELETE`` changes. But a script can hold its own ``COMMIT``, and
+    some databases commit schema changes, or every statement, by themselves.
+    Any semicolon but a final one counts as a script, even in a string: where
+    strings end differs between databases, so telling them apart isn't safe.
+    """
+    sql = sql.strip().removesuffix(";")
+    start = comments.end() if (comments := _COMMENTS.match(sql)) else 0
+    return ";" not in sql and _READS.match(sql, start) is not None
 
 
 async def _run_query(argv: list[str], env: dict[str, str], timeout: float) -> tuple[int, str]:
@@ -79,7 +103,12 @@ class QueryDatabaseTool(OpenDataSciBaseTool):
 
     @model_validator(mode="after")
     def _describe(self) -> "QueryDatabaseTool":
-        names = ", ".join(f"{name} ({_database(url)})" for name, url in self.connections.items())
+        names = ", ".join(
+            f"{name} ({_database(url)} file {_database_file(url)}: open it with execute instead)"
+            if _database(url) in _FILE_DATABASES
+            else f"{name} ({_database(url)})"
+            for name, url in self.connections.items()
+        )
         self.description = f"""\
 Run a SQL query on one of the user's databases and save the result to a Parquet file in \
 the workspace, then analyse that file with execute (DuckDB, polars, pandas). The query runs \
@@ -88,14 +117,14 @@ outside the sandbox with the connection's credentials, which you never see.
 Connections: {names}.
 
 Write SQL in the connection's dialect, and select only the rows and columns the task needs: \
-filter and aggregate large tables in SQL. Nothing is committed, so the query cannot change \
-the database. It needs sqlalchemy and the database's driver in the environment: when the \
+filter and aggregate large tables in SQL. One query that reads per call: scripts and \
+statements that change the database are refused. It needs sqlalchemy and the database's driver in the environment: when the \
 result names a missing package, install it with install_from_pypi (the \
 python-environment skill's database reference lists them).
 
 Args:
     connection:    One of the connections above.
-    sql:           The query.
+    sql:           The query, without semicolons in it (write chr(59) or char(59) in a string).
     output:        Workspace-relative path of the Parquet file to write (e.g. "data/orders.parquet").
     summary:       3-4 word status label (e.g. "Querying monthly orders").
     communication: Optional update to the user that follows on from your previous ones:
@@ -138,7 +167,15 @@ Args:
                 f"No connection named {connection!r}. Connections: {', '.join(self.connections)}."
             )
         if _database(url) in _FILE_DATABASES:
-            return f"{connection!r} is a database file: query it with execute instead."
+            return (
+                f"{connection!r} is a database file, {_database_file(url)}: "
+                "query it with execute instead, opened read-only."
+            )
+        if not _is_one_read(sql):
+            return (
+                "Give one read-only query (SELECT, WITH, SHOW, DESCRIBE, EXPLAIN), without "
+                "semicolons in it, not a script or a statement that changes the database."
+            )
         path = self._output_path(output)
         if path is None:
             return (

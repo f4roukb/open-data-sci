@@ -2,6 +2,7 @@
 
 from uuid import uuid4
 
+from opendatasci._utils.text_utils import MAX_OUTPUT_CHARS
 from opendatasci.tasks.base import (
     MAX_ACTIVITY_ENTRY_LEN,
     BackgroundTaskRecord,
@@ -13,6 +14,19 @@ from opendatasci.tasks.base import (
 
 
 class TestToMessage:
+    def test_a_huge_result_is_clipped(self) -> None:
+        update = BackgroundTaskUpdate(
+            update_id=uuid4(),
+            task_id=uuid4(),
+            kind=BackgroundTaskUpdateKind.COMPLETED,
+            summary="s",
+            status=BackgroundTaskStatus.COMPLETED,
+            result="x" * 10 * MAX_OUTPUT_CHARS,
+        )
+        text = update.to_message().content[0]["text"]
+        assert len(text) < 2 * MAX_OUTPUT_CHARS
+        assert "characters left out" in text
+
     def test_progress_kind_states_monitor_id_and_task_id(self) -> None:
         task_id = uuid4()
         monitor_id = uuid4()

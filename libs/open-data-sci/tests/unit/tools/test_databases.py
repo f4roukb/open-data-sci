@@ -157,3 +157,60 @@ class TestRunQuery:
         )
         assert code != 0
         assert "timed out" in output
+
+
+class TestOnlyReads:
+    """Nothing may change the database: the runner never commits, but SQL can
+    commit by itself, and some databases commit every statement."""
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "delete from orders; commit; select 1",
+            "select 1; delete from orders",
+            "delete from orders",
+            "DROP TABLE orders",
+            "commit",
+            "-- select\ndrop table orders",
+            "/* select */ update orders set amount = 0",
+            "/*! delete from orders */",
+            "call purge()",
+            "",
+            ";",
+        ],
+    )
+    async def test_anything_but_one_query_is_refused(
+        self, tmp_path: Path, runs: list[dict[str, Any]], sql: str
+    ) -> None:
+        result = await _query(_tool(tmp_path), sql=sql)
+        assert "one read-only query" in result
+        assert runs == []
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "SELECT 1",
+            "select 1;\n",
+            "-- the orders\n/* all of\nthem */ select * from orders",
+            "WITH o AS (SELECT 1) SELECT * FROM o",
+            "(select 1) union (select 2)",
+            "SHOW TABLES",
+            "explain select 1",
+            "describe orders",
+        ],
+    )
+    async def test_queries_run(self, tmp_path: Path, runs: list[dict[str, Any]], sql: str) -> None:
+        assert (await _query(_tool(tmp_path), sql=sql)).startswith("Saved")
+        assert len(runs) == 1
+
+
+class TestDatabaseFiles:
+    async def test_the_agent_is_told_where_the_file_is(self, tmp_path: Path) -> None:
+        tool = _tool(tmp_path, shop="sqlite:////data/shop.db")
+        assert "/data/shop.db" in tool.description
+        assert "/data/shop.db" in await _query(tool, connection="shop")
+
+    async def test_a_token_in_the_url_is_not_shown(self, tmp_path: Path) -> None:
+        tool = _tool(tmp_path, lake="duckdb:///md:lake?motherduck_token=s3cret")
+        assert "s3cret" not in tool.description
+        assert "s3cret" not in await _query(tool, connection="lake")

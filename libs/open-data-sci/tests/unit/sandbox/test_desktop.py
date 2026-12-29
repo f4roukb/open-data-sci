@@ -204,7 +204,7 @@ class TestPythonExecutable:
                 result = await sandbox.execute_python("pass")
 
             assert result.success
-            assert wrap.await_args.args[0].startswith("/envs/x/bin/python ")
+            assert "; /envs/x/bin/python " in wrap.await_args.args[0]
         finally:
             shutil.rmtree(sandbox._policy.session_dir, ignore_errors=True)
 
@@ -730,6 +730,8 @@ class TestSessionsAreIsolated:
         wrap = AsyncMock(return_value="bwrap --tmpfs /x --dev /dev -- bash -c true")
         with patch.object(desktop_module.SandboxManager, "wrap_with_sandbox", wrap):
             wrapped = await sandbox._policy.wrap("true")
+        # The runtime sets a TMPDIR of its own, which commands can't write to.
+        assert wrap.await_args.args[0] == f"export TMPDIR={sandbox._policy.session_dir}; true"
         assert wrapped == "bwrap --tmpfs /x --dev /dev -- bash -c true"
 
 

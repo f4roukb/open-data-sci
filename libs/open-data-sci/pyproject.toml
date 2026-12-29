@@ -41,7 +41,7 @@ dependencies = [
     # Fast hashing
     "xxhash>=4.1.0,<5.0.0",
     # Web search & fetching
-    "duckduckgo-search>=8.1.1,<9.0.0",
+    "ddgs>=9.16.3,<10.0.0",
     "httpx>=0.29.0,<1.0.0",
     # MCP client
     "mcp>=2.3.0,<3.0.0",
@@ -155,7 +155,7 @@ module = [
     "openpyxl.*", "pyarrow.*", "lxml.*", "scipy.*",
     "rich.*",
     "PIL.*",
-    "duckduckgo_search.*",
+    "ddgs.*",
     "boto3", "boto3.*", "botocore.*",
     "docker",
     "sandbox_runtime", "sandbox_runtime.*",

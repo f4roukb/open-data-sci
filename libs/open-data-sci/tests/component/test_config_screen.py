@@ -115,12 +115,13 @@ _VALUES = {
 class Harness:
     def __init__(self, start_path: list[str] | None = None) -> None:
         self.applied: list[dict[str, str]] = []
+        self.apply_error: str | None = None
         self.screen = ConfigScreen(_TREE, _VALUES, start_path or [], self._apply)
         self.app = Host(self.screen)
 
     async def _apply(self, changes: dict[str, str], _mcp: object) -> str | None:
         self.applied.append(changes)
-        return None
+        return self.apply_error
 
     def rows(self) -> list[str]:
         return [
@@ -334,6 +335,25 @@ class TestLeaving:
             assert not h.closed
             assert h.applied == []
             assert h.rows() == ["General", "Tools"]
+
+
+class TestFailedSave:
+    async def test_says_why_and_keeps_the_changes_unsaved(self) -> None:
+        h = Harness(["general"])
+        h.apply_error = "No API key configured for Anthropic."
+        async with h.app.run_test() as pilot:
+            await pilot.pause()
+            await _press(pilot, "enter", "escape", "escape", "enter")
+            assert not h.closed
+            assert "No API key configured for Anthropic." in h.breadcrumb()
+
+            # Still to save: leaving asks again, and saving retries them.
+            h.apply_error = None
+            await _press(pilot, "escape")
+            assert h.options() == ["Save changes", "Discard changes", "Keep editing"]
+            await _press(pilot, "enter")
+            assert h.applied == [{"tips": "off"}, {"tips": "off"}]
+            assert h.closed
 
 
 _MCP_TREE = ConfigNode(

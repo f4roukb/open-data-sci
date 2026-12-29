@@ -443,6 +443,11 @@ class TestExecuteServe:
         await work(uuid4())
         assert sandbox.execute_command.await_args.kwargs["expose_port"] == 8501
 
+    async def test_the_agent_is_told_its_commands_may_not_reach_the_server(self) -> None:
+        tool = _main_execute(_sandbox(can_expose_ports=True), _task_manager())
+        assert "may not reach it" in tool.description
+        assert "may not reach it" in await _call(tool, "streamlit run app.py", serve_port=8501)
+
     async def test_a_sandbox_that_cannot_expose_ports_says_so(self) -> None:
         sandbox = _sandbox()
         manager = _task_manager()

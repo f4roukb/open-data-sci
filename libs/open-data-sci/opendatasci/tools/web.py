@@ -51,12 +51,17 @@ def _clean_html(content: str) -> str:
 
 
 async def _web_search_impl(query: str, limit: int) -> str:
-    from duckduckgo_search import DDGS
+    from ddgs import DDGS
+    from ddgs.exceptions import DDGSException
 
     n = max(1, min(int(limit), _SEARCH_limit))
     try:
         # DDGS is synchronous: search in a thread, off the event loop.
         results = await asyncio.to_thread(DDGS().text, query, max_results=n)
+    except DDGSException as exc:
+        if "No results" in str(exc):  # it has no exception of its own
+            return "No results found."
+        return f"Error performing web search: {type(exc).__name__}: {exc}"
     except Exception as exc:
         return f"Error performing web search: {type(exc).__name__}: {exc}"
 

@@ -5,6 +5,7 @@ LLM provider factory for the Agent.
 import asyncio
 import logging
 import random
+from importlib.util import find_spec
 from typing import Any
 
 from langchain_core.language_models import BaseChatModel
@@ -83,6 +84,18 @@ def _with_rejection_logging(llm: BaseChatModel) -> BaseChatModel:
     return llm
 
 
+def missing_client_message(provider: Provider) -> str | None:
+    """How to install *provider*'s client, or ``None`` when it is there."""
+    spec = PROVIDER_SPECS[provider]
+    if spec.extra is None or spec.client_module is None or find_spec(spec.client_module):
+        return None
+    return _install_message(spec.label, spec.client_module, spec.extra)
+
+
+def _install_message(label: str, module: str | None, extra: str) -> str:
+    return f"{label} needs {module!r}. Run: {install_command(extra)}"
+
+
 def _create(provider: Provider, config: OpenDataSciConfig, *, secondary: bool) -> BaseChatModel:
     spec = PROVIDER_SPECS[provider]
     try:
@@ -94,9 +107,7 @@ def _create(provider: Provider, config: OpenDataSciConfig, *, secondary: bool) -
     except ModuleNotFoundError as exc:
         if spec.extra is None:
             raise
-        raise ImportError(
-            f"{spec.label} needs {exc.name!r}. Run: {install_command(spec.extra)}"
-        ) from exc
+        raise ImportError(_install_message(spec.label, exc.name, spec.extra)) from exc
     return _with_rejection_logging(llm)
 
 

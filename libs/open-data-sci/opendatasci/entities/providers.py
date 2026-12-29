@@ -70,6 +70,8 @@ class ProviderSpec:
     # "module:function" marking the system prompt for caching, for providers that
     # don't cache prompt prefixes by themselves.
     prompt_cacher: str | None = None
+    # The module its client comes in, when an extra always has to install it.
+    client_module: str | None = None
     required_fields: tuple[RequiredField, ...] = ()
     # Models users can pick besides the defaults.
     other_models: tuple[str, ...] = ()
@@ -154,6 +156,7 @@ PROVIDER_SPECS: MappingProxyType[Provider, ProviderSpec] = MappingProxyType(
             other_models=("claude-sonnet-5-6", "claude-opus-5-5", "claude-sonnet-5-5"),
             extra="anthropic",
             constructor="opendatasci.models.anthropic:create_anthropic_model",
+            client_module="langchain_anthropic",
             prompt_cacher="opendatasci.models.anthropic:cached_system_prompt",
             required_fields=(_ANTHROPIC_KEY,),
         ),
@@ -176,6 +179,7 @@ PROVIDER_SPECS: MappingProxyType[Provider, ProviderSpec] = MappingProxyType(
             ),
             extra="aws",
             constructor="opendatasci.models.aws:create_bedrock_model",
+            client_module="langchain_aws",
             prompt_cacher="opendatasci.models.aws:cached_system_prompt",
             required_fields=(_AWS_REGION,),
         ),
@@ -185,6 +189,7 @@ PROVIDER_SPECS: MappingProxyType[Provider, ProviderSpec] = MappingProxyType(
             default_secondary_model="gemini-3.5-flash-lite",
             extra="gemini",
             constructor="opendatasci.models.google:create_gemini_model",
+            client_module="langchain_google_genai",
             required_fields=(_GOOGLE_KEY,),
         ),
         Provider.VERTEXAI: ProviderSpec(
@@ -193,6 +198,7 @@ PROVIDER_SPECS: MappingProxyType[Provider, ProviderSpec] = MappingProxyType(
             default_secondary_model="gemini-3.5-flash-lite",
             extra="gcp",
             constructor="opendatasci.models.google:create_vertexai_model",
+            client_module="langchain_google_genai",
             required_fields=(_GCP_PROJECT, _GCP_LOCATION),
         ),
         Provider.AZURE: ProviderSpec(
@@ -209,6 +215,7 @@ PROVIDER_SPECS: MappingProxyType[Provider, ProviderSpec] = MappingProxyType(
             default_secondary_model="qwen3.5:9b",
             extra="ollama",
             constructor="opendatasci.models.local:create_ollama_model",
+            client_module="langchain_ollama",
             required_fields=(_OLLAMA_URL,),
             has_catalog=False,
         ),

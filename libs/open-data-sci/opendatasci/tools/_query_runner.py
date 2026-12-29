@@ -20,7 +20,7 @@ def main(output: str, sql: str) -> int:
         import pandas as pd
 
         # In the agent's environment, not this package's.
-        from sqlalchemy import create_engine, text  # type: ignore[import-not-found]
+        from sqlalchemy import create_engine  # type: ignore[import-not-found]
         from sqlalchemy.exc import NoSuchModuleError  # type: ignore[import-not-found]
     except ModuleNotFoundError as exc:
         print(_MISSING.format(name=exc.name))
@@ -30,9 +30,13 @@ def main(output: str, sql: str) -> int:
         try:
             # Never committed: whatever the query changes is rolled back on close.
             with engine.connect() as connection:
-                frame = pd.read_sql_query(text(sql), connection)
+                # As written: a colon or a percent sign in it is no parameter.
+                as_written = connection.execution_options(no_parameters=True)
+                frame = pd.read_sql_query(sql, as_written)
         finally:
             engine.dispose()
+        os.makedirs(os.path.dirname(output), exist_ok=True)
+        frame.to_parquet(output, index=False)
     except ModuleNotFoundError as exc:
         print(_MISSING.format(name=exc.name))
         return 1
@@ -42,8 +46,6 @@ def main(output: str, sql: str) -> int:
     except Exception as exc:  # noqa: BLE001 - the agent needs the database's own message
         print(f"{type(exc).__name__}: {exc}")
         return 1
-    os.makedirs(os.path.dirname(output), exist_ok=True)
-    frame.to_parquet(output, index=False)
     print(f"{len(frame)} rows, {len(frame.columns)} columns")
     print(frame.dtypes.to_string())
     print(frame.head(5).to_string(max_colwidth=40))

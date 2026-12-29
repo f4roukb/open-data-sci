@@ -269,6 +269,7 @@ Attach files or code snippets to any message using the `@` prefix:
 
 ```
 @path/to/file.py                      # attach an entire file
+@"path/to/my file.csv"                # quote a name with spaces (Tab does it for you)
 ```
 
 While typing, matching files are discovered relative to your current working directory. The message sent to the agent carries a reference to the resolved absolute path rather than the file's content — the agent reads the file itself using its own file-reading tool.
@@ -453,7 +454,7 @@ database_connections:
 
 Sandboxed commands can't reach databases, so each query runs outside the sandbox, in the agent's Python environment with only that connection's URL, and its result is saved as a Parquet file in the workspace for the agent to analyse. The agent sees connection names, never URLs or passwords. The agent installs SQLAlchemy and the driver it needs (PostgreSQL, MySQL, Snowflake, BigQuery, ClickHouse) on first use.
 
-Queries are never committed, so a stray `UPDATE` or `DELETE` is rolled back, but some databases commit schema changes (`DROP`, `ALTER`) on their own: **connect as a read-only user.** Database files (SQLite, DuckDB) don't need a connection: the agent queries them in the workspace directly.
+Only a single reading query is accepted (`SELECT`, `WITH`, `SHOW`, …): scripts, and statements such as `UPDATE` or `DROP`, are refused, and nothing is ever committed. A query can still call a function that changes something, so **connect as a read-only user.** Database files (SQLite, DuckDB) don't need a connection: the agent queries them directly. If you give one anyway, the agent is told where the file is.
 
 ---
 

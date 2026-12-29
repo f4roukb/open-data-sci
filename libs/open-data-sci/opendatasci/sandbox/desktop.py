@@ -20,6 +20,7 @@ unlike Jupyter's ZMQ sockets.
 """
 
 import asyncio
+import atexit
 import itertools
 import json
 import logging
@@ -33,9 +34,10 @@ import sys
 import tempfile
 import traceback
 import warnings
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
+from types import FrameType
 from typing import IO, Any, AsyncIterator, Awaitable, Callable, Iterator, Sequence
 
 from opendatasci._utils.accelerator_utils import discover_accelerator_devices
@@ -69,6 +71,7 @@ from opendatasci.workspace.base import OPENDATASCI_DIRNAME
 
 if sys.platform != "win32":
     from sandbox_runtime import SandboxManager, SandboxRuntimeConfig
+    from sandbox_runtime import manager as _runtime
 
 __all__ = [
     "DesktopIPythonSandbox",
@@ -382,8 +385,53 @@ async def _ensure_manager_initialized(config: "SandboxRuntimeConfig") -> None:
     async with _manager_lock:
         if _manager_initialized:
             return
-        await SandboxManager.initialize(config, sandbox_ask_callback=_record_blocked_host)
+        with _own_signal_handlers():
+            await SandboxManager.initialize(config, sandbox_ask_callback=_record_blocked_host)
+        # Runs before the runtime's own hook, registered earlier.
+        atexit.register(_stop_network_bridge)
         _manager_initialized = True
+
+
+def _stop_network_bridge() -> None:
+    """Stop the ``socat`` processes that link sandboxes to the runtime's proxies (Linux).
+
+    The runtime's exit hook waits for the first on an event loop that is gone by
+    then, fails, and leaves the second running for good.
+    """
+    context = _runtime._manager_context
+    if context is None or context.linux_bridge is None:
+        return
+    bridge = context.linux_bridge
+    for process in (bridge.http_bridge_process, bridge.socks_bridge_process):
+        with suppress(ProcessLookupError):
+            process.terminate()
+    for path in (bridge.http_socket_path, bridge.socks_socket_path):
+        Path(path).unlink(missing_ok=True)
+
+
+def _stop_on_signal(signum: int, _frame: FrameType | None) -> None:
+    """Clean up, then let *signum* stop the process, as it does by default."""
+    _stop_network_bridge()
+    signal.signal(signum, signal.SIG_DFL)
+    os.kill(os.getpid(), signum)
+
+
+@contextmanager
+def _own_signal_handlers() -> Iterator[None]:
+    """Undo the signal handlers the runtime installs in the block: they stop its
+    proxies but not the process, which would ignore Ctrl+C and SIGTERM.
+
+    A signal that stops the process without running exit hooks cleans up first.
+    """
+    before = {s: signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+    try:
+        yield
+    finally:
+        for signum, handler in before.items():
+            if handler is signal.SIG_DFL:
+                handler = _stop_on_signal
+            if handler is not None:  # None: not installed from Python, so can't be put back
+                signal.signal(signum, handler)
 
 
 # ---------------------------------------------------------------------------
@@ -611,6 +659,8 @@ class DesktopSandboxPolicy:
 
     async def wrap(self, command: str) -> str:
         """*command* wrapped in the sandbox, with the GPU/NPU when it has access."""
+        # The runtime points TMPDIR at a folder of its own that doesn't exist.
+        command = f"export TMPDIR={shlex.quote(str(self.session_dir))}; {command}"
         wrapped: str = await SandboxManager.wrap_with_sandbox(command, custom_config=self.config())
         if not self.gpu_access:
             return wrapped

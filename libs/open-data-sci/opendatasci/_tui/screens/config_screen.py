@@ -553,8 +553,8 @@ class ConfigScreen(ModalScreen[None]):
         # widgets have finished being removed raises Textual's DuplicateIds.
         await self.query_one("#config-body", Vertical).remove_children()
 
-    async def _render_level(self) -> None:
-        self._error = ""
+    async def _render_level(self, error: str = "") -> None:
+        self._error = error
         self._mode = "browse"
         node = self._path[-1]
         self._breadcrumb_text()
@@ -901,10 +901,7 @@ class ConfigScreen(ModalScreen[None]):
                 )
                 error = await self._on_apply(diff, mcp_changes)
                 if error is not None:
-                    self._error = error
-                    self._initial_values = dict(self._staged)
-                    self._initial_mcp_servers = list(self._mcp_servers)
-                    await self._render_level()
+                    await self._render_level(error)
                     return
             # Both Save (on success) and Discard close the whole panel.
             self.dismiss()

@@ -2612,3 +2612,16 @@ class TestRebuildKeepsWatchers:
         await controller.close()
 
         assert listened == ["first", "second"]
+
+
+async def test_a_failed_change_applies_none_of_the_others(
+    controller: CLIController, mock_ui: MagicMock
+) -> None:
+    """So that discarding the changes after a failure discards them all."""
+    before = _theme.active_name
+    with patch("opendatasci._tui.controller.save_settings_values") as save:
+        error = await controller._apply_config_changes({"theme": "light", "provider": "nope"})
+    assert error is not None
+    assert _theme.active_name == before
+    save.assert_not_called()
+    mock_ui.refresh_theme.assert_not_called()

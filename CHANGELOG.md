@@ -146,7 +146,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Esc and Ctrl+C in the TUI also stop turns started by a finished background task or another agent's message, and wait for the stopped turn to end.
 - A TUI `--config` file now takes precedence over the settings saved from `/config` and the setup wizard, as documented; saved settings fill in only what the file leaves unset.
 - The TUI now uses a `--config` file's `mcp_servers` too, alongside `~/.opendatasci/integrations/mcp.json`, which wins for a server in both.
-- `web_search` failed with "DDGS object has no attribute atext": it now uses the `duckduckgo-search` API it depends on, and the same search can run twice.
+- `web_search` failed with "DDGS object has no attribute atext": it now uses the `ddgs` package, whose results match the query (its predecessor's often didn't), and the same search can run twice.
+- A very long tool result (a file that is one long line, a command that prints a dataset) no longer overflows the model's context and leaves the conversation stuck: the agent gets its start and end, and is told how much was left out.
+- `query_database` refuses scripts and statements that change the database, which could commit by themselves. Colons and percent signs in the SQL are no longer read as parameters, and a result Parquet can't hold (two columns of the same name) gives a clear error.
+- The agent is told the path of a SQLite or DuckDB file given as a database connection.
+- `/config` says why changes could not be saved and keeps them unsaved, to fix or discard. It applies all the changes or none, and picking the current provider again keeps its model.
+- OpenDataSci no longer leaves a `socat` process running after it ends, and a script using it stops on Ctrl+C and SIGTERM.
+- `mktemp` and `$TMPDIR` work in sandboxed commands.
+- `@file` works for names with spaces: `@"my file.csv"`, which Tab completion writes for you.
+- The setup wizard proposes your main provider for small tasks too, and says so right away when a provider needs an extra that isn't installed.
+- A `--config` file that is missing or has mistakes, or an unknown setting in `.env`, stops the TUI with one line instead of a traceback.
+- The agent is told that its other commands may not reach a server it started for you, so it no longer takes it for down.
+- Notebooks the agent writes say which kernel and language they use, so Jupyter doesn't ask.
+- The example scripts and notebooks run on a clean install.
 - Changing settings in `/config` started a new conversation while the old one stayed on screen; the agent now carries it on.
 - After a change in `/config`, a background task that finished while the agent was idle no longer started a turn; it does again, after `/resume` too.
 - Sandboxed commands could not reach GitHub, despite its hosts being allowed, and git failed outright; commands no longer wait on the TUI's input.
