@@ -9,6 +9,9 @@ To query a database server, use the `query_database` tool when it is offered: it
 - Snowflake: `sqlalchemy`, `snowflake-sqlalchemy`
 - BigQuery: `sqlalchemy`, `sqlalchemy-bigquery`
 - ClickHouse: `sqlalchemy`, `clickhouse-connect`
+- SQL Server: `sqlalchemy`, `pymssql`
+- Oracle: `sqlalchemy`, `oracledb`
+- Trino: `trino[sqlalchemy]`
 
 Without the tool (no connection configured), ask the user to configure one, or to export the tables into the workspace (Parquet preferred) and query those with DuckDB.
 
@@ -65,3 +68,21 @@ Without the tool (no connection configured), ask the user to configure one, or t
 - Package: `clickhouse-connect` (import `clickhouse_connect`)
 - Docs: https://clickhouse.com/docs/integrations/language-clients/python/index
 - Popular extras: `pandas`, `polars`, `arrow`, `sqlalchemy` (dialect), `async`
+
+### pymssql
+- When: Microsoft SQL Server (`mssql+pymssql://` URLs), without an ODBC driver to install
+- Package: `pymssql` (import `pymssql`)
+- Docs: https://pymssql.readthedocs.io/en/stable/
+- Popular extras: none
+
+### python-oracledb
+- When: Oracle Database (`oracle+oracledb://` URLs), without Oracle's client libraries
+- Package: `oracledb` (import `oracledb`)
+- Docs: https://python-oracledb.readthedocs.io/en/latest/
+- Popular extras: none in common use
+
+### Trino
+- When: Trino clusters (`trino://` URLs)
+- Package: `trino` (import `trino`)
+- Docs: https://github.com/trinodb/trino-python-client
+- Popular extras: `sqlalchemy` (the SQLAlchemy dialect)

@@ -8,7 +8,7 @@ import shutil
 import socket
 import subprocess
 import sys
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -176,7 +176,10 @@ class _FakePythonEnv(BasePythonEnv):
     async def installed_packages(self) -> frozenset[str]:
         return self.packages
 
-    async def install(self, requirements: Sequence[str]) -> str:
+    def untrusted_requirements(self, requirements: Sequence[str]) -> list[str]:
+        return []
+
+    async def install(self, requirements: Sequence[str], *, approved: Collection[str] = ()) -> str:
         return ""
 
 

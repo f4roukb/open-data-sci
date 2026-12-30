@@ -69,3 +69,51 @@ Classical machine learning on tabular data. The `machine-learning` skill covers 
 - Package: `umap-learn` (import `umap`)
 - Docs: https://umap-learn.readthedocs.io/en/latest/
 - Popular extras: `plot` (interactive embedding plots), `parametric-umap` (neural UMAP; needs a deep-learning framework)
+
+### skrub
+- When: turning a messy DataFrame into features in one step (`TableVectorizer`): dates, dirty categories, text; also joins on approximate keys
+- Package: `skrub` (import `skrub`)
+- Docs: https://skrub-data.org/stable/
+- Popular extras: none in common use
+
+### Feature-engine
+- When: feature engineering as scikit-learn transformers that keep DataFrames: imputation, encoding, discretisation, lags, selection
+- Package: `feature-engine` (import `feature_engine`)
+- Docs: https://feature-engine.trainindata.com/en/latest/
+- Popular extras: none
+
+### HDBSCAN
+- When: density clustering with soft membership and prediction for new points; scikit-learn has a plain `HDBSCAN` of its own
+- Package: `hdbscan` (import `hdbscan`)
+- Docs: https://hdbscan.readthedocs.io/en/latest/
+- Popular extras: none
+
+### mlxtend
+- When: association rules (market baskets, with `apriori`), stacking, and sequential feature selection
+- Package: `mlxtend` (import `mlxtend`)
+- Docs: https://rasbt.github.io/mlxtend/
+- Popular extras: none
+
+### hmmlearn
+- When: hidden Markov models: regimes or hidden states in a sequence
+- Package: `hmmlearn` (import `hmmlearn.hmm`)
+- Docs: https://hmmlearn.readthedocs.io/en/stable/
+- Popular extras: none
+
+### implicit
+- When: recommendations from implicit feedback (clicks, purchases), with ALS and BPR on sparse matrices
+- Package: `implicit` (import `implicit`)
+- Docs: https://benfred.github.io/implicit/
+- Popular extras: none in common use
+
+### MAPIE
+- When: prediction intervals and sets with guaranteed coverage around any scikit-learn model
+- Package: `mapie` (import `mapie`)
+- Docs: https://mapie.readthedocs.io/en/stable/
+- Popular extras: none in common use
+
+### Fairlearn
+- When: measuring how a model's errors and rates differ between groups, and reducing the gap
+- Package: `fairlearn` (import `fairlearn`)
+- Docs: https://fairlearn.org/
+- Popular extras: none

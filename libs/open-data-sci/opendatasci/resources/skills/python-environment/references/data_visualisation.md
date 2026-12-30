@@ -1,6 +1,6 @@
 # Python Environment — Data Visualisation
 
-All preinstalled. See `data-science` (communicating findings) for what to plot and how to present it.
+Matplotlib, seaborn and Plotly are preinstalled and cover most needs; the others are installed on demand. For apps the user opens in a browser, see Apps and Dashboards. See `data-science` (communicating findings) for what to plot and how to present it.
 
 ### Matplotlib
 - When: static figures with full control over every element; the base that seaborn and pandas' `.plot()` build on; save to PNG or SVG
@@ -19,3 +19,39 @@ All preinstalled. See `data-science` (communicating findings) for what to plot a
 - Package: `plotly` (import `plotly.express`) — preinstalled
 - Docs: https://plotly.com/python/
 - Popular extras: `express` (plotly.express dependencies), `kaleido` (export figures to PNG, SVG or PDF)
+
+### Altair
+- When: declarative, linked interactive charts from a DataFrame, saved as HTML
+- Package: `altair` (import `altair`)
+- Docs: https://altair-viz.github.io/
+- Popular extras: `all`, `save` (PNG, SVG and PDF export)
+
+### Bokeh
+- When: custom interactive charts for the browser, with fine control over tools and callbacks
+- Package: `bokeh` (import `bokeh.plotting`)
+- Docs: https://docs.bokeh.org/en/latest/
+- Popular extras: none in common use
+
+### plotnine
+- When: ggplot2's grammar of graphics, for a user who comes from R
+- Package: `plotnine` (import `plotnine`)
+- Docs: https://plotnine.org/
+- Popular extras: `extra`
+
+### HoloViews
+- When: quick interactive exploration of many dimensions, drawn by Bokeh, Matplotlib or Plotly
+- Package: `holoviews` (import `holoviews`)
+- Docs: https://holoviews.org/
+- Popular extras: `recommended`
+
+### Datashader
+- When: plotting millions of points without overplotting, usually through HoloViews
+- Package: `datashader` (import `datashader`)
+- Docs: https://datashader.org/
+- Popular extras: none
+
+### Great Tables
+- When: presentation-quality tables as HTML from a pandas or Polars DataFrame
+- Package: `great-tables` (import `great_tables`)
+- Docs: https://posit-dev.github.io/great-tables/
+- Popular extras: `extra`

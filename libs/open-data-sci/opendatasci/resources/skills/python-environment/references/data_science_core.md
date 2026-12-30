@@ -80,3 +80,123 @@ The everyday stack for loading, cleaning, reshaping and computing over data. Mos
 - Package: `ipython` (import `IPython`) — preinstalled
 - Docs: https://ipython.readthedocs.io/en/stable/
 - Popular extras: none needed
+
+### Dask
+- When: tables or arrays larger than memory, or work to spread over every core, with pandas- and NumPy-like APIs; try Polars or DuckDB first, which are simpler on one machine
+- Package: `dask` (import `dask.dataframe`)
+- Docs: https://docs.dask.org/en/stable/
+- Popular extras: `dataframe`, `array`, `distributed` (local cluster and its dashboard), `complete`
+
+### Ibis
+- When: one DataFrame API that compiles to SQL, to run the same code on DuckDB files here and on a warehouse elsewhere
+- Package: `ibis-framework` (import `ibis`)
+- Docs: https://ibis-project.org/
+- Popular extras: `duckdb` (needed to run anything here: install `"ibis-framework[duckdb]"`), `polars`
+
+### xarray
+- When: labelled arrays with several dimensions (time × latitude × longitude), and NetCDF or Zarr files
+- Package: `xarray` (import `xarray`)
+- Docs: https://docs.xarray.dev/en/stable/
+- Popular extras: `io` (file formats), `accel` (faster computations), `parallel` (Dask)
+
+### h5py
+- When: reading and writing HDF5 files, such as scientific data or saved model weights
+- Package: `h5py` (import `h5py`)
+- Docs: https://docs.h5py.org/en/stable/
+- Popular extras: none
+
+### PyTables
+- When: needed by pandas' `read_hdf` and `to_hdf`
+- Package: `tables` (import `tables`)
+- Docs: https://www.pytables.org/
+- Popular extras: none
+
+### netCDF4
+- When: reading and writing NetCDF files, directly or through xarray
+- Package: `netcdf4` (import `netCDF4`)
+- Docs: https://unidata.github.io/netcdf4-python/
+- Popular extras: none in common use
+
+### Zarr
+- When: large chunked, compressed arrays on disk
+- Package: `zarr` (import `zarr`)
+- Docs: https://zarr.readthedocs.io/en/stable/
+- Popular extras: `remote` (cloud storage)
+
+### Delta Lake
+- When: reading and writing Delta tables without Spark, also through `polars.scan_delta`
+- Package: `deltalake` (import `deltalake`)
+- Docs: https://delta-io.github.io/delta-rs/
+- Popular extras: none in common use
+
+### Numba
+- When: compiling a numeric Python loop that can't be vectorised, with `@njit`
+- Package: `numba` (import `numba`)
+- Docs: https://numba.readthedocs.io/en/stable/
+- Popular extras: none
+
+### SymPy
+- When: exact algebra and calculus: solving, differentiating, simplifying, and showing formulas as LaTeX
+- Package: `sympy` (import `sympy`)
+- Docs: https://docs.sympy.org/latest/index.html
+- Popular extras: none
+
+### Pandera
+- When: checking a DataFrame's columns, types and values against a schema in code; the lighter choice for validation
+- Package: `pandera` (import `pandera.pandas`)
+- Docs: https://pandera.readthedocs.io/en/stable/
+- Popular extras: `pandas`, `polars`
+
+### Great Expectations
+- When: data-quality suites that a team keeps, documents and reruns; for a check inside one script, use Pandera
+- Package: `great-expectations` (import `great_expectations`)
+- Docs: https://docs.greatexpectations.io/docs/home/
+- Popular extras: none needed for DataFrames
+
+### RapidFuzz
+- When: fast fuzzy string matching, e.g. company names spelt differently
+- Package: `rapidfuzz` (import `rapidfuzz`)
+- Docs: https://rapidfuzz.github.io/RapidFuzz/
+- Popular extras: none in common use
+
+### Splink
+- When: record linkage and deduplication of large tables without a shared key, on DuckDB
+- Package: `splink` (import `splink`)
+- Docs: https://moj-analytical-services.github.io/splink/
+- Popular extras: none needed with DuckDB
+
+### Requests
+- When: calling web APIs and downloading files from Python; only the sites the sandbox allows, or the user approves through `execute`'s `network_domains`, can be reached
+- Package: `requests` (import `requests`)
+- Docs: https://requests.readthedocs.io/en/latest/
+- Popular extras: `socks` (SOCKS proxies)
+
+### Beautiful Soup
+- When: extracting data from HTML pages, even malformed ones
+- Package: `beautifulsoup4` (import `bs4`)
+- Docs: https://www.crummy.com/software/BeautifulSoup/bs4/doc/
+- Popular extras: `lxml` (fast parser, preinstalled), `html5lib`
+
+### PyYAML
+- When: reading and writing YAML; use `yaml.safe_load`
+- Package: `pyyaml` (import `yaml`)
+- Docs: https://pyyaml.org/wiki/PyYAMLDocumentation
+- Popular extras: none
+
+### tqdm
+- When: progress bars for long loops
+- Package: `tqdm` (import `tqdm`)
+- Docs: https://tqdm.github.io/
+- Popular extras: `notebook`
+
+### pytest
+- When: running a project's tests, or testing the code you write
+- Package: `pytest` (import `pytest`)
+- Docs: https://docs.pytest.org/en/stable/
+- Popular extras: none in common use
+
+### Faker
+- When: realistic made-up data (names, addresses, dates) for examples and tests; say that it is made up
+- Package: `faker` (import `faker`)
+- Docs: https://faker.readthedocs.io/en/master/
+- Popular extras: none in common use

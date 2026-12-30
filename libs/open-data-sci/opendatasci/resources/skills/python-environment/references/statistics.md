@@ -1,0 +1,27 @@
+# Python Environment — Statistics
+
+Beyond `scipy.stats` and statsmodels (see Data Science Core), which cover most tests and regressions.
+
+### PyMC
+- When: Bayesian models with priors, hierarchies and full posteriors
+- Package: `pymc` (import `pymc`)
+- Docs: https://www.pymc.io/projects/docs/en/stable/
+- Popular extras: none in common use
+
+### ArviZ
+- When: summarising, checking and plotting PyMC's posteriors
+- Package: `arviz` (import `arviz`)
+- Docs: https://python.arviz.org/en/stable/
+- Popular extras: none in common use
+
+### lifelines
+- When: time until an event with some still waiting (churn, failure, survival): Kaplan-Meier curves and Cox regression
+- Package: `lifelines` (import `lifelines`)
+- Docs: https://lifelines.readthedocs.io/en/latest/
+- Popular extras: none
+
+### Pingouin
+- When: common tests in one call, with effect sizes, confidence intervals and power: t-tests, ANOVA, correlations
+- Package: `pingouin` (import `pingouin`)
+- Docs: https://pingouin-stats.org/
+- Popular extras: none in common use

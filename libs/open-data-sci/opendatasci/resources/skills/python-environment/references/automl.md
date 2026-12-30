@@ -8,12 +8,6 @@ Libraries that search over models and their hyperparameters automatically. The `
 - Docs: https://microsoft.github.io/FLAML/docs/Getting-Started
 - Popular extras: none to use here — `flaml[automl]`, the extra its docs show, pins `xgboost` below 3 and would downgrade it in the shared environment; installing `lightgbm` and `xgboost` yourself gives the same search
 
-### mljar-supervised
-- When: a fuller AutoML run that writes a Markdown report per model (leaderboard, learning curves, feature importance, SHAP plots) into a results folder — useful when the user wants to see what was tried, not only the winner; modes `Explain` (quick, explained), `Perform` (balanced) and `Compete` (thorough, stacked ensembles)
-- Package: `mljar-supervised` (import `supervised`; `from supervised.automl import AutoML`)
-- Docs: https://supervised.mljar.com/
-- Popular extras: none in common use
-
 ### statsforecast
 - When: automatic statistical forecasting — AutoARIMA, AutoETS, AutoTheta and AutoCES choose their own orders and seasonal settings per series, fast enough for thousands of series, with rolling-origin cross-validation and prediction intervals built in
 - Package: `statsforecast` (import `statsforecast`; models in `statsforecast.models`)

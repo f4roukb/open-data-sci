@@ -45,10 +45,29 @@ _BUILTIN_REFERENCES: dict[str, set[str]] = {
     "paperswithcode-co": {"papers_and_code", "sota_leaderboards"},
     "finance-yahoo-com": {"yfinance_basics"},
     "python-environment": {
-        "environment_workflow", "mlflow", "automl", "cloud_services_aws", "data_science_core",
-        "data_visualisation", "database_connectivity", "deep_learning", "explainability",
-        "finance", "graphs_networks", "machine_learning", "time_series_forecasting",
-    },
+"apps_dashboards",
+"automl",
+"cloud_services_aws",
+"data_science_core",
+"data_visualisation",
+"database_connectivity",
+"deep_learning",
+"documents_reports",
+"environment_workflow",
+"explainability",
+"finance",
+"geospatial",
+"graphs_networks",
+"huggingface",
+"images_audio",
+"machine_learning",
+"mlflow",
+"natural_language",
+"optimisation_simulation",
+"science",
+"statistics",
+"time_series_forecasting",
+},
 }  # fmt: skip
 
 # Agent Skills specification (https://agentskills.io/specification).
@@ -275,16 +294,25 @@ class TestExperimentTrackingGuidance:
 
 _PYTHON_ENVIRONMENT_REFERENCES = BUILTIN_SKILLS_DIRECTORY / "python-environment" / "references"
 _LIBRARY_REFERENCES = (
+    "apps_dashboards",
     "automl",
     "cloud_services_aws",
     "data_science_core",
     "data_visualisation",
     "database_connectivity",
     "deep_learning",
+    "documents_reports",
     "explainability",
     "finance",
+    "geospatial",
     "graphs_networks",
+    "huggingface",
+    "images_audio",
     "machine_learning",
+    "natural_language",
+    "optimisation_simulation",
+    "science",
+    "statistics",
     "time_series_forecasting",
 )
 
@@ -292,7 +320,7 @@ _LIBRARY_REFERENCES = (
 class TestAutoML:
     """AutoML is part of the machine-learning skill; python-environment lists its libraries."""
 
-    @pytest.mark.parametrize("package", ["flaml", "mljar-supervised", "statsforecast"])
+    @pytest.mark.parametrize("package", ["flaml", "statsforecast"])
     def test_its_libraries_are_installable_and_documented(self, package: str) -> None:
         from opendatasci.python_env.requirements import TRUSTED_PACKAGES
 

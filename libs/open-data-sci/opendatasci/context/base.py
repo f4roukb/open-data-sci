@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import PurePath
 from typing import Any, Literal, Self
 
+from opendatasci._utils.text_utils import unquoted
 from opendatasci.context import okf
 
 Concept = tuple[dict[str, Any], str]
@@ -40,7 +41,7 @@ class BaseContextStore(ABC):
         return render_dataset_info(
             PurePath(path).name,
             notes=await self._read_concept(hash_hex, "notes"),
-            profile=await self._read_concept(hash_hex, "profile"),
+            profile=await self._read_profile(hash_hex),
         )
 
     async def update_dataset_info(self, dataset_path: str, update: str, merge: bool = True) -> str:
@@ -53,8 +54,16 @@ class BaseContextStore(ABC):
     async def get_profile_info(self, dataset_path: str) -> tuple[str, str, str | None]:
         """Return ``(resolved_path, content_hash, existing_profile_or_None)`` for *dataset_path*."""
         path, hash_hex = await self._resolve(dataset_path)
-        profile = await self._read_concept(hash_hex, "profile")
+        profile = await self._read_profile(hash_hex)
         return path, hash_hex, profile[1] if profile else None
+
+    async def _read_profile(self, hash_hex: str) -> Concept | None:
+        profile = await self._read_concept(hash_hex, "profile")
+        if profile is None:
+            return None
+        # Up to 0.3.0, cards were saved quoted, and so was why a file couldn't be read.
+        meta, card = profile[0], unquoted(profile[1])
+        return None if card.startswith("__PROFILE_SKIP__") else (meta, card)
 
     async def save_dataset_profile(self, dataset_path: str, hash_hex: str, content: str) -> None:
         """Persist a completed profile card for the dataset at *dataset_path*.

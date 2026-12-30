@@ -15,7 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Windows support, **without a sandbox**: the agent's code runs as you, through Git Bash. Use WSL2 to run it in the sandbox ([details](libs/open-data-sci/docs/getting-started.md#windows)).
 - Claude Opus 5.6 and Sonnet 5.6 on Anthropic and AWS Bedrock. `/config` and the startup wizard offer them, Opus 5.5 and Sonnet 5.5 along with the defaults. Opus 5.6 requires 30-day data retention: under zero data retention, use `claude-opus-5-5`.
 - Copy and paste work in terminals that ignore the terminal's way of copying (GNOME's, built on VTE): copying also goes through the desktop's clipboard tool (`wl-copy`, `xclip` or `pbcopy`) and says "Copied", and Ctrl+V pastes from the system clipboard instead of only what was copied in OpenDataSci. When the tool is missing, the setup installs it (`wl-clipboard` on Wayland, `xclip` on X11) along with the rest, as a step you can skip; it never opens the setup by itself.
-- AutoML: the agent may install FLAML, mljar-supervised and statsforecast, the `python-environment` skill documents them with their docs, and the `machine-learning` skill covers when to run a search, running it, validating it without leakage and checking what it found.
+- AutoML: the agent may install FLAML and statsforecast, the `python-environment` skill documents them with their docs, and the `machine-learning` skill covers when to run a search, running it, validating it without leakage and checking what it found.
 - The startup wizard asks for the server URL when you pick an OpenAI-compatible server or Ollama, starting at the server's usual localhost address and refusing anything that isn't an `http(s)://` URL. `/config` → Providers shows the same Server URL under each of the two providers, in place of the separate "Local / self-hosted" section.
 - For an OpenAI-compatible server, the startup wizard also asks for an optional API key (`llm_server_api_key`, `OPENDATASCI_LLM_SERVER_API_KEY`), then offers the models the server lists at `/v1/models`. When the server can't list them, the wizard and `/config` say why (nothing answers at the URL, the API key was refused, …) and take a typed name. `/config` offers the same list.
 - Inboxes (`opendatasci.inboxes`): `BaseInbox[T]`, where messages for one reader wait until read, `MemoryInbox` and `DesktopInbox` (one file per message, deleted when read). Background task managers take an `updates_inbox`, and `ToolOutputQueue` an inbox; on the desktop both are kept in the session's temp folder (`inbox/task_updates/`, `inbox/tool_outputs/<agent_id>/`), so they outlive the agent and the process.
@@ -23,7 +23,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Managed `uv` Python environment for desktop runs, built on first launch with the core data science stack and optional deep-learning frameworks (`desktop.deep_learning` config, off by default).
 - `desktop.gpu_access` (`OPENDATASCI_GPU_ACCESS`, `/config` → Sandbox → GPU access), on by default: whether sandboxed code can use the machine's GPU or NPU, on Linux and macOS.
 - The agent may install [Falcata](https://mechafauna.ai/blog/falcata-1.3.0) (gradient boosting on NVIDIA GPUs, Linux x86_64), and the `python-environment` skill documents it.
-- `install_from_pypi` tool to add packages from a trusted allowlist, and a `python-environment` skill (desktop only) describing the environment.
+- `install_from_pypi` tool to add packages: over 100 trusted ones at once, and any other once you approve it. The preinstalled libraries keep their versions. Also a `python-environment` skill (desktop only) describing the environment.
 - `view_image` tool: on the desktop, the agent looks at image files, such as the charts it makes.
 - `read_file`, `edit_file` and `write_file` tools, which refuse to overwrite changes the agent hasn't read.
 - Agents in the same workspace can find and message each other with `list_agents` and `message_agent`, and workers can too.
@@ -161,6 +161,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The agent is told that its other commands may not reach a server it started for you, so it no longer takes it for down.
 - One skill that can't be read (not UTF-8, or an unknown `app-modes`) no longer hides every other skill: it is left out, with a warning in the log.
 - An MCP server in YAML or the SDK accepts `type`, as in `mcp.json`, for `transport`, and refuses a setting it doesn't know: `type: sse` was ignored and the server failed to connect.
+- `profile_dataset` returns and saves its card as Markdown, not as one quoted line, and says plainly why a file can't be read. Cards saved before are read correctly too.
 - `/config` refuses a custom skills folder that doesn't exist.
 - Adding an MCP server with a header by hand in `/config` no longer crashes.
 - An agent that can't start closes what it opened, so the error is no longer buried under an unrelated traceback.

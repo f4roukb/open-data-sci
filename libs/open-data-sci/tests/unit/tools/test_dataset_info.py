@@ -238,7 +238,7 @@ class TestProfileDatasetTool:
             )
         )
         sandbox.execute_python.return_value = SandboxExecResult(
-            success=True, output="# New Profile"
+            success=True, output=repr("# New Profile\n\nIt's new")
         )
         with __import__("unittest.mock", fromlist=["patch"]).patch(
             "opendatasci.tools.dataset_info.build_profile_code", return_value="profile_code"
@@ -253,7 +253,7 @@ class TestProfileDatasetTool:
             )
         assert "# New Profile" in result
         context.save_dataset_profile.assert_called_once_with(
-            "/ws/data.csv", "hash123", "# New Profile"
+            "/ws/data.csv", "hash123", "# New Profile\n\nIt's new"
         )
 
     @pytest.mark.asyncio
@@ -303,7 +303,7 @@ class TestProfileDatasetTool:
         sandbox = _make_sandbox()
         context.get_profile_info = AsyncMock(return_value=(MagicMock(), "h", None))
         sandbox.execute_python.return_value = SandboxExecResult(
-            success=True, output="__PROFILE_SKIP__Cannot load file (UnsupportedFormat)"
+            success=True, output=repr("__PROFILE_SKIP__Cannot load file (UnsupportedFormat)")
         )
         with __import__("unittest.mock", fromlist=["patch"]).patch(
             "opendatasci.tools.dataset_info.build_profile_code", return_value="code"
@@ -316,7 +316,7 @@ class TestProfileDatasetTool:
                     "communication": "Let me profile the dataset.",
                 }
             )
-        assert "Cannot load file" in result
+        assert result == "Cannot load file (UnsupportedFormat)"
         context.save_dataset_profile.assert_not_called()
 
     @pytest.mark.asyncio

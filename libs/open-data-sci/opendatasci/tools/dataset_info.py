@@ -12,6 +12,7 @@ from typing import Any, ClassVar, override
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel
 
+from opendatasci._utils.text_utils import unquoted
 from opendatasci.context.base import BaseContextStore
 from opendatasci.sandbox.base import BaseStatelessSandbox
 from opendatasci.tools.base import OpenDataSciBaseTool
@@ -358,7 +359,7 @@ Args:
             if exec_result.output is None:
                 return "Profiling produced no output — the dataset may be empty."
 
-            content = str(exec_result.output)
+            content = unquoted(str(exec_result.output))
             if content.startswith("__PROFILE_SKIP__"):
                 return content[len("__PROFILE_SKIP__") :]
 

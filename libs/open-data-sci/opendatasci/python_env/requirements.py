@@ -130,6 +130,7 @@ _ON_DEMAND_PACKAGES: tuple[str, ...] = (
     "ortools",
     "pulp",
     "pyomo",
+    "highspy",
     "simpy",
     # Finance, networks and the sciences.
     "quantlib",
@@ -141,7 +142,6 @@ _ON_DEMAND_PACKAGES: tuple[str, ...] = (
     "astropy",
     # AutoML: searches over models and their settings (see the machine-learning skill).
     "flaml",
-    "mljar-supervised",
     "statsforecast",
     # Database and cloud clients. On the desktop, query_database runs the SQLAlchemy
     # ones outside the sandbox; sandboxed code can't reach database servers.
@@ -159,7 +159,6 @@ _ON_DEMAND_PACKAGES: tuple[str, ...] = (
     "boto3",
     "botocore",
     "s3fs",
-    "gcsfs",
     "sagemaker",
 )
 
