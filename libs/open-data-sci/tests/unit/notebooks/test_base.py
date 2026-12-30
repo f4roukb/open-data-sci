@@ -1,5 +1,6 @@
 """Unit tests for opendatasci.notebooks.base."""
 
+import nbformat
 import pytest
 from nbformat import NotebookNode
 
@@ -13,6 +14,7 @@ class AlwaysChanged(BaseNotebookManager):
     def __init__(self) -> None:
         super().__init__()
         self.saves = 0
+        self.last: NotebookNode | None = None
 
     async def list_notebooks(self) -> list[str]:
         return []
@@ -24,6 +26,7 @@ class AlwaysChanged(BaseNotebookManager):
         self, name: str, notebook: NotebookNode, *, expected_version: str | None
     ) -> None:
         self.saves += 1
+        self.last = notebook
         raise NotebookChangedError(name)
 
     async def _new_kernel(self, name: str) -> BaseStatefulSandbox:
@@ -48,3 +51,13 @@ async def test_a_notebook_that_keeps_changing_is_given_up_on() -> None:
     with pytest.raises(NotebookChangedError, match="kept changing"):
         await manager.edit_cell("a", "1")
     assert manager.saves == 5
+
+
+async def test_a_new_notebook_says_what_runs_it() -> None:
+    manager = AlwaysChanged()
+    with pytest.raises(NotebookChangedError):
+        await manager.edit_cell("a", "1")
+    assert manager.last is not None
+    assert manager.last.metadata.kernelspec.name == "python3"
+    assert manager.last.metadata.language_info.name == "python"
+    nbformat.validate(manager.last)

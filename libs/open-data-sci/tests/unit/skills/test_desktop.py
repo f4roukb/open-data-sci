@@ -1,5 +1,6 @@
 """Unit tests for opendatasci.skills (Agent Skills format, DesktopSkillStore)."""
 
+import os
 import re
 from pathlib import Path
 
@@ -45,10 +46,29 @@ _BUILTIN_REFERENCES: dict[str, set[str]] = {
     "paperswithcode-co": {"papers_and_code", "sota_leaderboards"},
     "finance-yahoo-com": {"yfinance_basics"},
     "python-environment": {
-        "environment_workflow", "mlflow", "automl", "cloud_services_aws", "data_science_core",
-        "data_visualisation", "database_connectivity", "deep_learning", "explainability",
-        "finance", "graphs_networks", "machine_learning", "time_series_forecasting",
-    },
+"apps_dashboards",
+"automl",
+"cloud_services_aws",
+"data_science_core",
+"data_visualisation",
+"database_connectivity",
+"deep_learning",
+"documents_reports",
+"environment_workflow",
+"explainability",
+"finance",
+"geospatial",
+"graphs_networks",
+"huggingface",
+"images_audio",
+"machine_learning",
+"mlflow",
+"natural_language",
+"optimisation_simulation",
+"science",
+"statistics",
+"time_series_forecasting",
+},
 }  # fmt: skip
 
 # Agent Skills specification (https://agentskills.io/specification).
@@ -235,7 +255,9 @@ async def test_builtin_skills_available_in_each_mode() -> None:
 
 def test_every_skill_mentioned_by_another_exists() -> None:
     # "the `x` skill", "`x`/`y` skills", "See `x`" and the like.
-    pattern = re.compile(r"((?:`[a-z][a-z0-9-]+`(?:/|, | and ))*`[a-z][a-z0-9-]+`)(?:'s)? skills?\b")
+    pattern = re.compile(
+        r"((?:`[a-z][a-z0-9-]+`(?:/|, | and ))*`[a-z][a-z0-9-]+`)(?:'s)? skills?\b"
+    )
     for path in BUILTIN_SKILLS_DIRECTORY.rglob("*.md"):
         for mention in pattern.findall(path.read_text()):
             for name in re.findall(r"`([a-z0-9-]+)`", mention):
@@ -273,16 +295,25 @@ class TestExperimentTrackingGuidance:
 
 _PYTHON_ENVIRONMENT_REFERENCES = BUILTIN_SKILLS_DIRECTORY / "python-environment" / "references"
 _LIBRARY_REFERENCES = (
+    "apps_dashboards",
     "automl",
     "cloud_services_aws",
     "data_science_core",
     "data_visualisation",
     "database_connectivity",
     "deep_learning",
+    "documents_reports",
     "explainability",
     "finance",
+    "geospatial",
     "graphs_networks",
+    "huggingface",
+    "images_audio",
     "machine_learning",
+    "natural_language",
+    "optimisation_simulation",
+    "science",
+    "statistics",
     "time_series_forecasting",
 )
 
@@ -290,11 +321,8 @@ _LIBRARY_REFERENCES = (
 class TestAutoML:
     """AutoML is part of the machine-learning skill; python-environment lists its libraries."""
 
-    @pytest.mark.parametrize("package", ["flaml", "mljar-supervised", "statsforecast"])
-    def test_its_libraries_are_installable_and_documented(self, package: str) -> None:
-        from opendatasci.python_env.requirements import TRUSTED_PACKAGES
-
-        assert package in TRUSTED_PACKAGES
+    @pytest.mark.parametrize("package", ["flaml", "statsforecast"])
+    def test_its_libraries_are_documented(self, package: str) -> None:
         assert (
             f"- Package: `{package}`" in (_PYTHON_ENVIRONMENT_REFERENCES / "automl.md").read_text()
         )
@@ -348,20 +376,21 @@ class TestPythonEnvironmentSkill:
             assert re.search(r"^- Docs: https://\S+$", entry, flags=re.MULTILINE), name
             assert re.search(r"^- Popular extras: \S", entry, flags=re.MULTILINE), name
 
-    def test_every_trusted_package_has_an_entry(self) -> None:
+    def test_entries_say_which_packages_need_approval(self) -> None:
         from opendatasci.python_env.requirements import TRUSTED_PACKAGES
 
-        documented = {
-            name
+        entries = [
+            entry
             for reference in _LIBRARY_REFERENCES
-            for name in re.findall(
-                r"^- Package: `([a-z0-9-]+)`",
+            for entry in re.findall(
+                r"^- Package: `([a-z0-9-]+)`(.*)$",
                 (_PYTHON_ENVIRONMENT_REFERENCES / f"{reference}.md").read_text(),
                 flags=re.MULTILINE,
             )
-        }
-        assert sorted(TRUSTED_PACKAGES - documented) == []
-        assert sorted(documented - TRUSTED_PACKAGES) == []  # documented means installable
+        ]
+        assert sorted(TRUSTED_PACKAGES - {name for name, _ in entries}) == []
+        for name, rest in entries:
+            assert ("needs approval" in rest) == (name not in TRUSTED_PACKAGES), name
 
     def test_frontmatter_conforms(self) -> None:
         meta, body = split_frontmatter(
@@ -395,3 +424,34 @@ class TestBuiltinSpecConformance:
         assert pointers == expected
         for pointer in pointers:
             assert await DesktopSkillStore().load_file(name, pointer) is not None
+
+
+@pytest.mark.parametrize(
+    "contents",
+    [
+        "---\nname: bad\ndescription: résumé\n---\nx".encode("latin-1"),
+        b"---\nname: bad\ndescription: x\nmetadata:\n  app-modes: laptop\n---\nx",
+    ],
+    ids=["not UTF-8", "unknown mode"],
+)
+async def test_a_skill_that_cannot_be_read_leaves_the_others(
+    contents: bytes, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    _write_skill(tmp_path, "good")
+    (tmp_path / "bad").mkdir()
+    (tmp_path / "bad" / "SKILL.md").write_bytes(contents)
+    store = DesktopSkillStore([tmp_path])
+    assert list(await store.list_skills()) == ["good"]
+    assert await store.load("bad") is None
+    assert "Skill 'bad' left out" in caplog.text
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root reads any file")
+async def test_a_skill_file_without_read_permission_is_left_out(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    _write_skill(tmp_path, "good")
+    _write_skill(tmp_path, "locked")
+    (tmp_path / "locked" / "SKILL.md").chmod(0)
+    assert list(await DesktopSkillStore([tmp_path]).list_skills()) == ["good"]
+    assert "Skill 'locked' left out" in caplog.text

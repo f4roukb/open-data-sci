@@ -117,5 +117,9 @@ class UIAdapter(Protocol):
     def refresh_tips(self) -> None:
         """Re-render the footer tips bar (call after opendatasci._tui.tips.set_enabled)."""
 
+    def show_notice(self, text: str, *, warning: bool = False) -> None:
+        """Show *text* briefly, in a corner."""
+        ...
+
     def stop_agent(self) -> None:
         """Cancel the running agent worker. No-op if nothing is running."""

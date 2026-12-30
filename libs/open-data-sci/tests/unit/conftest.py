@@ -8,7 +8,7 @@ module — to allow the rest of the package to be imported and tested normally.
 """
 
 import sys
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 
@@ -28,6 +28,7 @@ def _make_sandbox_runtime_stub() -> ModuleType:
 
     mod.SandboxRuntimeConfig = config_cls  # type: ignore[attr-defined]
     mod.SandboxManager = manager_cls  # type: ignore[attr-defined]
+    mod.manager = SimpleNamespace(_manager_context=None)  # type: ignore[attr-defined]
     return mod
 
 

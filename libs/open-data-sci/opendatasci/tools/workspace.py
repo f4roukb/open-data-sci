@@ -4,7 +4,7 @@ import asyncio
 from pathlib import Path
 from typing import Any, ClassVar, override
 
-from langchain_core.tools import BaseTool
+from langchain_core.tools import BaseTool, ToolException
 from pydantic import BaseModel
 
 from opendatasci.tools.base import OpenDataSciBaseTool
@@ -74,7 +74,7 @@ def _list_files(path: Path) -> str:
                 lines.append(f"  {entry}  ({size_str})")
         return "\n".join(lines)
     except Exception as exc:
-        return f"Error listing workspace files: {type(exc).__name__}: {exc}"
+        raise ToolException(f"Error listing workspace files: {type(exc).__name__}: {exc}") from exc
 
 
 def create_workspace_tools(workspace_path: Path | None) -> list[BaseTool]:

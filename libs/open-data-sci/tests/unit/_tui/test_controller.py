@@ -1189,6 +1189,7 @@ class TestRunAgent:
         self, loaded_controller: CLIController, mock_service: MagicMock, mock_ui: MagicMock
     ) -> None:
         """Worker block turns green (set_done) when task tool_result arrives."""
+        loaded_controller._show_tool_calls = True
         wb = mock_ui.add_task_block.return_value
         events = [
             ToolCallEvent(tool="task", tool_call_id="sw1", task_summaries=["Task A", "Task B"]),
@@ -1204,6 +1205,7 @@ class TestRunAgent:
         self, loaded_controller: CLIController, mock_service: MagicMock, mock_ui: MagicMock
     ) -> None:
         """Each task_done event calls mark_task_done on the worker block."""
+        loaded_controller._show_tool_calls = True
         wb = mock_ui.add_task_block.return_value
         events = [
             ToolCallEvent(tool="task", tool_call_id="sw1", task_summaries=["Task A", "Task B"]),
@@ -1225,6 +1227,7 @@ class TestRunAgent:
         Without the fix, the tool_result handler reset _task_block to None, causing
         subsequent task_done events to be silently dropped — leaving the block blue.
         """
+        loaded_controller._show_tool_calls = True
         wb = mock_ui.add_task_block.return_value
         # Simulate: Tool A and task called in parallel.
         # Tool A's tool_result arrives BEFORE the task_done events (Tool A was faster).
@@ -2612,3 +2615,43 @@ class TestRebuildKeepsWatchers:
         await controller.close()
 
         assert listened == ["first", "second"]
+
+
+async def test_a_failed_change_applies_none_of_the_others(
+    controller: CLIController, mock_ui: MagicMock
+) -> None:
+    """So that discarding the changes after a failure discards them all."""
+    before = _theme.active_name
+    with patch("opendatasci._tui.controller.save_settings_values") as save:
+        error = await controller._apply_config_changes({"theme": "light", "provider": "nope"})
+    assert error is not None
+    assert _theme.active_name == before
+    save.assert_not_called()
+    mock_ui.refresh_theme.assert_not_called()
+
+
+class TestUnavailableMcpServers:
+    def _notices(self, controller: CLIController, ui: MagicMock, down: dict[str, str]) -> list[str]:
+        ui.show_notice.reset_mock()
+        controller._service = MagicMock(unreachable_mcp_servers=down)
+        controller._notify_mcp_changes()
+        return [call.args[0] for call in ui.show_notice.call_args_list]
+
+    def test_the_user_is_told_once_when_one_goes_down_and_once_when_it_is_back(
+        self, controller: CLIController, mock_ui: MagicMock
+    ) -> None:
+        servers = [{"name": "crm", "url": "http://crm"}]
+        controller._cfg = OpenDataSciConfig(desktop={"mcp_servers": servers})
+        down = {"crm": "connection refused"}
+        told = ["MCP server crm isn't available: connection refused"]
+        assert self._notices(controller, mock_ui, down) == told
+        assert self._notices(controller, mock_ui, down) == []
+        assert self._notices(controller, mock_ui, {}) == ["MCP server crm is now available"]
+        assert self._notices(controller, mock_ui, {}) == []
+
+    def test_nothing_is_said_about_one_that_was_removed(
+        self, controller: CLIController, mock_ui: MagicMock
+    ) -> None:
+        controller._cfg = OpenDataSciConfig()
+        self._notices(controller, mock_ui, {"crm": "connection refused"})
+        assert self._notices(controller, mock_ui, {}) == []

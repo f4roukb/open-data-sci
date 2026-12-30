@@ -111,8 +111,28 @@ class TestSaveGlobalMcpServers:
         assert saved["b"]["available_to"] == "all"
         assert load_global_mcp_servers() == servers
 
+    def test_a_server_run_by_a_command_round_trips(self, _global_mcp_path: Path) -> None:
+        server = MCPServerSpec(
+            name="local",
+            transport=MCPTransport.STDIO,
+            command="npx",
+            args=["-y", "x"],
+            env={"KEY": "v"},
+        )
+        save_global_mcp_servers([server])
+        assert json.loads(_global_mcp_path.read_text())["mcpServers"]["local"] == {
+            "type": "stdio",
+            "command": "npx",
+            "args": ["-y", "x"],
+            "env": {"KEY": "v"},
+        }
+        assert load_global_mcp_servers() == [server]
+
     def test_keeps_the_entries_left_out_on_load(self, _global_mcp_path: Path) -> None:
-        left_out = {"typo": {"url": "http://t", "type": "htpp"}, "stdio": {"command": "npx"}}
+        left_out = {
+            "typo": {"url": "http://t", "type": "htpp"},
+            "both": {"url": "u", "command": "npx"},
+        }
         _global_mcp_path.parent.mkdir(parents=True)
         _global_mcp_path.write_text(
             json.dumps({"mcpServers": {**left_out, "old": {"url": "http://old"}}})

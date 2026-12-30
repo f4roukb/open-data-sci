@@ -8,8 +8,10 @@ from rich.markup import escape as escape_markup
 
 from opendatasci._tui.style.theme import active as theme
 
-# Matches @path/to/file  or  @Makefile  or  @.env
-_FILE_REF_RE = re.compile(r"@(\S+?)(?=\s|$)")
+# Matches @path/to/file, @Makefile, @.env  or  @"name with spaces.csv"
+_FILE_REF_RE = re.compile(r'@(?:"([^"\n]+)"|(\S+?)(?=\s|$))')
+# The same while it is typed: maybe empty, or without its closing quote yet.
+_TYPED_REF_RE = re.compile(r'@(?:"([^"\n]*)"?|([^ ]*))')
 
 
 class _FileRef:
@@ -25,7 +27,7 @@ class _FileRef:
 
 def _parse_file_refs(text: str) -> tuple[str, list[_FileRef]]:
     """Return (text_without_refs, list_of_refs)."""
-    refs = [_FileRef(path=m.group(1)) for m in _FILE_REF_RE.finditer(text)]
+    refs = [_FileRef(path=m.group(1) or m.group(2)) for m in _FILE_REF_RE.finditer(text)]
     clean = _FILE_REF_RE.sub("", text).strip()
     return clean, refs
 
@@ -77,10 +79,22 @@ def _find_at_fragment(text: str) -> tuple[str, int] | None:
     at_pos = text.rfind("@")
     if at_pos == -1:
         return None
-    after = text[at_pos + 1 :]
-    space_pos = after.find(" ")
-    fragment = after[:space_pos] if space_pos != -1 else after
-    return fragment, at_pos
+    typed = _TYPED_REF_RE.match(text, at_pos)
+    assert typed is not None  # it starts with the @
+    quoted, plain = typed.groups()
+    return (plain if quoted is None else quoted), at_pos
+
+
+def _complete_ref(text: str, at_pos: int, path: str) -> tuple[str, int]:
+    """*text* with *path* for the @-reference at *at_pos*, and where the cursor goes:
+    after it, or inside the quotes of a folder, to go on typing."""
+    typed = _TYPED_REF_RE.match(text, at_pos)
+    assert typed is not None  # it starts with the @
+    ref = f'@"{path}"' if re.search(r"\s", path) else f"@{path}"
+    cursor = at_pos + len(ref)
+    if ref.endswith('/"'):
+        cursor -= 1
+    return text[:at_pos] + ref + text[typed.end() :], cursor
 
 
 _DIR_CACHE_TTL = 2.0

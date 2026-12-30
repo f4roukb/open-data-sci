@@ -397,3 +397,19 @@ class TestWelcome:
         async with harness.app.run_test() as pilot:
             await pilot.pause()
             assert harness.prompt() == "Almost done"
+
+
+async def test_a_choice_that_cannot_work_is_refused_with_the_reason() -> None:
+    leaf = ConfigLeaf(
+        field="provider",
+        static_options=[ConfigOption("a", "A"), ConfigOption("b", "B")],
+        validate=lambda value: "A needs 'x'. Run: pip install x" if value == "a" else None,
+    )
+    harness = Harness(steps=lambda staged: [("Provider", [leaf]), ("Model", [_MODEL])])
+    async with harness.app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("enter")
+        assert "Provider" in harness.prompt()
+        assert "pip install x" in static_text(harness.screen, "#wizard-error")
+        await pilot.press("down", "enter")
+        assert "Model" in harness.prompt()

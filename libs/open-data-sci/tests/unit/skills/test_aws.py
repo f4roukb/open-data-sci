@@ -38,6 +38,14 @@ def _skill_md(description: str, body: str = "Body.") -> str:
 
 
 class TestSkills:
+    async def test_a_skill_that_cannot_be_read_leaves_the_others(
+        self, store: S3SkillStore, client: Any
+    ) -> None:
+        _put(client, "t1/skills/good/SKILL.md", _skill_md("Good."))
+        _put(client, "t1/skills/bad/SKILL.md", b"\xff\xfe")
+        assert list(await store.list_skills()) == ["good"]
+        assert await store.load("bad") is None
+
     async def test_load_parses_frontmatter_and_uses_folder_name(
         self, store: S3SkillStore, client: Any
     ) -> None:

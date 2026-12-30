@@ -9,7 +9,7 @@ go back to the wizard or quit, never to skip; the clipboard tool may be skipped.
 import asyncio
 import contextlib
 import subprocess
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from pathlib import Path
 from typing import Sequence
 from unittest.mock import patch
@@ -57,7 +57,13 @@ class FakePythonEnv(BasePythonEnv):
         if self.fail:
             raise PythonEnvSetupError("Failed to install packages:\nno network")
 
-    async def install(self, requirements: Sequence[str]) -> str:
+    def untrusted_requirements(self, requirements: Sequence[str]) -> list[str]:
+        return []
+
+    async def resolve(self, requirements: Sequence[str]) -> dict[str, str]:
+        return {}
+
+    async def install(self, requirements: Sequence[str], *, approved: Collection[str] = ()) -> str:
         return ""
 
 

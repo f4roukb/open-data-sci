@@ -121,7 +121,7 @@ OpenDataSci runs both on your desktop and in the AWS cloud. Every stateful depen
 
 ## Built-in ML library surface
 
-No setup friction. On the desktop, the agent's code runs in a managed Python environment, created on first launch, that the agent can extend from an allowlist of trusted packages.
+No setup friction. On the desktop, the agent's code runs in a managed Python environment, created on first launch, that the agent can extend: everyday packages at once, any other once you approve it.
 
 | | Libraries |
 |--|--|

@@ -5,7 +5,10 @@ Skipped when the sandbox can't run here, including when the unit suite's stub of
 """
 
 import asyncio
+import contextlib
 import http.server
+import os
+import signal
 import socket
 import sys
 import threading
@@ -172,10 +175,47 @@ async def test_sessions_cannot_read_each_others_temp_folder(tmp_path: Path) -> N
     assert not write_own.success
     assert own.read_text() == "own"
     assert scratch.success, scratch.stdout
-    # In the system temp folder every session's folder is seen, but only its own is open.
-    assert listed[0].stdout.split() == ["sandboxes", "tool_results"]
+    # Every session's folder is seen, but only its own is open.
+    assert listed[0].stdout.split() == ["tool_results"]
     assert not listed[1].stdout.split()
     assert not any(result.success for result in [*reads, *commands])
+
+
+async def test_commands_can_write_to_tmp_but_not_to_opendatascis_folder(tmp_path: Path) -> None:
+    from opendatasci._utils.fs_utils import opendatasci_temp_dir, session_temp_dir
+
+    session = session_temp_dir(f"{tmp_path.name}-own")
+    saved = session / "state" / "conversation.json"
+    saved.parent.mkdir()
+    saved.write_text("true")
+    ours, name = opendatasci_temp_dir(), tmp_path.name
+    script = Path("/tmp") / f"{name}-script.py"
+    async with DesktopSandboxFactory(operating_system=OpenDataSciConfig().operating_system).create(
+        workspace=str(tmp_path), session_temp_dir=session
+    ) as sandbox:
+        try:
+            wrote = await sandbox.execute_command(
+                f"echo 'print(6 * 7)' > {script} && python3 {script}"
+            )
+            assert script.read_text() == "print(6 * 7)\n"  # the user can open it too
+        finally:
+            script.unlink(missing_ok=True)
+        denied = [
+            await sandbox.execute_command(command)
+            for command in (
+                f"echo false > {saved}",
+                f"rm -rf {session}",
+                f"mkdir {session}/inbox",
+                f"mkdir {ours}/sessions/{name}-made-up",
+                f"mv {ours} {ours}-moved",
+                f"mv {ours}/sessions {ours}/moved",
+            )
+        ]
+    assert wrote.success and "42" in wrote.stdout
+    assert not any(result.success for result in denied)
+    assert saved.read_text() == "true"
+    assert [path.name for path in session.iterdir()] == ["state"]
+    assert not (ours / "sessions" / f"{name}-made-up").exists()
 
 
 async def test_commands_run_python_from_its_environment(tmp_path: Path) -> None:
@@ -352,3 +392,65 @@ def _get_when_up(url: str, attempts: int = 50) -> str:
 
             time.sleep(0.2)
     raise AssertionError(f"{url} never answered")
+
+
+async def test_shell_commands_get_a_temp_folder_that_exists(tmp_path: Path) -> None:
+    async with DesktopSandboxFactory(operating_system=OpenDataSciConfig().operating_system).create(
+        workspace=str(tmp_path)
+    ) as sandbox:
+        result = await sandbox.execute_command('mktemp && echo x > "$TMPDIR/file"')
+    assert result.success, result.error
+
+
+_USE_A_SANDBOX = """
+import asyncio, signal, sys
+from pathlib import Path
+from opendatasci.configs import OpenDataSciConfig
+from opendatasci.sandbox.desktop import DesktopSandboxFactory
+
+async def main():
+    factory = DesktopSandboxFactory(operating_system=OpenDataSciConfig().operating_system)
+    async with factory.create(workspace=sys.argv[1]) as sandbox:
+        assert (await sandbox.execute_command("true")).success
+        me = Path("/proc/self/task")
+        children = [t.joinpath("children").read_text() for t in me.iterdir()]
+        print(*" ".join(children).split(), flush=True)
+        if sys.argv[2] == "wait":
+            await sandbox.execute_command("echo $$ > started; sleep 61.7")
+
+# Python's default, which a test run started in a shell's background doesn't have.
+signal.signal(signal.SIGINT, signal.default_int_handler)
+asyncio.run(main())
+"""
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="only Linux has bridge processes")
+@pytest.mark.parametrize(
+    "stop", [None, signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGKILL]
+)
+async def test_a_script_leaves_no_process_behind_and_can_be_stopped(
+    tmp_path: Path, stop: signal.Signals | None
+) -> None:
+    script = await asyncio.create_subprocess_exec(
+        sys.executable, "-c", _USE_A_SANDBOX, str(tmp_path), "wait" if stop else "exit",
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+    )  # fmt: skip
+    assert script.stdout is not None
+    children = (await script.stdout.readline()).split()
+    assert len(children) >= 2  # the two bridge processes
+    if stop is not None:
+        while not (tmp_path / "started").exists():  # its command runs
+            await asyncio.sleep(0.05)
+        script.send_signal(stop)
+    returncode = await asyncio.wait_for(script.wait(), timeout=20)
+    assert (returncode == 0) is (stop is None)
+    await asyncio.sleep(0.5)
+    if stop is not signal.SIGKILL:  # which leaves no chance to stop them
+        assert [pid for pid in children if Path(f"/proc/{pid.decode()}").exists()] == []
+    else:
+        for pid in children:
+            os.kill(int(pid), signal.SIGTERM)
+    for cmdline in Path("/proc").glob("[0-9]*/cmdline"):
+        with contextlib.suppress(OSError):  # it ended meanwhile
+            command = cmdline.read_bytes()
+            assert not (str(tmp_path).encode() in command and b"sleep 61.7" in command)

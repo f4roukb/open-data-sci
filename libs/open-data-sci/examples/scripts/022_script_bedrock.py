@@ -20,12 +20,11 @@ OpenDataSci, and writes reports to ./reports/.
 """
 
 import asyncio
+import csv
 import logging
-from datetime import datetime
+import random
+from datetime import datetime, timedelta
 from pathlib import Path
-
-import numpy as np
-import pandas as pd
 
 from opendatasci import Invocation, OpenDataSciConfig, create_desktop_agent
 
@@ -42,20 +41,23 @@ log = logging.getLogger(__name__)
 # ── Synthetic data ─────────────────────────────────────────────────────────────
 
 
-def _write_sales_csv(path: Path, month: str, rng: np.random.Generator) -> None:
+def _write_sales_csv(path: Path, month: int, rng: random.Random) -> None:
     """Write a plausible monthly sales CSV to *path*."""
-    n = int(rng.integers(300, 600))
-    df = pd.DataFrame(
-        {
-            "date": pd.date_range(f"2025-{month}-01", periods=n, freq="h").strftime("%Y-%m-%d"),
-            "product": rng.choice(["Widget A", "Widget B", "Gadget Pro", "Service Plan"], n),
-            "region": rng.choice(["EMEA", "APAC", "AMER"], n, p=[0.4, 0.35, 0.25]),
-            "revenue": rng.uniform(50, 5_000, n).round(2),
-            "units": rng.integers(1, 50, n),
-            "returned": rng.choice([0, 1], n, p=[0.9, 0.1]),
-        }
-    )
-    path.write_text(df.to_csv(index=False))
+    start = datetime(2025, month, 1)
+    with path.open("w", newline="", encoding="utf-8") as file:
+        writer = csv.writer(file)
+        writer.writerow(["date", "product", "region", "revenue", "units", "returned"])
+        for hour in range(rng.randint(300, 600)):
+            writer.writerow(
+                [
+                    f"{start + timedelta(hours=hour):%Y-%m-%d}",
+                    rng.choice(["Widget A", "Widget B", "Gadget Pro", "Service Plan"]),
+                    rng.choices(["EMEA", "APAC", "AMER"], weights=[0.4, 0.35, 0.25])[0],
+                    round(rng.uniform(50, 5_000), 2),
+                    rng.randint(1, 50),
+                    int(rng.random() < 0.1),
+                ]
+            )
 
 
 # ── Analysis ───────────────────────────────────────────────────────────────────
@@ -116,9 +118,9 @@ async def main() -> None:
     data_dir.mkdir(exist_ok=True)
     output_dir.mkdir(exist_ok=True)
 
-    rng = np.random.default_rng(0)
-    for month in ("01", "02", "03"):
-        p = data_dir / f"sales_2025_{month}.csv"
+    rng = random.Random(0)
+    for month in (1, 2, 3):
+        p = data_dir / f"sales_2025_{month:02}.csv"
         if not p.exists():
             _write_sales_csv(p, month, rng)
             log.info("Created %s", p)

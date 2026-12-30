@@ -190,6 +190,35 @@ class TestMainArgparse:
         with pytest.raises(SystemExit, match="deep_learning is desktop.deep_learning"):
             self._run_main(["data.csv", "--config", str(yaml_file)])
 
+    def test_a_missing_config_file_stops_with_one_line(self, tmp_path: Path) -> None:
+        missing = tmp_path / "nope.yaml"
+        with pytest.raises(SystemExit) as stop:
+            self._run_main(["data.csv", "--config", str(missing)])
+        assert stop.value.code == (
+            f"Can't read the config file {missing}: No such file or directory"
+        )
+
+    @pytest.mark.parametrize("content", ["a: [", "- a\n", "provider: nope\n"])
+    def test_a_config_file_with_mistakes_stops_with_one_line(
+        self, tmp_path: Path, content: str
+    ) -> None:
+        yaml_file = tmp_path / "cfg.yaml"
+        yaml_file.write_text(content)
+        with pytest.raises(SystemExit, match="Invalid config file") as stop:
+            self._run_main(["data.csv", "--config", str(yaml_file)])
+        assert "\n" not in str(stop.value.code)
+
+    def test_an_unknown_name_in_dotenv_is_named_in_full(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (tmp_path / ".env").write_text("OPENDATASCI_FOO=1\n")
+        monkeypatch.chdir(tmp_path)
+        with patch("opendatasci._tui.app.load_dotenv"), pytest.raises(SystemExit) as stop:
+            self._run_main(["data.csv"])
+        assert stop.value.code == (
+            "Invalid configuration: OPENDATASCI_FOO in .env is not a setting"
+        )
+
     def test_tool_calls_are_hidden_by_default(self) -> None:
         assert self._run_main(["data.csv"]).call_args[1]["show_tool_calls"] is False
 

@@ -10,6 +10,6 @@ Explaining what a model learned, globally and per prediction. The `machine-learn
 
 ### InterpretML
 - When: models that are interpretable by design — Explainable Boosting Machines reach gradient-boosting accuracy with exact per-feature shape functions — plus a dashboard comparing global and local explanations
-- Package: `interpret` (import `interpret`)
+- Package: `interpret` (import `interpret`) — needs approval
 - Docs: https://interpret.ml/docs/
 - Popular extras: none in common use

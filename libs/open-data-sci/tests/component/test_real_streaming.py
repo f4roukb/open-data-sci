@@ -13,10 +13,13 @@ The LLM is the lowest-level boundary mock; everything above is real.
 """
 
 import asyncio
+from unittest.mock import AsyncMock
 
+import pytest
 from langchain_core.messages import AIMessage
 
 from opendatasci.agents.agents import Invocation
+from opendatasci.sandbox.base import SandboxExecResult
 
 
 def _ai_with_tool_call(name: str, args: dict, call_id: str = "call_1") -> AIMessage:
@@ -89,6 +92,34 @@ class TestToolCallCycle:
         tool_result = next(e for e in events if e.type == "tool_result")
         assert "sales.csv" in tool_result.content
         assert tool_result.is_error is False
+
+    @pytest.mark.parametrize(
+        ("name", "args", "is_error", "content"),
+        [
+            ("execute", {"command": "exit 3"}, True, "Command failed (exit 3)"),
+            ("execute", {"command": "true"}, False, "Command succeeded"),
+            ("read_file", {"path": "missing.txt"}, True, "missing.txt"),
+            # A refusal isn't a failure.
+            ("write_file", {"path": "sales.csv", "content": ""}, False, "Read 'sales.csv'"),
+        ],
+    )
+    async def test_a_result_says_whether_the_tool_failed(
+        self, loaded_scripted_service, mock_sandbox, name, args, is_error, content
+    ):
+        code = 3 if args.get("command") == "exit 3" else 0
+        mock_sandbox.execute_command = AsyncMock(
+            return_value=SandboxExecResult(
+                success=code == 0, error=f"Command failed (exit {code})" if code else None
+            )
+        )
+        call = _ai_with_tool_call(name, {**args, "summary": "Trying"})
+        svc = await loaded_scripted_service([call, AIMessage(content="Done.")])
+        events = [e async for e in svc.astream(Invocation.from_text("go"))]
+        await asyncio.sleep(0)
+        [result] = [e for e in events if e.type == "tool_result"]
+        assert content in result.content
+        assert result.is_error is is_error
+        assert events[-1].type != "error"  # the turn goes on
 
 
 class TestStreamingErrorPath:

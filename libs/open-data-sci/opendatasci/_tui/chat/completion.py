@@ -9,6 +9,7 @@ import logging
 from opendatasci._tui.adapter import UIAdapter
 from opendatasci._tui.chat.commands import SLASH_COMMAND_DESCRIPTIONS, SLASH_COMMANDS
 from opendatasci._tui.chat.file_refs import (
+    _complete_ref,
     _discover_files,
     _find_at_fragment,
     _find_slash_fragment,
@@ -132,11 +133,7 @@ class CompletionState:
             ui.show_completion(self._displays, self._idx)
             return True
 
-        after = current_value[self._at_pos + 1 :]
-        space_pos = after.find(" ")
-        rest = after[space_pos:] if space_pos != -1 else ""
-        new_value = current_value[: self._at_pos + 1] + match + rest
-        cursor = self._at_pos + 1 + len(match)
+        new_value, cursor = _complete_ref(current_value, self._at_pos, match)
         self._completing = True
         ui.set_input_value(new_value, cursor)
 

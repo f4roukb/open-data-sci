@@ -330,6 +330,11 @@ Your own background workers are agents too: `task` reports each one's agent ID, 
 """
 
 
+UNREACHABLE_MCP_SERVERS_PROMPT = """
+The user has configured these MCP servers, but they can't be reached right now, so their tools are missing: {servers}. If a request needs one of them, say that it is unavailable, not that it doesn't exist.
+""".strip()
+
+
 WORKER_MESSAGING_PROMPT = """
 # Other Agents
 

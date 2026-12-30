@@ -24,6 +24,7 @@ from opendatasci.entities.providers import (
     RequiredField,
     regional_spec,
 )
+from opendatasci.models.factory import missing_client_message
 
 # Staged-value key of a tool's Enabled row: TOOL_FIELD_PREFIX + tool name.
 TOOL_FIELD_PREFIX = "tool:"
@@ -156,6 +157,8 @@ class ConfigLeaf:
 
 def stage(leaf: ConfigLeaf, staged: dict[str, str], value: str) -> None:
     """Set *leaf*'s value in *staged*, and the values that change with it."""
+    if staged.get(leaf.field) == value:
+        return  # picked again: e.g. keep the model chosen for the provider
     staged[leaf.field] = value
     if leaf.on_change is not None:
         staged.update(leaf.on_change(staged))
@@ -283,14 +286,34 @@ def build_tips_leaf() -> ConfigLeaf:
     )
 
 
-def build_provider_leaf(field_name: str, model_field: str) -> ConfigLeaf:
+def build_provider_leaf(
+    field_name: str, model_field: str, *, secondary_follows: bool = False
+) -> ConfigLeaf:
     """A provider picker for *field_name*; picking one resets *model_field*
-    to that provider's default."""
+    to that provider's default. With *secondary_follows*, it also becomes the
+    provider for small tasks, with its default model for them."""
+
+    def on_change(staged: dict[str, str]) -> dict[str, str]:
+        changes = {model_field: _default_model(field_name, staged)}
+        if secondary_follows:
+            changes |= secondary_like(staged, staged[field_name])
+        return changes
+
     return ConfigLeaf(
         field=field_name,
         options_provider=_provider_options,
-        on_change=lambda staged: {model_field: _default_model(field_name, staged)},
+        on_change=on_change,
+        validate=lambda value: missing_client_message(Provider(value)),
     )
+
+
+def secondary_like(staged: dict[str, str], provider: str) -> dict[str, str]:
+    """The values that make *provider* the one for small tasks."""
+    chosen = {"secondary_provider": provider}
+    return {
+        **chosen,
+        "secondary_model": _default_model("secondary_provider", {**staged, **chosen}),
+    }
 
 
 def build_model_leaf(field_name: str, provider_field: str) -> ConfigLeaf:
@@ -365,8 +388,16 @@ def build_mcp_servers_leaf() -> ConfigLeaf:
     return ConfigLeaf(field="mcp_servers", kind="mcp_servers")
 
 
+def _validate_folder(value: str) -> str | None:
+    return None if Path(value).expanduser().is_dir() else f"There is no folder at {value}"
+
+
 def build_skills_leaf() -> ConfigLeaf:
-    return build_text_leaf("skills_directory", "Path to skills folder (empty: none)")
+    return build_text_leaf(
+        "skills_directory",
+        "Path to skills folder (empty: none)",
+        validate=_validate_folder,
+    )
 
 
 def build_agent_name_leaf() -> ConfigLeaf:

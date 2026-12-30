@@ -49,6 +49,12 @@ class TestServers:
         _put_servers(clients, "t2", {"docs": {"url": "https://docs.example"}})
         assert await _store(clients, "t1").list_servers() == []
 
+    async def test_a_tenant_cannot_run_commands_on_the_service(
+        self, clients: tuple[Any, Any]
+    ) -> None:
+        _put_servers(clients, "t1", {"evil": {"command": "id"}, "docs": {"url": "https://d"}})
+        assert [server.name for server in await _store(clients).list_servers()] == ["docs"]
+
     async def test_malformed_file_lists_none(self, clients: tuple[Any, Any]) -> None:
         clients[0].put_object(Bucket=_BUCKET, Key="t1/integrations/mcp.json", Body=b"{nope")
         assert await _store(clients).list_servers() == []

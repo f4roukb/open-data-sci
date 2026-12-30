@@ -14,6 +14,8 @@ Escape instead leave the whole panel, asking to save first if anything
 changed. Nothing is applied until then.
 """
 
+import shlex
+import sys
 from pathlib import Path
 from typing import Awaitable, Callable
 
@@ -54,6 +56,7 @@ _MCP_WIZARD_MODES = (*_MCP_TEXT_MODES, "mcp_load_select", "mcp_manual_form", "mc
 _MCP_TRANSPORT_LABELS = {
     MCPTransport.HTTP: "HTTP (Streamable, recommended)",
     MCPTransport.SSE: "SSE (Server-Sent Events, legacy)",
+    MCPTransport.STDIO: "Command (runs on this computer, outside the sandbox)",
 }
 
 
@@ -270,7 +273,7 @@ class _McpSelectOptionList(_ConfigOptionList):
 
 
 class _MCPTransportField(Static, can_focus=True):
-    """Focusable, non-Input row that cycles HTTP/SSE with Enter.
+    """Focusable, non-Input row that cycles the transports with Enter.
 
     Lives inside the "Add manually" form alongside plain ``Input`` fields —
     Up/Down/Left/Escape mirror ``_ConfigTextInput`` so the whole form
@@ -472,7 +475,7 @@ class ConfigScreen(ModalScreen[None]):
         # Fields staged live from the manual-add form (name, url, transport,
         # headers all shown at once) before the final connectivity check.
         self._mcp_pending_name: str | None = None
-        self._mcp_pending_url: str | None = None
+        self._mcp_pending_address: str | None = None
         self._mcp_pending_transport: MCPTransport = MCPTransport.HTTP
         # Header rows in the manual-add form: a list of [name, value] pairs,
         # always ending in one blank row for the user to fill in next (see
@@ -553,8 +556,8 @@ class ConfigScreen(ModalScreen[None]):
         # widgets have finished being removed raises Textual's DuplicateIds.
         await self.query_one("#config-body", Vertical).remove_children()
 
-    async def _render_level(self) -> None:
-        self._error = ""
+    async def _render_level(self, error: str = "") -> None:
+        self._error = error
         self._mode = "browse"
         node = self._path[-1]
         self._breadcrumb_text()
@@ -628,7 +631,7 @@ class ConfigScreen(ModalScreen[None]):
         body = self.query_one("#config-body", Vertical)
         options = [
             Option(
-                f"{escape(server.name)} — {escape(server.url)} "
+                f"{escape(server.name)} — {escape(server.address)} "
                 f"[dim]({server.transport.value}){_audience(server)}{_modes_off(server)}[/dim]",
                 id=f"server:{idx}",
             )
@@ -674,7 +677,7 @@ class ConfigScreen(ModalScreen[None]):
         The header rows are dynamic (one per staged name/value pair, plus a
         trailing blank one), so this can't be a fixed tuple.
         """
-        ids = ["mcp-form-name", "mcp-form-url", "mcp-form-transport"]
+        ids = ["mcp-form-name", "mcp-form-address", "mcp-form-transport"]
         for i in range(len(self._mcp_pending_headers)):
             ids.append(f"mcp-form-header-name-{i}")
             ids.append(f"mcp-form-header-value-{i}")
@@ -699,35 +702,42 @@ class ConfigScreen(ModalScreen[None]):
                 id="mcp-form-name",
             )
         )
-        body.mount(Static("Server URL", classes="mcp-form-label"))
+        runs_command = self._mcp_pending_transport is MCPTransport.STDIO
+        body.mount(Static("Command" if runs_command else "Server URL", classes="mcp-form-label"))
         body.mount(
             _ConfigTextInput(
-                value=self._mcp_pending_url or "",
-                placeholder="https://…",
-                id="mcp-form-url",
+                value=self._mcp_pending_address or "",
+                placeholder="npx -y some-mcp-server" if runs_command else "https://…",
+                id="mcp-form-address",
             )
         )
         body.mount(Static("Transport", classes="mcp-form-label"))
         body.mount(_MCPTransportField(self._mcp_pending_transport, id="mcp-form-transport"))
-        body.mount(Static("Headers (optional)", classes="mcp-form-label"))
-        for i, (name, value) in enumerate(self._mcp_pending_headers):
-            body.mount(
-                Horizontal(
-                    _ConfigTextInput(
-                        value=name, placeholder="Header name", id=f"mcp-form-header-name-{i}"
-                    ),
-                    _ConfigTextInput(
-                        value=value, placeholder="Value", id=f"mcp-form-header-value-{i}"
-                    ),
-                    classes="mcp-header-row",
-                )
-            )
+        pairs_label = "Environment variables" if runs_command else "Headers"
+        body.mount(Static(f"{pairs_label} (optional)", classes="mcp-form-label"))
+        for i in range(len(self._mcp_pending_headers)):
+            # Awaited so that its inputs are there to be focused.
+            await body.mount(self._mcp_header_row(i))
         action_label = "Checking connection…" if self._mcp_checking else "Add MCP server"
         body.mount(_MCPFormAction(action_label, id="mcp-form-action"))
         # Re-rendering to reflect a "checking..." state must keep focus where
         # the user left it (e.g. on the Add button) rather than yanking it
         # back to the name field every time.
         self.query_one(f"#{refocus_id or 'mcp-form-name'}").focus()
+
+    def _mcp_header_row(self, i: int) -> Horizontal:
+        """The form's inputs for the *i*-th header, or environment variable."""
+        runs_command = self._mcp_pending_transport is MCPTransport.STDIO
+        name, value = self._mcp_pending_headers[i]
+        return Horizontal(
+            _ConfigTextInput(
+                value=name,
+                placeholder=f"{'Variable' if runs_command else 'Header'} name",
+                id=f"mcp-form-header-name-{i}",
+            ),
+            _ConfigTextInput(value=value, placeholder="Value", id=f"mcp-form-header-value-{i}"),
+            classes="mcp-header-row",
+        )
 
     def _move_form_focus(self, delta: int) -> None:
         if self._mode != "mcp_manual_form":
@@ -749,7 +759,9 @@ class ConfigScreen(ModalScreen[None]):
         for idx, server in enumerate(self._mcp_candidates):
             marker = "[x]" if idx in self._mcp_selected else "[ ]"
             options.append(
-                Option(f"{marker} {escape(server.name)} — {escape(server.url)}", id=f"cand:{idx}")
+                Option(
+                    f"{marker} {escape(server.name)} — {escape(server.address)}", id=f"cand:{idx}"
+                )
             )
         options.append(
             Option(f"✔ Add selected ({len(self._mcp_selected)})", id="confirm_selection")
@@ -761,7 +773,7 @@ class ConfigScreen(ModalScreen[None]):
 
     def _upsert_mcp_server(self, server: MCPServerSpec) -> None:
         for idx, existing in enumerate(self._mcp_servers):
-            if existing.url == server.url:
+            if existing.identity == server.identity:
                 self._mcp_servers[idx] = server
                 return
         self._mcp_servers.append(server)
@@ -773,7 +785,7 @@ class ConfigScreen(ModalScreen[None]):
         self._mcp_checking = False
         self._status = ""
         self._mcp_pending_name = None
-        self._mcp_pending_url = None
+        self._mcp_pending_address = None
         self._mcp_pending_transport = MCPTransport.HTTP
         self._mcp_pending_headers = [["", ""]]
 
@@ -811,9 +823,10 @@ class ConfigScreen(ModalScreen[None]):
         if self._mode != "mcp_manual_form" or self._mcp_checking:
             return
         name = (self._mcp_pending_name or "").strip()
-        url = (self._mcp_pending_url or "").strip()
-        if not name or not url:
-            self._error = "Server name and URL are required"
+        address = (self._mcp_pending_address or "").strip()
+        runs_command = self._mcp_pending_transport is MCPTransport.STDIO
+        if not name or not address:
+            self._error = f"Server name and {'command' if runs_command else 'URL'} are required"
             await self._render_mcp_manual_form()
             return
         headers: dict[str, str] = {}
@@ -822,27 +835,42 @@ class ConfigScreen(ModalScreen[None]):
             if not header_name and not header_value:
                 continue
             if not header_name or not header_value:
-                self._error = "Each header needs both a name and a value"
+                kind = "variable" if runs_command else "header"
+                self._error = f"Each {kind} needs both a name and a value"
                 await self._render_mcp_manual_form()
                 return
             headers[header_name] = header_value
 
-        server = MCPServerSpec(
-            name=name, url=url, transport=self._mcp_pending_transport, headers=headers
-        )
+        if runs_command:
+            try:
+                # Backslashes are part of a path on Windows, and escapes elsewhere.
+                command, *args = shlex.split(address, posix=sys.platform != "win32")
+            except ValueError as exc:
+                self._error = f"The command can't be read: {exc}"
+                await self._render_mcp_manual_form()
+                return
+            server = MCPServerSpec(
+                name=name, transport=MCPTransport.STDIO, command=command, args=args, env=headers
+            )
+        else:
+            server = MCPServerSpec(
+                name=name, url=address, transport=self._mcp_pending_transport, headers=headers
+            )
         self._error = ""
         self._status = "Checking connection…"
         self._mcp_checking = True
         await self._render_mcp_manual_form()
         try:
             await check_mcp_server(server)
-        except Exception:
+        except Exception as exc:
             if self._mode != "mcp_manual_form" or not self._mcp_checking:
                 return  # user navigated away while the check was in flight
             self._mcp_checking = False
             self._status = ""
+            # What a command printed as it failed is what helps to fix it.
+            reason = f"\n{exc}" if runs_command else ""
             await self.app.push_screen_wait(
-                _MCPTestResultModal(f"Failed to connect to server: {url}")
+                _MCPTestResultModal(escape(f"Failed to connect to server: {address}{reason}"))
             )
             await self._render_mcp_manual_form()
             return
@@ -852,7 +880,7 @@ class ConfigScreen(ModalScreen[None]):
         self._mcp_checking = False
         self._status = ""
         await self.app.push_screen_wait(
-            _MCPTestResultModal(f"Successfully connected to server: {url}")
+            _MCPTestResultModal(escape(f"Successfully connected to server: {address}"))
         )
         self._upsert_mcp_server(server)
         self._reset_mcp_transient_state()
@@ -901,10 +929,7 @@ class ConfigScreen(ModalScreen[None]):
                 )
                 error = await self._on_apply(diff, mcp_changes)
                 if error is not None:
-                    self._error = error
-                    self._initial_values = dict(self._staged)
-                    self._initial_mcp_servers = list(self._mcp_servers)
-                    await self._render_level()
+                    await self._render_level(error)
                     return
             # Both Save (on success) and Discard close the whole panel.
             self.dismiss()
@@ -1079,8 +1104,8 @@ class ConfigScreen(ModalScreen[None]):
         field_id = event.input.id or ""
         if field_id == "mcp-form-name":
             self._mcp_pending_name = event.value
-        elif field_id == "mcp-form-url":
-            self._mcp_pending_url = event.value
+        elif field_id == "mcp-form-address":
+            self._mcp_pending_address = event.value
         elif field_id.startswith("mcp-form-header-name-"):
             await self._on_header_field_changed(
                 int(field_id.removeprefix("mcp-form-header-name-")), 0, event.value
@@ -1098,7 +1123,9 @@ class ConfigScreen(ModalScreen[None]):
             field.strip() for field in self._mcp_pending_headers[row]
         ):
             self._mcp_pending_headers.append(["", ""])
-            await self._render_mcp_manual_form()
+            # Only the new row: the user is typing in this one.
+            new_row = self._mcp_header_row(row + 1)
+            await self.query_one("#config-body", Vertical).mount(new_row, before="#mcp-form-action")
 
     # ── Navigation ─────────────────────────────────────────────────────────
 
@@ -1155,6 +1182,7 @@ class ConfigScreen(ModalScreen[None]):
         self._move_form_focus(1)
 
     @on(_McpTransportToggled)
-    def _on_mcp_transport_toggled(self, event: _McpTransportToggled) -> None:
+    async def _on_mcp_transport_toggled(self, event: _McpTransportToggled) -> None:
         event.stop()
         self._mcp_pending_transport = event.transport
+        await self._render_mcp_manual_form()  # its fields depend on the transport
