@@ -16,13 +16,13 @@ Reading data out of documents, and writing results where the user wants them. Ex
 
 ### ReportLab
 - When: laying out a PDF report from scratch, with tables and figures
-- Package: `reportlab` (import `reportlab`)
+- Package: `reportlab` (import `reportlab`) — needs approval
 - Docs: https://docs.reportlab.com/
 - Popular extras: none in common use
 
 ### pdfplumber
 - When: extracting tables and positioned text from a PDF; the first choice for data in PDFs
-- Package: `pdfplumber` (import `pdfplumber`)
+- Package: `pdfplumber` (import `pdfplumber`) — needs approval
 - Docs: https://github.com/jsvine/pdfplumber
 - Popular extras: none
 
@@ -34,7 +34,7 @@ Reading data out of documents, and writing results where the user wants them. Ex
 
 ### PyMuPDF
 - When: fast text extraction from many PDFs, and rendering pages as images, e.g. scans to look at or run OCR on
-- Package: `pymupdf` (import `pymupdf`) — AGPL licence: tell a user who will ship code that uses it
+- Package: `pymupdf` (import `pymupdf`) — needs approval; AGPL licence: tell a user who will ship code that uses it
 - Docs: https://pymupdf.readthedocs.io/en/latest/
 - Popular extras: none
 

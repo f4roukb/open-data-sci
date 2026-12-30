@@ -210,6 +210,9 @@ class TestServerSchema:
 # ---------------------------------------------------------------------------
 
 
+_CALL = {"name": "echo", "args": {}, "id": "1", "type": "tool_call"}
+
+
 class TestMCPToolArun:
     def _tool(self) -> MCPTool:
         return MCPTool(
@@ -241,9 +244,9 @@ class TestMCPToolArun:
         result_obj = MagicMock(content=content, is_error=True, structured_content=None)
         session = _fake_session(call_tool=AsyncMock(return_value=result_obj))
         with _patched_session(session):
-            result = await self._tool()._arun()
-        assert "MCP error" in result
-        assert "bad args" in result
+            result = await self._tool().ainvoke(_CALL)
+        assert result.status == "error"
+        assert result.content == "MCP error from 'echo': bad args"
 
     async def test_connection_failure_returns_error_message(self) -> None:
         @asynccontextmanager
@@ -252,5 +255,6 @@ class TestMCPToolArun:
             yield  # pragma: no cover
 
         with patch("opendatasci.tools.mcp._mcp_session", _boom):
-            result = await self._tool()._arun()
-        assert "Error calling MCP tool" in result
+            result = await self._tool().ainvoke(_CALL)
+        assert result.status == "error"
+        assert "Error calling MCP tool" in result.content

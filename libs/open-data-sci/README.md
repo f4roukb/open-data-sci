@@ -85,7 +85,7 @@ Without the extra it needs, an LLM provider stops with the command that installs
 
 On your own machine, the agent's code runs in a Python environment of its own, created once at `~/.opendatasci/pyenvs/default` with the core data science libraries (pandas, polars, DuckDB, scikit-learn, statsmodels, matplotlib, ...). The first launch sets it up behind a progress bar, so nothing needs installing by hand. The environment lives outside your workspace, so executed code can use it but not alter it. The agent runs it as `python3` in its shell commands, which reach only the domains you allow — GitHub, Hugging Face, arXiv and Yahoo Finance by default; the agent asks you before reaching any other, and you can allow more for good with `sandbox_allowed_domains`. Caches (downloaded models included) are kept in `~/.opendatasci/cache` between sessions, git commits as you, and a server the agent starts for you (Streamlit, Dash, ...) opens at `http://127.0.0.1:<port>`. The credentials you configure aren't passed to the sandbox: tools outside it use them for the agent (`query_database`, and `fetch_url` with `fetch_url_credentials`). Sandboxed code can read files in your workspace, though, including a `.env` you keep there.
 
-The agent can add more with its `install_from_pypi` tool. Over 100 trusted packages (MLflow, LightGBM, spaCy, GeoPandas, Streamlit, PyMC, ...) install when it needs them; for any other, it asks you first, with the exact version and how many critical and high vulnerabilities are known in it. Only plain PyPI requirements are accepted, as prebuilt wheels, with your API keys withheld from the installer, and the preinstalled libraries keep their versions. The **`python-environment`** skill documents the environment and the installable libraries, including MLflow experiment tracking.
+The agent can add more with its `install_from_pypi` tool. A short list of trusted, everyday packages (MLflow, LightGBM, spaCy, GeoPandas, Streamlit, ...) install when it needs them; for any other, it asks you first, with the exact version and how many critical and high vulnerabilities are known in it. Only plain PyPI requirements are accepted, as prebuilt wheels, with your API keys withheld from the installer, and the preinstalled libraries keep their versions. The **`python-environment`** skill documents the environment and the installable libraries, including MLflow experiment tracking.
 
 **Deep learning** (PyTorch, JAX, Flax, Transformers, Sentence-Transformers) is off by default because it adds several gigabytes. The first launch asks whether to include it, or set `OPENDATASCI_DEEP_LEARNING=true` (or `deep_learning: true` under `desktop:` in a config file) before launching. It is required for the **`deep-learning`** skill.
 
@@ -467,18 +467,18 @@ async with create_desktop_agent("data.csv", config=config) as agent:
 
 ## Databases
 
-On the desktop, the agent can query your databases with its `query_database` tool. Give each connection a name and a [SQLAlchemy URL](https://docs.sqlalchemy.org/en/latest/core/engines.html#database-urls), in `~/.opendatasci/secrets/api.yaml` (owner-only), under `desktop:` in a `--config` file, or the `OPENDATASCI_DATABASE_CONNECTIONS` environment variable (JSON):
+On the desktop, the agent can query your PostgreSQL and MySQL databases with its `query_database` tool. Give each connection a name and a URL, in `~/.opendatasci/secrets/api.yaml` (owner-only), under `desktop:` in a `--config` file, or the `OPENDATASCI_DATABASE_CONNECTIONS` environment variable (JSON):
 
 ```yaml
 # ~/.opendatasci/secrets/api.yaml
 database_connections:
-  sales: postgresql+psycopg://analyst:password@db.internal:5432/sales
-  events: bigquery://my-project/events
+  sales: postgresql://analyst:password@db.internal:5432/sales
+  events: mysql://analyst:password@db.internal:3306/events
 ```
 
-Sandboxed commands can't reach databases, so each query runs outside the sandbox, in the agent's Python environment with only that connection's URL, and its result is saved as a Parquet file in the workspace for the agent to analyse. The agent sees connection names, never URLs or passwords. The agent installs SQLAlchemy and the driver it needs (PostgreSQL, MySQL, Snowflake, BigQuery, ClickHouse) on first use.
+Sandboxed commands can't reach databases, so each query runs outside the sandbox, in the agent's Python environment with only that connection's URL, and its result is saved as a Parquet file in the workspace for the agent to analyse. The agent sees connection names, never URLs or passwords. It connects through DuckDB, which downloads its own signed extension for the database on first use. Percent-encode special characters in the password (`@` is `%40`). Other databases aren't supported: export their tables to the workspace.
 
-Only a single reading query is accepted (`SELECT`, `WITH`, `SHOW`, …): scripts, and statements such as `UPDATE` or `DROP`, are refused, and nothing is ever committed. A query can still call a function that changes something, so **connect as a read-only user.** Database files (SQLite, DuckDB) don't need a connection: the agent queries them directly. If you give one anyway, the agent is told where the file is.
+Only a single reading query is accepted (`SELECT`, `WITH`, …): scripts, and statements such as `UPDATE` or `DROP`, are refused. The connection is read-only too, so the server refuses changes made by a function the query calls. Not every side effect counts as a change, so still **connect as a read-only user.** Database files (SQLite, DuckDB) don't need a connection: the agent queries them directly. If you give one anyway, the agent is told where the file is.
 
 ---
 
@@ -560,7 +560,7 @@ Each variable below is also settable as a field on `OpenDataSciConfig` directly 
 | `OPENDATASCI_LLM_SERVER_BASE_URL` | Custom API base URL — used by `ollama` and `openai_compatible_server` providers |
 | `OPENDATASCI_LLM_SERVER_API_KEY` | API key for an `openai_compatible_server` started with one (e.g. vLLM's `--api-key`) |
 | `OPENDATASCI_MCP_SERVERS` | MCP server definitions — see [MCP Servers](#mcp-servers) |
-| `OPENDATASCI_DATABASE_CONNECTIONS` | Databases the agent may query, as JSON `{"name": "sqlalchemy-url"}` — see [Databases](#databases) |
+| `OPENDATASCI_DATABASE_CONNECTIONS` | Databases the agent may query, as JSON `{"name": "url"}` — see [Databases](#databases) |
 | `OPENDATASCI_FETCH_URL_CREDENTIALS` | `Authorization` header `fetch_url` sends to each host, as JSON `{"api.github.com": "Bearer <token>"}` |
 | `OPENDATASCI_DISABLED_TOOLS` | Built-in tools the agent is not given, as a JSON list of names (also `/config` > Tools) — see [Built-in tools](https://github.com/f4roukb/open-data-sci/blob/main/libs/open-data-sci/docs/api/agent.md#built-in-tools) |
 | `OPENDATASCI_ENABLED_TOOLS` | Built-in tools kept on even if a release ships them off, as a JSON list of names |

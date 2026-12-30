@@ -52,6 +52,12 @@ class TestUntrustedRequirements:
             untrusted_requirements([name], trusted_packages(deep_learning=False))
         assert untrusted_requirements([name], trusted_packages(deep_learning=True)) == []
 
+    @pytest.mark.parametrize("name", ["tensorflow", "bertopic"])
+    def test_the_less_common_ones_need_the_option_and_approval(self, name: str) -> None:
+        with pytest.raises(UntrustedRequirementError, match="deep-learning option"):
+            untrusted_requirements([name], trusted_packages(deep_learning=False))
+        assert untrusted_requirements([name], trusted_packages(deep_learning=True)) == [name]
+
     def test_custom_trusted_set_is_injectable(self) -> None:
         assert untrusted_requirements(["foo", "mlflow"], trusted={"foo"}) == ["mlflow"]
 
@@ -70,20 +76,9 @@ class TestCuratedLists:
 
 
 class TestTrustedPackages:
-    @pytest.mark.parametrize(
-        "name",
-        ["boto3", "sagemaker", "sqlalchemy", "psycopg", "snowflake-connector-python", "interpret"],
-    )
-    def test_cloud_database_and_explainability_libraries_are_trusted(self, name: str) -> None:
-        assert name in trusted_packages(deep_learning=False)
-
-    @pytest.mark.parametrize("name", ["flaml", "statsforecast"])
-    def test_automl_libraries_are_trusted(self, name: str) -> None:
-        assert name in trusted_packages(deep_learning=False)
-
-    def test_falcata_is_a_regular_on_demand_package(self) -> None:
-        assert "falcata" in trusted_packages(deep_learning=False)
-        assert "falcata" not in DEEP_LEARNING_PACKAGES
+    @pytest.mark.parametrize("name", ["boto3", "sqlalchemy", "falcata", "flaml", "pymc", "rdkit"])
+    def test_specialist_libraries_need_approval(self, name: str) -> None:
+        assert untrusted_requirements([name]) == [name]
 
     def test_deep_learning_frameworks_need_the_extra(self) -> None:
         assert "torch" in trusted_packages(deep_learning=True)

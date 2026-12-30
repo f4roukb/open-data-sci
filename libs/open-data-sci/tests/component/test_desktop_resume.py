@@ -120,6 +120,20 @@ async def test_a_conversation_paused_on_a_question_is_carried_on_later(
         assert events[-1].content == "profit it is"
 
 
+async def test_a_compacted_conversation_is_listed_by_what_it_started_with(
+    workspace: Path, mock_sandbox: object
+) -> None:
+    answers = [AIMessage(content="one"), AIMessage(content="summary"), AIMessage(content="two")]
+    async with _desktop_agent(workspace, mock_sandbox, answers) as agent:
+        await _events(agent.astream(Invocation.from_text("first?")))
+        await agent.compact_chat_history()
+        [conversation] = await list_desktop_conversations(workspace)
+        assert conversation.first_message == "first?"
+        await _events(agent.astream(Invocation.from_text("second?")))
+    [conversation] = await list_desktop_conversations(workspace)
+    assert conversation.first_message == "first?"
+
+
 @pytest.mark.parametrize("restarted", [False, True])
 async def test_a_turn_stopped_in_a_tool_is_remembered(
     workspace: Path, mock_sandbox: object, restarted: bool

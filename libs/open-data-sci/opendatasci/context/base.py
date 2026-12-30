@@ -61,9 +61,9 @@ class BaseContextStore(ABC):
         profile = await self._read_concept(hash_hex, "profile")
         if profile is None:
             return None
-        # Up to 0.3.0, cards were saved quoted, and so was why a file couldn't be read.
-        meta, card = profile[0], unquoted(profile[1])
-        return None if card.startswith("__PROFILE_SKIP__") else (meta, card)
+        # Up to 0.3.0, cards were saved quoted. They may be wrong (a CSV file read with
+        # the wrong separator, one sheet of several), so the dataset is profiled anew.
+        return None if unquoted(profile[1]) != profile[1] else profile
 
     async def save_dataset_profile(self, dataset_path: str, hash_hex: str, content: str) -> None:
         """Persist a completed profile card for the dataset at *dataset_path*.

@@ -76,19 +76,19 @@ These are part of the environment **only when the deep-learning option is enable
 
 ### timm
 - When: the widest choice of pretrained image backbones, to fine-tune or use as feature extractors
-- Package: `timm` (import `timm`) — installed on demand
+- Package: `timm` (import `timm`) — needs approval
 - Docs: https://huggingface.co/docs/timm/index
 - Popular extras: none
 
 ### Lightning
 - When: PyTorch training without writing the loop: checkpoints, early stopping, mixed precision
-- Package: `lightning` (import `lightning`) — installed on demand
+- Package: `lightning` (import `lightning`) — needs approval
 - Docs: https://lightning.ai/docs/pytorch/stable/
 - Popular extras: `extra`
 
 ### TorchMetrics
 - When: metrics accumulated correctly over batches in PyTorch
-- Package: `torchmetrics` (import `torchmetrics`) — installed on demand
+- Package: `torchmetrics` (import `torchmetrics`) — needs approval
 - Docs: https://lightning.ai/docs/torchmetrics/stable/
 - Popular extras: `detection`, `image`, `text`
 
@@ -106,42 +106,42 @@ These are part of the environment **only when the deep-learning option is enable
 
 ### Diffusers
 - When: generating or editing images with pretrained diffusion models
-- Package: `diffusers` (import `diffusers`) — installed on demand
+- Package: `diffusers` (import `diffusers`) — needs approval
 - Docs: https://huggingface.co/docs/diffusers/index
 - Popular extras: `torch`
 
 ### PyTorch Geometric
 - When: neural networks on graphs
-- Package: `torch-geometric` (import `torch_geometric`) — installed on demand
+- Package: `torch-geometric` (import `torch_geometric`) — needs approval
 - Docs: https://pytorch-geometric.readthedocs.io/en/latest/
 - Popular extras: none in common use
 
 ### Keras
 - When: high-level model building, when the user works in Keras; set `KERAS_BACKEND` to `jax` or `torch` before importing it to use a backend already installed
-- Package: `keras` (import `keras`) — installed on demand
+- Package: `keras` (import `keras`) — needs approval
 - Docs: https://keras.io/
 - Popular extras: none in common use
 
 ### TensorFlow
 - When: only when the user's code or model needs it; it runs on the CPU here
-- Package: `tensorflow` (import `tensorflow`) — installed on demand
+- Package: `tensorflow` (import `tensorflow`) — needs approval
 - Docs: https://www.tensorflow.org/api_docs/python/tf
 - Popular extras: none: `and-cuda` conflicts with the GPU libraries of the other frameworks
 
 ### BERTopic
 - When: topics in a collection of short texts, from embeddings; more coherent than LDA
-- Package: `bertopic` (import `bertopic`) — installed on demand
+- Package: `bertopic` (import `bertopic`) — needs approval
 - Docs: https://maartengr.github.io/BERTopic/index.html
 - Popular extras: none in common use
 
 ### NeuralForecast
 - When: neural forecasting (N-HiTS, TFT and others) of many related series
-- Package: `neuralforecast` (import `neuralforecast`) — installed on demand
+- Package: `neuralforecast` (import `neuralforecast`) — needs approval
 - Docs: https://nixtlaverse.nixtla.io/neuralforecast/docs/getting-started/introduction.html
 - Popular extras: none in common use
 
 ### EasyOCR
 - When: reading text in images and scans, in over 80 languages
-- Package: `easyocr` (import `easyocr`) — installed on demand
+- Package: `easyocr` (import `easyocr`) — needs approval
 - Docs: https://github.com/JaidedAI/EasyOCR
 - Popular extras: none

@@ -8,6 +8,6 @@
 
 ### igraph
 - When: the same kind of analysis on graphs too large or slow for NetworkX, with fast community detection (Leiden)
-- Package: `igraph` (import `igraph`)
+- Package: `igraph` (import `igraph`) — needs approval
 - Docs: https://python.igraph.org/en/stable/
 - Popular extras: `plotting`

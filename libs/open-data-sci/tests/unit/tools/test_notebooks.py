@@ -2,7 +2,7 @@
 
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -327,6 +327,21 @@ class TestChangesMadeElsewhere:
 
 
 class TestRunning:
+    async def test_a_cell_whose_code_fails_is_an_error(
+        self, tools: dict[str, Any], manager: FakeKernels, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        cell_id = (await _call(tools, "edit_notebook_cell", notebook="a", source="1/0")).split("`")[
+            1
+        ]
+        error = {"output_type": "error", "ename": "E", "evalue": "boom", "traceback": ["E: boom"]}
+        failed = MagicMock(outputs=[error], execution_count=1)
+        monkeypatch.setattr(manager, "run_cell", AsyncMock(return_value=failed))
+        args = {"notebook": "a", "cell_id": cell_id, "summary": "s"}
+        call = {"name": "execute_notebook_cell", "args": args, "id": "1", "type": "tool_call"}
+        result = await tools["execute_notebook_cell"].ainvoke(call)
+        assert result.status == "error"
+        assert "boom" in result.content
+
     async def test_runs_in_the_foreground(
         self, tools: dict[str, Any], manager: FakeKernels
     ) -> None:

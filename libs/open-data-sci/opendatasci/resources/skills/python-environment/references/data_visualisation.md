@@ -28,30 +28,30 @@ Matplotlib, seaborn and Plotly are preinstalled and cover most needs; the others
 
 ### Bokeh
 - When: custom interactive charts for the browser, with fine control over tools and callbacks
-- Package: `bokeh` (import `bokeh.plotting`)
+- Package: `bokeh` (import `bokeh.plotting`) — needs approval
 - Docs: https://docs.bokeh.org/en/latest/
 - Popular extras: none in common use
 
 ### plotnine
 - When: ggplot2's grammar of graphics, for a user who comes from R
-- Package: `plotnine` (import `plotnine`)
+- Package: `plotnine` (import `plotnine`) — needs approval
 - Docs: https://plotnine.org/
 - Popular extras: `extra`
 
 ### HoloViews
 - When: quick interactive exploration of many dimensions, drawn by Bokeh, Matplotlib or Plotly
-- Package: `holoviews` (import `holoviews`)
+- Package: `holoviews` (import `holoviews`) — needs approval
 - Docs: https://holoviews.org/
 - Popular extras: `recommended`
 
 ### Datashader
 - When: plotting millions of points without overplotting, usually through HoloViews
-- Package: `datashader` (import `datashader`)
+- Package: `datashader` (import `datashader`) — needs approval
 - Docs: https://datashader.org/
 - Popular extras: none
 
 ### Great Tables
 - When: presentation-quality tables as HTML from a pandas or Polars DataFrame
-- Package: `great-tables` (import `great_tables`)
+- Package: `great-tables` (import `great_tables`) — needs approval
 - Docs: https://posit-dev.github.io/great-tables/
 - Popular extras: `extra`

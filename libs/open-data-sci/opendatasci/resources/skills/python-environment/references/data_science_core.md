@@ -83,85 +83,85 @@ The everyday stack for loading, cleaning, reshaping and computing over data. Mos
 
 ### Dask
 - When: tables or arrays larger than memory, or work to spread over every core, with pandas- and NumPy-like APIs; try Polars or DuckDB first, which are simpler on one machine
-- Package: `dask` (import `dask.dataframe`)
+- Package: `dask` (import `dask.dataframe`) — needs approval
 - Docs: https://docs.dask.org/en/stable/
 - Popular extras: `dataframe`, `array`, `distributed` (local cluster and its dashboard), `complete`
 
 ### Ibis
 - When: one DataFrame API that compiles to SQL, to run the same code on DuckDB files here and on a warehouse elsewhere
-- Package: `ibis-framework` (import `ibis`)
+- Package: `ibis-framework` (import `ibis`) — needs approval
 - Docs: https://ibis-project.org/
 - Popular extras: `duckdb` (needed to run anything here: install `"ibis-framework[duckdb]"`), `polars`
 
 ### xarray
 - When: labelled arrays with several dimensions (time × latitude × longitude), and NetCDF or Zarr files
-- Package: `xarray` (import `xarray`)
+- Package: `xarray` (import `xarray`) — needs approval
 - Docs: https://docs.xarray.dev/en/stable/
 - Popular extras: `io` (file formats), `accel` (faster computations), `parallel` (Dask)
 
 ### h5py
 - When: reading and writing HDF5 files, such as scientific data or saved model weights
-- Package: `h5py` (import `h5py`)
+- Package: `h5py` (import `h5py`) — needs approval
 - Docs: https://docs.h5py.org/en/stable/
 - Popular extras: none
 
 ### PyTables
 - When: needed by pandas' `read_hdf` and `to_hdf`
-- Package: `tables` (import `tables`)
+- Package: `tables` (import `tables`) — needs approval
 - Docs: https://www.pytables.org/
 - Popular extras: none
 
 ### netCDF4
 - When: reading and writing NetCDF files, directly or through xarray
-- Package: `netcdf4` (import `netCDF4`)
+- Package: `netcdf4` (import `netCDF4`) — needs approval
 - Docs: https://unidata.github.io/netcdf4-python/
 - Popular extras: none in common use
 
 ### Zarr
 - When: large chunked, compressed arrays on disk
-- Package: `zarr` (import `zarr`)
+- Package: `zarr` (import `zarr`) — needs approval
 - Docs: https://zarr.readthedocs.io/en/stable/
 - Popular extras: `remote` (cloud storage)
 
 ### Delta Lake
 - When: reading and writing Delta tables without Spark, also through `polars.scan_delta`
-- Package: `deltalake` (import `deltalake`)
+- Package: `deltalake` (import `deltalake`) — needs approval
 - Docs: https://delta-io.github.io/delta-rs/
 - Popular extras: none in common use
 
 ### Numba
 - When: compiling a numeric Python loop that can't be vectorised, with `@njit`
-- Package: `numba` (import `numba`)
+- Package: `numba` (import `numba`) — needs approval
 - Docs: https://numba.readthedocs.io/en/stable/
 - Popular extras: none
 
 ### SymPy
 - When: exact algebra and calculus: solving, differentiating, simplifying, and showing formulas as LaTeX
-- Package: `sympy` (import `sympy`)
+- Package: `sympy` (import `sympy`) — needs approval
 - Docs: https://docs.sympy.org/latest/index.html
 - Popular extras: none
 
 ### Pandera
 - When: checking a DataFrame's columns, types and values against a schema in code; the lighter choice for validation
-- Package: `pandera` (import `pandera.pandas`)
+- Package: `pandera` (import `pandera.pandas`) — needs approval
 - Docs: https://pandera.readthedocs.io/en/stable/
 - Popular extras: `pandas`, `polars`
 
 ### Great Expectations
 - When: data-quality suites that a team keeps, documents and reruns; for a check inside one script, use Pandera
-- Package: `great-expectations` (import `great_expectations`)
+- Package: `great-expectations` (import `great_expectations`) — needs approval
 - Docs: https://docs.greatexpectations.io/docs/home/
 - Popular extras: none needed for DataFrames
 
 ### RapidFuzz
 - When: fast fuzzy string matching, e.g. company names spelt differently
-- Package: `rapidfuzz` (import `rapidfuzz`)
+- Package: `rapidfuzz` (import `rapidfuzz`) — needs approval
 - Docs: https://rapidfuzz.github.io/RapidFuzz/
 - Popular extras: none in common use
 
 ### Splink
 - When: record linkage and deduplication of large tables without a shared key, on DuckDB
-- Package: `splink` (import `splink`)
+- Package: `splink` (import `splink`) — needs approval
 - Docs: https://moj-analytical-services.github.io/splink/
 - Popular extras: none needed with DuckDB
 
@@ -197,6 +197,6 @@ The everyday stack for loading, cleaning, reshaping and computing over data. Mos
 
 ### Faker
 - When: realistic made-up data (names, addresses, dates) for examples and tests; say that it is made up
-- Package: `faker` (import `faker`)
+- Package: `faker` (import `faker`) — needs approval
 - Docs: https://faker.readthedocs.io/en/master/
 - Popular extras: none in common use

@@ -43,10 +43,12 @@ from typing import IO, Any, AsyncIterator, Awaitable, Callable, Iterator, Sequen
 from opendatasci._utils.accelerator_utils import discover_accelerator_devices
 from opendatasci._utils.domain_utils import matches_domain
 from opendatasci._utils.fs_utils import (
-    SANDBOXES_DIR,
+    CROSS_SESSION_DIR,
     find_maybe_sensitive_paths,
+    new_sandbox_temp_dir,
     new_session_temp_dir,
     opendatasci_temp_dir,
+    other_sandboxes_temp_dirs,
     sandbox_cache_dir,
     sessions_temp_dirs,
 )
@@ -577,14 +579,14 @@ class DesktopSandboxPolicy:
     Shared by every desktop sandbox, stateless or stateful, so they all apply
     the same rules. Its aim is to keep out only what the agent doesn't need:
 
-    - Writes: the workspace (``.opendatasci/`` excepted), the sandbox's own
-      folder, which is also the temp folder, and the persistent cache folder
+    - Writes: the workspace (``.opendatasci/`` excepted), the system's temp
+      folders (OpenDataSci's own excepted: it holds conversations, inboxes, ...
+      which steer the agent), and the persistent cache folder
       (:func:`~opendatasci._utils.fs_utils.sandbox_cache_dir`).
     - Reads: everything but likely secrets (top-level dotfiles in the home
       folder, see :func:`~opendatasci._utils.fs_utils.find_maybe_sensitive_paths`)
-      and OpenDataSci's temp folders: the one sessions share (agent
-      messaging), and the other sessions' own, those there when a command
-      starts. Tools whose configuration lives in those dotfiles
+      and, of OpenDataSci's temporary data, agent messaging and the other
+      sessions', those there when a command starts. Tools whose configuration lives in those dotfiles
       are pointed elsewhere instead: caches to the cache folder, git to a
       config holding only the user's identity.
     - Network: only the allowed domains, which the user grows by approving
@@ -595,8 +597,7 @@ class DesktopSandboxPolicy:
     Args:
         workspace_path: The workspace; ``None`` works in the sandbox's folder.
         session_temp_dir: The temp folder of the session the sandbox is for,
-            where the sandbox's own folder goes and which code may read. ``None``
-            makes a new one, deleted with the sandbox.
+            which code may read. ``None`` makes a new one, deleted with the sandbox.
         python_executable: The interpreter code runs with; ``python3`` on the
             ``PATH`` is this one. Defaults to the host's own.
         gpu_access: Give code the machine's GPU/NPU (Linux and macOS).
@@ -623,9 +624,7 @@ class DesktopSandboxPolicy:
         self.operating_system = operating_system
         self._owns_temp_dir = session_temp_dir is None
         self.session_temp_dir = session_temp_dir or new_session_temp_dir()
-        sandboxes = self.session_temp_dir / SANDBOXES_DIR
-        sandboxes.mkdir(parents=True, exist_ok=True)
-        self.session_dir = Path(tempfile.mkdtemp(dir=sandboxes))
+        self.session_dir = new_sandbox_temp_dir(self.session_temp_dir.name)
         self.working_dir = workspace_path or self.session_dir
         self.gitconfig_path = self.session_dir / "gitconfig"
         # Built on first use (see _filesystem_rules): it creates folders.
@@ -678,8 +677,7 @@ class DesktopSandboxPolicy:
         first on the ``PATH``, like an activated virtual environment, and tools
         pointed at folders the sandbox owns:
 
-        - Temporary files go to the session folder: the host's temp folders
-          aren't writable, and ``tempfile`` would fall back to the workspace.
+        - Temporary files go to the sandbox's folder, deleted with it.
         - Caches (Hugging Face, PyTorch, pip, Matplotlib, ...) go to the cache
           folder, kept across sessions, rather than the hidden ``~/.cache``.
         - Git reads a config with only the user's identity rather than the
@@ -718,24 +716,28 @@ class DesktopSandboxPolicy:
 
     def remove(self) -> None:
         """Delete the sandbox's folder."""
-        folder = self.session_temp_dir if self._owns_temp_dir else self.session_dir
-        shutil.rmtree(folder, ignore_errors=True)
+        shutil.rmtree(self.session_dir, ignore_errors=True)
+        if self._owns_temp_dir:
+            shutil.rmtree(self.session_temp_dir, ignore_errors=True)
 
     def _hidden_temp_dirs(self) -> list[str]:
-        """What to hide of OpenDataSci's temp folders, so that code reads no
-        other session's data nor agents' messages: the folder sessions share,
-        and each other session's, as of when the command starts."""
-        others = [p for p in sessions_temp_dirs() if p != self.session_temp_dir]
-        return [str(path) for path in (opendatasci_temp_dir(), *others)]
+        """What to hide of OpenDataSci's temporary data, so that code reads no
+        other session's nor agents' messages, as of when the command starts."""
+        messaging = opendatasci_temp_dir() / CROSS_SESSION_DIR
+        messaging.mkdir(mode=0o700, exist_ok=True)
+        sessions = [p for p in sessions_temp_dirs() if p != self.session_temp_dir]
+        sandboxes = other_sandboxes_temp_dirs(self.session_temp_dir.name)
+        return [str(path) for path in (messaging, *sessions, *sandboxes)]
 
     def _filesystem_rules(self) -> dict[str, list[str]]:
-        """Writable: the workspace, the sandbox's folder and the cache folder,
-        except ``.opendatasci/``.
+        """Writable: the workspace, the temp folders and the cache folder, except
+        ``.opendatasci/`` and OpenDataSci's own temp folder.
 
-        The host keeps its internal state there (sessions, plans, dataset
-        knowledge), so sandboxed code must not change it. Agent messaging and
-        the other sessions' temp folders can be neither read nor written — e.g.
-        to read another agent's messages or fake one. The cache folder, in
+        The host keeps its internal state in both (sessions, plans, dataset
+        knowledge), so sandboxed code must not change it. All that is temporary
+        is in one folder, there from the start: Linux can't deny a path that
+        doesn't exist yet, such as a later session's or a made-up one. Agent
+        messaging and other sessions can't be read either. The cache folder, in
         ``~/.opendatasci`` next to secrets, is carved out of the hidden home
         dotfiles alone. Folders exist first because the runtime ignores rules
         for paths that don't exist.
@@ -751,7 +753,7 @@ class DesktopSandboxPolicy:
         }
 
     def _fixed_filesystem_rules(self) -> dict[str, list[str]]:
-        deny_write = []
+        deny_write = [str(opendatasci_temp_dir())]
         if self.workspace_path is not None:
             internal = self.workspace_path / OPENDATASCI_DIRNAME
             internal.mkdir(parents=True, exist_ok=True)
@@ -760,7 +762,12 @@ class DesktopSandboxPolicy:
         cache.mkdir(parents=True, exist_ok=True)
         return {
             "deny_read": find_maybe_sensitive_paths(self.python_executable, readable=[cache]),
-            "allow_write": [str(self.working_dir), str(self.session_dir), str(cache)],
+            "allow_write": [
+                *dict.fromkeys([tempfile.gettempdir(), "/tmp"]),  # noqa: S108
+                str(self.working_dir),
+                str(self.session_dir),
+                str(cache),
+            ],
             "deny_write": deny_write,
         }
 

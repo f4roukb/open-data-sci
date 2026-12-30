@@ -113,12 +113,12 @@ desktop:
   # deep_learning: false
 
   # Databases:
-  # Name -> SQLAlchemy URL of each database the agent may query with
+  # Name -> URL of each PostgreSQL or MySQL database the agent may query with
   # query_database.  Queries run outside the sandbox; the agent sees only names.
   # Prefer ~/.opendatasci/secrets/api.yaml for URLs holding passwords.
   database_connections: {}
   # database_connections:
-  #   sales: postgresql+psycopg://analyst:password@db.internal:5432/sales
+  #   sales: postgresql://analyst:password@db.internal:5432/sales
 
   # MCP tool servers:
   # Remote MCP servers (http or sse) whose tools the agent discovers every turn.

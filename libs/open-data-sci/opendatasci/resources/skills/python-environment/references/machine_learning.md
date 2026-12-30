@@ -28,7 +28,7 @@ Classical machine learning on tabular data. The `machine-learning` skill covers 
 
 ### Falcata
 - When: gradient-boosted trees or random forests on large tabular data when the machine has an NVIDIA GPU — a CUDA fork of LightGBM (background and benchmarks: https://mechafauna.ai/blog/falcata-1.3.0). On small data or without a GPU, prefer LightGBM
-- Package: `falcata` (import `falcata`, not `lightgbm`; the two can be installed side by side) — install `"falcata>=1.4.0"`; Linux x86_64 only
+- Package: `falcata` (import `falcata`, not `lightgbm`; the two can be installed side by side) — needs approval; install `"falcata>=1.4.0"`; Linux x86_64 only
 - Use: LightGBM's API and parameters — `falcata.train(params, falcata.Dataset(X, label=y))`, or `falcata.FalcataClassifier`, `FalcataRegressor` and `FalcataRanker` with scikit-learn. Leave `device_type` unset to train on the GPU when one is usable and on the CPU otherwise; the training log says when it picked the GPU
 - GPU needs: a Turing (RTX 20 / GTX 16 series) or newer card and driver R580 or newer; no CUDA toolkit
 - Docs: https://docs.mechafauna.ai/Falcata/
@@ -54,13 +54,13 @@ Classical machine learning on tabular data. The `machine-learning` skill covers 
 
 ### category-encoders
 - When: categorical features beyond one-hot — target, count, hashing, ordinal and other encoders with a scikit-learn interface
-- Package: `category-encoders` (import `category_encoders`)
+- Package: `category-encoders` (import `category_encoders`) — needs approval
 - Docs: https://contrib.scikit-learn.org/category_encoders/
 - Popular extras: none in common use
 
 ### PyOD
 - When: outlier and anomaly detection — isolation forest, ECOD, COPOD, autoencoders and ensembles behind one API
-- Package: `pyod` (import `pyod`)
+- Package: `pyod` (import `pyod`) — needs approval
 - Docs: https://pyod.readthedocs.io/en/latest/
 - Popular extras: `xgboost`, `suod` (fast ensembles), `torch` (deep detectors; needs the deep-learning option)
 
@@ -72,48 +72,48 @@ Classical machine learning on tabular data. The `machine-learning` skill covers 
 
 ### skrub
 - When: turning a messy DataFrame into features in one step (`TableVectorizer`): dates, dirty categories, text; also joins on approximate keys
-- Package: `skrub` (import `skrub`)
+- Package: `skrub` (import `skrub`) — needs approval
 - Docs: https://skrub-data.org/stable/
 - Popular extras: none in common use
 
 ### Feature-engine
 - When: feature engineering as scikit-learn transformers that keep DataFrames: imputation, encoding, discretisation, lags, selection
-- Package: `feature-engine` (import `feature_engine`)
+- Package: `feature-engine` (import `feature_engine`) — needs approval
 - Docs: https://feature-engine.trainindata.com/en/latest/
 - Popular extras: none
 
 ### HDBSCAN
 - When: density clustering with soft membership and prediction for new points; scikit-learn has a plain `HDBSCAN` of its own
-- Package: `hdbscan` (import `hdbscan`)
+- Package: `hdbscan` (import `hdbscan`) — needs approval
 - Docs: https://hdbscan.readthedocs.io/en/latest/
 - Popular extras: none
 
 ### mlxtend
 - When: association rules (market baskets, with `apriori`), stacking, and sequential feature selection
-- Package: `mlxtend` (import `mlxtend`)
+- Package: `mlxtend` (import `mlxtend`) — needs approval
 - Docs: https://rasbt.github.io/mlxtend/
 - Popular extras: none
 
 ### hmmlearn
 - When: hidden Markov models: regimes or hidden states in a sequence
-- Package: `hmmlearn` (import `hmmlearn.hmm`)
+- Package: `hmmlearn` (import `hmmlearn.hmm`) — needs approval
 - Docs: https://hmmlearn.readthedocs.io/en/stable/
 - Popular extras: none
 
 ### implicit
 - When: recommendations from implicit feedback (clicks, purchases), with ALS and BPR on sparse matrices
-- Package: `implicit` (import `implicit`)
+- Package: `implicit` (import `implicit`) — needs approval
 - Docs: https://benfred.github.io/implicit/
 - Popular extras: none in common use
 
 ### MAPIE
 - When: prediction intervals and sets with guaranteed coverage around any scikit-learn model
-- Package: `mapie` (import `mapie`)
+- Package: `mapie` (import `mapie`) — needs approval
 - Docs: https://mapie.readthedocs.io/en/stable/
 - Popular extras: none in common use
 
 ### Fairlearn
 - When: measuring how a model's errors and rates differ between groups, and reducing the gap
-- Package: `fairlearn` (import `fairlearn`)
+- Package: `fairlearn` (import `fairlearn`) — needs approval
 - Docs: https://fairlearn.org/
 - Popular extras: none

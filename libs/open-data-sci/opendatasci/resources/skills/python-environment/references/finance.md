@@ -10,12 +10,12 @@ See the `finance-yahoo-com` skill before fetching market data, and `quantitative
 
 ### QuantLib
 - When: pricing bonds, options and other derivatives; yield curves, calendars and day counts
-- Package: `quantlib` (import `QuantLib`)
+- Package: `quantlib` (import `QuantLib`) — needs approval
 - Docs: https://quantlib-python-docs.readthedocs.io/en/latest/
 - Popular extras: none
 
 ### PyPortfolioOpt
 - When: portfolio weights from expected returns and a risk model: mean-variance, Black-Litterman, hierarchical risk parity
-- Package: `pyportfolioopt` (import `pypfopt`)
+- Package: `pyportfolioopt` (import `pypfopt`) — needs approval
 - Docs: https://pyportfolioopt.readthedocs.io/en/latest/
 - Popular extras: none in common use

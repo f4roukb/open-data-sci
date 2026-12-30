@@ -5,7 +5,7 @@ from collections import Counter
 from collections.abc import Awaitable, Callable
 from typing import Any, ClassVar, override
 
-from langchain_core.tools import BaseTool
+from langchain_core.tools import BaseTool, ToolException
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 from pydantic import BaseModel, PrivateAttr
@@ -38,7 +38,7 @@ class InstallFromPyPITool(OpenDataSciBaseTool):
         "task needs before importing it. Use one shared environment for the whole task rather than "
         "installing the same packages repeatedly. Requirements are plain PyPI names with "
         'optional extras and version specifiers (e.g. "mlflow>=3"). The python-environment '
-        "skill lists the trusted packages: load it first. For any other, the user is asked "
+        "skill says which packages are trusted: load it first. For any other, the user is asked "
         "to approve the installation, so prefer a trusted package that does the job, and "
         "check the name: a misspelt one may be someone else's package.\n\n"
         "Args:\n"
@@ -87,7 +87,7 @@ class InstallFromPyPITool(OpenDataSciBaseTool):
                 return "Already installed."
             return await self.python_env.install(to_install, approved=exact) or "Installed."
         except (UntrustedRequirementError, PythonEnvSetupError) as exc:
-            return str(exc)
+            raise ToolException(str(exc)) from exc
 
     async def _versions_to_ask_about(
         self, packages: list[str], untrusted: list[str]

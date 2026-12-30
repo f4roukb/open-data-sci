@@ -166,7 +166,7 @@ class WorkerAgent:
                         content = output
                     else:
                         content = ""
-                    is_error = isinstance(content, str) and content.startswith("Error")
+                    is_error = isinstance(output, ToolMessage) and output.status == "error"
                     on_event(
                         "task_tool_result", tool_name, {"success": not is_error, "output": content}
                     )

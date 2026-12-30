@@ -133,7 +133,7 @@ class DesktopConfig(_Settings):
                          Defaults to ``True``.
         deep_learning:   Include the deep-learning frameworks (PyTorch, JAX,
                          ...) in the Python environment.  A large download.
-        database_connections: Name → SQLAlchemy URL of each database the agent
+        database_connections: Name → URL of each PostgreSQL or MySQL database the agent
                          may query.  Queries run outside the sandbox; the
                          agent sees only the names.
         mcp_servers:     MCP servers the agent may connect to, at a ``url`` or

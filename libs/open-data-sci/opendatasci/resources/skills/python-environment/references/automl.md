@@ -4,12 +4,12 @@ Libraries that search over models and their hyperparameters automatically. The `
 
 ### FLAML
 - When: tabular classification and regression when the best model within a time budget is wanted — a fast, budget-aware search over LightGBM, XGBoost, random forests, extra trees and linear models that returns the best fitted model with its configuration; accepts any scikit-learn splitter (`GroupKFold`, `TimeSeriesSplit`) as `split_type`
-- Package: `flaml` (import `flaml`; `from flaml import AutoML`) — install it with `lightgbm` and `xgboost`: `install_from_pypi(["flaml", "lightgbm", "xgboost"])`, adding `catboost` to have it searched too
+- Package: `flaml` (import `flaml`; `from flaml import AutoML`) — needs approval; install it with `lightgbm` and `xgboost`: `install_from_pypi(["flaml", "lightgbm", "xgboost"])`, adding `catboost` to have it searched too
 - Docs: https://microsoft.github.io/FLAML/docs/Getting-Started
 - Popular extras: none to use here — `flaml[automl]`, the extra its docs show, pins `xgboost` below 3 and would downgrade it in the shared environment; installing `lightgbm` and `xgboost` yourself gives the same search
 
 ### statsforecast
 - When: automatic statistical forecasting — AutoARIMA, AutoETS, AutoTheta and AutoCES choose their own orders and seasonal settings per series, fast enough for thousands of series, with rolling-origin cross-validation and prediction intervals built in
-- Package: `statsforecast` (import `statsforecast`; models in `statsforecast.models`)
+- Package: `statsforecast` (import `statsforecast`; models in `statsforecast.models`) — needs approval
 - Docs: https://nixtlaverse.nixtla.io/statsforecast/
 - Popular extras: none needed (`plotly` for its interactive plots)

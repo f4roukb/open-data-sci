@@ -1,10 +1,11 @@
 """Base class for OpenDataSci tools."""
 
 from abc import abstractmethod
+from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any, override
 
-from langchain_core.tools import BaseTool
+from langchain_core.tools import BaseTool, ToolException
 from pydantic import Discriminator, Tag, TypeAdapter
 
 from opendatasci._utils.casing_utils import camel_to_snake_keys
@@ -26,7 +27,16 @@ class OpenDataSciBaseTool(BaseTool):
     with the tool's actual behavior.
     Every tool in this codebase is async-only; ``_run`` is intentionally not
     supported.
+
+    A tool whose work fails (a command, a request, ...) raises ``ToolException``
+    with what to tell the model: it reads it like any result, and the result is
+    marked as an error (``ToolResultEvent.is_error``). A refusal, such as a file
+    to read first or a user who declined, is an ordinary result.
     """
+
+    handle_tool_error: (
+        bool | str | Callable[[ToolException], str | list[str | dict[str, Any]]] | None
+    ) = True
 
     @override
     def _run(self, *args: Any, **kwargs: Any) -> Any:

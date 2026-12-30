@@ -5,7 +5,7 @@ import re
 from typing import Any, ClassVar, override
 from uuid import UUID
 
-from langchain_core.tools import BaseTool
+from langchain_core.tools import BaseTool, ToolException
 from pydantic import BaseModel, model_validator
 
 from opendatasci.human_inputs.human_approval import BaseHumanApprovalManager
@@ -67,7 +67,7 @@ class ListPythonPackagesTool(OpenDataSciBaseTool):
         try:
             packages = await self.sandbox.list_packages()
         except RuntimeError as exc:
-            return f"Could not list the available libraries: {exc}"
+            raise ToolException(f"Could not list the available libraries: {exc}") from exc
         return ", ".join(packages) or "No third-party libraries are installed."
 
 
@@ -138,7 +138,14 @@ names its host. Packages install with ``install_from_pypi``, not ``pip``.
     async def _arun(
         self, command: str, summary: str, communication: str | None = None, **kwargs: Any
     ) -> str:
-        return _format_cli_result(await self.sandbox.execute_command(command), self._BLOCKED_HINT)
+        return await self._run_foreground(command)
+
+    async def _run_foreground(self, command: str) -> str:
+        result = await self.sandbox.execute_command(command)
+        text = _format_cli_result(result, self._BLOCKED_HINT)
+        if not result.success:
+            raise ToolException(text)
+        return text
 
 
 class ExecuteTool(ExecuteForegroundOnlyTool):
@@ -284,8 +291,7 @@ Keep quick commands, and anything you need before going on, in the foreground.
             return self._COMMAND_DECLINED_MESSAGE
 
         if run_mode == RunMode.FOREGROUND:
-            result = await self.sandbox.execute_command(command)
-            return _format_cli_result(result, self._BLOCKED_HINT)
+            return await self._run_foreground(command)
 
         async def _work(task_id: UUID) -> str:
             async def _on_stdout_line(line: str) -> None:

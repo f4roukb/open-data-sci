@@ -321,10 +321,7 @@ class TestAutoML:
     """AutoML is part of the machine-learning skill; python-environment lists its libraries."""
 
     @pytest.mark.parametrize("package", ["flaml", "statsforecast"])
-    def test_its_libraries_are_installable_and_documented(self, package: str) -> None:
-        from opendatasci.python_env.requirements import TRUSTED_PACKAGES
-
-        assert package in TRUSTED_PACKAGES
+    def test_its_libraries_are_documented(self, package: str) -> None:
         assert (
             f"- Package: `{package}`" in (_PYTHON_ENVIRONMENT_REFERENCES / "automl.md").read_text()
         )
@@ -378,20 +375,21 @@ class TestPythonEnvironmentSkill:
             assert re.search(r"^- Docs: https://\S+$", entry, flags=re.MULTILINE), name
             assert re.search(r"^- Popular extras: \S", entry, flags=re.MULTILINE), name
 
-    def test_every_trusted_package_has_an_entry(self) -> None:
+    def test_entries_say_which_packages_need_approval(self) -> None:
         from opendatasci.python_env.requirements import TRUSTED_PACKAGES
 
-        documented = {
-            name
+        entries = [
+            entry
             for reference in _LIBRARY_REFERENCES
-            for name in re.findall(
-                r"^- Package: `([a-z0-9-]+)`",
+            for entry in re.findall(
+                r"^- Package: `([a-z0-9-]+)`(.*)$",
                 (_PYTHON_ENVIRONMENT_REFERENCES / f"{reference}.md").read_text(),
                 flags=re.MULTILINE,
             )
-        }
-        assert sorted(TRUSTED_PACKAGES - documented) == []
-        assert sorted(documented - TRUSTED_PACKAGES) == []  # documented means installable
+        ]
+        assert sorted(TRUSTED_PACKAGES - {name for name, _ in entries}) == []
+        for name, rest in entries:
+            assert ("needs approval" in rest) == (name not in TRUSTED_PACKAGES), name
 
     def test_frontmatter_conforms(self) -> None:
         meta, body = split_frontmatter(

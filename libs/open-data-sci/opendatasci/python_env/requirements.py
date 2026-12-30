@@ -20,170 +20,75 @@ BASE_REQUIREMENTS: tuple[str, ...] = _read_requirements("base.in")
 # Added on top of the base set only when ``deep_learning`` is enabled in the config.
 DEEP_LEARNING_REQUIREMENTS: tuple[str, ...] = _read_requirements("deep-learning.in")
 
-# Everything else the agent may install without asking the user. An entry must have
-# wheels and leave the base packages' versions alone, and is documented in the
-# python-environment skill. Names must be in canonical form (see ``canonicalize_name``).
+# What else the agent may install without asking the user. Keep it short: tools most
+# data scientists use, which they would tire of approving; for any other, one approval
+# is little to ask. An entry must have wheels, leave the base packages' versions alone
+# and be documented in the python-environment skill. Names must be in canonical form
+# (see ``canonicalize_name``).
 _ON_DEMAND_PACKAGES: tuple[str, ...] = (
-    "mlflow",
-    "optuna",
-    "shap",
+    # Machine learning.
     "lightgbm",
     "xgboost",
     "catboost",
-    "falcata",
-    "prophet",
-    "umap-learn",
+    "optuna",
+    "shap",
     "imbalanced-learn",
-    "category-encoders",
-    "pyod",
-    "networkx",
-    "yfinance",
-    "interpret",
-    "pyarrow",
-    # Everyday tools: web pages, YAML, progress bars, tests, made-up data.
+    "umap-learn",
+    "mlflow",
+    # Everyday tools: web pages, YAML, progress bars, tests, pictures, templates, tables.
     "requests",
     "beautifulsoup4",
     "pyyaml",
     "tqdm",
     "pytest",
-    "faker",
-    # Data: larger or labelled arrays, file formats, validation, matching records.
-    "dask",
-    "xarray",
-    "numba",
-    "sympy",
-    "h5py",
-    "tables",
-    "netcdf4",
-    "zarr",
-    "deltalake",
-    "ibis-framework",
-    "pandera",
-    "great-expectations",
-    "rapidfuzz",
-    "splink",
-    "datasets",
-    "huggingface-hub",
-    # Machine learning.
-    "skrub",
-    "feature-engine",
-    "hdbscan",
-    "mlxtend",
-    "hmmlearn",
-    "implicit",
-    "mapie",
-    "fairlearn",
-    # Statistics: Bayesian, survival, everyday tests.
-    "pymc",
-    "arviz",
-    "lifelines",
-    "pingouin",
-    # Time series.
-    "darts",
-    "mlforecast",
-    "pmdarima",
-    "arch",
-    "tsfresh",
-    "ruptures",
-    "stumpy",
-    # Text.
-    "spacy",
-    "nltk",
-    "gensim",
-    "wordcloud",
-    # Images and sound.
     "pillow",
-    "opencv-python-headless",
-    "scikit-image",
-    "imageio",
-    "librosa",
-    "soundfile",
-    # Maps and places.
+    "jinja2",
+    "tabulate",
+    "pyarrow",
+    # The usual choice for a common kind of data or output.
+    "prophet",
+    "networkx",
+    "nltk",
+    "spacy",
     "geopandas",
-    "shapely",
-    "pyproj",
-    "rasterio",
     "folium",
-    "h3",
-    # Charts, tables and apps.
     "altair",
-    "bokeh",
-    "plotnine",
-    "holoviews",
-    "datashader",
-    "great-tables",
     "streamlit",
-    "dash",
-    "gradio",
-    "panel",
-    # Documents.
     "python-docx",
     "python-pptx",
     "pypdf",
-    "pdfplumber",
-    "pymupdf",
-    "reportlab",
-    "jinja2",
-    "tabulate",
-    # Optimisation and simulation.
-    "cvxpy",
-    "ortools",
-    "pulp",
-    "pyomo",
-    "highspy",
-    "simpy",
-    # Finance, networks and the sciences.
-    "quantlib",
-    "pyportfolioopt",
-    "igraph",
-    "biopython",
-    "scanpy",
-    "rdkit",
-    "astropy",
-    # AutoML: searches over models and their settings (see the machine-learning skill).
-    "flaml",
-    "statsforecast",
-    # Database and cloud clients. On the desktop, query_database runs the SQLAlchemy
-    # ones outside the sandbox; sandboxed code can't reach database servers.
-    "sqlalchemy",
-    "sqlalchemy-bigquery",
-    "snowflake-sqlalchemy",
-    "psycopg",
-    "pymysql",
-    "snowflake-connector-python",
-    "google-cloud-bigquery",
-    "clickhouse-connect",
-    "pymssql",
-    "oracledb",
-    "trino",
-    "boto3",
-    "botocore",
-    "s3fs",
-    "sagemaker",
+    # For the sites the sandbox may reach by default.
+    "yfinance",
+    "huggingface-hub",
+    "datasets",
 )
 
-# Installed on demand too, but only when ``deep_learning`` is enabled.
+# The same, but only when ``deep_learning`` is enabled.
 _ON_DEMAND_DEEP_LEARNING_PACKAGES: tuple[str, ...] = (
-    # They need PyTorch, or are a framework of their own.
+    "torchvision",
+    "torchaudio",
     "accelerate",
+    "peft",
+    # What runs a trained model on an NPU, which the sandbox opens only then.
+    "onnxruntime",  # Apple's Neural Engine, through Core ML
+    "onnx",
+    "onnxscript",  # with onnx, what PyTorch needs to export a model to ONNX
+    "openvino",  # Intel NPUs
+)
+
+# Refused unless ``deep_learning`` is enabled, and then installed once the user approves:
+# they need PyTorch, or are a framework of their own.
+_UNTRUSTED_DEEP_LEARNING_PACKAGES: tuple[str, ...] = (
     "bertopic",
     "diffusers",
     "easyocr",
     "keras",
     "lightning",
     "neuralforecast",
-    "peft",
     "tensorflow",
     "timm",
     "torch-geometric",
-    "torchaudio",
     "torchmetrics",
-    "torchvision",
-    # What runs a trained model on an NPU, which the sandbox opens only then.
-    "onnxruntime",  # Apple's Neural Engine, through Core ML
-    "onnx",
-    "onnxscript",  # with onnx, what PyTorch needs to export a model to ONNX
-    "openvino",  # Intel NPUs
 )
 
 
@@ -205,7 +110,9 @@ TRUSTED_PACKAGES: frozenset[str] = _names(
     )
 )
 
-_WITH_DEEP_LEARNING_ONLY = DEEP_LEARNING_PACKAGES | _names(_ON_DEMAND_DEEP_LEARNING_PACKAGES)
+_WITH_DEEP_LEARNING_ONLY = DEEP_LEARNING_PACKAGES | _names(
+    (*_ON_DEMAND_DEEP_LEARNING_PACKAGES, *_UNTRUSTED_DEEP_LEARNING_PACKAGES)
+)
 
 
 def trusted_packages(*, deep_learning: bool) -> frozenset[str]:
@@ -235,6 +142,7 @@ def untrusted_requirements(
     if not requirements:
         raise UntrustedRequirementError("No packages were requested.")
 
+    deep_learning = DEEP_LEARNING_PACKAGES <= set(trusted)
     invalid: list[str] = []
     need_deep_learning: list[str] = []
     untrusted: list[str] = []
@@ -249,7 +157,7 @@ def untrusted_requirements(
             invalid.append(spec)
         elif name in trusted:
             continue
-        elif name in _WITH_DEEP_LEARNING_ONLY:
+        elif name in _WITH_DEEP_LEARNING_ONLY and not deep_learning:
             need_deep_learning.append(spec)
         else:
             untrusted.append(spec)

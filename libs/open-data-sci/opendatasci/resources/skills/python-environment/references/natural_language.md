@@ -18,12 +18,12 @@ Working with text. For embeddings and pretrained language models, see Deep Learn
 
 ### Gensim
 - When: topic models (LDA) and word vectors (Word2Vec, FastText) trained on a large collection of texts
-- Package: `gensim` (import `gensim`)
+- Package: `gensim` (import `gensim`) — needs approval
 - Docs: https://radimrehurek.com/gensim/
 - Popular extras: none in common use
 
 ### wordcloud
 - When: a picture of the most frequent words; a bar chart compares them better
-- Package: `wordcloud` (import `wordcloud`)
+- Package: `wordcloud` (import `wordcloud`) — needs approval
 - Docs: https://amueller.github.io/word_cloud/
 - Popular extras: none

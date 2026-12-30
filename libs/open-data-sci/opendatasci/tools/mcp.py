@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Self, override
 
 import httpx2
-from langchain_core.tools import BaseTool
+from langchain_core.tools import BaseTool, ToolException
 from mcp import ClientSession, MCPError, StdioServerParameters
 from mcp.client.sse import sse_client
 from mcp.client.stdio import stdio_client
@@ -278,10 +278,10 @@ class MCPTool(OpenDataSciBaseTool):
                     ),
                 )
         except Exception as exc:
-            return (
+            raise ToolException(
                 f"Error calling MCP tool '{self.mcp_tool_name}' on "
                 f"'{self.server.name}': {_describe(exc)}"
-            )
+            ) from exc
 
         parts = [block.text for block in result.content if isinstance(block, TextContent)]
         if parts:
@@ -292,7 +292,7 @@ class MCPTool(OpenDataSciBaseTool):
             text = json.dumps([block.model_dump(mode="json") for block in result.content])
 
         if result.is_error:
-            return f"MCP error from '{self.mcp_tool_name}': {text or 'unknown error'}"
+            raise ToolException(f"MCP error from '{self.mcp_tool_name}': {text or 'unknown error'}")
         return text or "(no output)"
 
 
