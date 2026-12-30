@@ -181,7 +181,7 @@ layers = [
     "_tui",
     "api",
     "agents : human_inputs : tools",
-    "notebooks",
+    "notebooks | remote_notebooks",
     "sandbox",
     "communication | computer_use | context | integrations | skills | streaming | tasks",
     "aws_credentials | inboxes | memory | python_env | workspace",

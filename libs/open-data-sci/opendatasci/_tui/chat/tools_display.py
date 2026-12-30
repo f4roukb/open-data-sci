@@ -61,6 +61,14 @@ from opendatasci.tools.notebooks import (
     RestartNotebookKernelTool,
 )
 from opendatasci.tools.python_env import InstallFromPyPITool
+from opendatasci.tools.remote_notebooks import (
+    CheckRemoteNotebookRunTool,
+    DownloadRemoteNotebookTool,
+    ListRemoteNotebooksTool,
+    RunRemoteNotebookTool,
+    StopRemoteNotebookRunTool,
+    UploadRemoteNotebookTool,
+)
 from opendatasci.tools.skills import ListSkillsTool, LoadSkillTool
 from opendatasci.tools.tasks import (
     CheckTaskTool,
@@ -117,6 +125,30 @@ register(
 register(
     InstallFromPyPITool.TOOL_NAME,
     ToolDisplay(label="Installing packages", summary_arg="summary"),
+)
+register(
+    ListRemoteNotebooksTool.TOOL_NAME,
+    ToolDisplay(label="Listing SageMaker notebooks", summary_arg="summary"),
+)
+register(
+    DownloadRemoteNotebookTool.TOOL_NAME,
+    ToolDisplay(label="Downloading from SageMaker", summary_arg="summary"),
+)
+register(
+    UploadRemoteNotebookTool.TOOL_NAME,
+    ToolDisplay(label="Uploading to SageMaker", summary_arg="summary"),
+)
+register(
+    RunRemoteNotebookTool.TOOL_NAME,
+    ToolDisplay(label="Running in SageMaker", summary_arg="summary"),
+)
+register(
+    CheckRemoteNotebookRunTool.TOOL_NAME,
+    ToolDisplay(label="Checking SageMaker run", summary_arg="summary"),
+)
+register(
+    StopRemoteNotebookRunTool.TOOL_NAME,
+    ToolDisplay(label="Stopping SageMaker run", summary_arg="summary"),
 )
 register(QueryDatabaseTool.TOOL_NAME, ToolDisplay(label="Querying database", summary_arg="summary"))
 register(

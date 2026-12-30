@@ -20,6 +20,7 @@ from opendatasci.entities.mcp import MCPServerSpec
 from opendatasci.entities.modes import OpenDataSciMode
 from opendatasci.entities.operating_systems import OperatingSystem
 from opendatasci.entities.providers import PROVIDER_SPECS, Provider, regional_spec
+from opendatasci.entities.sagemaker import SageMakerProjectSpec
 
 __all__ = ["DesktopConfig", "OpenDataSciConfig", "OpenDataSciMode", "OperatingSystem"]
 
@@ -140,6 +141,9 @@ class DesktopConfig(_Settings):
                          by running a ``command``, which environment variables
                          and ``.env`` can't give.  Each server's tools are
                          (re)discovered every turn.
+        sagemaker_project: The Amazon SageMaker Unified Studio project the
+                         agent may run notebooks in, with the user's approval.
+                         Needs the ``aws`` extra.
     """
 
     # The rest of .env is for OpenDataSciConfig, which rejects misspelled names.
@@ -158,6 +162,7 @@ class DesktopConfig(_Settings):
     deep_learning: bool = Field(default=False)
     database_connections: dict[str, SecretStr] = Field(default_factory=dict)
     mcp_servers: List[MCPServerSpec] = Field(default_factory=list)
+    sagemaker_project: SageMakerProjectSpec | None = Field(default=None)
 
     @classmethod
     def settings_customise_sources(

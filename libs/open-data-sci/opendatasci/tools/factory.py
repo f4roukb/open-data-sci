@@ -18,6 +18,7 @@ from opendatasci.entities.modes import AgentMode
 from opendatasci.human_inputs.human_approval import HumanApprovalManager
 from opendatasci.notebooks.base import BaseNotebookManager
 from opendatasci.python_env.base import BasePythonEnv
+from opendatasci.remote_notebooks.base import BaseRemoteNotebookManager
 from opendatasci.sandbox.base import BaseStatelessSandbox, BaseStatelessSandboxFactory
 from opendatasci.skills import BaseSkillStore
 from opendatasci.tasks.base import BaseBackgroundTaskManager
@@ -41,6 +42,7 @@ from opendatasci.tools.modes import (
 )
 from opendatasci.tools.notebooks import create_notebook_tools
 from opendatasci.tools.python_env import create_python_env_tools
+from opendatasci.tools.remote_notebooks import create_remote_notebook_tools
 from opendatasci.tools.shared import create_shared_tools
 from opendatasci.tools.tasks import create_task_management_tools, create_task_tools
 from opendatasci.tools.user_interaction import create_user_interaction_tools
@@ -65,6 +67,7 @@ def create_agent_tools(
     python_env: BasePythonEnv | None = None,
     notebook_manager: BaseNotebookManager | None = None,
     computer_use_manager: BaseComputerUseManager | None = None,
+    remote_notebook_manager: BaseRemoteNotebookManager | None = None,
     worker_mcp_tools: Callable[[], list[BaseTool]] = lambda: [],
 ) -> list[BaseTool]:
     """Return the main agent's full tool set, every mode's tools included.
@@ -81,7 +84,8 @@ def create_agent_tools(
     With a *notebook_manager*, it can switch to notebook mode and work in notebooks.
     With a *computer_use_manager* and a local workspace, it can switch to
     computer-use mode, open the workspace's files in the user's apps and take
-    screenshots.
+    screenshots. With a *remote_notebook_manager*, it can run notebooks in the user's
+    cloud project, each with their approval.
 
     What tools give the model after their step (a loaded skill, an image, a
     screenshot) reaches it through *tool_outputs*: pass the agent's queue.
@@ -143,6 +147,15 @@ def create_agent_tools(
         tools.extend(
             create_notebook_tools(
                 notebook_manager,
+                background_task_manager=background_task_manager,
+                approval_manager=approval_manager,
+            )
+        )
+    if remote_notebook_manager is not None:
+        tools.extend(
+            create_remote_notebook_tools(
+                remote_notebook_manager,
+                workspace=workspace,
                 background_task_manager=background_task_manager,
                 approval_manager=approval_manager,
             )

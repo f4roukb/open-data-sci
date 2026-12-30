@@ -63,6 +63,8 @@ Some need an [extra](../getting-started.md#extras): `create_desktop_agent` and t
 | `opendatasci.notebooks.desktop` | `DesktopIPythonNotebookManager` |
 | `opendatasci.python_env` | `BasePythonEnv`, `PythonEnvSetupError`, `UntrustedRequirementError`, `trusted_packages`, `untrusted_requirements` |
 | `opendatasci.python_env.desktop` | `DesktopPythonEnv`, `create_desktop_python_env` |
+| `opendatasci.remote_notebooks` | `BaseRemoteNotebookManager`, `RemoteNotebook`, `RemoteRun`, `RemoteRunStatus`, `CellRecord`, `RemoteNotebookError` |
+| `opendatasci.remote_notebooks.aws` | `SageMakerNotebookManager` |
 | `opendatasci.sandbox` | `BaseStatefulSandbox`, `BaseStatelessSandbox`, `BaseStatelessSandboxFactory`, `SandboxExecResult`, `StatefulExecResult` |
 | `opendatasci.sandbox.aws` | `AgentCoreSandbox`, `AgentCoreSandboxFactory` |
 | `opendatasci.sandbox.desktop` | `DesktopIPythonSandbox`, `DesktopSandbox`, `DesktopSandboxFactory`, `DesktopSandboxPolicy` |
@@ -96,6 +98,7 @@ Some need an [extra](../getting-started.md#extras): `create_desktop_agent` and t
 | [Python Environment](python_env.md) | `BasePythonEnv`, `DesktopPythonEnv`, `create_desktop_python_env`, `trusted_packages` — the desktop environment the agent's code runs in and installs into |
 | [Serving over A2A](a2a.md) | `create_a2a_routes`, `agent_card` — serve an agent to other agents over the A2A protocol |
 | [Deploying on AWS](cloud.md) | S3, DynamoDB and Bedrock AgentCore implementations for a stateless, multi-tenant service |
+| [Remote notebooks](remote_notebooks.md) | The notebooks of a SageMaker Unified Studio project |
 | [Events & Types](types.md) | `AgentStreamEvent` — all event types explained |
 
 ## Desktop and AWS cloud

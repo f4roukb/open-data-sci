@@ -18,10 +18,12 @@ from opendatasci.computer_use import create_computer_use_manager
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.context.desktop import DesktopContextStore
 from opendatasci.entities.modes import OpenDataSciMode
+from opendatasci.entities.sagemaker import SageMakerProjectSpec
 from opendatasci.inboxes.desktop import DesktopInbox
 from opendatasci.integrations.base import StaticMCPServerStore
 from opendatasci.notebooks.desktop import DesktopIPythonNotebookManager
 from opendatasci.python_env.desktop import create_desktop_python_env
+from opendatasci.remote_notebooks.base import BaseRemoteNotebookManager
 from opendatasci.sandbox.desktop import DesktopSandboxFactory
 from opendatasci.skills.desktop import DesktopSkillStore
 from opendatasci.tasks.base import BackgroundTaskUpdate
@@ -29,6 +31,22 @@ from opendatasci.tasks.desktop import DesktopBackgroundTaskDetailsStore, worker_
 from opendatasci.tasks.manager import BackgroundTaskManager
 from opendatasci.workspace.base import OPENDATASCI_DIRNAME
 from opendatasci.workspace.desktop import WORKSPACE_SKILLS_DIRNAME, DesktopWorkspace
+
+
+def _create_sagemaker_manager(project: SageMakerProjectSpec) -> BaseRemoteNotebookManager:
+    try:
+        import boto3
+
+        from opendatasci.remote_notebooks.aws import SageMakerNotebookManager
+    except ImportError as exc:
+        raise ImportError(
+            "sagemaker_project needs the aws extra: pip install 'open-data-sci[aws]'"
+        ) from exc
+    return SageMakerNotebookManager(
+        domain_id=project.domain_id,
+        project_id=project.project_id,
+        session=boto3.Session(profile_name=project.profile, region_name=project.region),
+    )
 
 
 def create_desktop_agent(
@@ -127,6 +145,11 @@ def create_desktop_agent(
         ),
         computer_use_manager=create_computer_use_manager(
             temp_dir / SCREENSHOTS_DIR, config.operating_system
+        ),
+        remote_notebook_manager=(
+            _create_sagemaker_manager(desktop.sagemaker_project)
+            if desktop.sagemaker_project is not None
+            else None
         ),
         pull_user_messages=pull_user_messages,
     )

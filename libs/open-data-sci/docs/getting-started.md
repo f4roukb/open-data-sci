@@ -438,6 +438,7 @@ Create `.opendatasci/skills/` in your workspace and add skill folders in the ope
 | `OPENDATASCI_NAME` | Display name for the agent (default: `Sai`) |
 | `OPENDATASCI_MCP_SERVERS` | MCP servers the agent may connect to |
 | `OPENDATASCI_DATABASE_CONNECTIONS` | PostgreSQL and MySQL databases a desktop agent may query, as JSON `{"name": "url"}` |
+| `OPENDATASCI_SAGEMAKER_PROJECT` | Amazon SageMaker Unified Studio project the agent may run notebooks in, as JSON — see [Remote notebooks](api/remote_notebooks.md) |
 | `OPENDATASCI_FETCH_URL_CREDENTIALS` | `Authorization` header `fetch_url` sends to each host, as JSON `{"api.github.com": "Bearer <token>"}` |
 | `OPENDATASCI_DISABLED_TOOLS` / `OPENDATASCI_ENABLED_TOOLS` | Built-in tools turned off / on (see [OpenDataSciConfig](api/config.md)) |
 | `OPENDATASCI_SKILLS_DIRECTORY` | Path to a directory of custom skill folders, loaded in addition to built-ins |
