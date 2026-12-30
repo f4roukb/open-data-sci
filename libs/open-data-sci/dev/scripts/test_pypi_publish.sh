@@ -2,8 +2,8 @@
 # Build open-data-sci and publish it to TestPyPI.
 #
 # Usage:
-#   ./dev/scripts/test_publish_open_data_sci.sh -t <token>
-#   TESTPYPI_TOKEN=<token> ./dev/scripts/test_publish_open_data_sci.sh
+#   ./dev/scripts/test_pypi_publish.sh -t <token>
+#   TESTPYPI_TOKEN=<token> ./dev/scripts/test_pypi_publish.sh
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."

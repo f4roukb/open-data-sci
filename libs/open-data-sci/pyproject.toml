@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "open-data-sci"
-version = "0.3.0"
+version = "0.4.0"
 description = "The open-source data scientist you run on your own infrastructure, with the model you choose"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"

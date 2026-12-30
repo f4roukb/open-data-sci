@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-30
+
 ### Added
 
 - Deep learning on more GPUs: PyTorch uses Apple Silicon GPUs from inside the sandbox on macOS, and JAX uses NVIDIA GPUs on Linux and WSL2 (it ran on CPU). An environment built before this needs recreating for JAX.
@@ -295,6 +297,9 @@ Initial public release.
 - Streaming terminal UI (`opendatasci`), Python SDK, and MCP server integration.
 - Session memory with automatic compaction of long conversations.
 
-[Unreleased]: https://github.com/f4roukb/open-data-sci/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/f4roukb/open-data-sci/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/f4roukb/open-data-sci/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/f4roukb/open-data-sci/compare/v0.2.1...v0.3.0
+[0.2.1]: https://github.com/f4roukb/open-data-sci/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/f4roukb/open-data-sci/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/f4roukb/open-data-sci/releases/tag/v0.1.0

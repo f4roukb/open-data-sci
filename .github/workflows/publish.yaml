@@ -1,13 +1,13 @@
 # Manually publish an existing tag to PyPI and create its GitHub Release.
 #
 # Run from the Actions tab, passing the tag to publish (e.g. v0.2.0). Tags are
-# created automatically when a main -> release PR merges (see tag.yaml), so the
+# created automatically when a main -> release PR merges (see tag-release.yaml), so the
 # usual flow is: merge to release, then trigger this workflow on the new tag.
 #
 # Decoupling publish from tagging means a tag can exist without being on PyPI
 # yet, and a failed publish can be re-run on the same tag.
 #
-# Before touching real PyPI, the package is built as {version}+test.{sha},
+# Before touching real PyPI, the package is built as {version}.dev{run_id},
 # pushed to TestPyPI, installed from there into a clean venv, and import-tested.
 # The real build+publish only runs if that gate passes, so a broken TestPyPI
 # upload/install stops the release before it reaches PyPI.

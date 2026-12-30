@@ -2,8 +2,8 @@
 # Install open-data-sci from TestPyPI, falling back to PyPI for dependencies.
 #
 # Usage:
-#   ./dev/scripts/test_install_open_data_sci.sh -e tui,aws
-#   ./dev/scripts/test_install_open_data_sci.sh -v 0.1.0 -e aws
+#   ./dev/scripts/test_pypi_install.sh -e anthropic,aws
+#   ./dev/scripts/test_pypi_install.sh -v 0.1.0 -e aws
 set -euo pipefail
 
 PACKAGE="open-data-sci"
