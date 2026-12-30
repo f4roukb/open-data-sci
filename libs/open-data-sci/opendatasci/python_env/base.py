@@ -1,8 +1,8 @@
 """Abstract interface for the Python environment sandboxed code runs in."""
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
-from typing import Callable, Sequence
 
 
 class PythonEnvSetupError(RuntimeError):
@@ -53,12 +53,22 @@ class BasePythonEnv(ABC):
         """Canonical names of the packages currently installed (empty before creation)."""
 
     @abstractmethod
-    async def install(self, requirements: Sequence[str]) -> str:
-        """Install trusted *requirements* and return the installer's output.
-
-        Never builds the environment itself.
+    def untrusted_requirements(self, requirements: Sequence[str]) -> list[str]:
+        """Those of *requirements* the user must approve before :meth:`install`
+        accepts them; the others are for trusted packages.
 
         Raises:
-            UntrustedRequirementError: A requirement is not an allowed package.
+            UntrustedRequirementError: One can't be installed, approved or not.
+        """
+
+    @abstractmethod
+    async def install(self, requirements: Sequence[str], *, approved: Collection[str] = ()) -> str:
+        """Install *requirements* and return the installer's output.
+
+        Each is for a trusted package, or among those the user *approved*. Never
+        builds the environment itself.
+
+        Raises:
+            UntrustedRequirementError: A requirement is neither.
             PythonEnvSetupError: The environment is not set up, or the installation failed.
         """

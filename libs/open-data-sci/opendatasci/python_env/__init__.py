@@ -7,7 +7,7 @@ from opendatasci.python_env.base import (
 from opendatasci.python_env.requirements import (
     UntrustedRequirementError,
     trusted_packages,
-    validate_requirements,
+    untrusted_requirements,
 )
 
 __all__ = [
@@ -15,5 +15,5 @@ __all__ = [
     "PythonEnvSetupError",
     "UntrustedRequirementError",
     "trusted_packages",
-    "validate_requirements",
+    "untrusted_requirements",
 ]

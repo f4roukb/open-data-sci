@@ -127,7 +127,7 @@ def create_agent_tools(
     if cross_session_manager is not None:
         tools.extend(create_messaging_tools(cross_session_manager))
     if python_env is not None:
-        tools.extend(create_python_env_tools(python_env))
+        tools.extend(create_python_env_tools(python_env, approval_manager))
         if directory is not None:
             tools.extend(
                 create_database_tools(
