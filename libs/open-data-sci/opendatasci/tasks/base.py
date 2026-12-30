@@ -12,7 +12,6 @@ from pydantic import Field
 
 from opendatasci._utils.message_utils import to_text_content_blocks
 from opendatasci._utils.pydantic_utils import MutableStrictBaseModel
-from opendatasci._utils.text_utils import clip_output
 from opendatasci.memory.messages import TaskMessage
 
 logger = logging.getLogger(__name__)
@@ -135,7 +134,7 @@ class BackgroundTaskUpdate(MutableStrictBaseModel):
         else:
             raise ValueError(f"Unknown BackgroundTaskUpdateKind: {self.kind!r}")
         return TaskMessage(
-            content=to_text_content_blocks(clip_output(text)),
+            content=to_text_content_blocks(text),
             created_at=datetime.fromtimestamp(self.created_at, tz=timezone.utc),
         )
 

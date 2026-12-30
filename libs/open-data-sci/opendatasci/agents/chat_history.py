@@ -10,7 +10,7 @@ from langchain_core.messages import BaseMessage, ToolMessage
 
 from opendatasci._utils.message_utils import to_text_content_blocks
 from opendatasci._utils.mixins import RenderableMessageMixin
-from opendatasci._utils.text_utils import MAX_OUTPUT_CHARS, clip_output
+from opendatasci._utils.text_utils import clip_output
 from opendatasci.memory.chat_memory import (
     ChatHistoryCompaction,
     ChatTurnContext,
@@ -37,6 +37,8 @@ _CHAT_TURN_SUMMARY_DROP_BATCH: int = 5
 # How many times a context can be shrunk: by then, tool results are cut down to
 # their first and last few hundred characters, and cutting further gains nothing.
 MAX_SHRINK: int = 7
+# What tool results are cut to the first time, then halved.
+_SHRUNK_RESULT_CHARS: int = 15_000
 
 
 def _with_shorter_result(message: BaseMessage, max_chars: int) -> BaseMessage:
@@ -216,7 +218,9 @@ class ChatHistoryBuilder(BaseChatHistoryBuilder):
             ):
                 messages = await self._loop_compactor.compact(turn)
         if shrink > 1:
-            messages = [_with_shorter_result(m, MAX_OUTPUT_CHARS >> (shrink - 1)) for m in messages]
+            messages = [
+                _with_shorter_result(m, _SHRUNK_RESULT_CHARS >> (shrink - 2)) for m in messages
+            ]
 
         recap_messages: list[CompactionMessage | SummaryMessage] = []
         if chat_history_compaction is not None:

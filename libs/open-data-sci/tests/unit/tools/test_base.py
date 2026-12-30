@@ -5,7 +5,6 @@ from pathlib import Path
 from typing import Any, ClassVar, get_args
 
 import opendatasci.tools.factory  # noqa: F401  (imports every tool module)
-from opendatasci._utils.text_utils import MAX_OUTPUT_CHARS
 from opendatasci.memory.messages import ToolOutputMessage
 from opendatasci.tools.base import OpenDataSciBaseTool, ToolOutputQueue
 
@@ -28,30 +27,6 @@ def opendatasci_tool_classes() -> list[type[OpenDataSciBaseTool]]:
         if cls.__module__.startswith("opendatasci.") and "TOOL_NAME" in vars(cls):
             found.append(cls)
     return found
-
-
-class _LongTool(OpenDataSciBaseTool):
-    TOOL_NAME: ClassVar[str] = "long"
-    name: str = TOOL_NAME
-    description: str = "Return a lot."
-
-    async def _arun(self, *args: Any, **kwargs: Any) -> Any:
-        return "x" * 10 * MAX_OUTPUT_CHARS
-
-
-class TestLongResults:
-    """One huge result would overflow the model's context, and with it every later request."""
-
-    async def test_a_tool_call_gets_a_clipped_result(self) -> None:
-        message = await _LongTool().ainvoke(
-            {"type": "tool_call", "id": "1", "name": "long", "args": {}}
-        )
-        assert message.tool_call_id == "1"
-        assert len(message.content) < 2 * MAX_OUTPUT_CHARS
-        assert "characters left out" in message.content
-
-    async def test_a_direct_call_gets_a_clipped_result(self) -> None:
-        assert len(await _LongTool().ainvoke({})) < 2 * MAX_OUTPUT_CHARS
 
 
 class TestToolName:

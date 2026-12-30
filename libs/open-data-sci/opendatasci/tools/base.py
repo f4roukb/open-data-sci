@@ -4,13 +4,11 @@ from abc import abstractmethod
 from pathlib import Path
 from typing import Annotated, Any, override
 
-from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool
 from pydantic import Discriminator, Tag, TypeAdapter
 
 from opendatasci._utils.casing_utils import camel_to_snake_keys
 from opendatasci._utils.fs_utils import TOOL_OUTPUTS_INBOX_DIR
-from opendatasci._utils.text_utils import clip_output
 from opendatasci.inboxes.base import BaseInbox, MemoryInbox
 from opendatasci.inboxes.desktop import DesktopInbox
 from opendatasci.memory.messages import SkillMessage, ToolOutputMessage
@@ -38,16 +36,6 @@ class OpenDataSciBaseTool(BaseTool):
     async def _arun(self, *args: Any, **kwargs: Any) -> Any:
         """Execute the tool."""
         ...
-
-    @override
-    async def arun(self, *args: Any, **kwargs: Any) -> Any:
-        """Run the tool, with a result that is too long for the model clipped."""
-        result = await super().arun(*args, **kwargs)
-        if isinstance(result, str):
-            return clip_output(result)
-        if isinstance(result, ToolMessage) and isinstance(result.content, str):
-            result.content = clip_output(result.content)
-        return result
 
     @override
     def _parse_input(
