@@ -96,20 +96,28 @@ async def test_a_model_that_cannot_view_a_chart_still_finishes_the_turn(
         assert (await _ask(agent, "what is 2+2?"))[-1] == ResponseEvent(content="4")
 
 
-async def test_a_conversation_with_images_carries_on_with_a_model_that_cannot_view_them(
+async def test_a_conversation_stopped_at_an_image_carries_on_once_resumed(
     workspace: Path, model: ModelServer
 ) -> None:
+    model.refuse = _no_images(401, "Invalid API key")
+    model.will_reply(_VIEW)
+    async with _agent(workspace, model) as agent:
+        assert isinstance((await _ask(agent, "look at the chart"))[-1], ErrorEvent)
+
+    # Later, with a model that can't view the image the turn stopped at.
+    model.refuse = _BLIND
+    model.will_reply("I can't see it.")
+    async with _agent(workspace, model) as agent:
+        assert (await _ask(agent, "and now?"))[-1] == ResponseEvent(content="I can't see it.")
+    assert _NOTE in str(model.last_request["messages"])
+
+
+async def test_a_model_that_can_view_images_gets_them(workspace: Path, model: ModelServer) -> None:
     model.will_reply(_VIEW, "Revenue goes up.")
     async with _agent(workspace, model) as agent:
         await _ask(agent, "look at the chart")
-        assert has_image(model.last_request)
-        assert _NOTE not in str(model.last_request)
-
-    # Closed, then resumed with another model.
-    model.refuse = _BLIND
-    model.will_reply("As I said, up.")
-    async with _agent(workspace, model) as agent:
-        assert (await _ask(agent, "and so?"))[-1] == ResponseEvent(content="As I said, up.")
+    assert has_image(model.last_request)
+    assert _NOTE not in str(model.last_request["messages"])
 
 
 async def test_an_error_about_something_else_is_shown_once(
