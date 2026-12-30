@@ -540,6 +540,20 @@ wheels = [
 ]
 
 [[package]]
+name = "ddgs"
+version = "9.16.3"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "click" },
+    { name = "lxml" },
+    { name = "primp" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/c3/73/6d0875b45a65a55ce276bbd31e8a4a23e4165fa1f9934f1e95030b7a6ff4/ddgs-9.16.3.tar.gz", hash = "sha256:45d4c8704c6e9f138de359243f22845fb1c146c5a23f6e5701e3a9fd98457c1e", size = 38533, upload-time = "2026-12-29T02:32:24.109Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c1/49/6b1d098bee73a3489deb4dfff4dee8dacd38b0c887679d0825b8fe434230/ddgs-9.16.3-py3-none-any.whl", hash = "sha256:b3dba38c508da982f90e2a071a7bac3287e5fd703e70a5c87a45d6081b3e5912", size = 47942, upload-time = "2026-12-29T02:32:23.106Z" },
+]
+
+[[package]]
 name = "distro"
 version = "1.9.0"
 source = { registry = "https://pypi.org/simple" }
@@ -569,20 +583,6 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/e0/4d/f332313098c1de1b2d2ff91cf2674415cc7cddab2ca1b01ae29774bd5fdf/docstring_parser-0.18.0.tar.gz", hash = "sha256:292510982205c12b1248696f44959db3cdd1740237a968ea1e2e7a900eeb2015", size = 29341, upload-time = "2026-04-14T04:09:19.867Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/a7/5f/ed01f9a3cdffbd5a008556fc7b2a08ddb1cc6ace7effa7340604b1d16699/docstring_parser-0.18.0-py3-none-any.whl", hash = "sha256:b3fcbed555c47d8479be0796ef7e19c2670d428d72e96da63f3a40122860374b", size = 22484, upload-time = "2026-04-14T04:09:18.638Z" },
-]
-
-[[package]]
-name = "duckduckgo-search"
-version = "8.1.1"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "click" },
-    { name = "lxml" },
-    { name = "primp" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/10/ef/07791a05751e6cc9de1dd49fb12730259ee109b18e6d097e25e6c32d5617/duckduckgo_search-8.1.1.tar.gz", hash = "sha256:9da91c9eb26a17e016ea1da26235d40404b46b0565ea86d75a9f78cc9441f935", size = 22868, upload-time = "2025-07-06T15:30:59.73Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/db/72/c027b3b488b1010cf71670032fcf7e681d44b81829d484bb04e31a949a8d/duckduckgo_search-8.1.1-py3-none-any.whl", hash = "sha256:f48adbb06626ee05918f7e0cef3a45639e9939805c4fc179e68c48a12f1b5062", size = 18932, upload-time = "2025-07-06T15:30:58.339Z" },
 ]
 
 [[package]]
@@ -2120,7 +2120,7 @@ name = "open-data-sci"
 version = "0.3.0"
 source = { editable = "." }
 dependencies = [
-    { name = "duckduckgo-search" },
+    { name = "ddgs" },
     { name = "httpx" },
     { name = "httpx2" },
     { name = "jeepney" },
@@ -2139,6 +2139,7 @@ dependencies = [
     { name = "pyyaml" },
     { name = "rich" },
     { name = "sandbox-runtime", marker = "sys_platform != 'win32'" },
+    { name = "sqlglot" },
     { name = "textual" },
     { name = "uv" },
     { name = "xxhash" },
@@ -2200,7 +2201,7 @@ requires-dist = [
     { name = "a2a-sdk", extras = ["http-server"], marker = "extra == 'a2a'", specifier = ">=1.4.1,<2.0.0" },
     { name = "azure-identity", marker = "extra == 'azure'", specifier = ">=1.27.1,<2.0.0" },
     { name = "boto3", marker = "extra == 'aws'", specifier = ">=1.44.23,<2.0.0" },
-    { name = "duckduckgo-search", specifier = ">=8.1.1,<9.0.0" },
+    { name = "ddgs", specifier = ">=9.16.3,<10.0.0" },
     { name = "httpx", specifier = ">=0.29.0,<1.0.0" },
     { name = "httpx2", specifier = ">=2.18.1,<3.0.0" },
     { name = "jeepney", specifier = ">=0.9.0,<1.0.0" },
@@ -2228,6 +2229,7 @@ requires-dist = [
     { name = "pyyaml", specifier = ">=6.0.4,<7.0.0" },
     { name = "rich", specifier = ">=15.0.0,<16.0.0" },
     { name = "sandbox-runtime", marker = "sys_platform != 'win32'", specifier = ">=0.2.0,<1.0.0" },
+    { name = "sqlglot", specifier = ">=30.41.0,<31.0.0" },
     { name = "textual", specifier = ">=8.2.8,<9.0.0" },
     { name = "uv", specifier = ">=0.13.15,<1.0.0" },
     { name = "xxhash", specifier = ">=4.1.0,<5.0.0" },
@@ -3032,6 +3034,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/a2/87/a6771e1546d97e7e041b6ae58d80074f81b7d5121207425c964ddf5cfdbd/sniffio-1.3.1.tar.gz", hash = "sha256:f4324edc670a0f49750a81b895f35c3adb843cca46f0530f79fc1babb23789dc", size = 20372, upload-time = "2024-02-25T23:20:04.057Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/e9/44/75a9c9421471a6c4805dbf2356f7c181a29c1879239abab1ea2cc8f38b40/sniffio-1.3.1-py3-none-any.whl", hash = "sha256:2f6da418d1f1e0fddd844478f41680e794e6051915791a034ff65e5f100525a2", size = 10235, upload-time = "2024-02-25T23:20:01.196Z" },
+]
+
+[[package]]
+name = "sqlglot"
+version = "30.41.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/6c/81/f3df947b2da58b47e6e69d6af742d801e6152ab97a599a9ade13320319d7/sqlglot-30.41.0.tar.gz", hash = "sha256:82c34854caa8a70e8d7eb0527fed35a093a0625caa88537dee4ef9bee3d82fec", size = 6391389, upload-time = "2026-12-17T20:45:39.729Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f2/22/c0e526d34dfbc370daf1813558f023c412b71b0d088a6fee375cb58b289d/sqlglot-30.41.0-py3-none-any.whl", hash = "sha256:fe974bf4560d68a748c2defe14eba2873af6308a16fb43aa482d7539d86ae502", size = 900607, upload-time = "2026-12-17T20:45:38.151Z" },
 ]
 
 [[package]]

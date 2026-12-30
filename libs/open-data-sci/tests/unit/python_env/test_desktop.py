@@ -208,8 +208,50 @@ class TestInstall:
 
         with pytest.raises(UntrustedRequirementError):
             await _env(tmp_path, runner).install(["definitely-not-trusted"])
+        with pytest.raises(UntrustedRequirementError, match="another"):
+            await _env(tmp_path, runner).install(["foo", "another"], approved=["foo"])
 
         assert runner.calls == []
+
+    async def test_installs_what_the_user_approved(self, tmp_path: Path) -> None:
+        runner = FakeRunner()
+        env = _env(tmp_path, runner)
+        await env.ensure()
+        assert env.untrusted_requirements(["mlflow", "foo>=1"]) == ["foo>=1"]
+        await env.install(["mlflow", "foo>=1"], approved=["foo>=1"])
+        assert runner.argvs[-1][-2:] == ["mlflow", "foo>=1"]
+
+    async def test_resolves_exact_versions_without_installing(self, tmp_path: Path) -> None:
+        await _env(tmp_path, FakeRunner()).ensure()
+        argvs: list[list[str]] = []
+
+        async def uv(argv: Sequence[str], env: Mapping[str, str], on_line: object) -> CommandResult:
+            argvs.append(list(argv))
+            return CommandResult(
+                0, "Would install 2\n - wcwidth==0.1\n + Foo_Bar==1.2\n + wcwidth==0.2"
+            )
+
+        env = _env(tmp_path, uv)  # type: ignore[arg-type]
+        assert await env.resolve(["foo-bar"]) == {"foo-bar": "1.2", "wcwidth": "0.2"}
+        [argv] = argvs
+        assert "--dry-run" in argv
+        with pytest.raises(UntrustedRequirementError):
+            await env.resolve(["-r secrets.txt"])
+
+    async def test_keeps_the_preinstalled_packages_versions_unless_asked(
+        self, tmp_path: Path
+    ) -> None:
+        runner = FakeRunner()
+        env = _env(tmp_path, runner)
+        await env.ensure()
+        site_packages = env.python_executable.parent.parent / "lib/python3.12/site-packages"
+        for name, version in (("pandas", "3.1.2"), ("polars", "2.2.0"), ("six", "1.0")):
+            info = site_packages / f"{name}-{version}.dist-info"
+            info.mkdir(parents=True)
+            (info / "METADATA").write_text(f"Name: {name}\nVersion: {version}\n")
+        await env.install(["mlflow", "Polars>=3"])
+        # six only came along with others, so it may change.
+        assert runner.argvs[-1][-3:] == ["mlflow", "Polars>=3", "pandas==3.1.2"]
 
     async def test_failure_raises_with_the_installer_output(self, tmp_path: Path) -> None:
         env = _env(tmp_path, FakeRunner())

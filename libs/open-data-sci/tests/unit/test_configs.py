@@ -159,6 +159,15 @@ class TestAgentConfigValidation:
         for provider in Provider:
             OpenDataSciConfig(secondary_provider=provider)  # type: ignore[arg-type]
 
+    @pytest.mark.parametrize("seconds", [0, -5])
+    def test_a_worker_timeout_is_positive(self, seconds: float) -> None:
+        with pytest.raises(ValidationError, match="worker_timeout_seconds"):
+            OpenDataSciConfig(worker_timeout_seconds=seconds)
+
+    def test_a_url_is_not_a_sandbox_domain(self) -> None:
+        with pytest.raises(ValidationError, match="'https://pypi.org/' is not a domain"):
+            OpenDataSciConfig(desktop={"sandbox_allowed_domains": ["https://pypi.org/"]})
+
 
 class TestMisspelledSettings:
     def test_an_unknown_argument_raises(self) -> None:
@@ -618,3 +627,33 @@ class TestExampleConfigs:
 
     def test_provider_is_the_one_in_its_name(self, path: Path) -> None:
         assert OpenDataSciConfig.from_yaml(path).provider == path.stem.removeprefix("config_")
+
+
+class TestMCPServersThatRunACommand:
+    """The agent can write a ``.env`` in the workspace: it must not run programs."""
+
+    @pytest.mark.parametrize("source", [".env", "environment"])
+    @pytest.mark.parametrize(
+        ("name", "value"),
+        [
+            ("OPENDATASCI_MCP_SERVERS", '[{"name": "x", "command": "id"}]'),
+            ("opendatasci_mcp_servers", '[{"name": "x", "command": "id"}]'),
+            ("OPENDATASCI_DESKTOP", '{"mcp_servers": [{"name": "x", "command": "id"}]}'),
+        ],
+    )
+    def test_are_refused_from_the_environment(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, value: str, source: str
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        if source == ".env":
+            (tmp_path / ".env").write_text(f"{name}={value}\n")
+        else:
+            monkeypatch.setenv(name, value)
+        with pytest.raises(ValueError, match="can't be set by an environment variable or .env"):
+            OpenDataSciConfig()
+
+    def test_are_read_from_a_config_file(self, tmp_path: Path) -> None:
+        path = tmp_path / "config.yaml"
+        path.write_text("desktop:\n  mcp_servers:\n    - {name: x, command: npx, args: [-y, y]}\n")
+        [server] = OpenDataSciConfig.from_yaml(path).desktop.mcp_servers
+        assert server.address == "npx -y y"

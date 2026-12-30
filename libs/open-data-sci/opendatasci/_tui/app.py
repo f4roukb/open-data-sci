@@ -4,11 +4,13 @@ import os
 import sys
 import uuid
 from pathlib import Path
-from typing import Awaitable, Callable
+from typing import Awaitable, Callable, Literal
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
+import yaml
 from dotenv import load_dotenv
+from pydantic import ValidationError
 from textual import events, on, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -41,6 +43,7 @@ from opendatasci._tui.config.config_tree import (
     build_onboarding_leaf,
     build_provider_leaf,
     build_theme_leaf,
+    secondary_like,
 )
 from opendatasci._tui.config.config_tree import (
     initial_values as build_initial_values,
@@ -207,6 +210,12 @@ class OpenDataSciApp(App[None]):
         )
         staged = build_initial_values(config, _theme.active_name)
         staged["deep_learning"] = "true" if config.desktop.deep_learning else "false"
+        # Offer the main provider for small tasks too: the user has access to it.
+        self._secondary_follows = {"secondary_provider", "secondary_model"} <= set(
+            self._missing_selection
+        )
+        if self._secondary_follows:
+            staged |= secondary_like(staged, staged["provider"])
         self._initial_staged = staged
 
     def _open_wizard(self, staged: dict[str, str], *, at_summary: bool = False) -> None:
@@ -259,7 +268,10 @@ class OpenDataSciApp(App[None]):
         if "theme" in missing:
             steps.append(("Choose a theme", [build_theme_leaf()]))
         if "provider" in missing:
-            steps.append(("Choose your AI provider", [build_provider_leaf("provider", "model")]))
+            leaf = build_provider_leaf(
+                "provider", "model", secondary_follows=self._secondary_follows
+            )
+            steps.append(("Choose your AI provider", [leaf]))
         steps += settings_of("provider")
         if "model" in missing:
             steps.append(("Choose a model", [build_model_leaf("model", "provider")]))
@@ -443,6 +455,10 @@ class OpenDataSciApp(App[None]):
         """Re-render the footer tips bar after tips.set_enabled() flips it."""
         self.query_one(TipsBar).apply_settings()
 
+    def show_notice(self, text: str, *, warning: bool = False) -> None:
+        severity: Literal["warning", "information"] = "warning" if warning else "information"
+        self.notify(text, severity=severity, timeout=8, markup=False)
+
     def stop_agent(self) -> None:
         self.workers.cancel_group(self, "agent")
 
@@ -624,11 +640,24 @@ class OpenDataSciApp(App[None]):
 def _load_yaml_dict(path: str) -> dict[str, object]:
     """Raw contents of a --config YAML file, used only to detect which fields
     it sets explicitly (OpenDataSciConfig.from_yaml doesn't expose that)."""
-    import yaml
-
     with open(path, encoding="utf-8") as fh:
         data = yaml.safe_load(fh) or {}
     return data if isinstance(data, dict) else {}
+
+
+def _config_problems(exc: Exception) -> str:
+    """What is wrong with the configuration, on one line."""
+    if not isinstance(exc, ValidationError):
+        return " ".join(str(exc).split())
+    problems = []
+    for error in exc.errors():
+        name = ".".join(str(part) for part in error["loc"])
+        if error["type"] == "extra_forbidden" and len(error["loc"]) == 1:
+            # Unknown names in a --config file are only ignored: this one is from .env.
+            problems.append(f"{ENV_PREFIX}{name.upper()} in .env is not a setting")
+        else:
+            problems.append(f"{name}: {error['msg']}" if name else error["msg"])
+    return "; ".join(problems)
 
 
 def main() -> None:
@@ -675,11 +704,16 @@ Examples:
     if args.config:
         try:
             datasci_config = OpenDataSciConfig.from_yaml(args.config)
-        except ValueError as exc:
-            sys.exit(f"Invalid config file {args.config}: {exc}")
+        except OSError as exc:
+            sys.exit(f"Can't read the config file {args.config}: {exc.strerror}")
+        except (ValueError, yaml.YAMLError) as exc:
+            sys.exit(f"Invalid config file {args.config}: {_config_problems(exc)}")
         yaml_data = _load_yaml_dict(args.config)
     else:
-        datasci_config = OpenDataSciConfig()
+        try:
+            datasci_config = OpenDataSciConfig()
+        except ValueError as exc:
+            sys.exit(f"Invalid configuration: {_config_problems(exc)}")
         yaml_data = {}
 
     # Saved settings fill in only what the --config file leaves unset.

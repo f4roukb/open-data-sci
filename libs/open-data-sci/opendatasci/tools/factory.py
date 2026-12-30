@@ -1,6 +1,8 @@
 """Tool factory: assemble the main agent's tool set, and its subsets for each mode."""
 
-from collections.abc import Callable
+import logging
+from collections.abc import Callable, Iterable
+from difflib import get_close_matches
 from pathlib import Path
 
 from langchain_core.language_models import BaseChatModel
@@ -19,7 +21,7 @@ from opendatasci.python_env.base import BasePythonEnv
 from opendatasci.sandbox.base import BaseStatelessSandbox, BaseStatelessSandboxFactory
 from opendatasci.skills import BaseSkillStore
 from opendatasci.tasks.base import BaseBackgroundTaskManager
-from opendatasci.tools.base import ToolOutputQueue
+from opendatasci.tools.base import OpenDataSciBaseTool, ToolOutputQueue
 from opendatasci.tools.computer_use import create_computer_use_tools
 from opendatasci.tools.databases import create_database_tools
 from opendatasci.tools.dataset_info import (
@@ -43,6 +45,8 @@ from opendatasci.tools.shared import create_shared_tools
 from opendatasci.tools.tasks import create_task_management_tools, create_task_tools
 from opendatasci.tools.user_interaction import create_user_interaction_tools
 from opendatasci.workspace.base import BaseWorkspace
+
+logger = logging.getLogger(__name__)
 
 
 def create_agent_tools(
@@ -123,7 +127,7 @@ def create_agent_tools(
     if cross_session_manager is not None:
         tools.extend(create_messaging_tools(cross_session_manager))
     if python_env is not None:
-        tools.extend(create_python_env_tools(python_env))
+        tools.extend(create_python_env_tools(python_env, approval_manager))
         if directory is not None:
             tools.extend(
                 create_database_tools(
@@ -205,6 +209,22 @@ def without_disabled_tools(tools: list[BaseTool], disabled: list[str]) -> list[B
     if SwitchModeTool.TOOL_NAME in off:
         off |= MODE_EXIT_TOOLS
     return [tool for tool in tools if tool.name not in off]
+
+
+def warn_about_unknown_tools(names: Iterable[str]) -> None:
+    """Log those of *names*, from the ``disabled_tools`` and ``enabled_tools``
+    settings, that no built-in tool has: a typo there would go unnoticed. Not an
+    error, so that a config naming a tool of another version still loads."""
+    known, pending = set(), list(OpenDataSciBaseTool.__subclasses__())
+    while pending:
+        tool_class = pending.pop()
+        known.add(getattr(tool_class, "TOOL_NAME", None))
+        pending.extend(tool_class.__subclasses__())
+    for name in names:
+        if name not in known:
+            similar = get_close_matches(name, filter(None, known), n=1)
+            hint = f" Did you mean {similar[0]!r}?" if similar else ""
+            logger.warning("disabled_tools/enabled_tools: no tool is called %r.%s", name, hint)
 
 
 def toggleable_tools(tools: list[BaseTool]) -> dict[str, str]:

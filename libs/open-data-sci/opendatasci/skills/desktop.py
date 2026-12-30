@@ -1,13 +1,16 @@
 import asyncio
+import logging
 from pathlib import Path
 from typing import override
 
 from opendatasci.configs import BUILTIN_SKILLS_DIRECTORY
 from opendatasci.entities.modes import OpenDataSciMode
 from opendatasci.entities.skills import Skill, SkillFile
-from opendatasci.skills.base import SKILL_FILE, BaseSkillStore
+from opendatasci.skills.base import SKILL_FILE, BaseSkillStore, parse_skill
 
 __all__ = ["DesktopSkillStore"]
+
+logger = logging.getLogger(__name__)
 
 
 class DesktopSkillStore(BaseSkillStore):
@@ -34,7 +37,8 @@ class DesktopSkillStore(BaseSkillStore):
         return await asyncio.to_thread(self._read_skills)
 
     def _read_skills(self) -> dict[str, Skill]:
-        return {name: _read_skill(name, folder) for name, folder in self._folders().items()}
+        skills = {name: _read_skill(name, folder) for name, folder in self._folders().items()}
+        return {name: skill for name, skill in skills.items() if skill is not None}
 
     @override
     async def _load(self, name: str) -> Skill | None:
@@ -73,5 +77,10 @@ class DesktopSkillStore(BaseSkillStore):
         return folders
 
 
-def _read_skill(name: str, folder: Path) -> Skill:
-    return Skill.parse(name, (folder / SKILL_FILE).read_text(encoding="utf-8"))
+def _read_skill(name: str, folder: Path) -> Skill | None:
+    try:
+        data = (folder / SKILL_FILE).read_bytes()
+    except OSError as exc:
+        logger.warning("Skill %r left out: %s", name, exc)
+        return None
+    return parse_skill(name, data)

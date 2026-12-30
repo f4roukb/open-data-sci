@@ -6,43 +6,44 @@ from typing import Any, override
 
 from pydantic import ValidationError
 
-from opendatasci.entities.mcp import MCPServerSpec, MCPTransport
+from opendatasci.entities.mcp import MCPServerSpec
 
 logger = logging.getLogger(__name__)
 
-# What other MCP clients call the "http" transport in their mcp.json.
-_TRANSPORT_ALIASES = dict.fromkeys(
-    ("streamable-http", "streamable_http", "streamableHttp"), MCPTransport.HTTP
-)
+# What is read from an entry, besides its transport.
+_FIELDS = ("url", "headers", "command", "args", "env", "available_to", "modes")
 
 
-def parse_mcp_servers(data: dict[str, Any]) -> list[MCPServerSpec]:
+def parse_mcp_servers(data: dict[str, Any], *, allow_commands: bool = False) -> list[MCPServerSpec]:
     """The servers of a decoded ``mcp.json`` document.
 
     An invalid entry is left out with a logged warning, rather than given
-    settings its author didn't ask for.
+    settings its author didn't ask for. So is one that runs a command, unless
+    *allow_commands*: only for a document written by the user of this machine.
     """
     servers: dict[str, Any] = data.get("mcpServers", {})
     specs: list[MCPServerSpec] = []
     for name, entry in servers.items():
-        if not isinstance(entry, dict) or "url" not in entry:
-            logger.warning("MCP server %r left out: it has no url", name)
+        if not isinstance(entry, dict) or not ("url" in entry or "command" in entry):
+            logger.warning("MCP server %r left out: it has no url or command", name)
             continue
-        transport = entry.get("type", entry.get("transport"))
-        if isinstance(transport, str):
-            transport = _TRANSPORT_ALIASES.get(transport, transport)
         fields = {
-            "transport": transport,
-            **{key: entry.get(key) for key in ("url", "headers", "available_to", "modes")},
+            "transport": entry.get("type", entry.get("transport")),
+            **{key: entry.get(key) for key in _FIELDS},
         }
         try:
-            specs.append(
-                MCPServerSpec(
-                    name=name, **{key: value for key, value in fields.items() if value is not None}
-                )
+            spec = MCPServerSpec(
+                name=name, **{key: value for key, value in fields.items() if value is not None}
             )
         except ValidationError as exc:
             logger.warning("MCP server %r left out: %s", name, exc)
+            continue
+        if spec.command and not allow_commands:
+            logger.warning(
+                "MCP server %r left out: servers that run a command aren't allowed", name
+            )
+            continue
+        specs.append(spec)
     return specs
 
 

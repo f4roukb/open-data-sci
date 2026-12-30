@@ -10,7 +10,7 @@ coverage:
         flags:
           - unit
       component:
-        target: 50%
+        target: 60%
         flags:
           - component
     patch:

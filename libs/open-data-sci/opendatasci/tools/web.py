@@ -9,7 +9,7 @@ from typing import Annotated, Any, ClassVar, override
 from urllib.parse import urlsplit
 
 from annotated_types import Ge
-from langchain_core.tools import BaseTool
+from langchain_core.tools import BaseTool, ToolException
 from pydantic import BaseModel, model_validator
 
 from opendatasci._utils.domain_utils import matches_domain
@@ -51,14 +51,19 @@ def _clean_html(content: str) -> str:
 
 
 async def _web_search_impl(query: str, limit: int) -> str:
-    from duckduckgo_search import DDGS
+    from ddgs import DDGS
+    from ddgs.exceptions import DDGSException
 
     n = max(1, min(int(limit), _SEARCH_limit))
     try:
         # DDGS is synchronous: search in a thread, off the event loop.
         results = await asyncio.to_thread(DDGS().text, query, max_results=n)
+    except DDGSException as exc:
+        if "No results" in str(exc):  # it has no exception of its own
+            return "No results found."
+        raise ToolException(f"Error performing web search: {type(exc).__name__}: {exc}") from exc
     except Exception as exc:
-        return f"Error performing web search: {type(exc).__name__}: {exc}"
+        raise ToolException(f"Error performing web search: {type(exc).__name__}: {exc}") from exc
 
     if not results:
         return "No results found."
@@ -100,7 +105,7 @@ async def _fetch_to_file(url: str, folder: Path, credentials: dict[str, str]) ->
     import httpx
 
     if not (url.startswith("http://") or url.startswith("https://")):
-        return f"Error: '{url}' is not a valid http(s) URL."
+        raise ToolException(f"Error: '{url}' is not a valid http(s) URL.")
 
     headers = {"User-Agent": "Mozilla/5.0 (compatible; OpenDataSci/1.0)"}
     if (credential := _credential(url, credentials)) is not None:
@@ -130,10 +135,10 @@ async def _fetch_to_file(url: str, folder: Path, credentials: dict[str, str]) ->
         if path is not None:
             path.unlink(missing_ok=True)
         if isinstance(exc, httpx.TimeoutException):
-            return "Error: Request timed out after 20 seconds."
+            raise ToolException("Error: Request timed out after 20 seconds.") from exc
         if isinstance(exc, httpx.HTTPStatusError):
-            return f"Error: HTTP {exc.response.status_code} fetching {url}"
-        return f"Error fetching URL: {type(exc).__name__}: {exc}"
+            raise ToolException(f"Error: HTTP {exc.response.status_code} fetching {url}") from exc
+        raise ToolException(f"Error fetching URL: {type(exc).__name__}: {exc}") from exc
     return f"Saved to {path} ({content_type or 'unknown type'}, {size} bytes)."
 
 

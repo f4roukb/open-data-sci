@@ -3,29 +3,36 @@
 import asyncio
 import importlib.metadata
 import os
+import re
 import shutil
 import sys
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import override
 
 import uv
+from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
 from opendatasci._utils.fs_utils import opendatasci_home_dir
 from opendatasci.entities.operating_systems import OperatingSystem
 from opendatasci.python_env.base import NOT_SET_UP_MESSAGE, BasePythonEnv, PythonEnvSetupError
 from opendatasci.python_env.requirements import (
+    PREINSTALLED_PACKAGES,
     TRUSTED_PACKAGES,
+    UntrustedRequirementError,
     lock_file,
     trusted_packages,
-    validate_requirements,
+    untrusted_requirements,
 )
 
 __all__ = ["DesktopPythonEnv", "create_desktop_python_env"]
 
 _READY_MARKER = ".opendatasci-ready"
+
+# A line of uv's output on a package it adds: " + humanize==4.17.0".
+_ADDED = re.compile(r"^ \+ (\S+?)==(\S+)", re.MULTILINE)
 
 # The installer is the only part of OpenDataSci that runs third-party code
 # outside the sandbox, so it gets a minimal host environment (no API keys or
@@ -102,7 +109,7 @@ class DesktopPythonEnv(BasePythonEnv):
             the installed packages.
         uv_bin: Path to the ``uv`` executable.
         requirements_file: The pinned packages installed when the environment is created.
-        trusted: Names of the packages :meth:`install` accepts.
+        trusted: Names of the packages :meth:`install` accepts without the user's approval.
         python: Interpreter the environment is created from.
         operating_system: This machine's, which decides the environment's layout.
         run: Executes the ``uv`` commands; injectable for testing.
@@ -138,16 +145,28 @@ class DesktopPythonEnv(BasePythonEnv):
 
     @override
     async def installed_packages(self) -> frozenset[str]:
-        return await asyncio.to_thread(self._installed_packages)
+        return frozenset(await asyncio.to_thread(self._installed_versions))
 
-    def _installed_packages(self) -> frozenset[str]:
+    def _installed_versions(self) -> dict[str, str]:
         pattern = "Lib/site-packages" if self._on_windows else "lib/python*/site-packages"
         site_packages = [str(path) for path in self._root.glob(pattern)]
-        return frozenset(
-            canonicalize_name(dist.metadata["Name"])
+        return {
+            canonicalize_name(dist.metadata["Name"]): dist.version
             for dist in importlib.metadata.distributions(path=site_packages)
             if dist.metadata["Name"]
-        )
+        }
+
+    def _pins(self, requirements: Sequence[str]) -> list[str]:
+        """The preinstalled packages at their installed versions, but for those
+        among *requirements*. Every workspace's code relies on them, and an
+        installation would replace them to suit the new package."""
+        requested = {canonicalize_name(Requirement(spec).name) for spec in requirements}
+        installed = self._installed_versions()
+        return [
+            f"{name}=={installed[name]}"
+            for name in sorted(PREINSTALLED_PACKAGES - requested)
+            if name in installed
+        ]
 
     @override
     async def is_ready(self) -> bool:
@@ -169,12 +188,28 @@ class DesktopPythonEnv(BasePythonEnv):
             await asyncio.to_thread((self._root / _READY_MARKER).touch)
 
     @override
-    async def install(self, requirements: Sequence[str]) -> str:
-        requirements = validate_requirements(requirements, self._trusted)
+    def untrusted_requirements(self, requirements: Sequence[str]) -> list[str]:
+        return untrusted_requirements(requirements, self._trusted)
+
+    @override
+    async def install(self, requirements: Sequence[str], *, approved: Collection[str] = ()) -> str:
+        untrusted = self.untrusted_requirements(requirements)
+        if refused := [spec for spec in untrusted if spec not in approved]:
+            raise UntrustedRequirementError(f"Not approved by the user: {', '.join(refused)}.")
+        return await self._install_beside_preinstalled(requirements)
+
+    @override
+    async def resolve(self, requirements: Sequence[str]) -> dict[str, str]:
+        self.untrusted_requirements(requirements)  # refuses what isn't a plain requirement
+        output = await self._install_beside_preinstalled(requirements, "--dry-run")
+        return {canonicalize_name(name): version for name, version in _ADDED.findall(output)}
+
+    async def _install_beside_preinstalled(self, requirements: Sequence[str], *options: str) -> str:
         async with self._lock:
             if not await self.is_ready():
                 raise PythonEnvSetupError(NOT_SET_UP_MESSAGE)
-            return await self._pip_install(requirements)
+            pins = await asyncio.to_thread(self._pins, requirements)
+            return await self._pip_install([*options, *requirements, *pins])
 
     async def _pip_install(
         self, requirements: Sequence[str], on_output: LineCallback | None = None

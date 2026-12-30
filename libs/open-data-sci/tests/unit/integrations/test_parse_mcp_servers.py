@@ -3,6 +3,7 @@
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from opendatasci.entities.mcp import MCPAudience, MCPServerSpec, MCPTransport
 from opendatasci.entities.modes import AgentMode
@@ -49,6 +50,18 @@ class TestParseMcpServers:
         assert [spec.name for spec in parse_mcp_servers({"mcpServers": servers})] == ["b"]
         assert "MCP server 'a' left out" in caplog.text
         assert "top-secret" not in caplog.text
+
+    def test_a_server_run_by_a_command(self) -> None:
+        entry = {"command": "npx", "args": ["-y", "x y"], "env": {"KEY": "v"}}
+        for given in (entry, {**entry, "type": "stdio"}):
+            [spec] = parse_mcp_servers({"mcpServers": {"a": given}}, allow_commands=True)
+            assert spec.transport is MCPTransport.STDIO
+            assert (spec.command, spec.args, spec.env) == ("npx", ["-y", "x y"], {"KEY": "v"})
+            assert spec.address == "npx -y 'x y'"
+
+    def test_commands_are_refused_unless_allowed(self, caplog: pytest.LogCaptureFixture) -> None:
+        assert parse_mcp_servers({"mcpServers": {"a": {"command": "npx"}}}) == []
+        assert "MCP server 'a' left out: servers that run a command" in caplog.text
 
     def test_reads_headers(self) -> None:
         data = {
@@ -112,3 +125,32 @@ class TestParseMcpServers:
             MCPAudience.WORKERS: (False, True),
             MCPAudience.ALL: (True, True),
         }
+
+
+class TestMCPServerSpec:
+    def test_type_is_another_name_for_transport(self) -> None:
+        spec = MCPServerSpec.model_validate({"name": "a", "url": "http://a", "type": "sse"})
+        assert spec.transport is MCPTransport.SSE
+
+    @pytest.mark.parametrize(
+        "fields",
+        [
+            {"url": "http://a", "tranport": "sse"},
+            {"url": "http://a", "type": "sse", "transport": "sse"},
+            {"url": "http://a", "command": "npx"},
+            {"url": "http://a", "transport": "stdio"},
+            {"url": "http://a", "env": {"KEY": "v"}},
+            {"command": "npx", "headers": {"A": "b"}},
+            {"command": "npx", "transport": "http"},
+            {},
+        ],
+    )
+    def test_settings_that_do_not_go_together_are_refused(self, fields: dict[str, Any]) -> None:
+        with pytest.raises(ValidationError):
+            MCPServerSpec.model_validate({"name": "a", **fields})
+
+    def test_its_credentials_are_not_printed(self) -> None:
+        spec = MCPServerSpec.model_validate(
+            {"name": "a", "command": "npx", "args": ["s3cret"], "env": {"KEY": "s3cret"}}
+        )
+        assert "s3cret" not in repr(spec)

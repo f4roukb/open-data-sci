@@ -85,7 +85,7 @@ Without the extra it needs, an LLM provider stops with the command that installs
 
 On your own machine, the agent's code runs in a Python environment of its own, created once at `~/.opendatasci/pyenvs/default` with the core data science libraries (pandas, polars, DuckDB, scikit-learn, statsmodels, matplotlib, ...). The first launch sets it up behind a progress bar, so nothing needs installing by hand. The environment lives outside your workspace, so executed code can use it but not alter it. The agent runs it as `python3` in its shell commands, which reach only the domains you allow — GitHub, Hugging Face, arXiv and Yahoo Finance by default; the agent asks you before reaching any other, and you can allow more for good with `sandbox_allowed_domains`. Caches (downloaded models included) are kept in `~/.opendatasci/cache` between sessions, git commits as you, and a server the agent starts for you (Streamlit, Dash, ...) opens at `http://127.0.0.1:<port>`. The credentials you configure aren't passed to the sandbox: tools outside it use them for the agent (`query_database`, and `fetch_url` with `fetch_url_credentials`). Sandboxed code can read files in your workspace, though, including a `.env` you keep there.
 
-The agent can add more from an allowlist of trusted packages (MLflow, LightGBM, XGBoost, Falcata, Optuna, SHAP, ...) with its `install_from_pypi` tool. Only plain PyPI requirements are accepted, as prebuilt wheels, with your API keys withheld from the installer; anything else is refused. The **`python-environment`** skill documents the environment and the installable libraries, including MLflow experiment tracking.
+The agent can add more with its `install_from_pypi` tool. A short list of trusted, everyday packages (MLflow, LightGBM, spaCy, GeoPandas, Streamlit, ...) install when it needs them; for any other, it asks you first, with the exact version and how many critical and high vulnerabilities are known in it. Only plain PyPI requirements are accepted, as prebuilt wheels, with your API keys withheld from the installer, and the preinstalled libraries keep their versions. The **`python-environment`** skill documents the environment and the installable libraries, including MLflow experiment tracking.
 
 **Deep learning** (PyTorch, JAX, Flax, Transformers, Sentence-Transformers) is off by default because it adds several gigabytes. The first launch asks whether to include it, or set `OPENDATASCI_DEEP_LEARNING=true` (or `deep_learning: true` under `desktop:` in a config file) before launching. It is required for the **`deep-learning`** skill.
 
@@ -269,6 +269,7 @@ Attach files or code snippets to any message using the `@` prefix:
 
 ```
 @path/to/file.py                      # attach an entire file
+@"path/to/my file.csv"                # quote a name with spaces (Tab does it for you)
 ```
 
 While typing, matching files are discovered relative to your current working directory. The message sent to the agent carries a reference to the resolved absolute path rather than the file's content — the agent reads the file itself using its own file-reading tool.
@@ -382,13 +383,37 @@ Local providers (`ollama`, `openai_compatible_server`) support **Qwen 3.5 up to 
 
 ## MCP Servers
 
-Connect the agent to external [Model Context Protocol](https://modelcontextprotocol.io) servers to give it additional tools. Only the two remote transports are supported — `http` (Streamable HTTP) and `sse` (Server-Sent Events) — a server reachable only via stdio (`command`/`args`) is out of scope, since OpenDataSci never launches a child process to talk to one.
+Connect the agent to external [Model Context Protocol](https://modelcontextprotocol.io) servers to give it additional tools. A server is either remote, at a `url` over `http` (Streamable HTTP, the default) or `sse` (Server-Sent Events), or local, run by a `command` such as `npx` or `uvx`.
 
 ### From the TUI
 
-The easiest path: `/config` → Integrations → MCP Servers. Load candidate servers from an existing `mcp.json` file (pick which to add — these are added as-is, with no connectivity check), or add one manually (name, URL, transport, headers) — a manually-added server is tested and must connect successfully before it's kept. Select a server to choose who gets its tools (the agent, its workers, or both) and the agentic modes it is enabled in (execution, plan, self-review, notebook, computer use; all by default), or to remove it.
+The easiest path: `/config` → Integrations → MCP Servers. Load candidate servers from an existing `mcp.json` file (pick which to add — these are added as-is, with no connectivity check), or add one manually (name, transport, and URL and headers, or command and environment variables) — a manually-added server is tested and must connect successfully before it's kept. Select a server to choose who gets its tools (the agent, its workers, or both) and the agentic modes it is enabled in (execution, plan, self-review, notebook, computer use; all by default), or to remove it.
 
 Tools are (re)discovered from every configured server at the start of each turn, not just once at startup, so enabling/disabling tools on the server side takes effect without restarting OpenDataSci.
+
+### Local servers
+
+A server with a `command` is started with the agent and kept running until you quit:
+
+```json
+{
+  "mcpServers": {
+    "files": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/home/me/reports"],
+      "env": {"SOME_API_KEY": "..."}
+    }
+  }
+}
+```
+
+**It runs as you, outside the sandbox, so only add servers you trust.** It gets the variables in `env` and a few such as `PATH` and `HOME`, not your API keys. It runs in your home folder, so give full paths. If it takes long to start the first time, while `npx` downloads it, its tools join at a later message.
+
+Local servers come from `/config`, `~/.opendatasci/integrations/mcp.json`, a `--config` file or the SDK. Environment variables and `.env` can't add one, nor can a tenant's `mcp.json` in the cloud: a `.env` in your workspace could have come with a project you downloaded, or been written by the agent. For the same reason, keep a `--config` file that has one outside the workspace.
+
+### When a server is down
+
+Its tools are missing until it is back. The terminal app shows a short notification when a server becomes unavailable and when it is available again, and the agent knows, so it can say so. With the SDK, `agent.unreachable_mcp_servers` has the names and the reasons.
 
 ### For the agent, its workers, or both
 
@@ -422,7 +447,7 @@ These settings are for the main agent: workers have no modes. A server's tools a
 
 An entry with an invalid setting is left out, with a warning in the log.
 
-A `--config` file's `desktop: mcp_servers:` are used as well; a server in both, by URL, is taken from `mcp.json`, which `/config` edits.
+A `--config` file's `desktop: mcp_servers:` are used as well; a server in both, by URL or command, is taken from `mcp.json`, which `/config` edits. There, and in the SDK, `type` and `transport` are the same setting.
 
 ### Via the SDK
 
@@ -442,18 +467,18 @@ async with create_desktop_agent("data.csv", config=config) as agent:
 
 ## Databases
 
-On the desktop, the agent can query your databases with its `query_database` tool. Give each connection a name and a [SQLAlchemy URL](https://docs.sqlalchemy.org/en/latest/core/engines.html#database-urls), in `~/.opendatasci/secrets/api.yaml` (owner-only), under `desktop:` in a `--config` file, or the `OPENDATASCI_DATABASE_CONNECTIONS` environment variable (JSON):
+On the desktop, the agent can query your PostgreSQL and MySQL databases with its `query_database` tool. Give each connection a name and a URL, in `~/.opendatasci/secrets/api.yaml` (owner-only), under `desktop:` in a `--config` file, or the `OPENDATASCI_DATABASE_CONNECTIONS` environment variable (JSON):
 
 ```yaml
 # ~/.opendatasci/secrets/api.yaml
 database_connections:
-  sales: postgresql+psycopg://analyst:password@db.internal:5432/sales
-  events: bigquery://my-project/events
+  sales: postgresql://analyst:password@db.internal:5432/sales
+  events: mysql://analyst:password@db.internal:3306/events
 ```
 
-Sandboxed commands can't reach databases, so each query runs outside the sandbox, in the agent's Python environment with only that connection's URL, and its result is saved as a Parquet file in the workspace for the agent to analyse. The agent sees connection names, never URLs or passwords. The agent installs SQLAlchemy and the driver it needs (PostgreSQL, MySQL, Snowflake, BigQuery, ClickHouse) on first use.
+Sandboxed commands can't reach databases, so each query runs outside the sandbox, in the agent's Python environment with only that connection's URL, and its result is saved as a Parquet file in the workspace for the agent to analyse. The agent sees connection names, never URLs or passwords. It connects through DuckDB, which downloads its own signed extension for the database on first use. Percent-encode special characters in the password (`@` is `%40`). Other databases aren't supported: export their tables to the workspace.
 
-Queries are never committed, so a stray `UPDATE` or `DELETE` is rolled back, but some databases commit schema changes (`DROP`, `ALTER`) on their own: **connect as a read-only user.** Database files (SQLite, DuckDB) don't need a connection: the agent queries them in the workspace directly.
+Only a single reading query is accepted (`SELECT`, `WITH`, …): scripts, and statements such as `UPDATE` or `DROP`, are refused. The connection is read-only too, so the server refuses changes made by a function the query calls. Not every side effect counts as a change, so still **connect as a read-only user.** Database files (SQLite, DuckDB) don't need a connection: the agent queries them directly. If you give one anyway, the agent is told where the file is.
 
 ---
 
@@ -535,14 +560,14 @@ Each variable below is also settable as a field on `OpenDataSciConfig` directly 
 | `OPENDATASCI_LLM_SERVER_BASE_URL` | Custom API base URL — used by `ollama` and `openai_compatible_server` providers |
 | `OPENDATASCI_LLM_SERVER_API_KEY` | API key for an `openai_compatible_server` started with one (e.g. vLLM's `--api-key`) |
 | `OPENDATASCI_MCP_SERVERS` | MCP server definitions — see [MCP Servers](#mcp-servers) |
-| `OPENDATASCI_DATABASE_CONNECTIONS` | Databases the agent may query, as JSON `{"name": "sqlalchemy-url"}` — see [Databases](#databases) |
+| `OPENDATASCI_DATABASE_CONNECTIONS` | Databases the agent may query, as JSON `{"name": "url"}` — see [Databases](#databases) |
 | `OPENDATASCI_FETCH_URL_CREDENTIALS` | `Authorization` header `fetch_url` sends to each host, as JSON `{"api.github.com": "Bearer <token>"}` |
 | `OPENDATASCI_DISABLED_TOOLS` | Built-in tools the agent is not given, as a JSON list of names (also `/config` > Tools) — see [Built-in tools](https://github.com/f4roukb/open-data-sci/blob/main/libs/open-data-sci/docs/api/agent.md#built-in-tools) |
 | `OPENDATASCI_ENABLED_TOOLS` | Built-in tools kept on even if a release ships them off, as a JSON list of names |
 | `OPENDATASCI_SKILLS_DIRECTORY` | Path to a directory of user-defined skill folders |
 | `OPENDATASCI_BUILTIN_SKILLS_DIRECTORY` | Path to the built-in skills directory (defaults to the bundled skills) |
 | `OPENDATASCI_WORKER_TIMEOUT_SECONDS` | Max seconds each worker the agent waits for may run (default: `300`) |
-| `OPENDATASCI_AUTOCOMPACTION_THRESHOLD` | Token count at which context is compacted mid-turn (default: `250000`) |
+| `OPENDATASCI_AUTOCOMPACTION_THRESHOLD` | Token count at which context is compacted mid-turn (default: `250000`), or earlier if it no longer fits the model |
 | `OPENDATASCI_DESKTOP_CODE_EXEC_TIMEOUT` | Max seconds for a single sandboxed command (default: `1800`) |
 | `OPENDATASCI_DESKTOP_NOTEBOOK_CELL_TIMEOUT` | Max seconds a notebook cell runs before it is interrupted (default: `1800`) |
 | `OPENDATASCI_SANDBOX_ALLOWED_DOMAINS` | Domains sandboxed code may reach without asking, as a JSON list (default: GitHub, Hugging Face, arXiv, Yahoo Finance) |

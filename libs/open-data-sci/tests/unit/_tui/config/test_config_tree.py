@@ -86,6 +86,27 @@ class TestStage:
         stage(build_provider_leaf("provider", "model"), staged, "bedrock")
         assert staged["model"] == "eu.anthropic.claude-opus-5-5"
 
+    def test_picking_the_current_provider_keeps_its_model(self) -> None:
+        staged = {"provider": "openai", "model": "my-model"}
+        stage(build_provider_leaf("provider", "model"), staged, "openai")
+        assert staged["model"] == "my-model"
+
+    def test_the_provider_for_small_tasks_can_follow(self) -> None:
+        staged = {"provider": "anthropic", "secondary_provider": "anthropic"}
+        leaf = build_provider_leaf("provider", "model", secondary_follows=True)
+        stage(leaf, staged, "openai")
+        assert staged["secondary_provider"] == "openai"
+        assert staged["secondary_model"] == "gpt-6-luna"
+
+    def test_a_provider_without_its_client_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("opendatasci.models.factory.find_spec", lambda name: None)
+        validate = build_provider_leaf("provider", "model").validate
+        assert validate is not None
+        assert "pip install 'open-data-sci[anthropic]'" in (validate("anthropic") or "")
+        assert validate("openai") is None  # comes with the package
+
     def test_the_models_follow_the_region_both_ways(self) -> None:
         staged = dict(self._US)
         stage(self._region_leaf(), staged, "eu-west-1")

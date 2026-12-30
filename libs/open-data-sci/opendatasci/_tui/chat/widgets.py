@@ -3,6 +3,7 @@
 import asyncio
 import bisect
 import logging
+import re
 import time
 from pathlib import Path
 
@@ -35,6 +36,26 @@ from opendatasci._tui.chat.path_links import path_link_parser
 from opendatasci._tui.style.theme import active as theme
 
 logger = logging.getLogger(__name__)
+
+
+# A Markdown link, whose URL has nothing that could end the action it is put in.
+_LINK = re.compile(r"\[([^\[\]]+)\]\((https://[\w./%+~:-]+)\)")
+
+
+def _with_links(text: str) -> str:
+    """*text* as Rich markup, its Markdown links made clickable in a :class:`_LinkedText`."""
+    parts = _LINK.split(text)  # text, label, URL, text, ...
+    markup = escape(parts[0])
+    for label, url, rest in zip(parts[1::3], parts[2::3], parts[3::3], strict=True):
+        markup += f"[@click=open_link('{url}')][underline]{escape(label)}[/][/]{escape(rest)}"
+    return markup
+
+
+class _LinkedText(Static):
+    """Text whose links (see :func:`_with_links`) open when clicked."""
+
+    def action_open_link(self, url: str) -> None:
+        self.app.open_url(url)
 
 
 def _scroll_is_at_bottom(container: ScrollableContainer) -> bool:
@@ -886,7 +907,7 @@ class CommandApprovalPrompt(Widget):
         self._resolved = False
 
     def compose(self) -> ComposeResult:
-        yield Static(id="approval-prompt-content")
+        yield _LinkedText(id="approval-prompt-content")
 
     def on_mount(self) -> None:
         self._refresh_content()
@@ -921,7 +942,7 @@ class CommandApprovalPrompt(Widget):
     def _question(self) -> list[str]:
         lines = [
             f"[bold {theme['warning']}]Approval required[/bold {theme['warning']}]"
-            f" — [{theme['text_primary']}]{escape(self._description)}[/{theme['text_primary']}]"
+            f" — [{theme['text_primary']}]{_with_links(self._description)}[/{theme['text_primary']}]"
         ]
         if self._heads_up:
             lines.append(f"[{theme['warning']}]{escape(self._heads_up)}[/{theme['warning']}]")

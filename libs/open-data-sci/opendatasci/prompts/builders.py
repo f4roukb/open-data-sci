@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING
 
 from langchain_core.messages import SystemMessage
@@ -11,6 +11,7 @@ from opendatasci.prompts.prompt_templates import (
     AGENT_MESSAGING_PROMPT,
     MAIN_SYSTEM_PROMPT,
     MODES_INTRO,
+    UNREACHABLE_MCP_SERVERS_PROMPT,
 )
 
 if TYPE_CHECKING:  # the tools import the prompts
@@ -49,8 +50,11 @@ class SystemContextBuilder:
         # The modes the agent has.
         self._modes = modes
 
-    def build(self, mode: ModeSpec) -> list[SystemMessage]:
-        """Build and return the system prompt messages for an agent in *mode*."""
+    def build(
+        self, mode: ModeSpec, unreachable_mcp_servers: Sequence[str] = ()
+    ) -> list[SystemMessage]:
+        """Build and return the system prompt messages for an agent in *mode*,
+        with a note about the MCP servers it can't reach, if any."""
         prompt = mode.system_prompt
         if prompt is MAIN_SYSTEM_PROMPT:
             prompt += "".join(available.main_guidance for available in self._modes)
@@ -69,4 +73,8 @@ class SystemContextBuilder:
                 self._provider,
             )  # type: ignore[arg-type]
         )
-        return [base_msg]
+        if not unreachable_mcp_servers:
+            return [base_msg]
+        # A message of its own, so that the prefix above stays cached.
+        note = UNREACHABLE_MCP_SERVERS_PROMPT.format(servers=", ".join(unreachable_mcp_servers))
+        return [base_msg, SystemMessage(content=note)]

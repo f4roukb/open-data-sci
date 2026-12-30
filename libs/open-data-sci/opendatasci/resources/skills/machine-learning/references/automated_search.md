@@ -4,13 +4,11 @@
 - A search pays off when the framing, the target and the split are settled and the question is which model family and settings predict best; it does not decide what to predict, which rows to use or what counts as leakage
 - Fit a simple baseline before any search: the search's winner is only worth its complexity if it clearly beats it, and the baseline tells how much signal there is to find
 - Hand-built models may serve better when a specific, explainable family is needed, when the data is small enough that every fold is noisy (a search then mostly fits noise), or when the features, not the model, limit the score
-- FLAML looks for the best tabular model within a time budget; mljar-supervised also writes a report of every model it tried. Neither covers text, images or audio. Install them as the `python-environment` skill's AutoML section describes, when that skill is available
+- FLAML looks for the best tabular model within a time budget. It doesn't cover text, images or audio. Install it as the `python-environment` skill's AutoML section describes, when that skill is available
 
 **Validation and leakage**
 - Keep the test set out of the search: its best validation score was chosen among many and is no longer an honest estimate, more so the longer the search and the smaller the data
-- The folds must match the real prediction setting, as for any model:
-  - FLAML takes a scikit-learn splitter: `split_type=GroupKFold(n_splits=5)` with `groups=...`, or `TimeSeriesSplit(n_splits=5)` on rows sorted by time; it stratifies classification folds by default
-  - mljar-supervised takes the folds themselves: `fit(X, y, cv=[(train_idx, valid_idx), ...])` with `validation_strategy={"validation_type": "custom"}`, or `"stratify": True` with its own folds
+- The folds must match the real prediction setting, as for any model. FLAML takes a scikit-learn splitter: `split_type=GroupKFold(n_splits=5)` with `groups=...`, or `TimeSeriesSplit(n_splits=5)` on rows sorted by time; it stratifies classification folds by default
 - Let the library encode and impute, which it does inside each fold; preprocessing fitted on all the training data beforehand leaks validation rows into training
 - A search finds and exploits a leaking feature better than a person would, so check the features first, and be suspicious of a score far above the baseline
 
@@ -39,25 +37,6 @@ automl.fit(
 - Results: `automl.best_estimator`, `automl.best_config`, `automl.best_loss` (a loss: for `roc_auc` it is 1 − AUC), `automl.best_loss_per_estimator`. Predict through `automl`, which applies its own preprocessing, rather than the bare `automl.model.estimator`
 - Inside an active MLflow run it logs its trials there; `mlflow_logging=False` turns that off
 
-**mljar-supervised**
-
-```python
-from supervised.automl import AutoML
-
-automl = AutoML(
-    results_path="automl/mljar",  # a new folder for each search
-    mode="Explain",  # quick; "Perform" is balanced, "Compete" thorough
-    total_time_limit=600,  # seconds; the default is an hour
-    eval_metric="logloss",  # "auc", "f1", "rmse", "mae", "r2", ...
-    random_state=0,
-)
-automl.fit(X_train, y_train)
-```
-
-- `algorithms=[...]` restricts the families (`"Baseline"`, `"Linear"`, `"Random Forest"`, `"LightGBM"`, `"Xgboost"`, ...)
-- The results folder's `README.md` holds the leaderboard, with one folder per model; point the user at them. In `automl.get_leaderboard()`, metrics where higher is better are shown negated
-- `Compete` adds stacking and ensembles, which score best but are the slowest to predict and the hardest to explain
-
 **Running it**
 - Size the budget to the data and the stakes: a short run on a representative sample shows which families compete, and a longer one can then focus on them; tell the user the budget, and run long searches in the background
 - Keep logs, results and models in one folder of the workspace, with the seed, the budget and the library versions; a time budget makes reruns differ slightly even with a fixed seed
@@ -66,5 +45,5 @@ automl.fit(X_train, y_train)
 - Read the whole leaderboard: when several families are within the folds' spread, the simplest or fastest is a reasonable choice
 - Look at the winner for warning signs: very deep trees or thousands of estimators on small data suggest fitted noise; a winning linear model suggests a simple signal, with gains to be found in the features
 - Score the winner once on the test set, beside the baseline, and report both with the validation score, so the optimism of the search is visible
-- Save the fitted object (`pickle` FLAML's `automl`; mljar-supervised reloads with `AutoML(results_path=...)`), and track the outcome as an MLflow run when comparing it with other models, if the `python-environment` skill is available to set it up
+- Save the fitted object (`pickle` FLAML's `automl`), and track the outcome as an MLflow run when comparing it with other models, if the `python-environment` skill is available to set it up
 - Tell the user what was searched, for how long, how it was validated, and how much better than the baseline it is on unseen data; that matters more to them than the winner's settings

@@ -21,6 +21,12 @@ class TestFormatStreamError:
         assert "Connection error" in result
         assert "internet connection" in result
 
+    def test_connection_error_names_the_users_own_server(self) -> None:
+        result = format_stream_error(ConnectionError("refused"), "http://localhost:8000/v1")
+        assert "http://localhost:8000/v1" in result
+        assert "running" in result
+        assert "internet" not in result and "API key" not in result
+
     def test_connection_error_by_keyword_in_message(self) -> None:
         exc = RuntimeError("connection refused to server at port 8080")
         result = format_stream_error(exc)

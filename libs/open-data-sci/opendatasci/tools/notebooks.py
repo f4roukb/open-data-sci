@@ -11,7 +11,7 @@ import re
 from typing import Any, ClassVar, Literal, override
 from uuid import UUID
 
-from langchain_core.tools import BaseTool
+from langchain_core.tools import BaseTool, ToolException
 from nbformat import NotebookNode
 from pydantic import BaseModel
 
@@ -127,7 +127,7 @@ class _NotebookTool(OpenDataSciBaseTool):
         except CellChangedError:
             return _changed(kwargs["notebook"], kwargs["cell_id"])
         except (FileNotFoundError, KeyError, ValueError, NotebookChangedError) as exc:
-            return str(exc.args[0])
+            raise ToolException(str(exc.args[0])) from exc
 
     async def _act(self, *args: Any, **kwargs: Any) -> str:
         raise NotImplementedError
@@ -559,10 +559,13 @@ Args:
             return self._DECLINED_MESSAGE
 
         if run_mode == RunMode.FOREGROUND:
-            return await self._run(notebook, cell_id, source)
+            text, failed = await self._run(notebook, cell_id, source)
+            if failed:
+                raise ToolException(text)
+            return text
 
         async def _work(task_id: UUID) -> str:
-            return await self._run(notebook, cell_id, source)
+            return (await self._run(notebook, cell_id, source))[0]
 
         task_id = await self.background_task_manager.submit_task(_work, summary=summary)
         return (
@@ -571,13 +574,15 @@ Args:
             "stop it; read_notebook_cell shows its outputs once it has run."
         )
 
-    async def _run(self, notebook: str, cell_id: str, source: str) -> str:
+    async def _run(self, notebook: str, cell_id: str, source: str) -> tuple[str, bool]:
+        """What to tell the agent once the cell has run, and whether its code failed."""
         try:
             cell = await self.manager.run_cell(notebook, cell_id, expected_source=source)
         except CellChangedError:
-            return _changed(notebook, cell_id)
+            return _changed(notebook, cell_id), False
         ran = "" if cell.execution_count is None else f" [{cell.execution_count}]"
-        return f"Cell `{cell_id}` ran{ran}:\n{format_outputs(cell.outputs)}"
+        failed = any(output["output_type"] == "error" for output in cell.outputs)
+        return f"Cell `{cell_id}` ran{ran}:\n{format_outputs(cell.outputs)}", failed
 
 
 class RestartNotebookKernelTool(_NotebookTool):

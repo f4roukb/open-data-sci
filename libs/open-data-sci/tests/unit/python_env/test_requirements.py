@@ -1,4 +1,4 @@
-"""Unit tests for opendatasci.python_env.requirements — the trusted-package gate."""
+"""Unit tests for opendatasci.python_env.requirements — which packages may be installed, and how."""
 
 from pathlib import Path
 
@@ -14,29 +14,16 @@ from opendatasci.python_env.requirements import (
     UntrustedRequirementError,
     lock_file,
     trusted_packages,
-    validate_requirements,
+    untrusted_requirements,
 )
 
 
-class TestValidateRequirements:
-    def test_accepts_trusted_name(self) -> None:
-        assert validate_requirements(["mlflow"]) == ["mlflow"]
+class TestUntrustedRequirements:
+    def test_trusted_packages_need_no_approval(self) -> None:
+        assert untrusted_requirements(["mlflow>=3,<4", "pandas[excel]", "Scikit_Learn"]) == []
 
-    def test_accepts_version_specifier_and_extras(self) -> None:
-        specs = ["mlflow>=3,<4", "pandas[excel]"]
-        assert validate_requirements(specs) == specs
-
-    def test_normalises_name_before_checking(self) -> None:
-        assert validate_requirements(["Scikit_Learn"]) == ["Scikit_Learn"]
-
-    def test_rejects_untrusted_name(self) -> None:
-        with pytest.raises(UntrustedRequirementError, match="not-a-trusted-pkg"):
-            validate_requirements(["mlflow", "not-a-trusted-pkg"])
-
-    def test_names_every_untrusted_package_in_the_error(self) -> None:
-        with pytest.raises(UntrustedRequirementError) as exc:
-            validate_requirements(["evil-one", "evil-two"])
-        assert "evil-one" in str(exc.value) and "evil-two" in str(exc.value)
+    def test_the_others_do(self) -> None:
+        assert untrusted_requirements(["mlflow", "humanize>=4"]) == ["humanize>=4"]
 
     @pytest.mark.parametrize(
         "spec",
@@ -51,18 +38,28 @@ class TestValidateRequirements:
             "   ",
         ],
     )
-    def test_rejects_non_name_specs(self, spec: str) -> None:
-        with pytest.raises(UntrustedRequirementError):
-            validate_requirements([spec])
+    def test_what_is_not_a_plain_requirement_is_refused(self, spec: str) -> None:
+        with pytest.raises(UntrustedRequirementError, match="plain PyPI requirements"):
+            untrusted_requirements(["mlflow", spec])
 
-    def test_rejects_empty_request(self) -> None:
+    def test_an_empty_request_is_refused(self) -> None:
         with pytest.raises(UntrustedRequirementError):
-            validate_requirements([])
+            untrusted_requirements([])
+
+    @pytest.mark.parametrize("name", ["torch", "torchvision", "onnxruntime"])
+    def test_deep_learning_packages_are_refused_without_the_option(self, name: str) -> None:
+        with pytest.raises(UntrustedRequirementError, match="deep-learning option"):
+            untrusted_requirements([name], trusted_packages(deep_learning=False))
+        assert untrusted_requirements([name], trusted_packages(deep_learning=True)) == []
+
+    @pytest.mark.parametrize("name", ["tensorflow", "bertopic"])
+    def test_the_less_common_ones_need_the_option_and_approval(self, name: str) -> None:
+        with pytest.raises(UntrustedRequirementError, match="deep-learning option"):
+            untrusted_requirements([name], trusted_packages(deep_learning=False))
+        assert untrusted_requirements([name], trusted_packages(deep_learning=True)) == [name]
 
     def test_custom_trusted_set_is_injectable(self) -> None:
-        assert validate_requirements(["foo"], trusted={"foo"}) == ["foo"]
-        with pytest.raises(UntrustedRequirementError):
-            validate_requirements(["mlflow"], trusted={"foo"})
+        assert untrusted_requirements(["foo", "mlflow"], trusted={"foo"}) == ["mlflow"]
 
 
 class TestCuratedLists:
@@ -79,26 +76,13 @@ class TestCuratedLists:
 
 
 class TestTrustedPackages:
-    @pytest.mark.parametrize(
-        "name",
-        ["boto3", "sagemaker", "sqlalchemy", "psycopg", "snowflake-connector-python", "interpret"],
-    )
-    def test_cloud_database_and_explainability_libraries_are_trusted(self, name: str) -> None:
-        assert name in trusted_packages(deep_learning=False)
-
-    @pytest.mark.parametrize("name", ["flaml", "mljar-supervised", "statsforecast"])
-    def test_automl_libraries_are_trusted(self, name: str) -> None:
-        assert name in trusted_packages(deep_learning=False)
-
-    def test_falcata_is_a_regular_on_demand_package(self) -> None:
-        assert "falcata" in trusted_packages(deep_learning=False)
-        assert "falcata" not in DEEP_LEARNING_PACKAGES
+    @pytest.mark.parametrize("name", ["boto3", "sqlalchemy", "falcata", "flaml", "pymc", "rdkit"])
+    def test_specialist_libraries_need_approval(self, name: str) -> None:
+        assert untrusted_requirements([name]) == [name]
 
     def test_deep_learning_frameworks_need_the_extra(self) -> None:
         assert "torch" in trusted_packages(deep_learning=True)
         assert "torch" not in trusted_packages(deep_learning=False)
-        with pytest.raises(UntrustedRequirementError):
-            validate_requirements(["torch"], trusted_packages(deep_learning=False))
 
     @pytest.mark.parametrize("name", ["onnxruntime", "onnx", "onnxscript", "openvino"])
     def test_npu_libraries_come_with_deep_learning_but_not_preinstalled(self, name: str) -> None:

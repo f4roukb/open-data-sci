@@ -5,6 +5,7 @@ A skill is a folder holding a ``SKILL.md`` file — YAML frontmatter (``name``,
 files (``references/``, ``scripts/``, ``assets/``) the instructions point to.
 """
 
+import logging
 from abc import ABC, abstractmethod
 
 from opendatasci.entities.modes import OpenDataSciMode
@@ -12,6 +13,18 @@ from opendatasci.entities.skills import Skill, SkillFile
 
 SKILL_FILE = "SKILL.md"
 """The file that makes a folder a skill."""
+
+logger = logging.getLogger(__name__)
+
+
+def parse_skill(name: str, data: bytes) -> Skill | None:
+    """The skill called *name*, from the contents of its ``SKILL.md``, or ``None``
+    (logged) if it can't be read: the other skills are still offered."""
+    try:
+        return Skill.parse(name, data.decode("utf-8"))
+    except ValueError as exc:
+        logger.warning("Skill %r left out: %s", name, exc)
+        return None
 
 
 class BaseSkillStore(ABC):

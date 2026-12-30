@@ -26,7 +26,7 @@ class ApprovalRequest(FrozenStrictBaseModel):
 
     Attributes:
         command: The action, e.g. the command to run.
-        description: What it does, addressed to the user.
+        description: What it does, addressed to the user; may hold Markdown links.
         heads_up: Its potential negative impact, or empty.
     """
 

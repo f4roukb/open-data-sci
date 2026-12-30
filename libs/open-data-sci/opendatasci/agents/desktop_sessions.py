@@ -15,15 +15,14 @@ from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from opendatasci._utils.fs_utils import session_temp_dir, sessions_temp_dirs
-from opendatasci._utils.message_utils import get_message_text_content
 from opendatasci._utils.pydantic_utils import FrozenStrictBaseModel
 from opendatasci.agents.states import STATE_TYPES
+from opendatasci.memory.chat_memory import first_user_message
 
 __all__ = [
     "DesktopConversation",
@@ -83,16 +82,6 @@ async def _open_saver(database: Path) -> AsyncIterator[AsyncSqliteSaver]:
         yield saver
 
 
-def _first_message(values: dict[str, Any]) -> str:
-    summaries = values.get("turn_summaries") or []
-    if summaries:
-        return str(summaries[0].user_message)
-    messages = values.get("messages") or []
-    if messages:
-        return get_message_text_content(messages[0])
-    return ""
-
-
 async def _read_conversation(info_path: Path) -> DesktopConversation | None:
     """The conversation described by *info_path*, or ``None`` if it is empty."""
     database = info_path.with_suffix(".sqlite")
@@ -105,8 +94,11 @@ async def _read_conversation(info_path: Path) -> DesktopConversation | None:
     if latest is None:
         return None
     values = latest.checkpoint["channel_values"]
-    first_message = _first_message(values)
-    if not first_message and values.get("chat_history_compaction") is None:
+    compaction = values.get("chat_history_compaction")
+    first_message = first_user_message(
+        compaction, values.get("turn_summaries") or [], values.get("messages") or []
+    )
+    if not first_message and compaction is None:
         return None
     return DesktopConversation(
         session_id=info_path.stem,

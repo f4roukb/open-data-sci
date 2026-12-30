@@ -288,6 +288,18 @@ class TestChatHistoryCompactor:
         assert result.content == "folded summary"
         assert result.timespan is not None
 
+    async def test_keeps_what_the_conversation_started_with(self) -> None:
+        llm = MagicMock()
+        llm.ainvoke = AsyncMock(return_value=AIMessage(content="folded"))
+        compactor = ChatHistoryCompactor(llm=llm)
+        turn = [UserMessage(content=to_text_content_blocks("later?")), AgentMessage(content="a")]
+
+        assert (await compactor.compact(None, [], turn)).first_user_message == "later?"
+        first = await compactor.compact(None, [_summary()], turn)
+        assert first.first_user_message == _summary().user_message
+        again = await compactor.compact(first, [], turn)
+        assert again.first_user_message == _summary().user_message
+
     async def test_compacts_a_turn_started_by_another_agent(self) -> None:
         llm = MagicMock()
         llm.ainvoke = AsyncMock(return_value=AIMessage(content="folded"))

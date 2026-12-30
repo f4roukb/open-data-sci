@@ -1,54 +1,51 @@
 """Run one SQL query for the ``query_database`` tool and save the result as Parquet.
 
 Runs with the agent's Python environment, outside the sandbox, so it can reach
-the database: ``python -I _query_runner.py OUTPUT SQL``, with the connection's
-SQLAlchemy URL in ``OPENDATASCI_DATABASE_URL``. It imports only what that
-environment has, never the ``opendatasci`` package.
+the database: ``python -I _query_runner.py KIND OUTPUT SQL``, where KIND is
+``postgres`` or ``mysql``, with the connection's URL in ``OPENDATASCI_DATABASE_URL``.
+It imports only what that environment has, never the ``opendatasci`` package.
 """
 
 import os
 import sys
 
-_MISSING = (
-    "Missing package {name!r}: install sqlalchemy and the database's driver with "
-    "install_from_pypi (see the python-environment skill's database reference)."
-)
+
+def _literal(text: str) -> str:
+    return "'" + text.replace("'", "''") + "'"
 
 
-def main(output: str, sql: str) -> int:
+def main(kind: str, output: str, sql: str) -> int:
     try:
-        import pandas as pd
-
         # In the agent's environment, not this package's.
-        from sqlalchemy import create_engine, text  # type: ignore[import-not-found]
-        from sqlalchemy.exc import NoSuchModuleError  # type: ignore[import-not-found]
-    except ModuleNotFoundError as exc:
-        print(_MISSING.format(name=exc.name))
-        return 1
-    try:
-        engine = create_engine(os.environ["OPENDATASCI_DATABASE_URL"])
-        try:
-            # Never committed: whatever the query changes is rolled back on close.
-            with engine.connect() as connection:
-                frame = pd.read_sql_query(text(sql), connection)
-        finally:
-            engine.dispose()
-    except ModuleNotFoundError as exc:
-        print(_MISSING.format(name=exc.name))
-        return 1
-    except NoSuchModuleError as exc:
-        print(f"{exc}. Install the database's SQLAlchemy dialect with install_from_pypi.")
-        return 1
+        import duckdb  # type: ignore[import-not-found]
+
+        # DuckDB's own extensions only, which it downloads once and checks the signature of.
+        with duckdb.connect(config={"allow_community_extensions": "false"}) as connection:
+            connection.execute(f"INSTALL {kind}")
+            connection.execute(f"LOAD {kind}")
+            # Read-only: the server itself then refuses changes, even by a function the
+            # query calls.
+            url = _literal(os.environ["OPENDATASCI_DATABASE_URL"])
+            connection.execute(f"ATTACH {url} AS source (TYPE {kind}, READ_ONLY)")
+            # The database runs the SQL as written. DuckDB, which could reach the machine's
+            # files, sees only a string. What is added ends a comment on its last
+            # line; DuckDB would trim a new line alone.
+            query = _literal(sql.strip().rstrip(";") + "\n/**/")
+            os.makedirs(os.path.dirname(output), exist_ok=True)
+            connection.execute(
+                f"COPY (SELECT * FROM {kind}_query('source', {query})) "
+                f"TO {_literal(output)} (FORMAT parquet)"
+            )
+            result = connection.read_parquet(output)
+            print(f"{len(result)} rows, {len(result.columns)} columns")
+            for name, column_type in zip(result.columns, result.types):
+                print(f"{name}: {column_type}")
+            print(result.limit(5).df().to_string(max_colwidth=40))
     except Exception as exc:  # noqa: BLE001 - the agent needs the database's own message
         print(f"{type(exc).__name__}: {exc}")
         return 1
-    os.makedirs(os.path.dirname(output), exist_ok=True)
-    frame.to_parquet(output, index=False)
-    print(f"{len(frame)} rows, {len(frame.columns)} columns")
-    print(frame.dtypes.to_string())
-    print(frame.head(5).to_string(max_colwidth=40))
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1], sys.argv[2]))
+    sys.exit(main(*sys.argv[1:]))

@@ -2,10 +2,13 @@
 
 from pathlib import Path
 
+import pytest
+
 from opendatasci._tui.chat.file_refs import (
     PasteAttachment,
     _build_agent_query,
     _build_user_display,
+    _complete_ref,
     _discover_files,
     _FileRef,
     _find_at_fragment,
@@ -397,3 +400,25 @@ class TestDiscoverFiles:
         # Fragment points to a non-existent subdirectory
         matches = _discover_files(str(tmp_path / "no_such_dir") + "/file")
         assert matches == []
+
+
+class TestNamesWithSpaces:
+    def test_a_quoted_name_is_one_reference(self) -> None:
+        clean, refs = _parse_file_refs('compare @"my sales.csv" and @b.csv')
+        assert [ref._path for ref in refs] == ["my sales.csv", "b.csv"]
+        assert clean.split() == ["compare", "and"]
+
+    @pytest.mark.parametrize("text", ['see @"my sa', 'see @"my sa"', 'see @"my sa" and more'])
+    def test_the_fragment_goes_up_to_the_closing_quote(self, text: str) -> None:
+        assert _find_at_fragment(text) == ("my sa", 4)
+
+    def test_completing_quotes_the_name_and_keeps_the_rest(self) -> None:
+        text, cursor = _complete_ref("see @my now", 4, "my sales.csv")
+        assert text == 'see @"my sales.csv" now'
+        assert text[cursor:] == " now"
+        # Tab again replaces the whole of it.
+        assert _complete_ref(text, 4, "my.csv")[0] == "see @my.csv now"
+
+    def test_a_folder_leaves_the_cursor_inside_the_quotes(self) -> None:
+        text, cursor = _complete_ref("@my", 0, "my data/")
+        assert (text[:cursor], text[cursor:]) == ('@"my data/', '"')

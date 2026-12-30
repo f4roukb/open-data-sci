@@ -658,6 +658,24 @@ class TestCommandApprovalPromptRefreshContent:
         lines = _prompt_rendered_lines(_make_prompt(description="Deletes temporary files"))
         assert lines[:2] == ["python run.py", "Approval required — Deletes temporary files"]
 
+    def test_links_show_their_label_only(self) -> None:
+        description = "Has [flaws](https://a.org/x) and [more](https://b.org/y%2B1). OK?"
+        lines = _prompt_rendered_lines(_make_prompt(description=description))
+        assert lines[1] == "Approval required — Has flaws and more. OK?"
+
+    @pytest.mark.parametrize(
+        "description",
+        [
+            "Sorts x[0](y) [bold] and [/]",
+            "[a](file:///etc/passwd)",
+            "[a](https://a.org/');app.exit(')",
+            "[a](https://a.org/ b)",
+        ],
+    )
+    def test_anything_but_a_plain_web_link_is_shown_as_it_is(self, description: str) -> None:
+        lines = _prompt_rendered_lines(_make_prompt(description=description))
+        assert lines[1] == f"Approval required — {description}"
+
     def test_no_blank_lines_in_unresolved_layout(self) -> None:
         lines = _prompt_rendered_lines(_make_prompt(heads_up="Files are gone for good"))
         assert "" not in lines

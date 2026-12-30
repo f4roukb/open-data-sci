@@ -237,3 +237,13 @@ class TestSystemPromptBuilderModes:
             "exit_computer_use_mode",
         ):
             assert tool in text
+
+
+def test_unreachable_mcp_servers_are_named_after_the_cached_prompt() -> None:
+    builder = SystemContextBuilder("Sai", Provider.ANTHROPIC, _specs())
+    [prompt] = builder.build(MODE_SPECS[AgentMode.EXECUTION])
+    same_prompt, note = builder.build(
+        MODE_SPECS[AgentMode.EXECUTION], unreachable_mcp_servers=["crm", "wiki"]
+    )
+    assert same_prompt == prompt
+    assert "crm, wiki" in _extract_text(note.content)

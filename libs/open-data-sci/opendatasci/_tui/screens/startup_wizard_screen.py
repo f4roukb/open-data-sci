@@ -228,6 +228,10 @@ class StartupWizardScreen(ModalScreen[None]):
 
     def _choose(self, value: str) -> None:
         leaf = self._steps(self._staged)[self._index][1][0]
+        error = self._refusal(leaf, value)
+        if error is not None:
+            self._show_error(error)
+            return
         stage(leaf, self._staged, value)
         if leaf.field == "theme" and _theme.set_active(value):
             self.app.refresh_css()  # a preview: saved only once setup begins

@@ -218,16 +218,17 @@ def sandbox_cache_dir() -> Path:
 
 # Where each kind of temporary data goes, relative to its temp folder.
 # Shared by every session (opendatasci_temp_dir):
-AGENT_MESSAGING_DIR = Path("cross_session") / "messaging"
+CROSS_SESSION_DIR = Path("cross_session")
+AGENT_MESSAGING_DIR = CROSS_SESSION_DIR / "messaging"
+SESSIONS_DIR = Path("sessions")  # one folder per session
 # Per session (session_temp_dir):
-SANDBOXES_DIR = Path("sandboxes")
 WORKER_OUTPUTS_DIR = Path("outputs") / "workers"
 SCREENSHOTS_DIR = Path("screenshots")
 TOOL_RESULTS_DIR = Path("tool_results")  # what tools save, one folder per tool
 TASK_UPDATES_INBOX_DIR = Path("inbox") / "task_updates"
 TOOL_OUTPUTS_INBOX_DIR = Path("inbox") / "tool_outputs"  # one folder per agent
 
-_TEMP_DIR_PREFIX = "opendatasci-"
+_SANDBOX_DIR_PREFIX = "sandbox-opendatasci-"
 _SESSION_ID = re.compile(r"[A-Za-z0-9_-]+")
 
 
@@ -247,49 +248,63 @@ def _private_dir(path: Path) -> Path:
 
 
 def opendatasci_temp_dir() -> Path:
-    """The folder of this user's temporary data shared by every session on
-    this machine (agent messaging), under the system temp directory, readable
-    only by them. Created if missing.
+    """The folder of this user's temporary data on this machine, under the system
+    temp directory, readable only by them. Created if missing.
 
-    Sandboxed code can't read it (see
+    It holds what every session shares (agent messaging) and each session's own
+    folder. Sandboxed code can write nothing in it (see
     :class:`~opendatasci.sandbox.desktop.DesktopSandboxPolicy`).
 
     Raises:
         PermissionError: If another user took the name.
     """
-    return _private_dir(Path(tempfile.gettempdir()) / f"{_TEMP_DIR_PREFIX}{_user_id()}")
+    return _private_dir(Path(tempfile.gettempdir()) / f"opendatasci-{_user_id()}")
 
 
 def session_temp_dir(session_id: str) -> Path:
-    """The folder for the temporary data (tool results, worker outputs, sandbox
-    folders, inboxes, ...) of session *session_id*, under the system temp
-    directory, readable only by this user. Created if missing.
+    """The folder for the temporary data (tool results, worker outputs, inboxes,
+    ...) of session *session_id*, in :func:`opendatasci_temp_dir`. Created if missing.
 
     The agent and the workers of the session share it, and so does any process
     carrying the session on.
 
     Raises:
         ValueError: If *session_id* isn't a plain name (letters, digits, ``_``
-            and ``-``), or is the user's ID, whose folder all sessions share.
+            and ``-``).
         PermissionError: If another user took the name.
     """
-    if not _SESSION_ID.fullmatch(session_id) or session_id == str(_user_id()):
+    if not _SESSION_ID.fullmatch(session_id):
         raise ValueError(f"invalid session ID {session_id!r}")
-    return _private_dir(Path(tempfile.gettempdir()) / f"{_TEMP_DIR_PREFIX}{session_id}")
+    return _private_dir(_sessions_dir() / session_id)
 
 
 def new_session_temp_dir() -> Path:
     """A new folder like :func:`session_temp_dir`'s, for what runs outside any session."""
-    return Path(tempfile.mkdtemp(prefix=_TEMP_DIR_PREFIX))
+    return Path(tempfile.mkdtemp(dir=_sessions_dir()))
 
 
 def sessions_temp_dirs() -> list[Path]:
     """Every session's folder of this user's (see :func:`session_temp_dir`)."""
-    shared = opendatasci_temp_dir()
+    return [path for path in _sessions_dir().iterdir() if _is_own_dir(path)]
+
+
+def _sessions_dir() -> Path:
+    return _private_dir(opendatasci_temp_dir() / SESSIONS_DIR)
+
+
+def new_sandbox_temp_dir(session: str) -> Path:
+    """A new folder for the files of a sandbox of the session whose folder is named
+    *session*: next to :func:`opendatasci_temp_dir`, as sandboxed code writes there."""
+    return Path(tempfile.mkdtemp(prefix=f"{_SANDBOX_DIR_PREFIX}{session}."))
+
+
+def other_sandboxes_temp_dirs(session: str) -> list[Path]:
+    """The folders of the sandboxes of this user's other sessions than *session*."""
     return [
         path
-        for path in Path(tempfile.gettempdir()).glob(f"{_TEMP_DIR_PREFIX}*")
-        if path != shared and _is_own_dir(path)
+        for path in Path(tempfile.gettempdir()).glob(f"{_SANDBOX_DIR_PREFIX}*")
+        if path.name.removeprefix(_SANDBOX_DIR_PREFIX).partition(".")[0] != session
+        and _is_own_dir(path)
     ]
 
 

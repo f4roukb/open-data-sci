@@ -8,7 +8,8 @@ import shutil
 import socket
 import subprocess
 import sys
-from collections.abc import Callable, Iterator, Sequence
+import tempfile
+from collections.abc import Callable, Collection, Iterator, Sequence
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -17,6 +18,7 @@ import pytest
 
 from opendatasci._utils.fs_utils import (
     find_maybe_sensitive_paths,
+    new_sandbox_temp_dir,
     opendatasci_temp_dir,
     session_temp_dir,
     sessions_temp_dirs,
@@ -176,7 +178,13 @@ class _FakePythonEnv(BasePythonEnv):
     async def installed_packages(self) -> frozenset[str]:
         return self.packages
 
-    async def install(self, requirements: Sequence[str]) -> str:
+    def untrusted_requirements(self, requirements: Sequence[str]) -> list[str]:
+        return []
+
+    async def resolve(self, requirements: Sequence[str]) -> dict[str, str]:
+        return {}
+
+    async def install(self, requirements: Sequence[str], *, approved: Collection[str] = ()) -> str:
         return ""
 
 
@@ -204,7 +212,7 @@ class TestPythonExecutable:
                 result = await sandbox.execute_python("pass")
 
             assert result.success
-            assert wrap.await_args.args[0].startswith("/envs/x/bin/python ")
+            assert "; /envs/x/bin/python " in wrap.await_args.args[0]
         finally:
             shutil.rmtree(sandbox._policy.session_dir, ignore_errors=True)
 
@@ -321,7 +329,7 @@ class TestCommands:
     async def test_any_command_runs_including_python_code(self) -> None:
         command = "python3 -c 'import sys; print(1 > 0)' && cat < data.csv"
         _, run = await self._run(command)
-        assert run.await_args.args[0] == command
+        assert run.await_args.args[0].endswith(f"; {command}")
 
     async def test_python_finds_the_environments_interpreter_first(self) -> None:
         _, run = await self._run("python3 --version")
@@ -693,12 +701,12 @@ class TestSessionsAreIsolated:
     def _filesystem(sandbox: DesktopSandbox) -> dict:
         return TestInternalStateIsReadOnly._filesystem(sandbox)
 
-    def test_its_folder_is_in_the_sessions(self) -> None:
+    def test_its_folder_is_its_own_and_removed_with_it(self) -> None:
         session = session_temp_dir("s")
         sandbox = DesktopSandbox(
             session_temp_dir=session, operating_system=OpenDataSciConfig().operating_system
         )
-        assert sandbox._policy.session_dir.parent == session / "sandboxes"
+        assert not sandbox._policy.session_dir.is_relative_to(opendatasci_temp_dir())
         sandbox._policy.remove()
         assert session.is_dir()
         assert not sandbox._policy.session_dir.exists()
@@ -709,6 +717,7 @@ class TestSessionsAreIsolated:
         assert own in sessions_temp_dirs()
         sandbox._policy.remove()
         assert not own.exists()
+        assert not sandbox._policy.session_dir.exists()
 
     def test_hides_what_sessions_share_and_each_other_session(self) -> None:
         sandbox = DesktopSandbox(
@@ -716,11 +725,15 @@ class TestSessionsAreIsolated:
             operating_system=OpenDataSciConfig().operating_system,
         )
         self._filesystem(sandbox)
-        later = session_temp_dir("later")  # seen although the rules were built before
+        # Seen although the rules were built before.
+        later = [session_temp_dir("later"), new_sandbox_temp_dir("later")]
         filesystem = self._filesystem(sandbox)
+        messaging = opendatasci_temp_dir() / "cross_session"
         for rule in ("deny_read", "deny_write"):
-            assert {str(later), str(opendatasci_temp_dir())} <= set(filesystem[rule])
-            assert str(sandbox._policy.session_temp_dir) not in filesystem[rule]
+            assert {str(path) for path in (*later, messaging)} <= set(filesystem[rule])
+        assert str(opendatasci_temp_dir()) in filesystem["deny_write"]
+        own = {str(sandbox._policy.session_temp_dir), str(sandbox._policy.session_dir)}
+        assert not own & set(filesystem["deny_read"])
 
     async def test_linux_mounts_nothing_more(self) -> None:
         # Its own session's folder isn't in a hidden one: nothing to show again.
@@ -730,6 +743,8 @@ class TestSessionsAreIsolated:
         wrap = AsyncMock(return_value="bwrap --tmpfs /x --dev /dev -- bash -c true")
         with patch.object(desktop_module.SandboxManager, "wrap_with_sandbox", wrap):
             wrapped = await sandbox._policy.wrap("true")
+        # The runtime sets a TMPDIR of its own, which commands can't write to.
+        assert wrap.await_args.args[0] == f"export TMPDIR={sandbox._policy.session_dir}; true"
         assert wrapped == "bwrap --tmpfs /x --dev /dev -- bash -c true"
 
 
@@ -775,21 +790,26 @@ class TestPinnedBehaviour:
     ) -> None:
         cache = _isolated_sandbox_state
         filesystem = self._config(sandbox)["filesystem"]
-        hidden = str(opendatasci_temp_dir())
+        own = str(opendatasci_temp_dir())
+        hidden = str(opendatasci_temp_dir() / "cross_session")
         assert filesystem == {
             "deny_read": [
                 *find_maybe_sensitive_paths(Path("/envs/x/bin/python"), readable=[cache]),
                 hidden,
             ],
-            "allow_write": [str(tmp_path), str(sandbox._policy.session_dir), str(cache)],
-            "deny_write": [str(tmp_path / ".opendatasci"), hidden],
+            "allow_write": [
+                *dict.fromkeys([tempfile.gettempdir(), "/tmp"]),
+                str(tmp_path),
+                str(sandbox._policy.session_dir),
+                str(cache),
+            ],
+            "deny_write": [own, str(tmp_path / ".opendatasci"), hidden],
         }
 
     def test_temporary_files_go_to_the_session_folder(
         self, sandbox: DesktopSandbox, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # The host's temp folders aren't writable in the sandbox; without this,
-        # tempfile falls back to the working directory: the user's workspace.
+        # So they are deleted with it.
         for name in ("TMPDIR", "TEMP", "TMP"):
             monkeypatch.setenv(name, "/not/writable")
         env = sandbox._policy.env()
@@ -803,9 +823,11 @@ class TestPinnedBehaviour:
         run = AsyncMock(return_value=(f'{PAYLOAD_SENTINEL}{{"success": true}}', "", 0))
         wrap, result = await self._run(sandbox, "execute_python", "print(1)", run)
         assert result.success  # type: ignore[attr-defined]
-        assert wrap.await_args.args[0] == f"/envs/x/bin/python {sandbox._runner_path}"
+        command = f"export TMPDIR={sandbox._policy.session_dir}; "
+        command += f"/envs/x/bin/python {sandbox._runner_path}"
+        assert wrap.await_args.args[0] == command
         assert wrap.await_args.kwargs["custom_config"] == self._config(sandbox)
-        assert run.await_args.args[0] == f"WRAPPED[/envs/x/bin/python {sandbox._runner_path}]"
+        assert run.await_args.args[0] == f"WRAPPED[{command}]"
         assert run.await_args.kwargs["cwd"] == str(tmp_path)
         env = run.await_args.kwargs["env"]
         assert {**env, **runner_env("print(1)", str(tmp_path))} == env
@@ -818,9 +840,10 @@ class TestPinnedBehaviour:
         run = AsyncMock(return_value=("out", "", 0))
         wrap, result = await self._run(sandbox, "execute_command", "ls -la", run)
         assert result.success  # type: ignore[attr-defined]
-        assert wrap.await_args.args[0] == "ls -la"
+        command = f"export TMPDIR={sandbox._policy.session_dir}; ls -la"
+        assert wrap.await_args.args[0] == command
         assert wrap.await_args.kwargs["custom_config"] == self._config(sandbox)
-        assert run.await_args.args[0] == "WRAPPED[ls -la]"
+        assert run.await_args.args[0] == f"WRAPPED[{command}]"
         assert run.await_args.kwargs["cwd"] == str(tmp_path)
         assert "OPENAI_API_KEY" not in run.await_args.kwargs["env"]
 
