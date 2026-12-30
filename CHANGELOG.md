@@ -97,7 +97,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `/compact` shows an animated "Compacting..." while it runs, and queued messages are grey instead of the yellow used for questions and approvals.
 - Python code and shell commands in the desktop sandbox follow the same rules. Both can write to `/tmp`, but not to OpenDataSci's own folder there, and `$TMPDIR` is a folder deleted with the sandbox. The `github-com` skill uses `git` and GitHub's API instead of the `gh` CLI, which is no longer needed. **BREAKING:** custom sandboxes' `execute_command` takes `expose_port`.
 - All dependencies raised to their latest releases.
-- While the agent works, the TUI always has one live line saying what it is doing (thinking, writing, or the running step) and for how long; the time spent waiting for you no longer counts. A failed step has a line of its own and the agent's update stays.
+- While the agent works, the TUI always has one live line saying what it is doing (thinking, writing, or the running step) and for how long; the time spent waiting for you no longer counts. With tool calls shown, a failed step has a line of its own and the agent's update stays.
 - A message you are typing when the agent asks a question is queued instead of being taken as the answer.
 - Approvals in the TUI show the command, preselect No, and leave the keyboard to a message you are typing (Tab goes to the approval).
 - Stopping the agent keeps the interrupted turn in its memory instead of removing it, so you can carry on from there. Messages you had queued are then sent at once.

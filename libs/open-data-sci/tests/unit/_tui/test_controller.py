@@ -1189,6 +1189,7 @@ class TestRunAgent:
         self, loaded_controller: CLIController, mock_service: MagicMock, mock_ui: MagicMock
     ) -> None:
         """Worker block turns green (set_done) when task tool_result arrives."""
+        loaded_controller._show_tool_calls = True
         wb = mock_ui.add_task_block.return_value
         events = [
             ToolCallEvent(tool="task", tool_call_id="sw1", task_summaries=["Task A", "Task B"]),
@@ -1204,6 +1205,7 @@ class TestRunAgent:
         self, loaded_controller: CLIController, mock_service: MagicMock, mock_ui: MagicMock
     ) -> None:
         """Each task_done event calls mark_task_done on the worker block."""
+        loaded_controller._show_tool_calls = True
         wb = mock_ui.add_task_block.return_value
         events = [
             ToolCallEvent(tool="task", tool_call_id="sw1", task_summaries=["Task A", "Task B"]),
@@ -1225,6 +1227,7 @@ class TestRunAgent:
         Without the fix, the tool_result handler reset _task_block to None, causing
         subsequent task_done events to be silently dropped — leaving the block blue.
         """
+        loaded_controller._show_tool_calls = True
         wb = mock_ui.add_task_block.return_value
         # Simulate: Tool A and task called in parallel.
         # Tool A's tool_result arrives BEFORE the task_done events (Tool A was faster).

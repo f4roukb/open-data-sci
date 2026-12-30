@@ -2,6 +2,8 @@
 
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
+
 from opendatasci._tui.chat.presenter import _TurnPresenter, apply_usage_event
 from opendatasci.streaming.events import (
     ErrorEvent,
@@ -401,7 +403,7 @@ def _result(call_id: str, *, is_error: bool = False) -> ToolResultEvent:
 
 
 class TestToolCallsHidden:
-    """The default: updates and failures stay on screen, tool calls don't."""
+    """The default: updates stay on screen, tool calls and their failures don't."""
 
     async def test_the_agent_thinks_from_the_start(self) -> None:
         screen = _Screen()
@@ -448,20 +450,20 @@ class TestToolCallsHidden:
         presenter.handle_tool_result(_result("1"))
         assert screen.lines == ["Checking for gaps", "Thinking…"]
 
-    async def test_a_failure_is_shown_apart_from_the_update(self) -> None:
+    async def test_a_failure_is_not_shown(self) -> None:
+        screen = _Screen()
+        presenter = _TurnPresenter(screen)
+        await presenter.handle_tool_call(_call("1"))
+        presenter.handle_tool_result(_result("1", is_error=True))
+        assert screen.lines == ["Thinking…"]
+
+    async def test_the_update_of_a_failed_tool_stays(self) -> None:
         screen = _Screen()
         presenter = _TurnPresenter(screen)
         presenter.handle_tool_communication(_comm("1", "Trying again"))
         await presenter.handle_tool_call(_call("1"))
         presenter.handle_tool_result(_result("1", is_error=True))
-        assert screen.lines == ["Trying again / ✗ Training model", "Thinking…"]
-
-    async def test_a_failure_without_an_update_is_shown(self) -> None:
-        screen = _Screen()
-        presenter = _TurnPresenter(screen)
-        await presenter.handle_tool_call(_call("1"))
-        presenter.handle_tool_result(_result("1", is_error=True))
-        assert screen.lines == ["Training model / ✗ Training model", "Thinking…"]
+        assert screen.lines == ["Trying again", "Thinking…"]
 
     async def test_it_thinks_only_once_every_parallel_tool_is_done(self) -> None:
         screen = _Screen()
@@ -533,21 +535,29 @@ class TestToolCallsHidden:
         await presenter.cleanup()
         assert screen.lines == ["Training"]
 
-    async def test_workers_are_shown_with_their_update(self) -> None:
+    async def test_workers_are_not_shown_either(self) -> None:
         screen = _Screen()
         presenter = _TurnPresenter(screen)
         presenter.handle_tool_communication(
             ToolCommunicationEvent(content="Splitting", tool_call_id="1", tool_name="task")
         )
+        await presenter.handle_tool_call(_task_call("1", ["A", "B"]))
+        presenter.handle_subagent_event(_subagent_event(0))
+        presenter.handle_task_done(_task_done(0))
+        presenter.handle_task_done(_task_done(1, success=False))
+        assert screen.lines == ["Splitting…"]
+        presenter.handle_tool_result(_result("1", is_error=True))
+        assert screen.lines == ["Splitting", "Thinking…"]
+
+    async def test_workers_without_an_update_are_named_while_they_run(self) -> None:
+        screen = _Screen()
+        presenter = _TurnPresenter(screen)
         await presenter.handle_tool_call(
-            ToolCallEvent(
-                tool="task",
-                tool_call_id="1",
-                args={"communication": "Splitting"},
-                task_summaries=["A", "B"],
-            )
+            ToolCallEvent(tool="task", tool_call_id="1", summary="Comparing", task_summaries=["A"])
         )
-        assert screen.lines == ["Splitting + A + B…"]
+        assert screen.lines == ["Comparing…"]
+        presenter.handle_tool_result(_result("1"))
+        assert screen.lines == ["Thinking…"]
 
     async def test_scheduling_background_workers_never_shows_them_as_done(self) -> None:
         screen = _Screen()
@@ -576,11 +586,21 @@ class TestAfterAPause:
         presenter.handle_tool_result(_result("before"))
         assert screen.lines == ["Thinking…"]
 
-    async def test_its_failure_is_shown(self) -> None:
+    @pytest.mark.parametrize(
+        ("show_tool_calls", "failure"), [(True, ["Deleting x / ✗ Deleting x"]), (False, [])]
+    )
+    async def test_its_failure_is_shown_only_with_tool_calls(
+        self, show_tool_calls: bool, failure: list[str]
+    ) -> None:
         screen = _Screen()
-        presenter = _TurnPresenter(screen, activity="Deleting x", running={"before": "Deleting x"})
+        presenter = _TurnPresenter(
+            screen,
+            show_tool_calls=show_tool_calls,
+            activity="Deleting x",
+            running={"before": "Deleting x"},
+        )
         presenter.handle_tool_result(_result("before", is_error=True))
-        assert screen.lines == ["Deleting x / ✗ Deleting x", "Thinking…"]
+        assert screen.lines == [*failure, "Thinking…"]
 
 
 class TestToolCallsShown:
@@ -592,6 +612,30 @@ class TestToolCallsShown:
         await presenter.handle_tool_call(_call("2"))
         presenter.handle_tool_result(_result("2", is_error=True))
         assert screen.lines == ["Loading data", "Training model / ✗ Training model", "Thinking…"]
+
+    async def test_a_failure_is_shown_apart_from_the_update(self) -> None:
+        screen = _Screen()
+        presenter = _TurnPresenter(screen, show_tool_calls=True)
+        presenter.handle_tool_communication(_comm("1", "Trying again"))
+        await presenter.handle_tool_call(_call("1"))
+        presenter.handle_tool_result(_result("1", is_error=True))
+        assert screen.lines == ["Trying again / ✗ Training model", "Thinking…"]
+
+    async def test_workers_are_shown_with_their_update(self) -> None:
+        screen = _Screen()
+        presenter = _TurnPresenter(screen, show_tool_calls=True)
+        presenter.handle_tool_communication(
+            ToolCommunicationEvent(content="Splitting", tool_call_id="1", tool_name="task")
+        )
+        await presenter.handle_tool_call(
+            ToolCallEvent(
+                tool="task",
+                tool_call_id="1",
+                args={"communication": "Splitting"},
+                task_summaries=["A", "B"],
+            )
+        )
+        assert screen.lines == ["Splitting + A + B…"]
 
     async def test_a_tool_that_is_never_shown_is_only_named_while_it_runs(self) -> None:
         screen = _Screen()

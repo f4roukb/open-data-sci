@@ -556,6 +556,21 @@ class TestRunAgent:
         assert ui.ephemerals[0].done is False
         assert not ui.ephemerals[0].is_running()
 
+    @pytest.mark.parametrize("show_tool_calls", [True, False])
+    async def test_what_went_wrong_in_a_tool_is_never_shown(self, show_tool_calls):
+        events = [
+            ToolCallEvent(tool="execute", tool_call_id="id1", summary="Training"),
+            ToolResultEvent(content="Traceback: secret detail", tool_call_id="id1", is_error=True),
+            ResponseEvent(content="done"),
+        ]
+        ctrl, ui = _make_controller(service=_make_service_stub(astream_events=events))
+        ctrl._show_tool_calls = show_tool_calls
+        await ctrl.run_agent("train")
+        assert [block.error for block in ui.ephemerals] == ([True] if show_tool_calls else [])
+        shown = [vars(item) for item in (*ui.ephemerals, *ui.messages)]
+        assert "done" in str(shown)
+        assert "secret detail" not in str(shown)
+
     async def test_input_required_event_opens_prompt(self):
         events = [
             InputRequiredEvent(content="What now?", choices=["A choice", "Another choice"]),
