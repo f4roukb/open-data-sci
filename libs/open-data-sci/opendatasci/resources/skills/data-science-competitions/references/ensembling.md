@@ -14,7 +14,6 @@
 - Geometric mean (averaging in log-space) and rank-averaging are alternatives to arithmetic mean that work better when predictions have heterogeneous scale or are used as rankings rather than probabilities
 
 **Tricks**
-- Averaging one boosted model over several seeds is cheap with Falcata on an NVIDIA GPU: `falcata.Ensemble` trains 10 members in roughly three times the time of one (see the `python-environment` skill, when available)
 - Hill climbing — starting from the best model and repeatedly adding whichever one (repeats allowed) most improves the OOF score, until none does — is simple, optimises any metric directly, and leaves out what doesn't help; with hundreds of candidates it also overfits the OOF score, so stop early and confirm on other folds
 - Adding a poorly tuned, low-capacity model from a different family (a small MLP alongside boosted trees) can improve the ensemble despite being individually weaker; the OOF score with and without it decides
 - Correlation matrices of OOF predictions across base models reveal which models contribute genuine diversity and which are redundant; pruning redundant models stabilises the blend without hurting score

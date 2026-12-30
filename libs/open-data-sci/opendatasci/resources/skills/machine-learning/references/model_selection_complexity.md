@@ -23,5 +23,5 @@
 **Comparing**
 - Compare candidates on the same folds with comparable tuning effort; an untuned competitor makes any favourite look good
 - Judge the difference fold by fold: a gain smaller than its variation between folds or seeds is not a reason to choose the more complex model
-- Ensembling helps most when the members make different mistakes — different families, features or data samples; close relatives (e.g., XGBoost, LightGBM, CatBoost, Falcata) agree more, so expect a smaller gain, and weigh it against the cost of running several models
+- Ensembling helps most when the members make different mistakes — different families, features or data samples; close relatives (e.g., XGBoost, LightGBM, CatBoost) agree more, so expect a smaller gain, and weigh it against the cost of running several models
 - Log the baseline and each candidate model as separate MLflow runs under one experiment (model class, hyperparameters, feature set, CV scheme, metric mean and standard deviation) so the case for escalating complexity rests on recorded comparisons; setup is in the `python-environment` skill when that skill is available (skip tracking if MLflow isn't importable)

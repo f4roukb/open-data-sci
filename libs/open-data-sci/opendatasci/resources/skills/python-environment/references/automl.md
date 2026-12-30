@@ -15,8 +15,8 @@ Libraries that search over models and their hyperparameters automatically. The `
 - Popular extras: none in common use
 
 ### Falcata
-- When: binary classification or regression with an NVIDIA GPU, when a strong ensemble of tree models is wanted as one model — `falcata.DiverseEnsemble` trains many tree families, keeps the useful ones and merges them. No multiclass, and no time budget setting
-- Package: `falcata` (import `falcata`) — install `"falcata>=1.4.0"`; Linux x86_64 only. The Machine Learning section has the details
+- When: binary classification or regression with an NVIDIA GPU — `falcata.DiverseEnsemble` merges many kinds of tree model into one
+- Package: `falcata` (see the Machine Learning section)
 - Docs: https://docs.mechafauna.ai/Falcata/
 - Popular extras: none needed
 
