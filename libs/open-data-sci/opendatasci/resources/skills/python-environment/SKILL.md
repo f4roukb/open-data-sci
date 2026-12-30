@@ -18,7 +18,7 @@ Streamlit, Dash, Gradio and Panel, and how to show the user an app; load before 
 
 - file: references/automl.md
 
-FLAML for automatic model and hyperparameter search on tabular data, and statsforecast for automatic forecasting models; load before installing an AutoML library, since FLAML must be installed without its `automl` extra. For when and how to run a search, see the `machine-learning` skill's automated search and forecasting references.
+FLAML and Falcata for automatic model and hyperparameter search on tabular data, and statsforecast for automatic forecasting models; load before installing an AutoML library, since FLAML must be installed without its `automl` extra. For when and how to run a search, see the `machine-learning` skill's automated search and forecasting references.
 
 ## Cloud Services (AWS)
 

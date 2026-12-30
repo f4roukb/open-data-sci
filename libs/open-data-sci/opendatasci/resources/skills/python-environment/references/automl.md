@@ -8,6 +8,12 @@ Libraries that search over models and their hyperparameters automatically. The `
 - Docs: https://microsoft.github.io/FLAML/docs/Getting-Started
 - Popular extras: none to use here — `flaml[automl]`, the extra its docs show, pins `xgboost` below 3 and would downgrade it in the shared environment; installing `lightgbm` and `xgboost` yourself gives the same search
 
+### Falcata
+- When: binary classification or regression with an NVIDIA GPU — `falcata.DiverseEnsemble` merges many kinds of tree model into one
+- Package: `falcata` (see the Machine Learning section) — needs approval
+- Docs: https://docs.mechafauna.ai/Falcata/
+- Popular extras: none needed
+
 ### statsforecast
 - When: automatic statistical forecasting — AutoARIMA, AutoETS, AutoTheta and AutoCES choose their own orders and seasonal settings per series, fast enough for thousands of series, with rolling-origin cross-validation and prediction intervals built in
 - Package: `statsforecast` (import `statsforecast`; models in `statsforecast.models`) — needs approval

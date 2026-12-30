@@ -7,6 +7,7 @@
 - Class weighting and resampling shift the predicted probabilities away from the real rates; recalibrate on data with the original class mix if the probabilities are used
 - Resampling techniques change the training distribution and should only ever be applied within the training fold — contaminating validation or test data with synthetic samples invalidates evaluation (imbalanced-learn's own `Pipeline` handles this)
 - Undersampling the majority class is a practical way to cut training cost on large data; synthetic oversampling interpolates between examples, which makes little sense for categorical features or overlapping classes, so test whether it helps
+- Which remedy helps depends on the dataset, so compare them, and the plain model, on untouched validation rows. LightGBM and XGBoost have class weights built in, and imbalanced-learn resamples for any model
 - Stratify the folds, and check that each contains enough positives for its score to mean something; report intervals
 - Extreme imbalance changes the problem framing: precision among the top cases that can be reviewed, recall at a fixed alert rate, or anomaly detection when positives are few or keep changing, may be more appropriate than standard classification evaluation
 - More positive examples, from a longer period, targeted labelling or a related label, usually help more than any technique applied to the few available

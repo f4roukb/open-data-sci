@@ -14,7 +14,7 @@
 - Nearest neighbours, support vector machines and Gaussian processes remain good options on small data, the last with uncertainty included; their cost grows quickly with rows
 
 **Starting points by modality** — to be tested against each other, not assumed
-- Tabular: regularised linear models, random forests and gradient boosting (LightGBM, XGBoost, CatBoost, scikit-learn's `HistGradientBoosting`) cover most needs; recent neural architectures and pre-trained tabular models are now competitive, particularly on small to medium tables, where they can be installed and their licence allows it
+- Tabular: regularised linear models, random forests and gradient boosting (LightGBM, XGBoost, CatBoost, Falcata on an NVIDIA GPU, scikit-learn's `HistGradientBoosting`) cover most needs; recent neural architectures and pre-trained tabular models are now competitive, particularly on small to medium tables, where they can be installed and their licence allows it
 - Text: TF-IDF with a linear classifier is a strong, cheap baseline; embeddings from a pre-trained model with a simple classifier need little training; a fine-tuned encoder raises the ceiling at a higher cost; a prompted language model suits tasks with few labels
 - Time series: seasonal-naive and statistical methods (ETS, ARIMA, Theta) are often sufficient when series are short or few; models with lagged features add value with many related series or informative outside signals; pre-trained forecasters can be tried without training
 - Images: features from a pre-trained backbone with a simple classifier are quick; fine-tuning the backbone usually does better when labels allow
