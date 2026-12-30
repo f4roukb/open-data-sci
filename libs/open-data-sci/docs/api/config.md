@@ -105,7 +105,7 @@ Settings that only the desktop agent has (`create_desktop_agent`, and the TUI), 
 | `code_exec_timeout` | `OPENDATASCI_DESKTOP_CODE_EXEC_TIMEOUT` | `1800` | Max seconds for a single execution in the desktop sandbox |
 | `notebook_cell_timeout` | `OPENDATASCI_DESKTOP_NOTEBOOK_CELL_TIMEOUT` | `1800` | Max seconds a notebook cell runs in the desktop sandbox before it is interrupted |
 | `sandbox_allowed_domains` | `OPENDATASCI_SANDBOX_ALLOWED_DOMAINS` | GitHub, Hugging Face, arXiv, Yahoo Finance | Domains desktop sandboxed code may reach without asking: host names, or `*.example.com` for its subdomains (not `example.com` itself). The agent asks the user before reaching any other, for the rest of the session |
-| `gpu_access` | `OPENDATASCI_GPU_ACCESS` | `True` | Let desktop sandboxed code use the machine's GPU or NPU (Linux and macOS; on Windows, where code isn't sandboxed, it has no effect); see [GPU access](../getting-started.md#python-environment) |
+| `gpu_access` | `OPENDATASCI_GPU_ACCESS` | `True` | Let desktop sandboxed code use the machine's GPU or NPU (Linux and macOS; on Windows, where code isn't sandboxed, it has no effect); see [GPU access](../guides/sandbox-limits.md#gpu-access) |
 | `deep_learning` | `OPENDATASCI_DEEP_LEARNING` | `False` | Include the deep-learning frameworks (PyTorch, JAX, ...) in the desktop Python environment. A large download; the TUI asks on first launch when this is unset |
 | `database_connections` | `OPENDATASCI_DATABASE_CONNECTIONS` | `{}` | Name → URL of each PostgreSQL or MySQL database a desktop agent may query with `query_database` (see the [README](https://github.com/f4roukb/open-data-sci/tree/main/libs/open-data-sci#databases)); queries run outside the sandbox and the agent sees only the names |
 | `mcp_servers` | `OPENDATASCI_MCP_SERVERS` | `[]` | MCP servers, each available to the main agent only unless its `available_to` is `workers` or `all` (both), and offered in every agentic mode unless its `modes` lists some of them (`execution`, `plan`, `self_review`, `notebook` and `computer_use`); an `Agent` you wire yourself gets them from its `mcp_server_store` ([Deploying on AWS](cloud.md#mcp-servers-s3mcpserverstore)) |
@@ -169,6 +169,37 @@ You give API keys and the values of `database_connections` and `fetch_url_creden
 A configuration can't be changed; `config.updated({"provider": "openai"})` returns a validated copy, with the defaults that depend on the provider worked out again. `config.updated({"desktop": {"deep_learning": True}})` changes one setting of the section and keeps its others.
 
 The [example configs](https://github.com/f4roukb/open-data-sci/tree/main/libs/open-data-sci/examples/configs), one per provider, show every field with its default.
+
+---
+
+## MCP servers
+
+Give the agent more tools by connecting it to [MCP](https://modelcontextprotocol.io) servers. A server is remote, at a `url` over `http` (the default) or `sse`, or local, run by a `command`:
+
+```python
+from opendatasci import OpenDataSciConfig
+from opendatasci.configs import DesktopConfig
+from opendatasci.tools import AgentMode, MCPAudience, MCPServerSpec
+
+config = OpenDataSciConfig(
+    desktop=DesktopConfig(
+        mcp_servers=[
+            MCPServerSpec(name="docs", url="http://localhost:3000/mcp", available_to=MCPAudience.ALL),
+            MCPServerSpec(
+                name="files",
+                command="npx",
+                args=["-y", "@modelcontextprotocol/server-filesystem", "/home/me/reports"],
+                modes=[AgentMode.EXECUTION],
+            ),
+        ]
+    )
+)
+```
+
+!!! warning "A local server runs as you, outside the sandbox"
+    Only add servers you trust. Environment variables and `.env` can't add one.
+
+A server's tools go to the main agent only, unless `available_to` says otherwise. `modes` limits them to some of the agent's modes.
 
 ---
 

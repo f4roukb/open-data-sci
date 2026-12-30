@@ -6,7 +6,7 @@ OpenDataSci ships AWS implementations of its storage and execution interfaces, s
 pip install "open-data-sci[aws]"
 ```
 
-It includes Bedrock; another LLM provider needs [its own extra](../getting-started.md#extras).
+It includes Bedrock; another LLM provider needs [its own extra](../get-started/installation.md#extras).
 
 Each implementation is independent — use one, several, or mix them with desktop or custom backends. None is configured through `OpenDataSciConfig`: you construct them and pass them to `Agent`. Each takes a `tenant_id` that leads every S3 key and DynamoDB partition key, and an optional boto3 `client` (one is created from the default credentials otherwise).
 
@@ -168,3 +168,25 @@ Requirements and limits:
 Conversation state is checkpointed by LangGraph; `langgraph-checkpoint-aws` (included in the `aws` extra) provides a DynamoDB saver. It does not create its table: create one with **upper-case** string keys `PK` (partition) and `SK` (sort), and enable TTL on the `ttl` attribute if you pass `ttl_seconds`. Pass `consistent_read=True` so a replica sees a checkpoint another just wrote, and `s3_offload_config={"bucket_name": ...}` for checkpoints over 350 KB.
 
 The checkpointer holds the whole conversation, the session's plan included. An agent's thread id is its tenant and session, `["<tenant_id>", "<session_id>"]` as JSON, so one tenant's agent can never read another's checkpoints, whatever session id it is given. Clearing the conversation (`clear_chat_history`) deletes the thread, which needs `dynamodb:DeleteItem` in addition to the read/write permissions in the package's README.
+
+## Every dependency and its implementations
+
+OpenDataSci runs both on the desktop and in the AWS cloud. Every stateful dependency it relies on — where it stores data, where it runs code, where it keeps memory — sits behind an abstract interface, and each ships with a desktop implementation and, where it applies, an AWS one. Support for other cloud providers, technologies and stacks can be added the same way: implement the interface and the agent keeps working unchanged.
+
+| Dependency | Utility | Abstraction | Desktop (shipped) | AWS (shipped) | Other open-source option | Other cloud option |
+|---|---|---|---|---|---|---|
+| Workspace | The dataset files and other workspace artifacts | `BaseWorkspace` | Directory on disk | `S3Workspace` (S3) | Object store (e.g., Ceph, MinIO) | GCS or Azure Blob Storage |
+| Code execution | Running the agent's sandboxed shell commands, Python included | `BaseStatelessSandbox` | OS sandbox | `AgentCoreSandboxFactory` (Bedrock AgentCore) | gVisor | Fargate |
+| Notebooks | The notebooks the agent writes and runs in notebook mode, each with its own kernel | `BaseNotebookManager` | `.ipynb` files in the workspace, run in an IPython sandbox | | | |
+| Python environment | The interpreter and packages the agent's code runs with | `BasePythonEnv` | `uv` virtual environment | Provided by the sandbox | Conda | Container image |
+| Project memory | Dataset profiles and notes | `BaseContextStore` | The workspace's `.opendatasci/` directory | `DynamoDBContextStore` (DynamoDB) | MongoDB | MongoDB Atlas |
+| Conversation checkpoints | Conversation state, keyed by tenant and session, the plan and pending questions and approvals included | `BaseCheckpointSaver` (LangGraph) | SQLite file in the session's temp folder | `DynamoDBSaver` (third-party, DynamoDB) | MongoDB | MongoDB Atlas |
+| Background tasks | Running and tracking background tasks | `BaseBackgroundTaskManager` | `BackgroundTaskManager` (in-process async tasks) | `BackgroundTaskManager` (in-process async tasks) | Celery + Valkey | Celery + SQS |
+| Background task details | The tasks' records, activity, monitors and updates | `BaseBackgroundTaskDetailsStore` | `DesktopBackgroundTaskDetailsStore` (in memory) | `DynamoDBBackgroundTaskDetailsStore` (DynamoDB) | | |
+| Skill store | Skill folders shared across an agent fleet | `BaseSkillStore` | Skill folders on disk | `S3SkillStore` (S3) | Object store (e.g., Ceph, MinIO) | GCS or Azure Blob Storage |
+| MCP servers | The MCP servers whose tools the agent discovers every turn | `BaseMCPServerStore` | `StaticMCPServerStore` (config) | `S3MCPServerStore` (S3) | | |
+| Computer use | Opening the workspace's files in the user's apps and taking screenshots | `BaseComputerUseManager` | `LinuxComputerUseManager` (freedesktop, xdg-desktop-portal), `MacOSComputerUseManager` | | | |
+| Agent messaging | Agents and workers in a workspace finding and messaging each other | `BaseCrossSessionCommunicationManager` | Files in the temp directory | | Valkey | SQS |
+| Human approval channel | Collecting the user's approve/reject decision for guarded actions (`ask_for_command_approval`, `ask_for_approval`) | `BaseHumanApprovalManager` | `HumanApprovalManager` (pauses the agent until the user answers) | A2A `input-required` (`opendatasci.api.a2a`) | | |
+
+The desktop implementations are the defaults; the AWS ones make a stateless, multi-tenant service. Each implementation is independent, so a deployment can mix them per dependency. The last two columns are routes to other providers and stacks; where it fits, the same technology carries across rows instead of pulling in something new per dependency: MongoDB covers both project memory and checkpoints, Valkey covers both the task queue and agent messaging, and the same object store covers both workspace and skill registry.

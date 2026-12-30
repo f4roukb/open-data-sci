@@ -106,7 +106,7 @@ opendatasci = "opendatasci._tui.cli:main"
 [project.urls]
 Homepage = "https://github.com/f4roukb/open-data-sci"
 Repository = "https://github.com/f4roukb/open-data-sci"
-Documentation = "https://opendatasci.readthedocs.io/en/latest/"
+Documentation = "https://opendatasci.readthedocs.io/en/stable/"
 "Bug Tracker" = "https://github.com/f4roukb/open-data-sci/issues"
 
 [tool.hatch.build.targets.wheel]

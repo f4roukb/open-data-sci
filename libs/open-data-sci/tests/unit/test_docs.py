@@ -1,6 +1,8 @@
-"""The docs name every setting and extra there is."""
+"""The docs name every setting and extra there is, and their examples are valid Python."""
 
+import ast
 import re
+import textwrap
 import tomllib
 from pathlib import Path
 
@@ -11,7 +13,7 @@ from opendatasci.entities.providers import PROVIDER_SPECS
 
 _ROOT = Path(__file__).parents[2]
 _CONFIG_PAGE = (_ROOT / "docs" / "api" / "config.md").read_text()
-_INSTALL_PAGES = ["README.md", "docs/getting-started.md"]
+_INSTALL_PAGES = ["README.md", "docs/get-started/installation.md"]
 _EXTRAS = tomllib.loads((_ROOT / "pyproject.toml").read_text())["project"]["optional-dependencies"]
 
 
@@ -24,13 +26,17 @@ def test_the_config_page_has_every_setting_with_its_variable(
             assert f"| `{field}` | `{section.env_name(field)}` |" in _CONFIG_PAGE
 
 
-@pytest.mark.parametrize("page", _INSTALL_PAGES)
-def test_the_install_pages_have_every_variable_and_extra(page: str) -> None:
-    text = (_ROOT / page).read_text()
+def test_the_readme_has_every_variable() -> None:
+    text = (_ROOT / "README.md").read_text()
     for section in (OpenDataSciConfig, DesktopConfig):
         for field in section.model_fields:
             if field != "desktop":
                 assert f"`{section.env_name(field)}`" in text, field
+
+
+@pytest.mark.parametrize("page", _INSTALL_PAGES)
+def test_the_install_pages_have_every_extra(page: str) -> None:
+    text = (_ROOT / page).read_text()
     for extra in _EXTRAS.keys() - {"docs"}:
         assert f"`{extra}`" in text, extra
 
@@ -48,5 +54,14 @@ def test_every_documented_install_command_names_extras_that_exist() -> None:
         f for f in (_ROOT / "examples").rglob("*") if f.suffix in {".md", ".py", ".yaml", ".ipynb"}
     ]
     for file in files:
-        for extras in re.findall(r"open-data-sci\[([a-z,]+)\]", file.read_text()):
+        for extras in re.findall(r"open-data-sci\[([a-z0-9,]+)\]", file.read_text()):
             assert set(extras.split(",")) <= _EXTRAS.keys(), file
+
+
+@pytest.mark.parametrize(
+    "page", ["README.md", *(str(p.relative_to(_ROOT)) for p in (_ROOT / "docs").rglob("*.md"))]
+)
+def test_the_python_examples_are_valid(page: str) -> None:
+    blocks = re.findall(r"^( *)```python\n(.*?)^\1```", (_ROOT / page).read_text(), re.M | re.S)
+    for _, code in blocks:
+        compile(textwrap.dedent(code), page, "exec", ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)

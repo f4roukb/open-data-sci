@@ -1,6 +1,6 @@
 site_name: OpenDataSci
 site_description: The open-source data scientist you run on your own infrastructure, with the model you choose.
-site_url: https://opendatasci.readthedocs.io/en/latest/
+site_url: https://opendatasci.readthedocs.io/en/stable/
 repo_url: https://github.com/f4roukb/open-data-sci
 repo_name: f4roukb/open-data-sci
 edit_uri: edit/main/libs/open-data-sci/docs/
@@ -58,23 +58,39 @@ plugins:
 
 nav:
   - Home: index.md
-  - Getting Started: getting-started.md
-  - API Reference:
-      - Overview: api/index.md
-      - create_desktop_agent: api/open_data_sci.md
-      - Agent: api/agent.md
-      - OpenDataSciConfig: api/config.md
-      - Memory: api/memory.md
-      - Workspace: api/workbench.md
-      - Skills: api/skills.md
-      - Sandbox & Execution: api/session.md
-      - Background Tasks: api/tasks.md
-      - Agent Messaging: api/communication.md
-      - Computer Use: api/computer_use.md
-      - Python Environment: api/python_env.md
-      - Events & Types: api/types.md
+  - Get started:
+      - Installation: get-started/installation.md
+      - Quickstart: get-started/quickstart.md
+  - Guides:
+      - Running the agent:
+          - create_desktop_agent: api/open_data_sci.md
+          - Agent: api/agent.md
+          - Events: api/types.md
+      - Configuration:
+          - Settings: api/config.md
+          - Models and providers: guides/models.md
+      - Data and code execution:
+          - Workspace: api/workbench.md
+          - Sandbox limits: guides/sandbox-limits.md
+          - Sandbox and notebooks: api/session.md
+          - Python environment: api/python_env.md
+      - Knowledge and tools:
+          - Skills: api/skills.md
+          - Memory: api/memory.md
+          - Computer use: api/computer_use.md
+      - Workers and coordination:
+          - Background tasks: api/tasks.md
+          - Agent messaging: api/communication.md
+  - Deploy:
       - Serving over A2A: api/a2a.md
       - Deploying on AWS: api/cloud.md
+
+# With --strict (make docs), a broken link or anchor fails the build.
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn
 
 markdown_extensions:
   - admonition

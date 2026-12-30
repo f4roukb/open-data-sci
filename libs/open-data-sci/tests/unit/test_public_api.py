@@ -1,10 +1,11 @@
 """The public API: the names in the ``__all__`` of the modules below.
 
-``docs/api/index.md`` promises they keep their place, so moving or removing one
+``docs/index.md`` promises they keep their place, so moving or removing one
 is a breaking change. Everything else may change at any time.
 """
 
 import importlib
+import inspect
 import json
 import re
 from collections.abc import Iterator
@@ -71,6 +72,14 @@ def _documents() -> Iterator[tuple[str, str]]:
         yield str(path.relative_to(ROOT)), text
 
 
+def _resolve(reference: str) -> object:
+    """The module, or the name in a module, that a ``:::`` directive renders."""
+    module, _, name = reference.rpartition(".")
+    if hasattr(parent := importlib.import_module(module), name):
+        return getattr(parent, name)
+    return importlib.import_module(reference)
+
+
 def _documented_imports() -> set[tuple[str, str, str]]:
     found = set()
     for path, text in _documents():
@@ -108,12 +117,79 @@ def test_everything_in_the_reference_is_public() -> None:
     ]
     for path, text in _documents():
         for reference in re.findall(r"^::: (\S+)", text, re.MULTILINE):
-            module, _, name = reference.rpartition(".")
-            documented = getattr(importlib.import_module(module), name)
+            documented = _resolve(reference)
             if not hasattr(documented, "__path__") and not hasattr(documented, "__file__"):
                 assert any(documented is each for each in public), f"{path}: {reference}"
 
 
-def test_the_reference_lists_the_public_modules() -> None:
-    index = (ROOT / "docs" / "api" / "index.md").read_text()
-    assert [m for m in PUBLIC_MODULES if f"| `{m}` |" not in index] == []
+def _objects_in_the_reference() -> list[object]:
+    """What the ``:::`` directives of the docs render."""
+    found: list[object] = []
+    for _, text in _documents():
+        for reference in re.findall(r"^::: (\S+)", text, re.MULTILINE):
+            documented = _resolve(reference)
+            found.append(documented)
+            if inspect.ismodule(documented):  # renders what the module defines
+                found += [
+                    each
+                    for each in vars(documented).values()
+                    if getattr(each, "__module__", None) == documented.__name__
+                ]
+    return found
+
+
+# Public names the reference doesn't describe yet. Only ever remove from it.
+NOT_YET_IN_THE_REFERENCE = {
+    "opendatasci.AgentStreamEvent",
+    "opendatasci.Invocation",
+    "opendatasci.agents.ApprovalRequest",
+    "opendatasci.agents.InputRequest",
+    "opendatasci.agents.Invocation",
+    "opendatasci.agents.ask_user",
+    "opendatasci.agents.pending_request",
+    "opendatasci.aws_credentials.assume_role_session",
+    "opendatasci.configs.OpenDataSciMode",
+    "opendatasci.configs.OperatingSystem",
+    "opendatasci.context.BaseContextStore",
+    "opendatasci.context.aws.DynamoDBContextStore",
+    "opendatasci.context.aws.create_table",
+    "opendatasci.context.desktop.DesktopContextStore",
+    "opendatasci.human_inputs.BaseHumanApprovalManager",
+    "opendatasci.human_inputs.CommandImpactAssessment",
+    "opendatasci.human_inputs.HumanApprovalManager",
+    "opendatasci.inboxes.BaseInbox",
+    "opendatasci.inboxes.MemoryInbox",
+    "opendatasci.inboxes.desktop.DesktopInbox",
+    "opendatasci.integrations.BaseMCPServerStore",
+    "opendatasci.integrations.StaticMCPServerStore",
+    "opendatasci.integrations.aws.S3MCPServerStore",
+    "opendatasci.models.Provider",
+    "opendatasci.sandbox.aws.AgentCoreSandbox",
+    "opendatasci.sandbox.aws.AgentCoreSandboxFactory",
+    "opendatasci.sandbox.desktop.WindowsUnsandboxedPolicy",
+    "opendatasci.skills.aws.S3SkillStore",
+    "opendatasci.streaming.AgentStreamEvent",
+    "opendatasci.streaming.AgentTurnStreamProcessor",
+    "opendatasci.tasks.RunMode",
+    "opendatasci.tasks.aws.DynamoDBBackgroundTaskDetailsStore",
+    "opendatasci.tasks.aws.create_table",
+    "opendatasci.tasks.desktop.worker_outputs_dir",
+    "opendatasci.tools.AgentMode",
+    "opendatasci.tools.MCPAudience",
+    "opendatasci.tools.MCPServerSpec",
+    "opendatasci.tools.MCPTransport",
+    "opendatasci.tools.ToolOutput",
+    "opendatasci.tools.desktop_tool_outputs_inbox",
+    "opendatasci.workspace.aws.S3Workspace",
+}
+
+
+def test_the_reference_describes_every_public_name() -> None:
+    documented = _objects_in_the_reference()
+    missing = {
+        f"{module}.{name}"
+        for module in PUBLIC_MODULES
+        for name in importlib.import_module(module).__all__
+        if not any(getattr(importlib.import_module(module), name) is each for each in documented)
+    }
+    assert missing == NOT_YET_IN_THE_REFERENCE

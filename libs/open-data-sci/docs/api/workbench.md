@@ -25,6 +25,22 @@ ws = DesktopWorkspace("data/")
 
 `create_desktop_agent()` creates one from its `path` argument; when [constructing `Agent` directly](agent.md#lifecycle), pass one as `workspace`.
 
+## What the agent adds to it
+
+A desktop workspace is the directory holding your data. The agent keeps its own files in two folders beside it:
+
+```
+my-project/
+├── data.csv
+├── data2.parquet
+├── opendatasci/
+│   ├── artifacts/            # outputs the agent's code writes
+│   └── notebooks/            # notebooks the agent writes in notebook mode (desktop)
+└── .opendatasci/            # managed by OpenDataSci
+    ├── knowledge/            # dataset profiles and notes, as an OKF bundle (auto-managed)
+    └── skills/               # optional — custom skill folders 
+```
+
 ## Reading and changing files
 
 The agent's `read_file`, `edit_file` and `write_file` tools go through the workspace. `read_file(path)` returns the file's content with a *version* (a hash of the content). `write_file(path, content, expected_version=...)` writes only if the file is still at that version, or doesn't exist yet when `expected_version=None`, and raises `WorkspaceConflictError` otherwise. The check and the write are atomic, even across processes.
