@@ -197,6 +197,22 @@ class TestChatTurnSummarizer:
         assert record is not None
         assert record.step_batches[0].outcome == "(no result captured)"
 
+    async def test_fallback_shortens_long_calls_and_results(self) -> None:
+        # Whole, they would fill a small model's context at every later message.
+        call = {"name": "execute", "args": {"command": "c" * 50_000}, "id": "1"}
+        turn = [
+            UserMessage(content=to_text_content_blocks("q"), created_at=_TS1),
+            AIMessage(content="", tool_calls=[call]),
+            ToolMessage(content="start" + "x" * 50_000 + "end", tool_call_id="1"),
+            AgentMessage(content="done"),
+        ]
+        record = await ChatTurnSummarizer(summarizer_llm=None).summarize_turn(turn)
+        assert record is not None
+        [batch] = record.step_batches
+        assert batch.actions.startswith("execute(")
+        assert batch.outcome.startswith("start") and batch.outcome.endswith("end")
+        assert len(record.to_content()) < 3_000
+
     async def _summarizer_with_mock_structured_llm(self) -> tuple[ChatTurnSummarizer, AsyncMock]:
         from opendatasci.memory.chat_memory import (
             _ChatTurnSummaryOutput,

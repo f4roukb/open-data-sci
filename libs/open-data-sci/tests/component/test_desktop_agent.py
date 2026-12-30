@@ -218,7 +218,10 @@ async def test_a_turn_longer_than_the_models_context_is_carried_on(
         assert (await _ask(agent, "are you there?"))[-1] == ResponseEvent(content="Still here.")
 
 
-async def test_a_model_server_that_is_down_is_named(workspace: Path, model: ModelServer) -> None:
+async def test_a_model_server_that_is_down_is_named(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("opendatasci.models.factory._MAX_RETRY_WAIT", 0)
     with run_model_server() as stopped:
         pass
     async with _agent(workspace, stopped) as agent:
