@@ -64,7 +64,7 @@ Global versus local explanations, the pitfalls of each importance measure, corre
 
 - file: references/automated_search.md
 
-When an AutoML search is worth running, validating it so its winner is not chosen on leaked or reused data, running Falcata, FLAML or mljar-supervised, and checking and keeping what it found; load when the user asks for AutoML, or when many model families should be compared on a tabular problem.
+When an AutoML search is worth running, validating it so its winner is not chosen on leaked or reused data, running FLAML, mljar-supervised or Falcata, and checking and keeping what it found; load when the user asks for AutoML, or when many model families should be compared on a tabular problem.
 
 ## Automated Forecasting
 

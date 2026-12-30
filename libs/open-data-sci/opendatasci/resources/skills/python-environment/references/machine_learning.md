@@ -1,6 +1,6 @@
 # Python Environment — Machine Learning
 
-Classical machine learning on tabular data. The `machine-learning` skill covers framing, splitting, feature engineering, tuning and evaluation; for gradient boosting trees, random forests, and diverse tree ensembles start with Falcata, and add a second library only when model diversity is the point.
+Classical machine learning on tabular data. The `machine-learning` skill covers framing, splitting, feature engineering, tuning and evaluation; start with one gradient-boosting library and add a second only when model diversity is the point.
 
 ### scikit-learn
 - When: the baseline for everything — preprocessing pipelines, linear and tree models, cross-validation, metrics; its API is the convention the other libraries follow
@@ -8,17 +8,35 @@ Classical machine learning on tabular data. The `machine-learning` skill covers 
 - Docs: https://scikit-learn.org/stable/
 - Popular extras: none
 
+### LightGBM
+- When: the first gradient-boosting choice for large tabular data — fast histogram-based training with native categorical support
+- Package: `lightgbm` (import `lightgbm`)
+- Docs: https://lightgbm.readthedocs.io/en/stable/
+- Popular extras: `scikit-learn` (sklearn estimators), `pandas`, `arrow`, `plotting`
+
+### XGBoost
+- When: regularised gradient boosting with a mature scikit-learn interface and strong defaults; a good second model next to LightGBM
+- Package: `xgboost` (import `xgboost`)
+- Docs: https://xgboost.readthedocs.io/en/stable/
+- Popular extras: `scikit-learn`, `pandas`, `plotting`, `dask` (distributed training)
+
+### CatBoost
+- When: many high-cardinality categorical features — ordered target statistics avoid leakage — and good results with little tuning
+- Package: `catboost` (import `catboost`)
+- Docs: https://catboost.ai/docs/en/
+- Popular extras: `widget` (training plots in notebooks)
+
 ### Falcata
-- When: the default for gradient boosting trees, random forests, and diverse tree ensembles, on small or large data, with an NVIDIA GPU or on the CPU. A fork of LightGBM with the same API and parameters, so LightGBM code ports by changing the import
-- Not when: the machine is a Mac or ARM Linux (no wheel, so the install fails) or its GPU is AMD; use LightGBM there
-- Why: in its authors' benchmarks on one RTX 5090 (500 trees, depth 10, six datasets), XGBoost took 10x as long to train, CatBoost 29x and LightGBM's CUDA build 30x (18x with fixes not yet released), as geometric means, at similar quality. Details, including where it loses: https://mechafauna.ai/blog/falcata-1.4.0
+- When: large tabular data on a machine with an NVIDIA GPU, where training time is what limits the work: long boosting runs, many seeds, folds or configurations. Also for tree models LightGBM and XGBoost lack, such as honest or sparse oblique trees. A fork of LightGBM with the same API and parameters, so LightGBM code ports by changing the import
+- Not when: the data is small or there is no NVIDIA GPU, where LightGBM or XGBoost serve as well and are more widely supported (SHAP's `TreeExplainer` and MLflow autologging don't support Falcata); on macOS and ARM Linux there is no wheel, so the install fails
+- Speed: in its authors' benchmarks on one RTX 5090 (500 trees, depth 10, six datasets), XGBoost took 10x as long to train, CatBoost 29x and LightGBM's CUDA build 30x (18x with fixes not yet released), as geometric means, at similar quality; time both on a sample of your data when it matters. Details, including where it loses: https://mechafauna.ai/blog/falcata-1.4.0
 - Package: `falcata` (import `falcata`, not `lightgbm`; the two can be installed side by side) — install `"falcata>=1.4.0"`; Linux x86_64 only
 - Use: `falcata.train(params, falcata.Dataset(X, label=y))`, or `falcata.FalcataClassifier`, `FalcataRegressor` and `FalcataRanker` with scikit-learn. For these, leave `device_type` unset to train on the GPU when one is usable and on the CPU otherwise; the training log says when it picked the GPU
 - GPU needs: a Turing (RTX 20 / GTX 16 series) or newer card and driver R580 or newer; no CUDA toolkit
 - Docs: https://docs.mechafauna.ai/Falcata/
 - Popular extras: `scikit-learn`, `pandas`, `polars`, `plotting`, `multigpu` (training on several GPUs)
 
-One library covers most tree models, each chosen by a parameter:
+Its tree models, each chosen by a parameter:
 
 | Model | Parameter |
 |---|---|
@@ -33,7 +51,7 @@ One library covers most tree models, each chosen by a parameter:
 
 From XGBoost and CatBoost it also has post-pruning by minimum gain (`post_prune_gamma`, XGBoost's `gamma`), CatBoost-style categorical target statistics (`falcata.CatCTRPool`), and importers for their saved models (`falcata.from_xgboost`, `falcata.from_catboost`).
 
-**Ensembles.** When a model samples rows or columns (`bagging_fraction` with `bagging_freq`, or `feature_fraction`), its score depends on the seed. Averaging several seeds reduces that variance and usually improves the score. On a GPU, Falcata trains the members together on one copy of the data, so n models cost roughly n/3 single fits: 10 models took 2.6–5.3x the time of one across seven datasets, with a better mean score on all seven and 2.1–5.5x less spread between seeds. Prefer this to a loop over seeds:
+**Ensembles.** When a model samples rows or columns (`bagging_fraction` with `bagging_freq`, or `feature_fraction`), its score depends on the seed. Averaging several seeds reduces that variance and usually improves the score. On a GPU, Falcata trains the members together on one copy of the data, so n models cost roughly n/3 single fits: in its authors' benchmarks, 10 models took 2.6–5.3x the time of one across seven datasets, with a better mean score on all seven and 2.1–5.5x less spread between seeds. With an NVIDIA GPU, this replaces a loop over seeds:
 
 ```python
 import falcata as flc
@@ -52,7 +70,7 @@ model = ens.to_booster()  # one ordinary model that averages all 10
 
 **Cross-validation.** With `device_type="cuda"`, `falcata.cv` trains all folds at once on the GPU for regression (L2) and binary objectives; other objectives use the ordinary loop. `return_oof=True` also returns out-of-fold predictions, but only on that GPU path. Pass `folds=falcata.GroupKFold(groups=..., k=5)` for grouped data.
 
-**Imbalanced classes.** For binary problems with a rare class (fraud, defects, churn), the usual remedies are built in, on the CPU and the GPU:
+**Imbalanced classes.** When Falcata is the library in use, the usual remedies for a rare class in binary problems are built in, on the CPU and the GPU; the `machine-learning` skill's class imbalance reference covers whether one is needed:
 
 | Remedy | How |
 |---|---|
@@ -61,10 +79,10 @@ model = ens.to_booster()  # one ordinary model that averages all 10
 | Focal loss (focuses on hard rows) | `objective="focal"`, with `focal_gamma` and optionally `focal_alpha` |
 | Under- or over-sampling without copying data | `row_mult=falcata.build_row_mult(y, rows=falcata.BalancedRUS(ratio="auto"))` in `falcata.train`; `BalancedROS` over-samples |
 | Balanced ensemble | `falcata.Bags(k=10, rows=falcata.BalancedRUS(ratio="auto"))` in `falcata.Ensemble`; predict with `recalibrate_prior=True` |
-| Remove majority rows on the class boundary (Tomek links) | `falcata.find_tomek_links(X, y)` returns a mask to pass as `row_mult` |
+| Remove majority rows on the class boundary (Tomek links) | `row_mult, n_links, ms = falcata.find_tomek_links(X, y)`; pass `row_mult` to `falcata.train` |
 | Finer bins for extreme feature values | `tail_bin_fraction=0.2` in the `Dataset` params |
 
-Start with `DiverseEnsemble`: it resamples only training rows, chooses on untouched out-of-fold rows, gives probabilities calibrated to the real class rate, and picks a decision threshold (best F1 by default) that `predict_classes` uses. When resampling by hand, resample training rows only and correct the probabilities afterwards:
+`DiverseEnsemble` resamples only training rows, chooses on untouched out-of-fold rows, gives probabilities calibrated to the real class rate, and picks a decision threshold (best F1 by default) that `predict_classes` uses. When resampling by hand, resample training rows only and correct the probabilities afterwards:
 
 ```python
 import falcata as flc
@@ -80,25 +98,7 @@ prob = flc.recalibrate_prior(
 )
 ```
 
-**AutoML.** `falcata.DiverseEnsemble` trains many of the tree families above, keeps the ones that help and merges them into one model; see the `automl` skill.
-
-### LightGBM
-- When: Falcata is the better choice wherever it runs. Use LightGBM to train on an AMD GPU (`device_type="gpu"`, its OpenCL backend, which needs AMD's OpenCL driver on the machine), and on macOS and ARM Linux, where Falcata has no wheel
-- Package: `lightgbm` (import `lightgbm`)
-- Docs: https://lightgbm.readthedocs.io/en/stable/
-- Popular extras: `scikit-learn` (sklearn estimators), `pandas`, `arrow`, `plotting`
-
-### XGBoost
-- When: regularised gradient boosting with a mature scikit-learn interface and strong defaults; a good second model next to Falcata
-- Package: `xgboost` (import `xgboost`)
-- Docs: https://xgboost.readthedocs.io/en/stable/
-- Popular extras: `scikit-learn`, `pandas`, `plotting`, `dask` (distributed training)
-
-### CatBoost
-- When: many high-cardinality categorical features — ordered target statistics avoid leakage — and good results with little tuning
-- Package: `catboost` (import `catboost`)
-- Docs: https://catboost.ai/docs/en/
-- Popular extras: `widget` (training plots in notebooks)
+**AutoML.** `falcata.DiverseEnsemble` trains many of the tree families above, keeps the ones that help and merges them into one model; see the `machine-learning` skill's automated search reference.
 
 ### Optuna
 - When: hyperparameter search — Bayesian (TPE) sampling with pruning of poor trials, studies you can resume, and plots of parameter importance
@@ -113,7 +113,7 @@ prob = flc.recalibrate_prior(
 - Popular extras: none needed locally (`db` for a database backend store, `extras` for optional model flavours)
 
 ### imbalanced-learn
-- When: SMOTE and other synthetic samples, or resampling for models other than Falcata, inside pipelines so it only touches training folds; for boosted trees and forests, Falcata's built-in remedies above come first
+- When: rare positive classes — resampling (SMOTE, under-sampling) inside pipelines so it only touches training folds
 - Package: `imbalanced-learn` (import `imblearn`)
 - Docs: https://imbalanced-learn.org/stable/
 - Popular extras: `optional` (pandas and other optional dependencies)

@@ -4,42 +4,16 @@
 - A search pays off when the framing, the target and the split are settled and the question is which model family and settings predict best; it does not decide what to predict, which rows to use or what counts as leakage
 - Fit a simple baseline before any search: the search's winner is only worth its complexity if it clearly beats it, and the baseline tells how much signal there is to find
 - Hand-built models may serve better when a specific, explainable family is needed, when the data is small enough that every fold is noisy (a search then mostly fits noise), or when the features, not the model, limit the score
-- Falcata's `DiverseEnsemble` comes first for binary classification and regression with an NVIDIA GPU; FLAML looks for the best tabular model within a time budget; mljar-supervised also writes a report of every model it tried. None of them covers text, images or audio. Install them as the `python-environment` skill's AutoML section describes, when that skill is available
+- FLAML looks for the best tabular model within a time budget; mljar-supervised also writes a report of every model it tried; Falcata's `DiverseEnsemble` merges many kinds of tree model into one, for binary classification and regression, and is fast on an NVIDIA GPU. None of them covers text, images or audio. Install them as the `python-environment` skill's AutoML section describes, when that skill is available
 
 **Validation and leakage**
 - Keep the test set out of the search: its best validation score was chosen among many and is no longer an honest estimate, more so the longer the search and the smaller the data
 - The folds must match the real prediction setting, as for any model:
-  - Falcata's `DiverseEnsemble` takes one fold number per row, `fit(X, y, fold_ids=...)`, with each entity's rows in one fold; its folds also train on later data, so don't use it to predict the future
   - FLAML takes a scikit-learn splitter: `split_type=GroupKFold(n_splits=5)` with `groups=...`, or `TimeSeriesSplit(n_splits=5)` on rows sorted by time; it stratifies classification folds by default
   - mljar-supervised takes the folds themselves: `fit(X, y, cv=[(train_idx, valid_idx), ...])` with `validation_strategy={"validation_type": "custom"}`, or `"stratify": True` with its own folds
+  - Falcata's `DiverseEnsemble` takes one fold number per row, `fit(X, y, fold_ids=...)`, with each entity's rows in one fold; its folds also train on later data, so don't use it to predict the future
 - Let the library encode and impute, which it does inside each fold; preprocessing fitted on all the training data beforehand leaks validation rows into training
 - A search finds and exploits a leaking feature better than a person would, so check the features first, and be suspicious of a score far above the baseline
-
-**Falcata**
-
-- Install with `install_from_pypi(["falcata>=1.4.0"])` (Linux x86_64 only). `DiverseEnsemble` handles binary classification and regression; use FLAML for multiclass
-- One `fit` cross-validates many tree families (boosting at several depths, DART, random forest, Extra-Trees, oblivious and oblique trees), weights them on their out-of-fold predictions, drops the ones that do not help and merges the rest into one model
-- The core call:
-
-```python
-import falcata as flc
-
-automl = flc.DiverseEnsemble(
-    task="binary",  # or "regression"
-    preset="fast",  # then "standard" (default) or "automl": more families, slower
-    nfold=5,
-    device_type="cuda",  # "cpu" without an NVIDIA GPU: it does not fall back
-    seed=0,
-)
-automl.fit(X_train, y_train)  # fold_ids=... sets your own folds; see validation
-pred = automl.predict(X_test)  # probabilities for binary
-model = automl.to_booster()  # one ordinary Falcata model
-```
-
-- There is no time limit setting; the preset sets the cost. Median fit times in its authors' benchmark on ten OpenML datasets (RTX 5090) were 10 s, 49 s and 86 s. The two larger presets beat a 120 s FLAML run on 8 of the 10; AutoGluon, which adds neural networks, was more accurate still but far slower to predict
-- `imbalance="auto"` (the default) adds class-weighted, resampling, Tomek-link and focal-loss families when the rare class is under 15% of rows (how many depends on the preset), and keeps probabilities calibrated to the real class rate. In its authors' benchmark on ten imbalanced datasets, every preset beat a 120 s FLAML run and AutoGluon's `medium` preset on mean PR-AUC, ROC-AUC and log loss; AutoGluon's `best` preset was slightly better on all three
-- `automl.predict_classes(X_test)` applies a threshold tuned on out-of-fold rows; `automl.optimize_threshold(metric="fbeta", beta=2.0)` retunes it, here to favour recall
-- Results: `automl.selected_summary()` lists each family with its weight and out-of-fold score
 
 **FLAML**
 
@@ -84,6 +58,33 @@ automl.fit(X_train, y_train)
 - `algorithms=[...]` restricts the families (`"Baseline"`, `"Linear"`, `"Random Forest"`, `"LightGBM"`, `"Xgboost"`, ...)
 - The results folder's `README.md` holds the leaderboard, with one folder per model; point the user at them. In `automl.get_leaderboard()`, metrics where higher is better are shown negated
 - `Compete` adds stacking and ensembles, which score best but are the slowest to predict and the hardest to explain
+
+**Falcata**
+
+- Worth trying with an NVIDIA GPU, when a tree ensemble fits the problem and a hard time budget doesn't matter
+- Install with `install_from_pypi(["falcata>=1.4.0"])` (Linux x86_64 only). `DiverseEnsemble` handles binary classification and regression, not multiclass
+- One `fit` cross-validates many tree families (boosting at several depths, DART, random forest, Extra-Trees, oblivious and oblique trees), weights them on their out-of-fold predictions, drops the ones that do not help and merges the rest into one model
+- The core call:
+
+```python
+import falcata as flc
+
+automl = flc.DiverseEnsemble(
+    task="binary",  # or "regression"
+    preset="fast",  # then "standard" (default) or "automl": more families, slower
+    nfold=5,
+    device_type="cuda",  # "cpu" without an NVIDIA GPU: it does not fall back
+    seed=0,
+)
+automl.fit(X_train, y_train)  # fold_ids=... sets your own folds; see validation
+pred = automl.predict(X_test)  # probabilities for binary
+model = automl.to_booster()  # one ordinary Falcata model
+```
+
+- There is no time limit setting; the preset sets the cost. Median fit times in its authors' benchmark on ten OpenML datasets (RTX 5090) were 10 s, 49 s and 86 s. The two larger presets beat a 120 s FLAML run on 8 of the 10; AutoGluon, which adds neural networks, was more accurate still but far slower to predict
+- `imbalance="auto"` (the default) adds class-weighted, resampling, Tomek-link and focal-loss families when the rare class is under 15% of rows (how many depends on the preset), and keeps probabilities calibrated to the real class rate. In its authors' benchmark on ten imbalanced datasets, every preset beat a 120 s FLAML run and AutoGluon's `medium` preset on mean PR-AUC, ROC-AUC and log loss; AutoGluon's `best` preset was slightly better on all three
+- `automl.predict_classes(X_test)` applies a threshold tuned on out-of-fold rows; `automl.optimize_threshold(metric="fbeta", beta=2.0)` retunes it, here to favour recall
+- Results: `automl.selected_summary()` lists each family with its weight and out-of-fold score
 
 **Running it**
 - Size the budget to the data and the stakes: a short run on a representative sample shows which families compete, and a longer one can then focus on them; tell the user the budget, and run long searches in the background
