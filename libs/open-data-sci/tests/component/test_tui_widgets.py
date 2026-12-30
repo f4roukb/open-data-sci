@@ -474,6 +474,22 @@ class TestCommandApprovalPrompt:
         await pilot.press("up", "enter")
         assert app.decisions == [True]
 
+    async def test_clicking_a_link_opens_it_without_answering(self, harness, monkeypatch) -> None:
+        app, pilot, pane = harness
+        opened: list[str] = []
+        monkeypatch.setattr(app, "open_url", opened.append)
+        url = "https://deps.dev/pypi/foo/1.0%2Bcpu"
+        pane.show_approval_prompt("cmd", f"It has [flaws]({url}) [x] (2 high).", "")
+        await pilot.pause()
+        content = app.query_one("#approval-prompt-content", Static)
+        text = _plain(content)
+        assert "It has flaws [x] (2 high)." in text
+        line = next(line for line in text.splitlines() if "flaws" in line)
+        await pilot.click(content, offset=(line.index("flaws") + 1, text.splitlines().index(line)))
+        await pilot.pause()
+        assert opened == [url]
+        assert app.decisions == []
+
     async def test_it_leaves_the_keyboard_to_a_user_who_is_typing(self, harness) -> None:
         app, pilot, pane = harness
         inp = app.query_one("#user-input", SmartInput)

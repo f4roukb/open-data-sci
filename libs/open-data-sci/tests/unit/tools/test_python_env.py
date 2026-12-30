@@ -1,16 +1,24 @@
 """Unit tests for opendatasci.tools.python_env — the install_from_pypi tool."""
 
+from collections import Counter
 from collections.abc import Sequence
 from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from langgraph.errors import GraphInterrupt
 
 from opendatasci.human_inputs.human_approval import BaseHumanApprovalManager
 from opendatasci.python_env.base import BasePythonEnv, PythonEnvSetupError
 from opendatasci.python_env.requirements import UntrustedRequirementError
-from opendatasci.tools.python_env import create_python_env_tools
+from opendatasci.python_env.vulnerabilities import Severity
+from opendatasci.tools.python_env import InstallFromPyPITool, create_python_env_tools
 
 
-def _python_env(install: AsyncMock, untrusted: Sequence[str] = ()) -> MagicMock:
+def _python_env(
+    install: AsyncMock, untrusted: Sequence[str] = (), versions: dict[str, str] | None = None
+) -> MagicMock:
     python_env = MagicMock(spec=BasePythonEnv)
+    python_env.resolve = AsyncMock(return_value=versions or {})
     python_env.untrusted_requirements.return_value = list(untrusted)
     python_env.install = install
     return python_env
@@ -22,11 +30,25 @@ def _user(approves: bool = True) -> MagicMock:
     return user
 
 
+def _tool(
+    python_env: BasePythonEnv,
+    user: MagicMock | None = None,
+    known: Counter[Severity] | None = Counter(),  # noqa: B008 - never changed
+) -> InstallFromPyPITool:
+    return InstallFromPyPITool(
+        python_env=python_env,
+        approval_manager=user or _user(),
+        find_vulnerabilities=AsyncMock(return_value=known),
+    )
+
+
 async def _invoke(
-    python_env: BasePythonEnv, packages: Sequence[str], user: MagicMock | None = None
+    python_env: BasePythonEnv,
+    packages: Sequence[str],
+    user: MagicMock | None = None,
+    known: Counter[Severity] | None = Counter(),  # noqa: B008 - never changed
 ) -> str:
-    (tool,) = create_python_env_tools(python_env, user or _user())
-    return await tool.ainvoke(
+    return await _tool(python_env, user, known).ainvoke(
         {"packages": list(packages), "summary": "Installing mlflow", "communication": "c"}
     )
 
@@ -41,27 +63,78 @@ async def test_installs_the_requested_packages() -> None:
     user = _user()
     result = await _invoke(_python_env(install), ["mlflow>=3"], user)
 
-    install.assert_awaited_once_with(["mlflow>=3"], approved=[])
+    install.assert_awaited_once_with(["mlflow>=3"])
     user.ask_for_approval.assert_not_awaited()
     assert "Installed mlflow" in result
 
 
-async def test_asks_the_user_about_the_untrusted_ones_only() -> None:
+async def test_asks_about_the_untrusted_ones_at_the_versions_it_then_installs() -> None:
     install = AsyncMock(return_value="ok")
+    env = _python_env(install, ["humanize[x]>=4"], {"humanize": "4.17.0", "mlflow": "3.1"})
     user = _user()
-    await _invoke(_python_env(install, ["humanize>=4"]), ["mlflow", "humanize>=4"], user)
+    await _invoke(env, ["mlflow", "humanize[x]>=4"], user)
 
     asked = user.ask_for_approval.await_args.kwargs
-    assert asked["action"] == "Install from PyPI: humanize>=4"
-    assert "outside the sandbox" in asked["heads_up"]
-    install.assert_awaited_once_with(["mlflow", "humanize>=4"], approved=["humanize>=4"])
+    assert asked == {
+        "action": "Install humanize[x]==4.17.0",
+        "description": "OpenDataSci wants to install humanize 4.17.0 from PyPI. Do you approve?",
+    }
+    install.assert_awaited_once_with(
+        ["mlflow", "humanize[x]==4.17.0"], approved=["humanize[x]==4.17.0"]
+    )
+
+
+async def test_the_approved_version_is_installed_even_if_a_newer_one_comes_out() -> None:
+    install = AsyncMock(return_value="ok")
+    env = _python_env(install, ["foo"], {"foo": "1.0"})
+    user = _user()
+    tool = _tool(env, user)
+    call = {"packages": ["foo"], "summary": "s"}
+    # The graph pauses on the question, and runs the call again once it is answered.
+    user.ask_for_approval.side_effect = [GraphInterrupt(), True, True]
+    with pytest.raises(GraphInterrupt):
+        await tool.ainvoke(call)
+    env.resolve.return_value = {"foo": "2.0"}
+    await tool.ainvoke(call)
+    install.assert_awaited_once_with(["foo==1.0"], approved=["foo==1.0"])
+    await tool.ainvoke(call)  # a new request is looked up anew
+    assert install.await_args.args == (["foo==2.0"],)
+
+
+async def _question(versions: dict[str, str], known: Counter[Severity] | None) -> str:
+    user = _user()
+    await _invoke(_python_env(AsyncMock(), [*versions], versions), [*versions], user, known)
+    return user.ask_for_approval.await_args.kwargs["description"]
+
+
+async def test_tells_the_user_the_vulnerabilities_of_the_version() -> None:
+    known = Counter({Severity.HIGH: 5, Severity.CRITICAL: 1})
+    assert await _question({"foo": "1.0"}, known) == (
+        "OpenDataSci wants to install foo 1.0 from PyPI. This version has "
+        "[known vulnerabilities](https://deps.dev/pypi/foo/1.0) (1 critical, 5 high). "
+        "Do you approve?"
+    )
+    several = await _question({"foo": "1.0", "bar": "2.0"}, known)
+    assert "install foo 1.0, bar 2.0 from PyPI. foo 1.0 has [known" in several
+
+
+async def test_tells_the_user_when_vulnerabilities_cannot_be_checked() -> None:
+    assert "couldn't be checked" in await _question({"foo": "1.0"}, None)
+
+
+async def test_does_not_ask_about_what_is_installed_already() -> None:
+    install, user = AsyncMock(), _user()
+    assert await _invoke(_python_env(install, ["foo"]), ["foo"], user) == "Already installed."
+    user.ask_for_approval.assert_not_awaited()
+    install.assert_not_awaited()
 
 
 async def test_nothing_is_installed_when_the_user_declines() -> None:
     install = AsyncMock()
-    result = await _invoke(_python_env(install, ["humanize"]), ["mlflow", "humanize"], _user(False))
+    env = _python_env(install, ["humanize"], {"humanize": "4.17.0"})
+    result = await _invoke(env, ["mlflow", "humanize"], _user(False))
 
-    assert "declined to install humanize" in result
+    assert "declined to install humanize==4.17.0" in result
     install.assert_not_awaited()
 
 

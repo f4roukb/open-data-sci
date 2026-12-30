@@ -23,7 +23,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Managed `uv` Python environment for desktop runs, built on first launch with the core data science stack and optional deep-learning frameworks (`desktop.deep_learning` config, off by default).
 - `desktop.gpu_access` (`OPENDATASCI_GPU_ACCESS`, `/config` → Sandbox → GPU access), on by default: whether sandboxed code can use the machine's GPU or NPU, on Linux and macOS.
 - The agent may install [Falcata](https://mechafauna.ai/blog/falcata-1.3.0) (gradient boosting on NVIDIA GPUs, Linux x86_64), and the `python-environment` skill documents it.
-- `install_from_pypi` tool to add packages: over 100 trusted ones at once, and any other once you approve it. The preinstalled libraries keep their versions. Also a `python-environment` skill (desktop only) describing the environment.
+- `install_from_pypi` tool to add packages: over 100 trusted ones at once, and any other once you approve it, at the exact version shown along with how many critical and high vulnerabilities are known in it. The preinstalled libraries keep their versions. Also a `python-environment` skill (desktop only) describing the environment.
 - `view_image` tool: on the desktop, the agent looks at image files, such as the charts it makes.
 - `read_file`, `edit_file` and `write_file` tools, which refuse to overwrite changes the agent hasn't read.
 - Agents in the same workspace can find and message each other with `list_agents` and `message_agent`, and workers can too.

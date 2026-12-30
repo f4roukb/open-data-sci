@@ -179,6 +179,9 @@ class _FakePythonEnv(BasePythonEnv):
     def untrusted_requirements(self, requirements: Sequence[str]) -> list[str]:
         return []
 
+    async def resolve(self, requirements: Sequence[str]) -> dict[str, str]:
+        return {}
+
     async def install(self, requirements: Sequence[str], *, approved: Collection[str] = ()) -> str:
         return ""
 

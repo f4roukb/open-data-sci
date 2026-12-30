@@ -62,6 +62,15 @@ class BasePythonEnv(ABC):
         """
 
     @abstractmethod
+    async def resolve(self, requirements: Sequence[str]) -> dict[str, str]:
+        """The packages :meth:`install` would add or change for *requirements*,
+        dependencies included: canonical name to exact version. Installs nothing.
+
+        Raises:
+            PythonEnvSetupError: The environment is not set up, or no versions fit.
+        """
+
+    @abstractmethod
     async def install(self, requirements: Sequence[str], *, approved: Collection[str] = ()) -> str:
         """Install *requirements* and return the installer's output.
 

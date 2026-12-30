@@ -102,7 +102,7 @@ class ApprovalRequiredEvent(BaseAgentStreamEvent):
     command, a notebook cell to run, a cell to delete.
 
     ``command`` is the action, ``description`` a plain-language summary of
-    what it does (LLM-generated for commands), and ``heads_up`` warns about
+    what it does (LLM-generated for commands; may hold Markdown links), and ``heads_up`` warns about
     potential negative impact, empty when none was identified.  Resume with
     ``resume_with_approval(approved)``.
     """

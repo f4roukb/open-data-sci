@@ -221,6 +221,23 @@ class TestInstall:
         await env.install(["mlflow", "foo>=1"], approved=["foo>=1"])
         assert runner.argvs[-1][-2:] == ["mlflow", "foo>=1"]
 
+    async def test_resolves_exact_versions_without_installing(self, tmp_path: Path) -> None:
+        await _env(tmp_path, FakeRunner()).ensure()
+        argvs: list[list[str]] = []
+
+        async def uv(argv: Sequence[str], env: Mapping[str, str], on_line: object) -> CommandResult:
+            argvs.append(list(argv))
+            return CommandResult(
+                0, "Would install 2\n - wcwidth==0.1\n + Foo_Bar==1.2\n + wcwidth==0.2"
+            )
+
+        env = _env(tmp_path, uv)  # type: ignore[arg-type]
+        assert await env.resolve(["foo-bar"]) == {"foo-bar": "1.2", "wcwidth": "0.2"}
+        [argv] = argvs
+        assert "--dry-run" in argv
+        with pytest.raises(UntrustedRequirementError):
+            await env.resolve(["-r secrets.txt"])
+
     async def test_keeps_the_preinstalled_packages_versions_unless_asked(
         self, tmp_path: Path
     ) -> None:

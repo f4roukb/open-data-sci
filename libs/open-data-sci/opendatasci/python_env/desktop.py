@@ -3,6 +3,7 @@
 import asyncio
 import importlib.metadata
 import os
+import re
 import shutil
 import sys
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
@@ -29,6 +30,9 @@ from opendatasci.python_env.requirements import (
 __all__ = ["DesktopPythonEnv", "create_desktop_python_env"]
 
 _READY_MARKER = ".opendatasci-ready"
+
+# A line of uv's output on a package it adds: " + humanize==4.17.0".
+_ADDED = re.compile(r"^ \+ (\S+?)==(\S+)", re.MULTILINE)
 
 # The installer is the only part of OpenDataSci that runs third-party code
 # outside the sandbox, so it gets a minimal host environment (no API keys or
@@ -192,11 +196,20 @@ class DesktopPythonEnv(BasePythonEnv):
         untrusted = self.untrusted_requirements(requirements)
         if refused := [spec for spec in untrusted if spec not in approved]:
             raise UntrustedRequirementError(f"Not approved by the user: {', '.join(refused)}.")
+        return await self._install_beside_preinstalled(requirements)
+
+    @override
+    async def resolve(self, requirements: Sequence[str]) -> dict[str, str]:
+        self.untrusted_requirements(requirements)  # refuses what isn't a plain requirement
+        output = await self._install_beside_preinstalled(requirements, "--dry-run")
+        return {canonicalize_name(name): version for name, version in _ADDED.findall(output)}
+
+    async def _install_beside_preinstalled(self, requirements: Sequence[str], *options: str) -> str:
         async with self._lock:
             if not await self.is_ready():
                 raise PythonEnvSetupError(NOT_SET_UP_MESSAGE)
             pins = await asyncio.to_thread(self._pins, requirements)
-            return await self._pip_install([*requirements, *pins])
+            return await self._pip_install([*options, *requirements, *pins])
 
     async def _pip_install(
         self, requirements: Sequence[str], on_output: LineCallback | None = None

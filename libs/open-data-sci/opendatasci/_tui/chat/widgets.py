@@ -3,6 +3,7 @@
 import asyncio
 import bisect
 import logging
+import re
 import time
 from pathlib import Path
 
@@ -35,6 +36,19 @@ from opendatasci._tui.chat.path_links import path_link_parser
 from opendatasci._tui.style.theme import active as theme
 
 logger = logging.getLogger(__name__)
+
+
+# A Markdown link, whose URL has nothing that could end the action it is put in.
+_LINK = re.compile(r"\[([^\[\]]+)\]\((https://[\w./%+~:-]+)\)")
+
+
+def _with_links(text: str) -> str:
+    """*text* as Rich markup, where its Markdown links run ``action_open_link``."""
+    parts = _LINK.split(text)  # text, label, URL, text, ...
+    markup = escape(parts[0])
+    for label, url, rest in zip(parts[1::3], parts[2::3], parts[3::3], strict=True):
+        markup += f"[underline @click=open_link('{url}')]{escape(label)}[/]{escape(rest)}"
+    return markup
 
 
 def _scroll_is_at_bottom(container: ScrollableContainer) -> bool:
@@ -921,7 +935,7 @@ class CommandApprovalPrompt(Widget):
     def _question(self) -> list[str]:
         lines = [
             f"[bold {theme['warning']}]Approval required[/bold {theme['warning']}]"
-            f" — [{theme['text_primary']}]{escape(self._description)}[/{theme['text_primary']}]"
+            f" — [{theme['text_primary']}]{_with_links(self._description)}[/{theme['text_primary']}]"
         ]
         if self._heads_up:
             lines.append(f"[{theme['warning']}]{escape(self._heads_up)}[/{theme['warning']}]")
@@ -933,6 +947,9 @@ class CommandApprovalPrompt(Widget):
         hint = "↑↓ select  Enter confirm  Esc decline" if self.has_focus else "Tab to answer"
         lines.append(f"[dim {theme['text_secondary']}]{hint}[/dim {theme['text_secondary']}]")
         return lines
+
+    def action_open_link(self, url: str) -> None:
+        self.app.open_url(url)
 
     def action_move_up(self) -> None:
         if not self._resolved and self._selected > 0:

@@ -1,13 +1,23 @@
 """Tool for extending the agent's desktop Python environment."""
 
+import asyncio
+from collections import Counter
+from collections.abc import Awaitable, Callable
 from typing import Any, ClassVar, override
 
 from langchain_core.tools import BaseTool
-from pydantic import BaseModel
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
+from pydantic import BaseModel, PrivateAttr
 
 from opendatasci.human_inputs.human_approval import BaseHumanApprovalManager
 from opendatasci.python_env.base import BasePythonEnv, PythonEnvSetupError
 from opendatasci.python_env.requirements import UntrustedRequirementError
+from opendatasci.python_env.vulnerabilities import (
+    Severity,
+    serious_vulnerabilities,
+    vulnerabilities_url,
+)
 from opendatasci.tools.base import OpenDataSciBaseTool
 
 
@@ -43,6 +53,13 @@ class InstallFromPyPITool(OpenDataSciBaseTool):
 
     python_env: BasePythonEnv
     approval_manager: BaseHumanApprovalManager
+    find_vulnerabilities: Callable[[str, str], Awaitable[Counter[Severity] | None]] = (
+        serious_vulnerabilities
+    )
+
+    # What the user is being asked about, by request: the call starts over once they
+    # answer, and must then install the very versions they were shown.
+    _asked: dict[tuple[str, ...], tuple[list[str], str]] = PrivateAttr(default_factory=dict)
 
     @override
     async def _arun(
@@ -50,29 +67,59 @@ class InstallFromPyPITool(OpenDataSciBaseTool):
     ) -> str:
         try:
             untrusted = self.python_env.untrusted_requirements(packages)
-            if untrusted and not await self._ask_to_install(untrusted, summary):
+            if not untrusted:
+                return await self.python_env.install(packages) or "Installed."
+            request = tuple(packages)
+            if request not in self._asked:
+                self._asked[request] = await self._versions_to_ask_about(packages, untrusted)
+            exact, question = self._asked[request]
+            if exact and not await self.approval_manager.ask_for_approval(
+                action=f"Install {', '.join(exact)}", description=question
+            ):
+                del self._asked[request]
                 return (
-                    f"The user declined to install {', '.join(untrusted)}; nothing was installed. "
+                    f"The user declined to install {', '.join(exact)}; nothing was installed. "
                     "Use what is installed or a trusted package, or ask the user how to go on."
                 )
-            return await self.python_env.install(packages, approved=untrusted) or "Installed."
+            del self._asked[request]
+            to_install = [*(spec for spec in packages if spec not in untrusted), *exact]
+            if not to_install:
+                return "Already installed."
+            return await self.python_env.install(to_install, approved=exact) or "Installed."
         except (UntrustedRequirementError, PythonEnvSetupError) as exc:
             return str(exc)
 
-    async def _ask_to_install(self, untrusted: list[str], summary: str) -> bool:
-        listed = ", ".join(untrusted)
-        return await self.approval_manager.ask_for_approval(
-            action=f"Install from PyPI: {listed}",
-            description=(
-                f"The agent wants to add {listed} to its Python environment, which all your "
-                f"workspaces share (task: {summary})."
-            ),
-            heads_up=(
-                "OpenDataSci doesn't know this package, and anyone can publish on PyPI: check "
-                "the name. The code of installed packages can also run outside the sandbox, "
-                "when the agent queries your databases."
-            ),
-        )
+    async def _versions_to_ask_about(
+        self, packages: list[str], untrusted: list[str]
+    ) -> tuple[list[str], str]:
+        """The *untrusted* ones among *packages* that aren't installed yet, at the exact
+        versions that would be, and the question to the user."""
+        versions = await self.python_env.resolve(packages)
+        exact: list[str] = []
+        lookups: list[tuple[str, str]] = []
+        for requirement in map(Requirement, untrusted):
+            if (version := versions.get(canonicalize_name(requirement.name))) is None:
+                continue
+            extras = f"[{','.join(sorted(requirement.extras))}]" if requirement.extras else ""
+            exact.append(f"{requirement.name}{extras}=={version}")
+            lookups.append((requirement.name, version))
+        found = await asyncio.gather(*(self.find_vulnerabilities(*lookup) for lookup in lookups))
+        return exact, _question(dict(zip(lookups, found, strict=True)))
+
+
+def _question(found: dict[tuple[str, str], Counter[Severity] | None]) -> str:
+    """Asks the user to approve packages (name, version), given the vulnerabilities *found*."""
+    listed = ", ".join(f"{name} {version}" for name, version in found)
+    sentences = [f"OpenDataSci wants to install {listed} from PyPI."]
+    for (name, version), counts in found.items():
+        this = "This version" if len(found) == 1 else f"{name} {version}"
+        if counts is None:
+            sentences.append(f"{this} couldn't be checked for known vulnerabilities.")
+        elif counts:
+            totals = ", ".join(f"{counts[s]} {s}" for s in Severity if counts[s])
+            url = vulnerabilities_url(name, version)
+            sentences.append(f"{this} has [known vulnerabilities]({url}) ({totals}).")
+    return " ".join([*sentences, "Do you approve?"])
 
 
 def create_python_env_tools(
