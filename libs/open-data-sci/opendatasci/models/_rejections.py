@@ -61,6 +61,19 @@ def is_context_overflow(exc: BaseException) -> bool:
     return isinstance(exc, ContextOverflowError) or any(kw in text for kw in _OVERFLOW_KEYWORDS)
 
 
+# How providers say that a model can't view images.
+_IMAGE_REFUSAL_KEYWORDS = (
+    "image",  # llama.cpp, Ollama, OpenAI, Bedrock, ...
+    "not a multimodal model",  # vLLM
+)
+
+
+def is_image_refusal(exc: BaseException) -> bool:
+    """Whether the model rejected a request, which had images, for having them."""
+    text = str(exc).lower()
+    return any(kw in text for kw in _IMAGE_REFUSAL_KEYWORDS)
+
+
 def is_transient_error(exc: Exception) -> bool:
     """Return True for errors worth retrying (rate limits, overload, connection failures)."""
     if is_context_overflow(exc):
@@ -89,6 +102,8 @@ class ApiRejectionLogger(BaseCallbackHandler):
             return
         if is_context_overflow(error):
             return  # the agent compacts its context and tries again
+        if is_image_refusal(error):
+            return  # the agent tries again without the images
         logger.error("Model API rejected the request: %s: %s", type(error).__name__, error)
 
 

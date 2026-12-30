@@ -24,7 +24,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `desktop.gpu_access` (`OPENDATASCI_GPU_ACCESS`, `/config` → Sandbox → GPU access), on by default: whether sandboxed code can use the machine's GPU or NPU, on Linux and macOS.
 - The agent may, once you approve it, install [Falcata](https://mechafauna.ai/blog/falcata-1.3.0) (gradient boosting on NVIDIA GPUs, Linux x86_64), and the `python-environment` skill documents it.
 - `install_from_pypi` tool to add packages: a short list of everyday ones (LightGBM, MLflow, Streamlit, ...) at once, and any other once you approve it, at the exact version shown along with how many critical and high vulnerabilities are known in it. The preinstalled libraries keep their versions. Also a `python-environment` skill (desktop only) describing the environment.
-- `view_image` tool: on the desktop, the agent looks at image files, such as the charts it makes.
+- `view_image` tool: on the desktop, the agent looks at image files, such as the charts it makes. A model that can't view images is told so and carries on.
 - `read_file`, `edit_file` and `write_file` tools, which refuse to overwrite changes the agent hasn't read.
 - Agents in the same workspace can find and message each other with `list_agents` and `message_agent`, and workers can too.
 - AWS backends for stateless, multi-tenant deployments (`aws` extra): S3 workspace, skill store and MCP server store, DynamoDB context and background tasks, and an AgentCore sandbox.

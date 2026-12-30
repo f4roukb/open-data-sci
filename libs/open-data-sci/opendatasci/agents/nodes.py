@@ -7,6 +7,7 @@ from uuid import UUID
 from langchain_core.messages import BaseMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
 
+from opendatasci._utils.image_utils import without_images
 from opendatasci._utils.mixins import RenderableMessageMixin
 from opendatasci.agents.chat_history import MAX_SHRINK, ChatHistoryBuilder
 from opendatasci.agents.states import AgentState
@@ -15,7 +16,7 @@ from opendatasci.communication.base import (
     to_agent_to_agent_message,
 )
 from opendatasci.memory.messages import AgentMessage
-from opendatasci.models._rejections import is_context_overflow
+from opendatasci.models._rejections import is_context_overflow, is_image_refusal
 from opendatasci.models.factory import RetryRunnable
 from opendatasci.tasks.base import (
     BackgroundTaskUpdate,
@@ -103,7 +104,15 @@ class AgentNode(BaseNode):
         self, state: AgentState, messages: list[BaseMessage], config: Optional[RunnableConfig]
     ) -> AgentMessage:
         system = self._build_system_context(state)
-        response = await self._get_llm_with_tools(state).ainvoke([*system, *messages], config)
+        llm = self._get_llm_with_tools(state)
+        try:
+            response = await llm.ainvoke([*system, *messages], config)
+        except Exception as exc:
+            text_only = without_images(messages)
+            if text_only == messages or not is_image_refusal(exc):
+                raise
+            logger.info("The model can't view images: calling it again without them (%s)", exc)
+            response = await llm.ainvoke([*system, *text_only], config)
         return AgentMessage.from_langchain(response)
 
 

@@ -12,7 +12,7 @@ from opendatasci.agents.chat_history import ChatHistoryBuilder
 from opendatasci.agents.nodes import AgentNode, SynchronizationNode
 from opendatasci.agents.states import AgentState
 from opendatasci.entities.modes import AgentMode
-from opendatasci.memory.messages import AgentMessage, TaskMessage, UserMessage
+from opendatasci.memory.messages import AgentMessage, TaskMessage, ToolOutputMessage, UserMessage
 from opendatasci.memory.turn_memory import _CompactedAgentLoop
 from opendatasci.models.factory import with_retry
 from opendatasci.tasks.desktop import DesktopBackgroundTaskDetailsStore
@@ -554,3 +554,55 @@ class TestContextOverflow:
         node, _, _ = self._node(limit=1)
         with pytest.raises(RuntimeError, match="available context size"):
             await node.ainvoke(_make_state(self._turn()))
+
+
+class TestImagesRefused:
+    """The model can't view images: it is told so in their place, and the call made again."""
+
+    IMAGE = {"type": "image", "base64": "aGk=", "mime_type": "image/png"}
+
+    @staticmethod
+    def _node(error: str = "image input is not supported") -> tuple[AgentNode, AsyncMock]:
+        async def answer(messages: list, config: object = None) -> AIMessage:
+            if any(
+                b["type"] == "image" for m in messages for b in m.content if isinstance(b, dict)
+            ):
+                raise RuntimeError(error)
+            return AIMessage(content="ok")
+
+        llm = AsyncMock()
+        llm.ainvoke = AsyncMock(side_effect=answer)
+        return AgentNode(lambda _state: llm, _no_system, None), llm
+
+    def _state(self) -> AgentState:
+        image = ToolOutputMessage(content=[{"type": "text", "text": "Image a.png"}, self.IMAGE])
+        return _make_state([UserMessage(content=to_text_content_blocks("plot it")), image])
+
+    async def test_images_are_replaced_with_a_note_and_the_call_made_again(self) -> None:
+        node, llm = self._node()
+        result = await node.ainvoke(self._state())
+        assert result["messages"][0].content == "ok"
+        user, image = llm.ainvoke.await_args.args[0]
+        assert "plot it" in get_message_text_content(user)
+        assert "Image a.png" in get_message_text_content(image)
+        assert "can't view images" in get_message_text_content(image)
+
+    async def test_the_conversation_keeps_its_images(self) -> None:
+        # For a model that can view them, if the user switches to one.
+        node, _ = self._node()
+        state = self._state()
+        await node.ainvoke(state)
+        assert self.IMAGE in state.messages[1].content
+
+    async def test_other_errors_are_not_retried(self) -> None:
+        node, llm = self._node(error="invalid API key")
+        with pytest.raises(RuntimeError, match="invalid API key"):
+            await node.ainvoke(self._state())
+        assert llm.ainvoke.await_count == 1
+
+    async def test_without_images_the_error_is_raised(self) -> None:
+        node, llm = self._node()
+        llm.ainvoke.side_effect = RuntimeError("image input is not supported")
+        with pytest.raises(RuntimeError, match="image input"):
+            await node.ainvoke(_make_state())
+        assert llm.ainvoke.await_count == 1
