@@ -4,7 +4,7 @@ import os
 import sys
 import uuid
 from pathlib import Path
-from typing import Awaitable, Callable
+from typing import Awaitable, Callable, Literal
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
@@ -454,6 +454,10 @@ class OpenDataSciApp(App[None]):
     def refresh_tips(self) -> None:
         """Re-render the footer tips bar after tips.set_enabled() flips it."""
         self.query_one(TipsBar).apply_settings()
+
+    def show_notice(self, text: str, *, warning: bool = False) -> None:
+        severity: Literal["warning", "information"] = "warning" if warning else "information"
+        self.notify(text, severity=severity, timeout=8, markup=False)
 
     def stop_agent(self) -> None:
         self.workers.cancel_group(self, "agent")

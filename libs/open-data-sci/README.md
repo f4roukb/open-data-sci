@@ -383,13 +383,37 @@ Local providers (`ollama`, `openai_compatible_server`) support **Qwen 3.5 up to 
 
 ## MCP Servers
 
-Connect the agent to external [Model Context Protocol](https://modelcontextprotocol.io) servers to give it additional tools. Only the two remote transports are supported — `http` (Streamable HTTP) and `sse` (Server-Sent Events) — a server reachable only via stdio (`command`/`args`) is out of scope, since OpenDataSci never launches a child process to talk to one.
+Connect the agent to external [Model Context Protocol](https://modelcontextprotocol.io) servers to give it additional tools. A server is either remote, at a `url` over `http` (Streamable HTTP, the default) or `sse` (Server-Sent Events), or local, run by a `command` such as `npx` or `uvx`.
 
 ### From the TUI
 
-The easiest path: `/config` → Integrations → MCP Servers. Load candidate servers from an existing `mcp.json` file (pick which to add — these are added as-is, with no connectivity check), or add one manually (name, URL, transport, headers) — a manually-added server is tested and must connect successfully before it's kept. Select a server to choose who gets its tools (the agent, its workers, or both) and the agentic modes it is enabled in (execution, plan, self-review, notebook, computer use; all by default), or to remove it.
+The easiest path: `/config` → Integrations → MCP Servers. Load candidate servers from an existing `mcp.json` file (pick which to add — these are added as-is, with no connectivity check), or add one manually (name, transport, and URL and headers, or command and environment variables) — a manually-added server is tested and must connect successfully before it's kept. Select a server to choose who gets its tools (the agent, its workers, or both) and the agentic modes it is enabled in (execution, plan, self-review, notebook, computer use; all by default), or to remove it.
 
 Tools are (re)discovered from every configured server at the start of each turn, not just once at startup, so enabling/disabling tools on the server side takes effect without restarting OpenDataSci.
+
+### Local servers
+
+A server with a `command` is started with the agent and kept running until you quit:
+
+```json
+{
+  "mcpServers": {
+    "files": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/home/me/reports"],
+      "env": {"SOME_API_KEY": "..."}
+    }
+  }
+}
+```
+
+**It runs as you, outside the sandbox, so only add servers you trust.** It gets the variables in `env` and a few such as `PATH` and `HOME`, not your API keys. It runs in your home folder, so give full paths. If it takes long to start the first time, while `npx` downloads it, its tools join at a later message.
+
+Local servers come from `/config`, `~/.opendatasci/integrations/mcp.json`, a `--config` file or the SDK. Environment variables and `.env` can't add one, nor can a tenant's `mcp.json` in the cloud: a `.env` in your workspace could have come with a project you downloaded, or been written by the agent. For the same reason, keep a `--config` file that has one outside the workspace.
+
+### When a server is down
+
+Its tools are missing until it is back. The terminal app shows a short notification when a server becomes unavailable and when it is available again, and the agent knows, so it can say so. With the SDK, `agent.unreachable_mcp_servers` has the names and the reasons.
 
 ### For the agent, its workers, or both
 
@@ -423,7 +447,7 @@ These settings are for the main agent: workers have no modes. A server's tools a
 
 An entry with an invalid setting is left out, with a warning in the log.
 
-A `--config` file's `desktop: mcp_servers:` are used as well; a server in both, by URL, is taken from `mcp.json`, which `/config` edits.
+A `--config` file's `desktop: mcp_servers:` are used as well; a server in both, by URL or command, is taken from `mcp.json`, which `/config` edits. There, and in the SDK, `type` and `transport` are the same setting.
 
 ### Via the SDK
 

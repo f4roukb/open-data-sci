@@ -388,8 +388,16 @@ def build_mcp_servers_leaf() -> ConfigLeaf:
     return ConfigLeaf(field="mcp_servers", kind="mcp_servers")
 
 
+def _validate_folder(value: str) -> str | None:
+    return None if Path(value).expanduser().is_dir() else f"There is no folder at {value}"
+
+
 def build_skills_leaf() -> ConfigLeaf:
-    return build_text_leaf("skills_directory", "Path to skills folder (empty: none)")
+    return build_text_leaf(
+        "skills_directory",
+        "Path to skills folder (empty: none)",
+        validate=_validate_folder,
+    )
 
 
 def build_agent_name_leaf() -> ConfigLeaf:

@@ -1781,6 +1781,24 @@ class _Servers(BaseMCPServerStore):
         return list(self.servers)
 
 
+async def test_a_failed_start_closes_what_it_opened() -> None:
+    closed: list[bool] = []
+
+    @asynccontextmanager
+    async def checkpointer() -> AsyncIterator[MemorySaver]:
+        try:
+            yield MemorySaver()
+        finally:
+            closed.append(True)
+
+    factory = MagicMock()
+    factory.create.side_effect = RuntimeError("not set up")
+    with pytest.raises(RuntimeError, match="not set up"):
+        async with _agent_with_overrides_ctx(sandbox_factory=factory, checkpointer=checkpointer()):
+            pass
+    assert closed == [True]
+
+
 class TestMCPServers:
     async def test_tools_come_from_the_injected_store(self) -> None:
         store = _Servers(MCPServerSpec(name="a", url="http://a"))
@@ -1789,7 +1807,8 @@ class TestMCPServers:
         ) as discover:
             async with _agent_with_overrides_ctx(mcp_server_store=store):
                 pass
-        discover.assert_awaited_once_with(store.servers)
+        discover.assert_awaited_once()
+        assert discover.await_args.args[0] == store.servers
 
     async def test_the_store_is_asked_again_every_turn(self) -> None:
         store = _Servers(MCPServerSpec(name="a", url="http://a"))
@@ -1799,7 +1818,7 @@ class TestMCPServers:
             async with _agent_with_overrides_ctx(mcp_server_store=store) as agent:
                 store.servers.append(MCPServerSpec(name="b", url="http://b"))
                 await agent._discover_mcp_tools()
-        assert discover.await_args_list[-1].args == (store.servers,)
+        assert discover.await_args_list[-1].args[0] == store.servers
 
     async def test_new_mcp_tools_reach_every_mode(self) -> None:
         store = _Servers(MCPServerSpec(name="a", url="http://a"))

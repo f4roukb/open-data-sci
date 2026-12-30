@@ -8,7 +8,7 @@ from opendatasci._utils.aws_utils import aws_call, aws_client
 from opendatasci._utils.s3_utils import is_missing_key, normalize_key
 from opendatasci.entities.modes import OpenDataSciMode
 from opendatasci.entities.skills import Skill, SkillFile
-from opendatasci.skills.base import SKILL_FILE, BaseSkillStore
+from opendatasci.skills.base import SKILL_FILE, BaseSkillStore, parse_skill
 
 __all__ = ["S3SkillStore"]
 
@@ -84,7 +84,7 @@ class S3SkillStore(BaseSkillStore):
         data = await self._get(f"{self._root}{name}/{SKILL_FILE}")
         if data is None:
             return None
-        return Skill.parse(name, data.decode("utf-8"))
+        return parse_skill(name, data)
 
     async def _get(self, key: str) -> bytes | None:
         def get() -> bytes | None:

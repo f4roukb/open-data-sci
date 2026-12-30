@@ -120,7 +120,7 @@ desktop:
   # Remote MCP servers (http or sse) whose tools the agent discovers every turn.
   # The TUI adds the servers of ~/.opendatasci/integrations/mcp.json (same
   # fields), edited live from /config > Integrations > MCP Servers; a server in
-  # both, by URL, is taken from mcp.json.
+  # both, by URL or command, is taken from mcp.json.
   mcp_servers: []
   # mcp_servers:
   #   - name: my-server
@@ -132,3 +132,9 @@ desktop:
   #     available_to: agent
   #     # The main agent's modes they are offered in (every one by default):
   #     modes: [execution, plan, self_review, notebook, computer_use]
+  #   # Or a server run by a command, as you and outside the sandbox:
+  #   - name: my-local-server
+  #     command: npx
+  #     args: [-y, some-mcp-server]
+  #     env:
+  #       API_KEY: ...

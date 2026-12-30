@@ -162,6 +162,7 @@ class _RecordingUI(UIAdapter):
         self.hide_attachment_calls = 0
         self.cleared = 0
         self.stop_agent_calls = 0
+        self.notices: list[tuple[str, bool]] = []
         self.input_values: list[tuple[str, int | None]] = []
         self.pending_messages: list[_RecordingPendingMessage] = []
         self.approval_prompts: list[tuple[str, str, str]] = []
@@ -241,6 +242,9 @@ class _RecordingUI(UIAdapter):
 
     def hide_attachment(self) -> None:
         self.hide_attachment_calls += 1
+
+    def show_notice(self, text: str, *, warning: bool = False) -> None:
+        self.notices.append((text, warning))
 
     def stop_agent(self) -> None:
         self.stop_agent_calls += 1

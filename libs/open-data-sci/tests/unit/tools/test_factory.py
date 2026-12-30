@@ -29,7 +29,7 @@ from opendatasci.tools.factory import (
     warn_about_unknown_tools,
     without_disabled_tools,
 )
-from opendatasci.tools.mcp import MCPTool
+from opendatasci.tools.mcp import MCPConnections, MCPTool
 from opendatasci.tools.notebooks import NOTEBOOK_TOOL_NAMES
 from opendatasci.workspace.base import BaseWorkspace
 from tests.unit.computer_use.test_base import FakeComputer
@@ -459,6 +459,7 @@ def _mcp_tool(name: str, modes: set[AgentMode]) -> MCPTool:
         args_schema={"type": "object", "properties": {}},
         server=MCPServerSpec(name=name, url=f"http://{name}", modes=frozenset(modes)),
         mcp_tool_name=name,
+        connections=MCPConnections(),
     )
 
 

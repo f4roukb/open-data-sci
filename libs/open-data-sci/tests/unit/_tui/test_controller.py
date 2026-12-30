@@ -2625,3 +2625,30 @@ async def test_a_failed_change_applies_none_of_the_others(
     assert _theme.active_name == before
     save.assert_not_called()
     mock_ui.refresh_theme.assert_not_called()
+
+
+class TestUnavailableMcpServers:
+    def _notices(self, controller: CLIController, ui: MagicMock, down: dict[str, str]) -> list[str]:
+        ui.show_notice.reset_mock()
+        controller._service = MagicMock(unreachable_mcp_servers=down)
+        controller._notify_mcp_changes()
+        return [call.args[0] for call in ui.show_notice.call_args_list]
+
+    def test_the_user_is_told_once_when_one_goes_down_and_once_when_it_is_back(
+        self, controller: CLIController, mock_ui: MagicMock
+    ) -> None:
+        servers = [{"name": "crm", "url": "http://crm"}]
+        controller._cfg = OpenDataSciConfig(desktop={"mcp_servers": servers})
+        down = {"crm": "connection refused"}
+        told = ["MCP server crm isn't available: connection refused"]
+        assert self._notices(controller, mock_ui, down) == told
+        assert self._notices(controller, mock_ui, down) == []
+        assert self._notices(controller, mock_ui, {}) == ["MCP server crm is now available"]
+        assert self._notices(controller, mock_ui, {}) == []
+
+    def test_nothing_is_said_about_one_that_was_removed(
+        self, controller: CLIController, mock_ui: MagicMock
+    ) -> None:
+        controller._cfg = OpenDataSciConfig()
+        self._notices(controller, mock_ui, {"crm": "connection refused"})
+        assert self._notices(controller, mock_ui, {}) == []

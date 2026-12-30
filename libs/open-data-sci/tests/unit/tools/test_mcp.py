@@ -12,6 +12,7 @@ from mcp.types import TextContent, Tool
 
 from opendatasci.entities.mcp import MCPServerSpec
 from opendatasci.tools.mcp import (
+    MCPConnections,
     MCPTool,
     _server_tag,
     check_mcp_server,
@@ -69,7 +70,7 @@ class TestCheckMcpServer:
 
 class TestDiscoverMcpTools:
     async def test_returns_empty_list_for_no_servers(self) -> None:
-        assert await discover_mcp_tools([]) == []
+        assert await discover_mcp_tools([], MCPConnections()) == []
 
     async def test_skips_unreachable_server_with_warning(
         self, caplog: pytest.LogCaptureFixture
@@ -80,7 +81,7 @@ class TestDiscoverMcpTools:
             yield  # pragma: no cover
 
         with patch("opendatasci.tools.mcp._mcp_session", _boom):
-            result = await discover_mcp_tools([_HTTP_SERVER])
+            result = await discover_mcp_tools([_HTTP_SERVER], MCPConnections())
         assert result == []
         assert "Failed to connect to MCP server 'server-a'" in caplog.text
 
@@ -93,7 +94,7 @@ class TestDiscoverMcpTools:
             yield  # pragma: no cover
 
         with patch("opendatasci.tools.mcp._mcp_session", _boom):
-            await discover_mcp_tools([_HTTP_SERVER])
+            await discover_mcp_tools([_HTTP_SERVER], MCPConnections())
         assert "ConnectionError: refused" in caplog.text
         assert "ExceptionGroup" not in caplog.text
 
@@ -109,7 +110,7 @@ class TestDiscoverMcpTools:
         tool_def.name = "my_tool"
         session = _fake_session(list_tools=AsyncMock(return_value=MagicMock(tools=[tool_def])))
         with _patched_session(session):
-            result = await discover_mcp_tools([_HTTP_SERVER])
+            result = await discover_mcp_tools([_HTTP_SERVER], MCPConnections())
         assert len(result) == 1
         assert isinstance(result[0], MCPTool)
         assert result[0].name == f"mcp{_server_tag(_HTTP_SERVER)}__my_tool"
@@ -138,7 +139,7 @@ class TestDiscoverMcpTools:
             yield sessions[server.url]
 
         with patch("opendatasci.tools.mcp._mcp_session", _cm):
-            result = await discover_mcp_tools([server_a, server_b])
+            result = await discover_mcp_tools([server_a, server_b], MCPConnections())
         names = {t.name for t in result}
         assert names == {
             f"mcp{_server_tag(server_a)}__shared_tool",
@@ -153,7 +154,7 @@ class TestDiscoverMcpTools:
         bad_def.name = "bad_tool"
         session = _fake_session(list_tools=AsyncMock(return_value=MagicMock(tools=[bad_def])))
         with _patched_session(session):
-            result = await discover_mcp_tools([_HTTP_SERVER])
+            result = await discover_mcp_tools([_HTTP_SERVER], MCPConnections())
         assert result == []
         assert "Failed to wrap MCP tool 'bad_tool'" in caplog.text
 
@@ -179,7 +180,7 @@ class TestServerSchema:
         definition = Tool(name="search", description="Searches.", input_schema=schema)
         session.list_tools.return_value = MagicMock(tools=[definition])
         with _patched_session(session):
-            [tool] = await discover_mcp_tools([_HTTP_SERVER])
+            [tool] = await discover_mcp_tools([_HTTP_SERVER], MCPConnections())
         return tool
 
     async def test_the_model_sees_the_whole_schema(self) -> None:
@@ -201,7 +202,7 @@ class TestServerSchema:
         arguments = {"orderBy": "asc", "filter": {"minPrice": 3}}
         with _patched_session(session):
             assert await tool.ainvoke(arguments) == "found"
-        session.call_tool.assert_awaited_once_with("search", arguments)
+        session.call_tool.assert_awaited_once_with("search", arguments, read_timeout_seconds=None)
 
 
 # ---------------------------------------------------------------------------
@@ -217,6 +218,7 @@ class TestMCPToolArun:
             args_schema={"type": "object", "properties": {}},
             server=_HTTP_SERVER,
             mcp_tool_name="echo",
+            connections=MCPConnections(),
         )
 
     async def test_formats_text_response(self) -> None:

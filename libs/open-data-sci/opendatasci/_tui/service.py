@@ -38,6 +38,11 @@ class OpenDataSciTuiService:
         return self._agent.builtin_tools
 
     @property
+    def unreachable_mcp_servers(self) -> dict[str, str]:
+        """The MCP servers that couldn't be reached when last tried: name to why."""
+        return self._agent.unreachable_mcp_servers
+
+    @property
     def cross_session_manager(self) -> BaseCrossSessionCommunicationManager | None:
         """How the agent reaches other agents in the workspace, if it can."""
         return self._agent.cross_session_manager

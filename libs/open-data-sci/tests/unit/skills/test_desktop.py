@@ -397,3 +397,23 @@ class TestBuiltinSpecConformance:
         assert pointers == expected
         for pointer in pointers:
             assert await DesktopSkillStore().load_file(name, pointer) is not None
+
+
+@pytest.mark.parametrize(
+    "contents",
+    [
+        "---\nname: bad\ndescription: résumé\n---\nx".encode("latin-1"),
+        b"---\nname: bad\ndescription: x\nmetadata:\n  app-modes: laptop\n---\nx",
+    ],
+    ids=["not UTF-8", "unknown mode"],
+)
+async def test_a_skill_that_cannot_be_read_leaves_the_others(
+    contents: bytes, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    _write_skill(tmp_path, "good")
+    (tmp_path / "bad").mkdir()
+    (tmp_path / "bad" / "SKILL.md").write_bytes(contents)
+    store = DesktopSkillStore([tmp_path])
+    assert list(await store.list_skills()) == ["good"]
+    assert await store.load("bad") is None
+    assert "Skill 'bad' left out" in caplog.text

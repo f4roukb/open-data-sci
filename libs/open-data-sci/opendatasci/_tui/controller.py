@@ -241,6 +241,7 @@ class CLIController:
         self._watchers: list[asyncio.Task[None]] = []
         self._last_background_status: str = ""
         self._cfg: OpenDataSciConfig | None = None
+        self._down_mcp_servers: set[str] = set()  # those the user was told about
         self._completion = completion if completion is not None else CompletionState()
         self._paste_attachment: PasteAttachment | None = None
 
@@ -316,10 +317,11 @@ class CLIController:
     def _agent_mcp_servers(self, global_servers: list[MCPServerSpec]) -> list[MCPServerSpec]:
         """The --config file's MCP servers, then *global_servers* (``mcp.json``'s).
 
-        A server in both, by URL, is ``mcp.json``'s: that is the one /config edits.
+        A server in both, by URL or command, is ``mcp.json``'s: that is the one
+        /config edits.
         """
-        urls = {server.url for server in global_servers}
-        from_file = [s for s in self._base_config.desktop.mcp_servers if s.url not in urls]
+        known = {server.identity for server in global_servers}
+        from_file = [s for s in self._base_config.desktop.mcp_servers if s.identity not in known]
         return [*from_file, *global_servers]
 
     # ── Boot ──────────────────────────────────────────────────────────────────
@@ -743,6 +745,7 @@ class CLIController:
         self._paused_steps = {}
         try:
             async for event in stream:
+                self._notify_mcp_changes()
                 if not isinstance(event, BaseAgentStreamEvent):
                     logger.warning("agent stream yielded unexpected type %r; skipping", type(event))
                     continue
@@ -1232,6 +1235,19 @@ class CLIController:
         self._start_watchers()
 
         self._ui.set_workspace_root(workspace_path)
+        self._notify_mcp_changes()
+
+    def _notify_mcp_changes(self) -> None:
+        """Tell the user which MCP servers went down, or came back, since last told."""
+        assert self._service is not None
+        down = self._service.unreachable_mcp_servers
+        for name in down.keys() - self._down_mcp_servers:
+            self._ui.show_notice(f"MCP server {name} isn't available: {down[name]}", warning=True)
+        cfg = self._cfg or self._base_config
+        configured = {server.name for server in cfg.desktop.mcp_servers}
+        for name in (self._down_mcp_servers - down.keys()) & configured:
+            self._ui.show_notice(f"MCP server {name} is now available")
+        self._down_mcp_servers = set(down)
 
     async def _cancel_turn(self) -> None:
         """Cancel the running turn and wait for it to end, so it writes nothing

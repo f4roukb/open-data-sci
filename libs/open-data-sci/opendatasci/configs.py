@@ -10,6 +10,7 @@ from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import (
     BaseSettings,
     DotEnvSettingsSource,
+    EnvSettingsSource,
     PydanticBaseSettingsSource,
     SettingsConfigDict,
 )
@@ -78,6 +79,34 @@ class _Settings(BaseSettings):
         return {name: getattr(self, name) for name in self.model_fields_set}
 
 
+def _without_commands(values: dict[str, Any], servers: object) -> dict[str, Any]:
+    """*values*, read from the environment or ``.env``, refused if a server of
+    *servers*, its MCP servers, runs a command.
+
+    A ``.env`` in the workspace can be written by the agent, or come with a
+    downloaded project: it must not run programs outside the sandbox. The
+    environment counts too, for the terminal app loads ``.env`` into it.
+    """
+    if isinstance(servers, list) and any(isinstance(s, dict) and "command" in s for s in servers):
+        raise ValueError(
+            "An MCP server that runs a command can't be set by an environment variable or .env: "
+            "add it in /config, ~/.opendatasci/integrations/mcp.json or a --config file"
+        )
+    return values
+
+
+class _DesktopEnvSource(EnvSettingsSource):
+    def __call__(self) -> dict[str, Any]:
+        values = super().__call__()
+        return _without_commands(values, values.get("mcp_servers"))
+
+
+class _DesktopDotEnvSource(DotEnvSettingsSource):
+    def __call__(self) -> dict[str, Any]:
+        values = super().__call__()
+        return _without_commands(values, values.get("mcp_servers"))
+
+
 class DesktopConfig(_Settings):
     """The settings only the desktop agent has, in ``OpenDataSciConfig.desktop``.
 
@@ -107,9 +136,10 @@ class DesktopConfig(_Settings):
         database_connections: Name → SQLAlchemy URL of each database the agent
                          may query.  Queries run outside the sandbox; the
                          agent sees only the names.
-        mcp_servers:     MCP servers the agent may connect to.  Only the
-                         ``http`` and ``sse`` transports are supported; each
-                         server's tools are (re)discovered every turn.
+        mcp_servers:     MCP servers the agent may connect to, at a ``url`` or
+                         by running a ``command``, which environment variables
+                         and ``.env`` can't give.  Each server's tools are
+                         (re)discovered every turn.
     """
 
     # The rest of .env is for OpenDataSciConfig, which rejects misspelled names.
@@ -128,6 +158,19 @@ class DesktopConfig(_Settings):
     deep_learning: bool = Field(default=False)
     database_connections: dict[str, SecretStr] = Field(default_factory=dict)
     mcp_servers: List[MCPServerSpec] = Field(default_factory=list)
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        assert isinstance(dotenv_settings, DotEnvSettingsSource)
+        dotenv = _DesktopDotEnvSource(settings_cls, env_file=dotenv_settings.env_file)
+        return init_settings, _DesktopEnvSource(settings_cls), dotenv, file_secret_settings
 
     @field_validator("sandbox_allowed_domains")
     @classmethod
@@ -150,11 +193,23 @@ DESKTOP_SETTINGS: dict[str, str] = {
 without its prefix and in lower case. The terminal app's files use these too."""
 
 
+def _desktop_mcp_servers(values: dict[str, Any]) -> object:
+    desktop = values.get("desktop")
+    return desktop.get("mcp_servers") if isinstance(desktop, dict) else None
+
+
+class _EnvSource(EnvSettingsSource):
+    def __call__(self) -> dict[str, Any]:
+        values = super().__call__()
+        return _without_commands(values, _desktop_mcp_servers(values))
+
+
 class _DotEnvSource(DotEnvSettingsSource):
     """``.env`` without the desktop settings, which ``DesktopConfig`` reads."""
 
     def __call__(self) -> dict[str, Any]:
-        return {k: v for k, v in super().__call__().items() if k not in DESKTOP_SETTINGS}
+        values = {k: v for k, v in super().__call__().items() if k not in DESKTOP_SETTINGS}
+        return _without_commands(values, _desktop_mcp_servers(values))
 
 
 class OpenDataSciConfig(_Settings):
@@ -349,7 +404,7 @@ class OpenDataSciConfig(_Settings):
     ) -> tuple[PydanticBaseSettingsSource, ...]:
         assert isinstance(dotenv_settings, DotEnvSettingsSource)
         dotenv = _DotEnvSource(settings_cls, env_file=dotenv_settings.env_file)
-        return init_settings, env_settings, dotenv, file_secret_settings
+        return init_settings, _EnvSource(settings_cls), dotenv, file_secret_settings
 
     @model_validator(mode="before")
     @classmethod

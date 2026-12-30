@@ -33,6 +33,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The agent can write and improve skills under `.opendatasci/skills/`.
 - Skills can be limited to some modes with `app-modes: desktop` in their metadata.
 - Workers can search and list the workspace's files and list the Python packages they have, and on the desktop search the web and fetch URLs.
+- When an MCP server can't be reached, the terminal app shows a notification, and another once it is back, and the agent says the server is unavailable instead of not knowing about it. With the SDK, see `agent.unreachable_mcp_servers`.
+- Local MCP servers, run by a `command` (`npx`, `uvx`, …): in `mcp.json`, `/config`, a `--config` file or `MCPServerSpec`. They run as you, outside the sandbox, so environment variables, `.env` and a cloud tenant's `mcp.json` can't add one ([details](libs/open-data-sci/README.md#local-servers)).
 - `available_to` says who gets an MCP server's tools: `agent` (the default), `workers` or `all`, in `mcp.json`, `MCPServerSpec` or `/config`.
 - MCP servers can be limited to some agentic modes with `modes`, a list of `execution`, `plan`, `self_review`, `notebook` and `computer_use` (all of them by default), in `mcp.json`, `MCPServerSpec` or the TUI's `/config` → Integrations → MCP Servers, where selecting a server now opens its modes and Remove.
 - Model API rejections and refusals are logged at ERROR level.
@@ -157,6 +159,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The setup wizard proposes your main provider for small tasks too, and says so right away when a provider needs an extra that isn't installed.
 - A `--config` file that is missing or has mistakes, or an unknown setting in `.env`, stops the TUI with one line instead of a traceback.
 - The agent is told that its other commands may not reach a server it started for you, so it no longer takes it for down.
+- One skill that can't be read (not UTF-8, or an unknown `app-modes`) no longer hides every other skill: it is left out, with a warning in the log.
+- An MCP server in YAML or the SDK accepts `type`, as in `mcp.json`, for `transport`, and refuses a setting it doesn't know: `type: sse` was ignored and the server failed to connect.
+- `/config` refuses a custom skills folder that doesn't exist.
+- Adding an MCP server with a header by hand in `/config` no longer crashes.
+- An agent that can't start closes what it opened, so the error is no longer buried under an unrelated traceback.
 - A served port is free again as soon as its server is stopped.
 - An unreachable model server of your own is named in the error, with what to check, instead of advice about your internet connection and API key. The warning for an unreachable MCP server says why.
 - `sandbox_allowed_domains` refuses what isn't a domain (`https://…`), `worker_timeout_seconds` what isn't above 0, and a name in `disabled_tools` or `enabled_tools` that no tool has is logged with the closest one.
