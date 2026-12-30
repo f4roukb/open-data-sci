@@ -8,6 +8,7 @@ applied until the panel is left and the user picks "Save changes".
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from textual.app import App
 from textual.pilot import Pilot
 from textual.screen import Screen

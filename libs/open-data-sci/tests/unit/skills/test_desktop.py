@@ -1,5 +1,6 @@
 """Unit tests for opendatasci.skills (Agent Skills format, DesktopSkillStore)."""
 
+import os
 import re
 from pathlib import Path
 
@@ -443,3 +444,14 @@ async def test_a_skill_that_cannot_be_read_leaves_the_others(
     assert list(await store.list_skills()) == ["good"]
     assert await store.load("bad") is None
     assert "Skill 'bad' left out" in caplog.text
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root reads any file")
+async def test_a_skill_file_without_read_permission_is_left_out(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    _write_skill(tmp_path, "good")
+    _write_skill(tmp_path, "locked")
+    (tmp_path / "locked" / "SKILL.md").chmod(0)
+    assert [skill.name for skill in await DesktopSkillStore(tmp_path).list_skills()] == ["good"]
+    assert "Skill 'locked' left out" in caplog.text
