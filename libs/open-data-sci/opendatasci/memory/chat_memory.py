@@ -20,7 +20,6 @@ from opendatasci._utils.pydantic_utils import (
     FrozenStrictBaseModel,
     MutableStrictBaseModel,
 )
-from opendatasci._utils.text_utils import clip_output
 from opendatasci.memory.messages import (
     get_turn_end_timestamp,
     get_turn_request,
@@ -176,16 +175,12 @@ def _has_tool_calls(turn_messages: list[BaseMessage]) -> bool:
     return any(isinstance(msg, AIMessage) and msg.tool_calls for msg in turn_messages)
 
 
-# What a tool call, and its result, are cut to in a summary made without an LLM.
-_FALLBACK_MAX_CHARS: int = 1_000
-
-
 def _build_fallback_step_batches(turn_messages: list[BaseMessage]) -> list[TurnStepBatchSummary]:
     """Build one degenerate (batch-size-1) :class:`TurnStepBatchSummary` per raw tool call.
 
-    Used only when no summarizer LLM is available, or it failed (e.g. on a turn longer than
-    its context). Sub-goal segmentation is an LLM-only judgment call, so this can't reproduce
-    true batching — it preserves the trace, with long calls and results shortened.
+    Used only when no summarizer LLM is available. Sub-goal segmentation is an LLM-only
+    judgment call, so this can't reproduce true batching — it preserves the trace instead
+    of discarding it.
     """
     tool_results: dict[str, str] = {}
     for msg in turn_messages:
@@ -203,10 +198,8 @@ def _build_fallback_step_batches(turn_messages: list[BaseMessage]) -> list[TurnS
             batches.append(
                 TurnStepBatchSummary(
                     goal=goal,
-                    actions=clip_output(f"{tc['name']}({tc.get('args', {})})", _FALLBACK_MAX_CHARS),
-                    outcome=clip_output(outcome.strip(), _FALLBACK_MAX_CHARS)
-                    if outcome
-                    else "(no result captured)",
+                    actions=f"{tc['name']}({tc.get('args', {})})",
+                    outcome=outcome.strip() if outcome else "(no result captured)",
                     key_observations="(none)",
                     artifacts=[],
                 )

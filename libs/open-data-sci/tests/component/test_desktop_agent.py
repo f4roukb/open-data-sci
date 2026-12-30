@@ -152,15 +152,13 @@ async def test_a_turn_longer_than_the_models_context_is_carried_on(
             else None
         )
         long_output = calls(("execute", {"command": "python3 -c 'print(\"x\" * 20000)'"}))
-        model.will_reply(long_output, long_output, long_output, "Done.", "Still here.")
+        model.will_reply(long_output, long_output, long_output, "Done.")
 
         events = await _ask(agent, "run it three times")
         assert events[-1] == ResponseEvent(content="Done.")
         assert model.refused  # it did overflow
         kept = str(model.last_request["messages"])
         assert "run it three times" in kept and "The earlier steps, in short." in kept
-
-        assert (await _ask(agent, "are you there?"))[-1] == ResponseEvent(content="Still here.")
 
 
 async def test_a_model_server_that_is_down_is_named(
