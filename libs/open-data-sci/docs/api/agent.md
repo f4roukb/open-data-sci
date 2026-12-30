@@ -166,7 +166,7 @@ The conversation lives in the graph checkpointer, keyed by `tenant_id` and `sess
 
 `durability` sets when a turn saves its state: `"async"` (the default) after every step, `"exit"` only when the turn ends, pauses for the user, fails or is stopped. `"exit"` writes far less, but a turn the process dies in is lost.
 
-`create_desktop_agent()` saves each conversation to SQLite in the session's temporary folder, `<tmp>/opendatasci-<session_id>/state/checkpoints/<session_id>.sqlite`, with `durability="exit"`. A later desktop session of the same workspace finds it with `list_desktop_conversations()` and carries it on with an agent of its `session_id`, in the same folder; this is what the TUI's `/resume` does. The temporary folder is cleared when the machine restarts, and so are the conversations.
+`create_desktop_agent()` saves each conversation to SQLite in the session's temporary folder, `<tmp>/opendatasci-<uid>/sessions/<session_id>/state/checkpoints/<session_id>.sqlite`, with `durability="exit"`. A later desktop session of the same workspace finds it with `list_desktop_conversations()` and carries it on with an agent of its `session_id`, in the same folder; this is what the TUI's `/resume` does. The temporary folder is cleared when the machine restarts, and so are the conversations.
 
 ```python
 from opendatasci import create_desktop_agent

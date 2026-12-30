@@ -16,14 +16,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Windows support, **without a sandbox**: the agent's code runs as you, through Git Bash. Use WSL2 to run it in the sandbox ([details](libs/open-data-sci/docs/getting-started.md#windows)).
 - Claude Opus 5.6 and Sonnet 5.6 on Anthropic and AWS Bedrock. `/config` and the startup wizard offer them, Opus 5.5 and Sonnet 5.5 along with the defaults. Opus 5.6 requires 30-day data retention: under zero data retention, use `claude-opus-5-5`.
 - Copy and paste work in terminals that ignore the terminal's way of copying (GNOME's, built on VTE): copying also goes through the desktop's clipboard tool (`wl-copy`, `xclip` or `pbcopy`) and says "Copied", and Ctrl+V pastes from the system clipboard instead of only what was copied in OpenDataSci. When the tool is missing, the setup installs it (`wl-clipboard` on Wayland, `xclip` on X11) along with the rest, as a step you can skip; it never opens the setup by itself.
-- AutoML: the agent may install FLAML, mljar-supervised and statsforecast, the `python-environment` skill documents them with their docs, and the `machine-learning` skill covers when to run a search, running it, validating it without leakage and checking what it found.
+- AutoML: the agent may install FLAML and statsforecast once you approve them, the `python-environment` skill documents them with their docs, and the `machine-learning` skill covers when to run a search, running it, validating it without leakage and checking what it found.
 - The startup wizard asks for the server URL when you pick an OpenAI-compatible server or Ollama, starting at the server's usual localhost address and refusing anything that isn't an `http(s)://` URL. `/config` → Providers shows the same Server URL under each of the two providers, in place of the separate "Local / self-hosted" section.
 - For an OpenAI-compatible server, the startup wizard also asks for an optional API key (`llm_server_api_key`, `OPENDATASCI_LLM_SERVER_API_KEY`), then offers the models the server lists at `/v1/models`. When the server can't list them, the wizard and `/config` say why (nothing answers at the URL, the API key was refused, …) and take a typed name. `/config` offers the same list.
 - Inboxes (`opendatasci.inboxes`): `BaseInbox[T]`, where messages for one reader wait until read, `MemoryInbox` and `DesktopInbox` (one file per message, deleted when read). Background task managers take an `updates_inbox`, and `ToolOutputQueue` an inbox; on the desktop both are kept in the session's temp folder (`inbox/task_updates/`, `inbox/tool_outputs/<agent_id>/`), so they outlive the agent and the process.
-- `query_database` tool: on the desktop, the agent queries your databases (`desktop.database_connections`, name → SQLAlchemy URL) outside the sandbox and gets results as Parquet in the workspace; it never sees the credentials.
+- `query_database` tool: on the desktop, the agent queries your PostgreSQL and MySQL databases (`desktop.database_connections`, name → URL) through DuckDB, outside the sandbox and over a read-only connection, and gets results as Parquet in the workspace; it never sees the credentials.
 - Managed `uv` Python environment for desktop runs, built on first launch with the core data science stack and optional deep-learning frameworks (`desktop.deep_learning` config, off by default).
-- `install_from_pypi` tool to add packages from a trusted allowlist, and a `python-environment` skill (desktop only) describing the environment.
-- `view_image` tool: on the desktop, the agent looks at image files, such as the charts it makes.
+- `desktop.gpu_access` (`OPENDATASCI_GPU_ACCESS`, `/config` → Sandbox → GPU access), on by default: whether sandboxed code can use the machine's GPU or NPU, on Linux and macOS.
+- The agent may, once you approve it, install [Falcata](https://mechafauna.ai/blog/falcata-1.3.0) (gradient boosting on NVIDIA GPUs, Linux x86_64), and the `python-environment` skill documents it.
+- `install_from_pypi` tool to add packages: a short list of everyday ones (LightGBM, MLflow, Streamlit, ...) at once, and any other once you approve it, at the exact version shown along with how many critical and high vulnerabilities are known in it. The preinstalled libraries keep their versions. Also a `python-environment` skill (desktop only) describing the environment.
+- `view_image` tool: on the desktop, the agent looks at image files, such as the charts it makes. A model that can't view images is told so and carries on.
 - `read_file`, `edit_file` and `write_file` tools, which refuse to overwrite changes the agent hasn't read.
 - Agents in the same workspace can find and message each other with `list_agents` and `message_agent`, and workers can too.
 - AWS backends for stateless, multi-tenant deployments (`aws` extra): S3 workspace, skill store and MCP server store, DynamoDB context and background tasks, and an AgentCore sandbox.
@@ -32,6 +34,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The agent can write and improve skills under `.opendatasci/skills/`.
 - Skills can be limited to some modes with `app-modes: desktop` in their metadata.
 - Workers can search and list the workspace's files and list the Python packages they have, and on the desktop search the web and fetch URLs.
+- When an MCP server can't be reached, the terminal app shows a notification, and another once it is back, and the agent says the server is unavailable instead of not knowing about it. With the SDK, see `agent.unreachable_mcp_servers`.
+- Local MCP servers, run by a `command` (`npx`, `uvx`, …): in `mcp.json`, `/config`, a `--config` file or `MCPServerSpec`. They run as you, outside the sandbox, so environment variables, `.env` and a cloud tenant's `mcp.json` can't add one ([details](libs/open-data-sci/README.md#local-servers)).
 - `available_to` says who gets an MCP server's tools: `agent` (the default), `workers` or `all`, in `mcp.json`, `MCPServerSpec` or `/config`.
 - MCP servers can be limited to some agentic modes with `modes`, a list of `execution`, `plan`, `self_review`, `notebook` and `computer_use` (all of them by default), in `mcp.json`, `MCPServerSpec` or the TUI's `/config` → Integrations → MCP Servers, where selecting a server now opens its modes and Remove.
 - Model API rejections and refusals are logged at ERROR level.
@@ -69,7 +73,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **BREAKING:** an OpenAI-compatible server no longer gets `openai_api_key` (`OPENAI_API_KEY`): it gets `llm_server_api_key` (`OPENDATASCI_LLM_SERVER_API_KEY`), so your OpenAI key is never sent to a self-hosted server. If your server needs a key, set the new one.
 - **BREAKING:** `BaseBackgroundTaskManager` is now only the interface. The one implementation, `BackgroundTaskManager` (`opendatasci.tasks`), is the same on the desktop and in the cloud: it runs tasks in-process and keeps their records, monitors and updates in the `BaseBackgroundTaskDetailsStore` it is given, beside its `updates_inbox`. `DesktopBackgroundTaskManager(output_root=...)` becomes `BackgroundTaskManager(DesktopBackgroundTaskDetailsStore(output_root=...))`, and `DynamoDBBackgroundTaskManager(...)` becomes `BackgroundTaskManager(DynamoDBBackgroundTaskDetailsStore(...))`, with the same arguments but `updates_inbox`, which goes to the manager.
 - **BREAKING:** `BaseBackgroundTaskManager.has_task_updates()` is async.
-- Each desktop session keeps its temporary data in its own folder, `<tmp>/opendatasci-<session_id>/`, which any process carrying the session on uses too, so `/resume` no longer copies the conversation (`import_desktop_conversation()` is gone, **BREAKING**). Session IDs of a local workspace must be plain names (letters, digits, `_`, `-`). What sessions share, agent messaging, moved to `<tmp>/opendatasci-<uid>/cross_session/messaging/`. Sandboxed code can't read the other sessions' folders that exist when a command starts.
+- Each desktop session keeps its temporary data in its own folder, `<tmp>/opendatasci-<uid>/sessions/<session_id>/`, which any process carrying the session on uses too, so `/resume` no longer copies the conversation (`import_desktop_conversation()` is gone, **BREAKING**). Session IDs of a local workspace must be plain names (letters, digits, `_`, `-`). What sessions share, agent messaging, moved to `<tmp>/opendatasci-<uid>/cross_session/messaging/`. Sandboxed code can't read the other sessions' folders that exist when a command starts.
 - `disabled_tools` now applies to workers too.
 - A skill the agent loads is a `SkillMessage` in the conversation, after the step that loaded it, rather than part of the system prompt, so loading one mid-turn keeps the prompt cache. Turn summaries past 10 are dropped 5 at a time rather than one a turn, for the same reason. **BREAKING:** `create_agent_tools`, `create_skill_tools` and `create_mode_tools` take a `ToolOutputQueue`; with `Agent(tools=...)`, pass the agent the same one (`Agent(tool_outputs=...)`). `SystemContextBuilder.build` no longer takes skills, and `skill_system_messages` is gone.
 - Every API that can wait on storage, a process or the network is now async, and the implementations no longer block the event loop: the agent reads and writes its checkpoints only asynchronously, which an async checkpointer such as DynamoDB needs, and desktop file access runs off the loop. **BREAKING:** await `Agent.is_user_input_required()` and `Agent.is_approval_required()` (and `OpenDataSciTuiService.is_user_input_required()`); implementations of `BaseCrossSessionCommunicationManager.has_messages`, `BasePythonEnv.is_ready` and `BasePythonEnv.installed_packages`, and `BaseNotebookManager._new_kernel`, are now `async def`. `ToolOutputQueue.put` and `pull` are async.
@@ -92,9 +96,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `fetch_url` saves what it fetches to a session temp file, streamed, and returns its path instead of the content; `read_file` reads it by that path. **BREAKING:** `create_web_tools(results_dir, credentials=...)`, and `web_search` and `fetch_url` are offered only for a workspace with a `local_directory`, not in the cloud.
 - `create_desktop_agent()` saves the conversation to disk when a turn ends or pauses, instead of keeping it in memory.
 - `/compact` shows an animated "Compacting..." while it runs, and queued messages are grey instead of the yellow used for questions and approvals.
-- Python code and shell commands in the desktop sandbox follow the same rules, and temporary files go to the sandbox's session folder. The `github-com` skill uses `git` and GitHub's API instead of the `gh` CLI, which is no longer needed. **BREAKING:** custom sandboxes' `execute_command` takes `expose_port`.
+- Python code and shell commands in the desktop sandbox follow the same rules. Both can write to `/tmp`, but not to OpenDataSci's own folder there, and `$TMPDIR` is a folder deleted with the sandbox. The `github-com` skill uses `git` and GitHub's API instead of the `gh` CLI, which is no longer needed. **BREAKING:** custom sandboxes' `execute_command` takes `expose_port`.
 - All dependencies raised to their latest releases.
-- While the agent works, the TUI always has one live line saying what it is doing (thinking, writing, or the running step) and for how long; the time spent waiting for you no longer counts. A failed step has a line of its own and the agent's update stays.
+- While the agent works, the TUI always has one live line saying what it is doing (thinking, writing, or the running step) and for how long; the time spent waiting for you no longer counts. With tool calls shown, a failed step has a line of its own and the agent's update stays.
 - A message you are typing when the agent asks a question is queued instead of being taken as the answer.
 - Approvals in the TUI show the command, preselect No, and leave the keyboard to a message you are typing (Tab goes to the approval).
 - Stopping the agent keeps the interrupted turn in its memory instead of removing it, so you can carry on from there. Messages you had queued are then sent at once.
@@ -125,6 +129,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- `ToolResultEvent.is_error` is true when a tool's work failed (a command or notebook cell, a file that can't be read, a request, an installation, ...), not only when the tool itself crashed.
+- `/resume` lists a compacted conversation by its first message, instead of "(compacted)".
 - When the agent starts several tools at once and more than one needs your approval, each answer now goes to the action it was shown for, and the other tools don't run again. Before, an answer could reach another of these actions, and finished tools ran again after each answer.
 - TUI: above 150k tokens of context, a warning takes the place of the tips and suggests `/compact` or `/clear`. The status bar no longer shows how much of the context was cached, nor the "Sciencing for…" timer: the live line says what the agent is doing and for how long.
 - A message, skill or screenshot reaching the agent during a turn no longer makes it skip compacting a too long turn at that step.
@@ -145,11 +151,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Esc and Ctrl+C in the TUI also stop turns started by a finished background task or another agent's message, and wait for the stopped turn to end.
 - A TUI `--config` file now takes precedence over the settings saved from `/config` and the setup wizard, as documented; saved settings fill in only what the file leaves unset.
 - The TUI now uses a `--config` file's `mcp_servers` too, alongside `~/.opendatasci/integrations/mcp.json`, which wins for a server in both.
-- `web_search` failed with "DDGS object has no attribute atext": it now uses the `duckduckgo-search` API it depends on, and the same search can run twice.
+- `web_search` failed with "DDGS object has no attribute atext": it now uses the `ddgs` package, whose results match the query (its predecessor's often didn't), and the same search can run twice.
+- When a request is longer than the model's context, the agent compacts the turn and tries again, as often as it takes, instead of failing at every message until `/clear`. This happened on models with less context than `autocompaction_threshold`, such as most local ones. A turn's compaction is now also reused by its next calls instead of being made again each time.
+- `query_database` reads the SQL with a parser (`sqlglot`, a new dependency) and refuses scripts and statements that change the database (`DELETE`, `DROP`, …), which could commit by themselves; the agent is told what isn't allowed. Colons and percent signs in the SQL are no longer read as parameters.
+- The agent is told the path of a SQLite or DuckDB file given as a database connection.
+- `/config` says why changes could not be saved and keeps them unsaved, to fix or discard. It applies all the changes or none, and picking the current provider again keeps its model.
+- OpenDataSci no longer leaves processes running after it ends (`socat`, and the sandboxed command under way when its terminal was closed), and a script using it stops on Ctrl+C and SIGTERM.
+- `mktemp` and `$TMPDIR` work in sandboxed commands.
+- `@file` works for names with spaces: `@"my file.csv"`, which Tab completion writes for you.
+- The setup wizard proposes your main provider for small tasks too, and says so right away when a provider needs an extra that isn't installed.
+- A `--config` file that is missing or has mistakes, or an unknown setting in `.env`, stops the TUI with one line instead of a traceback.
+- The agent is told that its other commands may not reach a server it started for you, so it no longer takes it for down.
+- One skill that can't be read (not UTF-8, or an unknown `app-modes`) no longer hides every other skill: it is left out, with a warning in the log.
+- An MCP server in YAML or the SDK accepts `type`, as in `mcp.json`, for `transport`, and refuses a setting it doesn't know: `type: sse` was ignored and the server failed to connect.
+- `profile_dataset` returns and saves its card as Markdown, not as one quoted line, and says plainly why a file can't be read. It finds a text file's separator (`,` `;` tab `|`), decimal comma and encoding, profiles every sheet of an Excel file and names those it couldn't, and handles nested JSON and Parquet values. Datasets profiled by 0.3.0 or earlier are profiled again.
+- `/config` refuses a custom skills folder that doesn't exist.
+- Adding an MCP server with a header by hand in `/config` no longer crashes.
+- An agent that can't start closes what it opened, so the error is no longer buried under an unrelated traceback.
+- A served port is free again as soon as its server is stopped.
+- An unreachable model server of your own is named in the error, with what to check, instead of advice about your internet connection and API key. The warning for an unreachable MCP server says why.
+- `sandbox_allowed_domains` refuses what isn't a domain (`https://…`), `worker_timeout_seconds` what isn't above 0, and a name in `disabled_tools` or `enabled_tools` that no tool has is logged with the closest one.
+- Notebooks the agent writes say which kernel and language they use, so Jupyter doesn't ask.
+- The example scripts and notebooks run on a clean install.
 - Changing settings in `/config` started a new conversation while the old one stayed on screen; the agent now carries it on.
 - After a change in `/config`, a background task that finished while the agent was idle no longer started a turn; it does again, after `/resume` too.
 - Sandboxed commands could not reach GitHub, despite its hosts being allowed, and git failed outright; commands no longer wait on the TUI's input.
-- Commands the agent runs (`python3 train.py`) get the GPU too, when deep learning is on; only the host's own Python code did.
+- Commands the agent runs (`python3 train.py`) get the GPU too; only the host's own Python code did.
 - `create_desktop_agent()` honours the code execution timeout, and `deep_learning: false` saved by the TUI is read back correctly.
 - The agent sees an MCP server's tool schemas as published: nested objects, enums and array item types are no longer dropped, and arguments are sent under their own names.
 - An MCP server entry with an invalid `type`, `available_to` or `modes` is left out with a warning, and kept in `mcp.json`, instead of being used with defaults. These warnings go to the log, not to stderr, and `streamable-http` is accepted as `http`.

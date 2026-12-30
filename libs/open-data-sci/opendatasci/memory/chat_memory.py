@@ -1,6 +1,7 @@
 """Agent-level chat memory: rolling turn summaries and per-call context assembly."""
 
 import logging
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from typing import Any
 
@@ -101,14 +102,15 @@ class ChatHistoryCompaction(MutableStrictBaseModel, LLMDigestibleMixin):
     """A folded compaction of multiple :class:`ChatTurnSummary` records.
 
     Produced by :class:`ChatHistoryCompactor` when the user explicitly requests
-    history compaction. Unlike a per-turn summary this record has no user
-    message or structured fields — only a free-form LLM-generated narrative and
-    the time range it covers.
+    history compaction. Unlike a per-turn summary this record has no structured
+    fields — only a free-form LLM-generated narrative, the time range it covers,
+    and what the conversation started with, by which the user recognizes it.
     """
 
     compacted_at: datetime
     timespan: tuple[datetime, datetime] | None
     content: str
+    first_user_message: str = ""
 
     def to_content(self) -> str:
         span_from = self.timespan[0] if self.timespan else None
@@ -306,6 +308,19 @@ class ChatTurnContext(MutableStrictBaseModel):
 # ---------------------------------------------------------------------------
 
 
+def first_user_message(
+    compaction: ChatHistoryCompaction | None,
+    turn_summaries: Sequence[ChatTurnSummary],
+    messages: Sequence[BaseMessage],
+) -> str:
+    """What the conversation made of these, oldest first, started with, if known."""
+    if compaction is not None and compaction.first_user_message:
+        return compaction.first_user_message
+    if turn_summaries:
+        return turn_summaries[0].user_message
+    return get_message_text_content(messages[0]) if messages else ""
+
+
 class ChatHistoryCompactor:
     """Folds turn summaries and completed turns into a single :class:`ChatHistoryCompaction`."""
 
@@ -383,4 +398,7 @@ class ChatHistoryCompactor:
             compacted_at=datetime.now(timezone.utc),
             timespan=timespan,
             content=text,
+            first_user_message=first_user_message(
+                existing_compaction, turn_summaries, completed_messages
+            ),
         )

@@ -5,13 +5,21 @@ their row: Enter sets the value, Escape puts the original back. Nothing is
 applied until the panel is left and the user picks "Save changes".
 """
 
-from unittest.mock import AsyncMock
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
+import pytest
 from textual.app import App
+from textual.pilot import Pilot
 from textual.screen import Screen
 from textual.widgets import Input, ListItem, OptionList, Static
 
-from opendatasci._tui.config.config_tree import ConfigLeaf, ConfigNode, ConfigOption
+from opendatasci._tui.config.config_tree import (
+    ConfigLeaf,
+    ConfigNode,
+    ConfigOption,
+    build_skills_leaf,
+)
 from opendatasci._tui.screens.config_screen import ConfigScreen
 from opendatasci._tui.style import theme
 from opendatasci.entities.mcp import MCPServerSpec
@@ -115,12 +123,13 @@ _VALUES = {
 class Harness:
     def __init__(self, start_path: list[str] | None = None) -> None:
         self.applied: list[dict[str, str]] = []
+        self.apply_error: str | None = None
         self.screen = ConfigScreen(_TREE, _VALUES, start_path or [], self._apply)
         self.app = Host(self.screen)
 
     async def _apply(self, changes: dict[str, str], _mcp: object) -> str | None:
         self.applied.append(changes)
-        return None
+        return self.apply_error
 
     def rows(self) -> list[str]:
         return [
@@ -336,6 +345,25 @@ class TestLeaving:
             assert h.rows() == ["General", "Tools"]
 
 
+class TestFailedSave:
+    async def test_says_why_and_keeps_the_changes_unsaved(self) -> None:
+        h = Harness(["general"])
+        h.apply_error = "No API key configured for Anthropic."
+        async with h.app.run_test() as pilot:
+            await pilot.pause()
+            await _press(pilot, "enter", "escape", "escape", "enter")
+            assert not h.closed
+            assert "No API key configured for Anthropic." in h.breadcrumb()
+
+            # Still to save: leaving asks again, and saving retries them.
+            h.apply_error = None
+            await _press(pilot, "escape")
+            assert h.options() == ["Save changes", "Discard changes", "Keep editing"]
+            await _press(pilot, "enter")
+            assert h.applied == [{"tips": "off"}, {"tips": "off"}]
+            assert h.closed
+
+
 _MCP_TREE = ConfigNode(
     key="root",
     label="Configure",
@@ -414,6 +442,95 @@ class TestServerAgenticModes:
             await pilot.pause()
             await _press(pilot, "enter", *["down"] * 6, "enter")
             assert h.options() == ["+ Load from config file", "+ Add manually"]
+
+
+class TestAddingALocalMcpServer:
+    async def _fill_in(self, pilot: Pilot[None], *, command: str) -> None:
+        await _press(pilot, "down", "down", "enter")  # + Add manually
+        await _press(pilot, *"files", "down", "down", "enter", "enter")  # HTTP, SSE, command
+        await _press(pilot, "up")
+        await _press(pilot, *(("space" if c == " " else c) for c in command))
+        await _press(pilot, "down", "down", *"KEY", "down", *"val")
+
+    async def test_its_command_and_variables_are_saved(self) -> None:
+        h = McpHarness()
+        with patch("opendatasci._tui.screens.config_screen.check_mcp_server", AsyncMock()) as check:
+            async with h.app.run_test() as pilot:
+                await pilot.pause()
+                await self._fill_in(pilot, command="npx pkg")
+                await _press(pilot, *["down"] * 3, "enter")  # Add MCP server
+                await _press(pilot, "enter")  # the result
+                assert "files — npx pkg" in h.options()[1]
+                await _press(pilot, "escape", "escape", "enter")  # leave, then Save changes
+        expected = MCPServerSpec(
+            name="files", transport="stdio", command="npx", args=["pkg"], env={"KEY": "val"}
+        )
+        check.assert_awaited_once_with(expected)
+        assert h.applied_servers[0][-1] == expected
+
+    @pytest.mark.parametrize(
+        ("command", "erased", "message"),
+        [
+            ("npx 'pkg", 0, "The command can't be read: No closing quotation"),
+            ("", 0, "Server name and command are required"),
+            ("npx pkg", len("val"), "Each variable needs both a name and a value"),
+        ],
+    )
+    async def test_a_mistake_in_the_form_is_said_and_nothing_is_run(
+        self, command: str, erased: int, message: str
+    ) -> None:
+        h = McpHarness()
+        with patch("opendatasci._tui.screens.config_screen.check_mcp_server", AsyncMock()) as check:
+            async with h.app.run_test() as pilot:
+                await pilot.pause()
+                await self._fill_in(pilot, command=command)
+                await _press(pilot, *["backspace"] * erased, *["down"] * 3, "enter")
+                shown = str(h.screen.query_one("#config-breadcrumb", Static).render())
+                assert message in shown
+        check.assert_not_awaited()
+
+    async def test_a_remote_server_with_a_header(self) -> None:
+        h = McpHarness()
+        with patch("opendatasci._tui.screens.config_screen.check_mcp_server", AsyncMock()) as check:
+            async with h.app.run_test() as pilot:
+                await pilot.pause()
+                await _press(pilot, "down", "down", "enter", *"wiki", "down", *"http", "down")
+                await _press(pilot, "down", *"Auth", "down", *"token", *["down"] * 3, "enter")
+        check.assert_awaited_once_with(
+            MCPServerSpec(name="wiki", url="http", headers={"Auth": "token"})
+        )
+
+    async def test_a_command_that_fails_says_why(self) -> None:
+        h = McpHarness()
+        with patch(
+            "opendatasci._tui.screens.config_screen.check_mcp_server",
+            AsyncMock(side_effect=ConnectionError("'npx' didn't start: [no such file]")),
+        ):
+            async with h.app.run_test() as pilot:
+                await pilot.pause()
+                await self._fill_in(pilot, command="npx pkg")
+                await _press(pilot, *["down"] * 3, "enter")
+                shown = str(h.app.screen.query_one(Static).render())
+                assert "'npx' didn't start: [no such file]" in shown
+
+
+async def test_a_skills_folder_must_exist(tmp_path: Path) -> None:
+    tree = ConfigNode(
+        key="root",
+        label="Configure",
+        children=[
+            ConfigNode(key="skills_directory", label="Custom skills", leaf=build_skills_leaf())
+        ],
+    )
+    screen = ConfigScreen(tree, {"skills_directory": "/nope"}, [], AsyncMock(return_value=None))
+    async with Host(screen).run_test() as pilot:
+        await pilot.pause()
+        await _press(pilot, "enter", "enter")
+        breadcrumb = str(screen.query_one("#config-breadcrumb", Static).render())
+        assert "There is no folder at /nope" in breadcrumb
+        screen.query_one(Input).value = str(tmp_path)
+        await _press(pilot, "enter")
+        assert not screen.query(Input)
 
 
 class TestUnlistedChoices:

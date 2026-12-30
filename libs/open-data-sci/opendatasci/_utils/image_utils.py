@@ -5,6 +5,7 @@ import io
 from pathlib import Path
 from typing import Any, cast
 
+from langchain_core.messages import BaseMessage
 from PIL import Image, ImageOps
 
 # The longest side of an image as the model sees it: models scale larger
@@ -41,6 +42,23 @@ def image_block(source: Path | bytes) -> dict[str, Any]:
         "base64": base64.b64encode(data).decode("ascii"),
         "mime_type": mime_type,
     }
+
+
+def without_images(messages: list[BaseMessage]) -> list[BaseMessage]:
+    """*messages* with a note in place of each image, for a model that can't view them."""
+    note = {"type": "text", "text": "(Image not shown: you can't view images.)"}
+    return [
+        m.model_copy(
+            update={"content": [note if _is_image(block) else block for block in m.content]}
+        )
+        if isinstance(m.content, list)
+        else m
+        for m in messages
+    ]
+
+
+def _is_image(block: str | dict[str, Any]) -> bool:
+    return isinstance(block, dict) and block.get("type") in {"image", "image_url"}
 
 
 def _stretch_to_grays(image: Image.Image) -> Image.Image:

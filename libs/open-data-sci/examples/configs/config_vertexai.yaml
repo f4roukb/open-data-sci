@@ -86,6 +86,8 @@ desktop:
   # Maximum seconds for one command, and for one notebook cell.
   code_exec_timeout: 1800
   notebook_cell_timeout: 1800
+  # Let sandboxed code use this machine's GPU or NPU (Linux and macOS).
+  gpu_access: true
   # Domains sandboxed code may reach: host names, or *.example.com for its
   # subdomains.  The agent asks you before reaching any other, for the session;
   # list a domain here to allow it for good.  Defaults to these.
@@ -102,18 +104,17 @@ desktop:
   #   - fc.yahoo.com
 
   # Python environment:
-  # Include the deep-learning frameworks (PyTorch, JAX, ...) and let sandboxed
-  # code use the GPU; a large download.  Defaults to false.  Left unset, the TUI
-  # asks on first launch.
+  # Include the deep-learning frameworks (PyTorch, JAX, ...), a large download.
+  # Defaults to false.  Left unset, the TUI asks on first launch.
   # deep_learning: false
 
   # Databases:
-  # Name -> SQLAlchemy URL of each database the agent may query with
+  # Name -> URL of each PostgreSQL or MySQL database the agent may query with
   # query_database.  Queries run outside the sandbox; the agent sees only names.
   # Prefer ~/.opendatasci/secrets/api.yaml for URLs holding passwords.
   database_connections: {}
   # database_connections:
-  #   sales: postgresql+psycopg://analyst:password@db.internal:5432/sales
+  #   sales: postgresql://analyst:password@db.internal:5432/sales
 
   # The Amazon SageMaker Unified Studio project the agent may run notebooks in,
   # with your approval each time.  Needs the aws extra.
@@ -128,7 +129,7 @@ desktop:
   # Remote MCP servers (http or sse) whose tools the agent discovers every turn.
   # The TUI adds the servers of ~/.opendatasci/integrations/mcp.json (same
   # fields), edited live from /config > Integrations > MCP Servers; a server in
-  # both, by URL, is taken from mcp.json.
+  # both, by URL or command, is taken from mcp.json.
   mcp_servers: []
   # mcp_servers:
   #   - name: my-server
@@ -140,3 +141,9 @@ desktop:
   #     available_to: agent
   #     # The main agent's modes they are offered in (every one by default):
   #     modes: [execution, plan, self_review, notebook, computer_use]
+  #   # Or a server run by a command, as you and outside the sandbox:
+  #   - name: my-local-server
+  #     command: npx
+  #     args: [-y, some-mcp-server]
+  #     env:
+  #       API_KEY: ...

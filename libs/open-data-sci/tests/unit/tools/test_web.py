@@ -192,7 +192,7 @@ class TestWebSearchTool:
     @staticmethod
     def _ddgs(results=None, error=None) -> MagicMock:
         """A DDGS double that only has the real DDGS's attributes."""
-        from duckduckgo_search import DDGS
+        from ddgs import DDGS
 
         ddgs = MagicMock(spec=DDGS)
         ddgs.text.return_value = results or []
@@ -209,7 +209,7 @@ class TestWebSearchTool:
             ]
         )
 
-        with patch("duckduckgo_search.DDGS", return_value=ddgs):
+        with patch("ddgs.DDGS", return_value=ddgs):
             result = await tool.ainvoke(
                 {
                     "query": "test query",
@@ -227,7 +227,7 @@ class TestWebSearchTool:
     async def test_returns_no_results_message_when_empty(self) -> None:
         tool = self._get_search_tool()
 
-        with patch("duckduckgo_search.DDGS", return_value=self._ddgs([])):
+        with patch("ddgs.DDGS", return_value=self._ddgs([])):
             result = await tool.ainvoke(
                 {
                     "query": "nothing",
@@ -243,7 +243,7 @@ class TestWebSearchTool:
         tool = self._get_search_tool()
         ddgs = self._ddgs([])
 
-        with patch("duckduckgo_search.DDGS", return_value=ddgs):
+        with patch("ddgs.DDGS", return_value=ddgs):
             await tool.ainvoke({"query": "q", "limit": 100, "summary": "s", "communication": "s"})
         assert ddgs.text.call_args.kwargs["max_results"] == 10
 
@@ -253,7 +253,7 @@ class TestWebSearchTool:
         args = {"query": "again", "limit": 1, "summary": "s", "communication": "s"}
         ddgs = self._ddgs([{"title": "T", "href": "https://example.com", "body": ""}])
 
-        with patch("duckduckgo_search.DDGS", return_value=ddgs):
+        with patch("ddgs.DDGS", return_value=ddgs):
             first = await tool.ainvoke(args)
             second = await tool.ainvoke(args)
         assert "1. T" in first
@@ -263,14 +263,23 @@ class TestWebSearchTool:
     async def test_search_exception_returns_error_message(self) -> None:
         tool = self._get_search_tool()
 
-        with patch(
-            "duckduckgo_search.DDGS", return_value=self._ddgs(error=RuntimeError("network error"))
-        ):
+        with patch("ddgs.DDGS", return_value=self._ddgs(error=RuntimeError("network error"))):
             result = await tool.ainvoke(
                 {"query": "q", "limit": 5, "summary": "s", "communication": "s"}
             )
         assert "Error" in result
         assert "network error" in result
+
+    async def test_no_results_is_not_an_error(self) -> None:
+        """DDGS raises when it finds nothing."""
+        from ddgs.exceptions import DDGSException
+
+        ddgs = self._ddgs(error=DDGSException("No results found."))
+        with patch("ddgs.DDGS", return_value=ddgs):
+            result = await self._get_search_tool().ainvoke(
+                {"query": "q", "limit": 5, "summary": "s", "communication": "s"}
+            )
+        assert result == "No results found."
 
 
 class TestFetchUrlLargeFiles:

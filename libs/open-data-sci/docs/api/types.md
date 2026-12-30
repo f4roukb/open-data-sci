@@ -44,7 +44,7 @@ event = TypeAdapter(AgentStreamEvent).validate_json(line)
 | `TokenEvent` | `"token"` | `content` | Incremental response text |
 | `ToolCallEvent` | `"tool_call"` | `tool`, `args`, `tool_call_id`, `summary`, `task_summaries` | Agent is invoking a tool. `args` holds everything it was called with, which may be long or private (file contents, code): pick what to show rather than forwarding it whole |
 | `ToolCommunicationEvent` | `"tool_communication"` | `content`, `tool_call_id`, `tool_name` | In-progress status from a long-running tool |
-| `ToolResultEvent` | `"tool_result"` | `content`, `tool_call_id`, `is_error` | Tool returned its result |
+| `ToolResultEvent` | `"tool_result"` | `content`, `tool_call_id`, `is_error` | Tool returned its result; `is_error` when its work failed (e.g. a command's exit code isn't 0) |
 | `TaskDoneEvent` | `"task_done"` | `task_idx`, `success` | A concurrent worker finished |
 | `SubagentEvent` | `"subagent_event"` | `content`, `task_idx`, `event_type`, `success`, `summary` | A worker started (`event_type` `"task_started"`), called a tool (`"task_tool_call"`) or got its result (`"task_tool_result"`); `TaskDoneEvent` tells when it ends |
 | `InputRequiredEvent` | `"input_required"` | `content`, `choices` | Agent paused at a free-text/choice interrupt; call `agent.resume_with_input(answer)` to resume |

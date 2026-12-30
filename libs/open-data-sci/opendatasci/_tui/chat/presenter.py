@@ -85,8 +85,9 @@ class _TurnPresenter:
 
     With *show_tool_calls* off, every tool is shown like a ``show_tool_call=False``
     one (see ``ToolDisplay``): only its ``communication`` stays on screen. A tool
-    without one is named in the activity line, only while it runs. Workers'
-    progress (the ``task`` block, in the foreground) and failures are always shown.
+    without one is named in the activity line, only while it runs, and its failure
+    isn't shown: the agent deals with it. Otherwise workers in the foreground have
+    their progress shown (the ``task`` block).
 
     Handlers that touch a ``MessageHandle`` are async, since its methods are.
     """
@@ -195,7 +196,7 @@ class _TurnPresenter:
         await self._finish_agent_message()
 
         in_background = event.args.get("run_mode") == RunMode.BACKGROUND
-        if event.tool == TaskTool.TOOL_NAME and not in_background:
+        if self._show_tool_calls and event.tool == TaskTool.TOOL_NAME and not in_background:
             communication = ""
             if block is not None:
                 block.dismiss()
@@ -239,7 +240,7 @@ class _TurnPresenter:
         # Unknown when the app was restarted while the tool waited for the user.
         label = self._running.pop(call_id, "Last step")
         block = self._blocks.pop(call_id, None)
-        if event.is_error:
+        if event.is_error and self._show_tool_calls:
             if block is None:
                 self._show_activity("")
                 block = self._ui.add_ephemeral_block("", label, "")

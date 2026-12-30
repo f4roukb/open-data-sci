@@ -12,6 +12,8 @@ Two seams are exercised:
 
 import asyncio
 import contextlib
+import os
+import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -22,6 +24,7 @@ from textual.screen import Screen
 from textual.widgets import Static
 
 import opendatasci._tui.app as app_module
+import opendatasci._tui.config.config_tree as config_tree
 from opendatasci._tui.adapter import SubmitAction
 from opendatasci._tui.app import OpenDataSciApp, main
 from opendatasci._tui.chat.widgets import (
@@ -585,6 +588,8 @@ class _Setup:
                 lambda packages: ["sudo", "apt-get", "install", "-y", *packages],
             ),
             patch.object(app_module, "load_secrets", return_value=self.secrets),
+            # Every provider can be picked, whichever extras are installed here.
+            patch.object(config_tree, "missing_client_message", return_value=None),
             patch.object(app_module, "save_settings_values") as self.save_settings,
             patch.object(app_module, "save_secret_values") as self.save_secrets,
         ):
@@ -743,6 +748,16 @@ class TestSetupWizard:
             wizard._choose("bedrock")
             wizard._choose("eu-west-1")
             assert wizard._staged["model"] == "eu.anthropic.claude-opus-5-5"
+
+    async def test_small_tasks_start_with_the_main_provider(self, tmp_path, datasci_config) -> None:
+        missing = ["provider", "model", "secondary_provider", "secondary_model"]
+        setup = _Setup(tmp_path, datasci_config, missing_selection=missing, secrets=_ANTHROPIC)
+        async with setup.running():
+            wizard = setup.app.screen
+            assert isinstance(wizard, StartupWizardScreen)
+            wizard._choose("openai")
+            assert wizard._staged["secondary_provider"] == "openai"
+            assert wizard._staged["secondary_model"] == "gpt-6-luna"
 
     async def test_the_server_api_key_may_be_left_empty(self, tmp_path, datasci_config) -> None:
         setup = _Setup(tmp_path, datasci_config, missing_selection=["provider"], secrets=_ANTHROPIC)
@@ -956,6 +971,31 @@ def app_cls_stub():
 def _run_main(monkeypatch, *argv: str) -> None:
     monkeypatch.setattr(sys, "argv", ["opendatasci", *argv])
     main()
+
+
+@pytest.mark.parametrize(
+    ("arguments", "dotenv", "message"),
+    [
+        (["--config", "missing.yaml"], "", "Can't read the config file missing.yaml"),
+        (["--config", "bad.yaml"], "", "Invalid config file bad.yaml"),
+        ([], "OPENDATASCI_FOO=1\n", "OPENDATASCI_FOO in .env is not a setting"),
+    ],
+    ids=["missing", "mistakes", "dotenv"],
+)
+def test_a_mistake_in_the_settings_ends_the_command_with_one_line(
+    tmp_path: Path, arguments: list[str], dotenv: str, message: str
+) -> None:
+    """The command itself, run in a shell: no traceback, and it fails."""
+    (tmp_path / "bad.yaml").write_text("provider: nope\n")
+    (tmp_path / ".env").write_text(dotenv)
+    run = subprocess.run(
+        [sys.executable, "-c", "from opendatasci._tui.app import main; main()", ".", *arguments],
+        cwd=tmp_path, env={**os.environ, "HOME": str(tmp_path)},
+        capture_output=True, text=True, timeout=60,
+    )  # fmt: skip
+    assert run.returncode == 1
+    assert message in run.stderr
+    assert len(run.stderr.splitlines()) == 1, run.stderr
 
 
 class TestMainArgParsing:

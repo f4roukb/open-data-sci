@@ -16,7 +16,7 @@ import re
 from pathlib import Path
 from typing import Any, ClassVar, override
 
-from langchain_core.tools import BaseTool
+from langchain_core.tools import BaseTool, ToolException
 from pydantic import BaseModel
 
 from opendatasci._utils.image_utils import image_block
@@ -142,7 +142,7 @@ Args:
                 file = await self.workspace.read_file(path)
                 content, version = file.content, file.version
         except OSError as exc:
-            return _error(path, exc)
+            raise ToolException(_error(path, exc)) from exc
         if len(content) > _MAX_READ_BYTES:
             return f"'{path}' is too large for read_file; use execute."
         try:
@@ -217,7 +217,7 @@ Args:
         try:
             file = await self.workspace.read_file(path)
         except OSError as exc:
-            return _error(path, exc)
+            raise ToolException(_error(path, exc)) from exc
         if file.version != known:
             return self._stale(path)
 
@@ -280,7 +280,7 @@ Args:
         except FileNotFoundError:
             current = None
         except OSError as exc:
-            return _error(path, exc)
+            raise ToolException(_error(path, exc)) from exc
         if current is not None:
             known = self.read_versions.get(path)
             if known is None:
@@ -349,7 +349,7 @@ Args:
             else:
                 content = (await self.workspace.read_file(path)).content
         except OSError as exc:
-            return _error(path, exc)
+            raise ToolException(_error(path, exc)) from exc
         try:
             image = await asyncio.to_thread(image_block, content)
         except ValueError:

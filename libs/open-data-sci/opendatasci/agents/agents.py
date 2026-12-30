@@ -39,6 +39,7 @@ from opendatasci.configs import OpenDataSciConfig
 from opendatasci.context.base import BaseContextStore
 from opendatasci.entities.mcp import MCPServerSpec
 from opendatasci.entities.modes import AgentMode
+from opendatasci.entities.providers import self_hosted_url
 from opendatasci.integrations.base import BaseMCPServerStore
 from opendatasci.memory.chat_memory import ChatHistoryCompactor, ChatTurnSummary
 from opendatasci.memory.messages import (
@@ -76,9 +77,10 @@ from opendatasci.tools.factory import (
     create_agent_tools,
     mode_tools,
     toggleable_tools,
+    warn_about_unknown_tools,
     without_disabled_tools,
 )
-from opendatasci.tools.mcp import MCPTool, discover_mcp_tools
+from opendatasci.tools.mcp import MCPConnections, MCPTool, discover_mcp_tools
 from opendatasci.tools.modes import MODE_SPECS, available_modes
 from opendatasci.workspace.base import BaseWorkspace
 
@@ -198,6 +200,12 @@ class BaseOpenDataSciAgent(ABC):
     def builtin_tools(self) -> dict[str, str]:
         """The built-in tools a user may turn on or off, enabled or not: name to
         short description."""
+        return {}
+
+    @property
+    def unreachable_mcp_servers(self) -> dict[str, str]:
+        """The MCP servers that couldn't be reached when last tried, at startup or
+        as a turn started: name to why, e.g. for a frontend to tell the user."""
         return {}
 
 
@@ -342,7 +350,15 @@ class Agent(BaseOpenDataSciAgent):
 
     async def __aenter__(self) -> "Agent":
         self._exit_stack = AsyncExitStack()
+        try:
+            await self._start()
+        except BaseException:
+            # Close what was opened: there is no __aexit__ after a failed entry.
+            await self._exit_stack.aclose()
+            raise
+        return self
 
+    async def _start(self) -> None:
         self._checkpointer: BaseCheckpointSaver[Any] = (
             self._checkpointer_source
             if isinstance(self._checkpointer_source, BaseCheckpointSaver)
@@ -372,6 +388,7 @@ class Agent(BaseOpenDataSciAgent):
         )
         if self._notebook_manager is not None:
             await self._exit_stack.enter_async_context(self._notebook_manager)
+        self._mcp_connections = await self._exit_stack.enter_async_context(MCPConnections())
 
         if self._tools is None:
             builtin_tools = create_agent_tools(
@@ -394,6 +411,7 @@ class Agent(BaseOpenDataSciAgent):
                 worker_mcp_tools=lambda: self._worker_mcp_tools,
             )
             self._builtin_tools = toggleable_tools(builtin_tools)
+            warn_about_unknown_tools([*self._config.disabled_tools, *self._config.enabled_tools])
             self._non_mcp_tools = without_disabled_tools(builtin_tools, self._config.disabled_tools)
             self._tools = [*self._non_mcp_tools, *(await self._find_mcp_tools() or [])]
 
@@ -418,7 +436,6 @@ class Agent(BaseOpenDataSciAgent):
         )
 
         self._graph: AgentCompiledGraph = self._build_graph(self._checkpointer)
-        return self
 
     async def __aexit__(self, *exc_info: Any) -> None:
         await self._exit_stack.aclose()
@@ -444,6 +461,12 @@ class Agent(BaseOpenDataSciAgent):
         """The built-in tools a user may turn on or off, enabled or not: name to
         short description."""
         return self._builtin_tools
+
+    @property
+    @override
+    def unreachable_mcp_servers(self) -> dict[str, str]:
+        """The MCP servers that couldn't be reached when last tried: name to why."""
+        return dict(self._mcp_connections.unreachable)
 
     @property
     @override
@@ -474,7 +497,9 @@ class Agent(BaseOpenDataSciAgent):
         return self._llms_by_mode[state.mode]
 
     def _build_system_context(self, state: AgentState) -> list[SystemMessage]:
-        return self._system_context_builder.build(MODE_SPECS[state.mode])
+        return self._system_context_builder.build(
+            MODE_SPECS[state.mode], unreachable_mcp_servers=list(self.unreachable_mcp_servers)
+        )
 
     async def _find_mcp_tools(self) -> list[BaseTool] | None:
         """The agent's tools of the store's servers; ``None`` (logged) when that
@@ -483,7 +508,7 @@ class Agent(BaseOpenDataSciAgent):
             return []
         try:
             servers = await self._mcp_server_store.list_servers()
-            tools = await discover_mcp_tools(servers) if servers else []
+            tools = await discover_mcp_tools(servers, self._mcp_connections)
         except Exception:
             logger.exception("Failed to discover MCP tools")
             return None
@@ -721,7 +746,8 @@ class Agent(BaseOpenDataSciAgent):
                 for stream_event in processor.process_event(event):  # type: ignore[arg-type]
                     yield stream_event
         except Exception as exc:
-            yield ErrorEvent(content=format_stream_error(exc))
+            server = self_hosted_url(self._config.provider, self._config.llm_server_base_url)
+            yield ErrorEvent(content=format_stream_error(exc, server))
             return
         if self._clears != clears:
             return

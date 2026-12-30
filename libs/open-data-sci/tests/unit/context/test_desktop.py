@@ -319,6 +319,22 @@ class TestGetProfileInfo:
         _, _, existing = await ctx.get_profile_info(str(p))
         assert existing == "# Cached"
 
+    async def test_a_card_saved_by_an_earlier_version_may_be_wrong_and_is_no_card(
+        self, ctx: DesktopContextStore, workspace: Path
+    ) -> None:
+        p = _write_dataset(workspace)
+        await ctx.save_dataset_profile(str(p), await hash_path(p), repr("# Card\n\nIt's fine\n"))
+        assert (await ctx.get_profile_info(str(p)))[2] is None
+        assert "Card" not in await ctx.read_dataset_info(str(p))
+
+    async def test_a_failure_saved_as_a_card_by_an_earlier_version_is_no_card(
+        self, ctx: DesktopContextStore, workspace: Path
+    ) -> None:
+        p = _write_dataset(workspace)
+        await ctx.save_dataset_profile(str(p), await hash_path(p), repr("__PROFILE_SKIP__Cannot"))
+        assert (await ctx.get_profile_info(str(p)))[2] is None
+        assert "Cannot" not in await ctx.read_dataset_info(str(p))
+
     async def test_same_file_produces_same_hash(
         self, ctx: DesktopContextStore, workspace: Path
     ) -> None:

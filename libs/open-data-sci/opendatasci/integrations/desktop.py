@@ -32,12 +32,17 @@ def load_global_mcp_servers() -> list[MCPServerSpec]:
                     "type": "sse",
                     "available_to": "all",
                     "modes": ["plan", "notebook"]
+                },
+                "local": {
+                    "command": "npx",
+                    "args": ["-y", "some-mcp-server"],
+                    "env": {"API_KEY": "..."}
                 }
             }
         }
 
-    ``type`` defaults to ``"http"`` and ``headers`` defaults to ``{}`` when
-    omitted. ``available_to`` (``"agent"``, ``"workers"`` or ``"all"``) says who
+    ``type`` defaults to ``"stdio"`` for a server with a ``command``, and to
+    ``"http"`` otherwise. ``headers``, ``args`` and ``env`` may be omitted. ``available_to`` (``"agent"``, ``"workers"`` or ``"all"``) says who
     gets the server's tools, by default the main agent only. ``modes`` lists the
     main agent's modes (:class:`~opendatasci.entities.modes.AgentMode`) they are offered in,
     by default every one. An invalid entry is left out, with a logged warning.
@@ -50,7 +55,7 @@ def load_global_mcp_servers() -> list[MCPServerSpec]:
 
     try:
         data = json.loads(config_path.read_text(encoding="utf-8"))
-        return parse_mcp_servers(data)
+        return parse_mcp_servers(data, allow_commands=True)
     except Exception as exc:
         logger.warning("Failed to parse %s: %s: %s", config_path, type(exc).__name__, exc)
         return []
@@ -60,8 +65,7 @@ def save_global_mcp_servers(servers: list[MCPServerSpec]) -> None:
     """Write *servers* to ``~/.opendatasci/integrations/mcp.json``.
 
     Replaces the servers in the file's ``mcpServers`` block, but keeps the
-    entries left out on load (an invalid one, or a stdio server), for the user to
-    fix. Creates the ``integrations`` directory if needed.
+    invalid entries left out on load, for the user to fix. Creates the ``integrations`` directory if needed.
     """
     config_path = _MCP_GLOBAL_CONFIG_PATH
     left_out = _entries_left_out(config_path)
@@ -70,9 +74,12 @@ def save_global_mcp_servers(servers: list[MCPServerSpec]) -> None:
         "mcpServers": left_out
         | {
             server.name: {
-                "url": server.url,
                 "type": server.transport.value,
-                **({"headers": server.headers} if server.headers else {}),
+                **{
+                    key: value
+                    for key in ("url", "headers", "command", "args", "env")
+                    if (value := getattr(server, key))
+                },
                 **(
                     {"available_to": server.available_to.value}
                     if server.available_to is not MCPAudience.AGENT
@@ -94,7 +101,7 @@ def _entries_left_out(config_path: Path) -> dict[str, Any]:
     """The entries of *config_path* that :func:`load_global_mcp_servers` leaves out."""
     try:
         data = json.loads(config_path.read_text(encoding="utf-8"))
-        loaded = {server.name for server in parse_mcp_servers(data)}
+        loaded = {server.name for server in parse_mcp_servers(data, allow_commands=True)}
         return {name: e for name, e in data.get("mcpServers", {}).items() if name not in loaded}
     except (OSError, ValueError, AttributeError):
         return {}
@@ -112,4 +119,4 @@ def load_named_mcp_servers(config_path: Path) -> list[MCPServerSpec]:
     if not config_path.is_file():
         raise FileNotFoundError(f"No such file: {config_path}")
     data = json.loads(config_path.read_text(encoding="utf-8"))
-    return parse_mcp_servers(data)
+    return parse_mcp_servers(data, allow_commands=True)

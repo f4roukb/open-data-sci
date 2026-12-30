@@ -61,7 +61,7 @@ Some need an [extra](../getting-started.md#extras): `create_desktop_agent` and t
 | `opendatasci.models` | `Provider` |
 | `opendatasci.notebooks` | `BaseNotebookManager`, `CellChangedError`, `NotebookChangedError` |
 | `opendatasci.notebooks.desktop` | `DesktopIPythonNotebookManager` |
-| `opendatasci.python_env` | `BasePythonEnv`, `PythonEnvSetupError`, `UntrustedRequirementError`, `trusted_packages`, `validate_requirements` |
+| `opendatasci.python_env` | `BasePythonEnv`, `PythonEnvSetupError`, `UntrustedRequirementError`, `trusted_packages`, `untrusted_requirements` |
 | `opendatasci.python_env.desktop` | `DesktopPythonEnv`, `create_desktop_python_env` |
 | `opendatasci.remote_notebooks` | `BaseRemoteNotebookManager`, `RemoteNotebook`, `RemoteRun`, `RemoteRunStatus`, `CellRecord`, `RemoteNotebookError` |
 | `opendatasci.remote_notebooks.aws` | `SageMakerNotebookManager` |

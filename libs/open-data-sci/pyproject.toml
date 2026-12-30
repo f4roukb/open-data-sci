@@ -41,7 +41,7 @@ dependencies = [
     # Fast hashing
     "xxhash>=4.1.0,<5.0.0",
     # Web search & fetching
-    "duckduckgo-search>=8.1.1,<9.0.0",
+    "ddgs>=9.16.3,<10.0.0",
     "httpx>=0.29.0,<1.0.0",
     # MCP client
     "mcp>=2.3.0,<3.0.0",
@@ -62,6 +62,8 @@ dependencies = [
     "langgraph-checkpoint-sqlite>=3.0.0,<4.0.0",
     # OpenAI and OpenAI-compatible servers
     "langchain-openai>=1.8.9,<2.0.0",
+    # Checks that the agent's SQL only reads
+    "sqlglot>=30.41.0,<31.0.0",
 ]
 
 [project.optional-dependencies]
@@ -155,7 +157,7 @@ module = [
     "openpyxl.*", "pyarrow.*", "lxml.*", "scipy.*",
     "rich.*",
     "PIL.*",
-    "duckduckgo_search.*",
+    "ddgs.*",
     "boto3", "boto3.*", "botocore.*",
     "docker",
     "sandbox_runtime", "sandbox_runtime.*",
