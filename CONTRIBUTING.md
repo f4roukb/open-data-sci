@@ -150,16 +150,16 @@ development) and `release` (what has been shipped). Releasing is deliberately a
 manual decision with the mechanical parts automated.
 
 1. **Bump the version** in `libs/open-data-sci/pyproject.toml` (`project.version`)
-   on `main`, following [Semantic Versioning](https://semver.org/). Update
-   `CHANGELOG.md` in the same change.
+   on `main`, following [Semantic Versioning](https://semver.org/). Run
+   `uv lock` and update `CHANGELOG.md` in the same change.
 2. **Open a PR from `main` into `release`** and merge it once CI is green. On
-   merge, the [Tag Release](.github/workflows/tag.yaml) workflow creates the
+   merge, the [Tag Release](.github/workflows/tag-release.yaml) workflow creates the
    `v{version}` tag automatically. If the version was not bumped, the tag already
    exists and the workflow skips quietly.
 3. **Publish the tag.** From the Actions tab, run the
    [Publish](.github/workflows/publish.yaml) workflow and pass the tag (e.g.
-   `v0.2.0`). It verifies the tag matches `pyproject.toml`, builds the package,
-   publishes to PyPI, and creates the GitHub Release. Publishing is decoupled
+   `v0.2.0`). It verifies the tag matches `pyproject.toml`, tries the package
+   on TestPyPI, publishes to PyPI, and creates the GitHub Release. Publishing is decoupled
    from tagging, so a tag can exist before it is on PyPI, and a failed publish
    can be re-run on the same tag.
 
