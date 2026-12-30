@@ -6,7 +6,7 @@ lowest possible boundary — the adapter and the service — and drive the
 controller through every public entry point:
 
 * on_submit dispatch (text, slash commands, paste attachments, awaiting-choice)
-* every slash command branch (/help, /reset, /clear, /compact, /export,
+* every slash command branch (/help, /clear, /compact, /export,
   /ls-workspace, /models, /stop, /vars, unknown)
 * the choice-prompt state machine (letter answer, free-form, cancel)
 * run_agent streaming dispatch into _TurnPresenter
@@ -15,14 +15,17 @@ controller through every public entry point:
 The result: one test per pathway covers a long slice of controller code.
 """
 
+import asyncio
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
+
 from opendatasci._tui.adapter import (
+    ActivityHandle,
     EphemeralHandle,
     MessageHandle,
     PendingMessageHandle,
-    ThinkingHandle,
     TurnStatusHandle,
     UIAdapter,
 )
@@ -105,8 +108,9 @@ class _RecordingEphemeral(EphemeralHandle):
         self.upgraded = (label, summary)
 
 
-class _RecordingThinking(ThinkingHandle):
-    def __init__(self) -> None:
+class _RecordingActivity(ActivityHandle):
+    def __init__(self, label: str) -> None:
+        self.label = label
         self.dismissed = False
         self.finished: str | None = None
 
@@ -119,14 +123,20 @@ class _RecordingThinking(ThinkingHandle):
 
 class _RecordingTurnStatus(TurnStatusHandle):
     def __init__(self) -> None:
-        self.stopped = False
-        self.last_context: tuple[int | None, int | None] | None = None
+        self.state = "running"
+        self.last_context: int | None = None
+
+    def wait_for_user(self) -> None:
+        self.state = "waiting"
+
+    def resume(self) -> None:
+        self.state = "running"
 
     def stop(self) -> None:
-        self.stopped = True
+        self.state = "stopped"
 
-    def update_context(self, context_tokens: int | None, cached_tokens: int | None) -> None:
-        self.last_context = (context_tokens, cached_tokens)
+    def update_context(self, context_tokens: int | None) -> None:
+        self.last_context = context_tokens
 
 
 class _RecordingPendingMessage(PendingMessageHandle):
@@ -148,17 +158,19 @@ class _RecordingUI(UIAdapter):
         self.placeholders: list[str] = []
         self.input_classes: list[str] = []
         self.removed_input_classes: list[str] = []
-        self.file_counts: list[str] = []
         self.attachment_labels: list[str] = []
         self.hide_attachment_calls = 0
         self.cleared = 0
         self.stop_agent_calls = 0
+        self.notices: list[tuple[str, bool]] = []
         self.input_values: list[tuple[str, int | None]] = []
         self.pending_messages: list[_RecordingPendingMessage] = []
-        self.approval_prompts: list[tuple[str, str]] = []
+        self.approval_prompts: list[tuple[str, str, str]] = []
         self.ephemerals: list[_RecordingEphemeral] = []
         self.config_panels: list[tuple[object, dict, list[str], object]] = []
         self.theme_refreshes = 0
+        self.activities: list[_RecordingActivity] = []
+        self.turn_statuses: list[_RecordingTurnStatus] = []
 
     def add_message(self, role: str, content: str = "") -> MessageHandle:
         h = _RecordingMessageHandle(role, content)
@@ -169,7 +181,8 @@ class _RecordingUI(UIAdapter):
         self.dividers += 1
 
     def add_turn_status_bar(self) -> TurnStatusHandle:
-        return _RecordingTurnStatus()
+        self.turn_statuses.append(_RecordingTurnStatus())
+        return self.turn_statuses[-1]
 
     def add_pending_message(self, text: str) -> PendingMessageHandle:
         h = _RecordingPendingMessage(text)
@@ -186,8 +199,9 @@ class _RecordingUI(UIAdapter):
         self.ephemerals.append(h)
         return h
 
-    def add_thinking_block(self) -> ThinkingHandle:
-        return _RecordingThinking()
+    def add_activity(self, label: str) -> ActivityHandle:
+        self.activities.append(_RecordingActivity(label))
+        return self.activities[-1]
 
     def clear_messages(self) -> None:
         self.messages = []
@@ -196,8 +210,8 @@ class _RecordingUI(UIAdapter):
     def set_workspace(self, name: str) -> None:
         pass
 
-    def set_file_count(self, description: str) -> None:
-        self.file_counts.append(description)
+    def set_workspace_root(self, path: Path) -> None:
+        pass
 
     def set_input_placeholder(self, text: str) -> None:
         self.placeholders.append(text)
@@ -220,14 +234,17 @@ class _RecordingUI(UIAdapter):
     def show_workspace_panel(self, files: list[str]) -> None:
         self.workspace_panels.append(files)
 
-    def show_approval_prompt(self, description: str, heads_up: str) -> None:
-        self.approval_prompts.append((description, heads_up))
+    def show_approval_prompt(self, command: str, description: str, heads_up: str) -> None:
+        self.approval_prompts.append((command, description, heads_up))
 
     def show_attachment(self, label: str) -> None:
         self.attachment_labels.append(label)
 
     def hide_attachment(self) -> None:
         self.hide_attachment_calls += 1
+
+    def show_notice(self, text: str, *, warning: bool = False) -> None:
+        self.notices.append((text, warning))
 
     def stop_agent(self) -> None:
         self.stop_agent_calls += 1
@@ -257,16 +274,11 @@ def _make_service_stub(
     svc = MagicMock(spec=OpenDataSciTuiService)
     svc.close = AsyncMock()
     svc.get_workspace_files = MagicMock(return_value=workspace_files or [])
-    if reset_raises is not None:
-        svc.reset_session = AsyncMock(side_effect=reset_raises)
-    else:
-        svc.reset_session = AsyncMock()
-    svc.clear_context = AsyncMock()
+    svc.clear_context = AsyncMock(side_effect=reset_raises)
     if compact_raises is not None:
         svc.compact_chat_history = AsyncMock(side_effect=compact_raises)
     else:
         svc.compact_chat_history = AsyncMock(return_value=compact_summary)
-    svc.rewind_turn = AsyncMock()
 
     # Mirrors the real agent: paused (is_user_input_required() == True) once a
     # choice/approval event is yielded, until a resume method clears it.
@@ -285,9 +297,10 @@ def _make_service_stub(
     svc.astream = _astream
     svc.resume_with_input = _resume
     svc.resume_with_approval = _resume
-    svc.is_user_input_required = MagicMock(side_effect=lambda: state["input_required"])
+    svc.is_user_input_required = AsyncMock(side_effect=lambda: state["input_required"])
     svc.task_manager = MagicMock()
-    svc.task_manager.has_task_updates = MagicMock(return_value=False)
+    svc.task_manager.has_task_updates = AsyncMock(return_value=False)
+    svc.cross_session_manager = None
     return svc
 
 
@@ -301,12 +314,19 @@ def _make_controller(
     ctrl = CLIController(
         ui=ui,
         workspace_path=str(tmp_path or Path.cwd()),
-        datasci_config=OpenDataSciConfig(provider="anthropic", model="claude-sonnet-4-6"),
+        datasci_config=OpenDataSciConfig(provider="anthropic", model="claude-sonnet-5-5"),
         session_id="test-session",
     )
     if service is not None:
         ctrl._service = service
     return ctrl, ui
+
+
+async def _compact(ctrl: CLIController, raw: str) -> None:
+    """Submit *raw*, a ``/compact`` command, and do what the app then does."""
+    action, instructions = await ctrl.on_submit(raw)
+    assert action == "compact"
+    await ctrl.compact(instructions)
 
 
 # ---------------------------------------------------------------------------
@@ -380,43 +400,42 @@ class TestSlashCommands:
         assert len(ui.config_panels) == 1
         assert ui.config_panels[0][2] == ["models"]
 
-    async def test_reset_calls_service_clears_and_shows_only_the_command(self):
+    async def test_reset_is_no_longer_a_command(self):
         svc = _make_service_stub()
         ctrl, ui = _make_controller(service=svc)
         await ctrl.on_submit("/reset")
-        svc.reset_session.assert_awaited_once()
-        assert ui.cleared == 1
-        assert [m.text for m in ui.messages] == ["/reset"]
+        svc.clear_context.assert_not_awaited()
+        assert "Unknown command" in ui.messages[-1].text
 
-    async def test_reset_handles_service_error_but_still_clears(self):
+    async def test_clear_handles_service_error_but_still_clears(self):
         svc = _make_service_stub(reset_raises=RuntimeError("kaboom"))
         ctrl, ui = _make_controller(service=svc)
-        await ctrl.on_submit("/reset")  # should not raise
+        await ctrl.on_submit("/clear")  # should not raise
         assert ui.cleared == 1
-        assert [m.text for m in ui.messages] == ["/reset"]
+        assert ui.messages == []
 
-    async def test_clear_context_calls_service_and_shows_only_the_command(self):
+    async def test_clear_context_calls_service_and_leaves_the_chat_empty(self):
         svc = _make_service_stub()
         ctrl, ui = _make_controller(service=svc)
         await ctrl.on_submit("/clear")
         svc.clear_context.assert_awaited_once()
         assert ui.cleared == 1
-        assert [m.text for m in ui.messages] == ["/clear"]
+        assert ui.messages == []
 
     async def test_compact_clears_and_shows_only_the_command(self):
         svc = _make_service_stub(compact_summary="condensed history")
         ctrl, ui = _make_controller(service=svc)
-        await ctrl.on_submit("/compact")
+        await _compact(ctrl, "/compact")
         svc.compact_chat_history.assert_awaited_once()
         assert ui.cleared == 1
         assert [m.text for m in ui.messages] == ["/compact"]
 
-    async def test_compact_failure_does_not_clear_or_show_anything(self):
+    async def test_compact_failure_is_shown_and_clears_nothing(self):
         svc = _make_service_stub(compact_raises=RuntimeError("nope"))
         ctrl, ui = _make_controller(service=svc)
-        await ctrl.on_submit("/compact")  # should not raise
+        await _compact(ctrl, "/compact")
         assert ui.cleared == 0
-        assert ui.messages == []
+        assert [m.text for m in ui.messages] == ["✗ Couldn't compact: nope"]
 
     async def test_ls_workspace_calls_panel(self):
         svc = _make_service_stub(workspace_files=["a.csv", "b.csv"])
@@ -424,7 +443,7 @@ class TestSlashCommands:
         await ctrl.on_submit("/ls-workspace")
         assert ui.workspace_panels == [["a.csv", "b.csv"]]
 
-    async def test_stop_agent_directly_calls_ui_and_rollback(self):
+    async def test_stop_agent_stops_the_ui(self):
         # Ctrl+C / Esc call CLIController.stop_agent() directly now (app.py),
         # not through a slash command.
         svc = _make_service_stub()
@@ -432,7 +451,6 @@ class TestSlashCommands:
         ctrl._agent_running = True
         await ctrl.stop_agent()
         assert ui.stop_agent_calls == 1
-        svc.rewind_turn.assert_awaited_once()
 
     async def test_vars_command_is_deprecated(self):
         ctrl, ui = _make_controller(service=_make_service_stub())
@@ -501,7 +519,6 @@ class TestRunAgent:
     async def test_tool_call_and_result_routed_to_presenter(self):
         events = [
             ToolCallEvent(
-                content="{}",
                 tool="list_workspace_files",
                 tool_call_id="id1",
                 summary="Listing",
@@ -522,7 +539,6 @@ class TestRunAgent:
         no ToolResultEvent was ever produced for a raising tool."""
         events = [
             ToolCallEvent(
-                content="{}",
                 tool="list_workspace_files",
                 tool_call_id="id1",
                 summary="Listing",
@@ -532,12 +548,28 @@ class TestRunAgent:
         ]
         svc = _make_service_stub(astream_events=events)
         ctrl, ui = _make_controller(service=svc)
+        ctrl._show_tool_calls = True
         await ctrl.run_agent("ls")
         assert ctrl._agent_running is False
         assert len(ui.ephemerals) == 1
         assert ui.ephemerals[0].error is True
         assert ui.ephemerals[0].done is False
         assert not ui.ephemerals[0].is_running()
+
+    @pytest.mark.parametrize("show_tool_calls", [True, False])
+    async def test_what_went_wrong_in_a_tool_is_never_shown(self, show_tool_calls):
+        events = [
+            ToolCallEvent(tool="execute", tool_call_id="id1", summary="Training"),
+            ToolResultEvent(content="Traceback: secret detail", tool_call_id="id1", is_error=True),
+            ResponseEvent(content="done"),
+        ]
+        ctrl, ui = _make_controller(service=_make_service_stub(astream_events=events))
+        ctrl._show_tool_calls = show_tool_calls
+        await ctrl.run_agent("train")
+        assert [block.error for block in ui.ephemerals] == ([True] if show_tool_calls else [])
+        shown = [vars(item) for item in (*ui.ephemerals, *ui.messages)]
+        assert "done" in str(shown)
+        assert "secret detail" not in str(shown)
 
     async def test_input_required_event_opens_prompt(self):
         events = [
@@ -548,11 +580,6 @@ class TestRunAgent:
         ctrl, _ = _make_controller(service=svc)
         await ctrl.run_agent("question")
         assert ctrl.awaiting_choice is True
-
-    async def test_run_agent_before_load_warns(self):
-        ctrl, ui = _make_controller(service=None)
-        await ctrl.run_agent("hi")
-        assert any("Still loading" in m.text for m in ui.messages)
 
     async def test_exception_during_stream_caught_by_presenter(self):
         async def _bad_astream(_query):
@@ -586,20 +613,18 @@ class TestStreamingAllEventTypes:
                 tool_name="list_workspace_files",
             ),
             ToolCallEvent(
-                content="{}",
                 tool="list_workspace_files",
                 tool_call_id="tc1",
                 summary="Listing",
             ),
             ToolResultEvent(content="files: a.csv", tool_call_id="tc1", is_error=False),
             ToolCallEvent(
-                content="{}",
                 tool="task",
                 tool_call_id="tc2",
                 task_summaries=["w1", "w2"],
             ),
             SubagentEvent(
-                content="execute_python_code",
+                content="execute",
                 task_idx=0,
                 event_type="task_tool_call",
                 summary="compute mean",
@@ -624,10 +649,9 @@ class TestStreamingAllEventTypes:
         assert ctrl._agent_running is False
 
     async def test_hidden_tool_call_skips_block(self):
-        """Tools with display_status=False emit tool_result without a paired ephemeral; no crash."""
+        """Tools with show_tool_call=False emit tool_result without a paired ephemeral; no crash."""
         events = [
             ToolCallEvent(
-                content="{}",
                 tool="ask_user_mcq",
                 tool_call_id="hidden1",
                 summary="",
@@ -662,13 +686,14 @@ class TestPasteAttachment:
 
 
 class TestCloseLifecycle:
-    """close() releases service resources if any; is a no-op when no service is loaded."""
+    """close() closes the agent if any; is a no-op when no agent is loaded."""
 
-    async def test_close_awaits_service_close_when_loaded_and_is_safe_otherwise(self):
-        svc = _make_service_stub()
-        ctrl, _ = _make_controller(service=svc)
+    async def test_close_closes_the_agent_when_loaded_and_is_safe_otherwise(self):
+        ctrl, _ = _make_controller(service=_make_service_stub())
+        close_agent = AsyncMock()
+        ctrl._exit_stack.push_async_callback(close_agent)
         await ctrl.close()
-        svc.close.assert_awaited_once()
+        close_agent.assert_awaited_once()
 
         # No service -> still safe to call.
         ctrl_no_svc, _ = _make_controller(service=None)
@@ -735,6 +760,19 @@ class TestPendingMessageQueueDrain:
         third_idx = next(i for i, d in enumerate(displays) if "third display" in d)
         assert first_idx < second_idx < third_idx
 
+    async def test_the_agent_takes_the_queued_messages_as_it_works(self):
+        ctrl, ui = _make_controller(service=_make_service_stub())
+        ctrl._agent_running = True
+        await ctrl.on_submit("use recall")
+        await ctrl.on_submit("/when-done write the report")
+
+        [message] = await ctrl._pull_queued_messages()
+
+        assert message.content[0]["text"] == "use recall"
+        assert [(m.role, m.text) for m in ui.messages] == [("user", "use recall")]
+        assert [pill.removed for pill in ui.pending_messages] == [True, False]
+        assert await ctrl._pull_queued_messages() == []
+
     async def test_drain_stops_when_choice_prompt_active(self):
         events = [
             InputRequiredEvent(content="Choose:", choices=["Yes", "No"]),
@@ -749,6 +787,132 @@ class TestPendingMessageQueueDrain:
         # The queue still has the pending message because we're waiting for a choice.
         assert not ctrl._pending_queue.is_empty()
         assert ctrl.awaiting_choice is True
+
+
+def _record_turns(svc: MagicMock, events: list) -> list[list[str]]:
+    """Make *svc* answer every turn with *events*; return each turn's message texts."""
+    turns: list[list[str]] = []
+
+    async def _astream(query):
+        invocations = query if isinstance(query, list) else [query]
+        turns.append(
+            [
+                "".join(block["text"] for block in invocation.content if block["type"] == "text")
+                for invocation in invocations
+            ]
+        )
+        for ev in events:
+            yield ev
+
+    svc.astream = _astream
+    return turns
+
+
+class TestWhenDone:
+    """/when-done messages go to the agent only once it has given its final answer."""
+
+    async def test_queued_while_the_agent_works(self):
+        ctrl, ui = _make_controller(service=_make_service_stub())
+        ctrl._agent_running = True
+
+        action, _ = await ctrl.on_submit("/when-done run the tests")
+
+        assert action == ""
+        assert [m.text for m in ui.pending_messages] == ["/when-done run the tests"]
+
+    async def test_runs_now_when_the_agent_is_idle(self):
+        ctrl, ui = _make_controller(service=_make_service_stub())
+
+        action, query = await ctrl.on_submit("/when-done run the tests")
+
+        assert (action, query) == ("run", "run the tests")
+        assert ctrl._pending_queue.is_empty()
+
+    async def test_without_text_says_what_it_takes(self):
+        ctrl, ui = _make_controller(service=_make_service_stub())
+        ctrl._agent_running = True
+
+        action, _ = await ctrl.on_submit("/when-done   ")
+
+        assert action == ""
+        assert ctrl._pending_queue.is_empty()
+        assert "/when-done" in ui.messages[-1].text
+
+    async def test_sent_after_the_final_answer_and_after_other_queued_messages(self):
+        svc = _make_service_stub()
+        turns = _record_turns(svc, [ResponseEvent(content="done")])
+        ctrl, ui = _make_controller(service=svc)
+        ctrl._agent_running = True
+        await ctrl.on_submit("/when-done run the tests")
+        await ctrl.on_submit("also check the nulls")
+        ctrl._agent_running = False
+
+        await ctrl.run_agent("clean the data")
+
+        assert turns == [["clean the data"], ["also check the nulls"], ["run the tests"]]
+        assert ctrl._pending_queue.is_empty()
+        assert all(pill.removed for pill in ui.pending_messages)
+
+    async def test_each_is_sent_once_the_agent_is_done_with_the_previous(self):
+        svc = _make_service_stub()
+        turns = _record_turns(svc, [ResponseEvent(content="done")])
+        ctrl, ui = _make_controller(service=svc)
+        ctrl._agent_running = True
+        await ctrl.on_submit("/when-done first")
+        await ctrl.on_submit("/when-done second")
+        ctrl._agent_running = False
+
+        await ctrl.run_agent("start")
+
+        assert turns == [["start"], ["first"], ["second"]]
+
+    async def test_kept_when_the_turn_ends_without_a_final_answer(self):
+        svc = _make_service_stub()
+        turns = _record_turns(svc, [ErrorEvent(content="boom")])
+        ctrl, ui = _make_controller(service=svc)
+        ctrl._agent_running = True
+        await ctrl.on_submit("/when-done run the tests")
+        ctrl._agent_running = False
+
+        await ctrl.run_agent("clean the data")
+
+        assert turns == [["clean the data"]]
+        assert not ctrl._pending_queue.is_empty()
+
+    async def test_kept_while_the_agent_asks_the_user(self):
+        svc = _make_service_stub(
+            astream_events=[InputRequiredEvent(content="Which?", choices=["A", "B"])]
+        )
+        ctrl, ui = _make_controller(service=svc)
+        await ctrl.run_agent("clean the data")
+        assert ctrl.awaiting_choice
+
+        action, _ = await ctrl.on_submit("/when-done run the tests")
+
+        assert action == ""
+        assert ctrl.awaiting_choice  # not taken as the answer
+        assert [m.text for m in ui.pending_messages] == ["/when-done run the tests"]
+
+
+class TestCompactInstructions:
+    async def test_compact_passes_the_users_instructions(self):
+        svc = _make_service_stub()
+        ctrl, ui = _make_controller(service=svc)
+
+        await _compact(ctrl, "/compact keep the AUC and the feature list")
+
+        svc.compact_chat_history.assert_awaited_once_with(
+            instructions="keep the AUC and the feature list"
+        )
+        assert ui.messages[-1].text == "/compact keep the AUC and the feature list"
+
+    async def test_compact_without_instructions(self):
+        svc = _make_service_stub()
+        ctrl, ui = _make_controller(service=svc)
+
+        await _compact(ctrl, "/compact")
+
+        svc.compact_chat_history.assert_awaited_once_with(instructions=None)
 
 
 class TestCancelPendingMessages:
@@ -885,21 +1049,141 @@ class TestSlashCommandArguments:
         assert "Unknown command" in ui.messages[-1].text
 
 
-class TestBootFailureDeadState:
-    """After a failed boot the app must say so instead of 'still loading' (2.1.5)."""
+class TestWhileStarting:
+    """The user can write from the start; messages go out once the agent is ready."""
 
-    async def test_query_after_boot_failure_explains_failed_startup(self):
+    @staticmethod
+    def _open_session(ctrl, outcome):
+        """Make the session open once ``ready`` is set, with *outcome*."""
+        ready = asyncio.Event()
+
+        async def open_session(*_):
+            await ready.wait()
+            if isinstance(outcome, Exception):
+                raise outcome
+            ctrl._service = outcome
+
+        ctrl._open_session = open_session
+        return ready
+
+    async def test_messages_wait_for_the_agent_and_then_go_out(self):
+        service = _make_service_stub(astream_events=[ResponseEvent(content="Hello!")])
         ctrl, ui = _make_controller()
-        ctrl._boot_failed = True
+        ready = self._open_session(ctrl, service)
+        boot = asyncio.create_task(ctrl.boot())
+        await asyncio.sleep(0)
 
-        await ctrl.run_agent("analyse the data")
+        assert await ctrl.on_submit("hi") == ("", "")
+        assert [a.label for a in ui.activities] == ["Getting ready"]
+        assert not ui.activities[0].dismissed
+        assert [m.text for m in ui.messages] == []
 
+        ready.set()
+        await boot
+        assert ui.activities[0].dismissed
+        assert ui.pending_messages[0].removed
+        assert [(m.role, m.text) for m in ui.messages] == [("user", "hi"), ("agent", "Hello!")]
+
+    async def test_a_failed_start_is_explained(self):
+        ctrl, ui = _make_controller()
+        ready = self._open_session(ctrl, ValueError("no key"))
+        boot = asyncio.create_task(ctrl.boot())
+        await asyncio.sleep(0)
+        await ctrl.on_submit("hi")
+        ready.set()
+        await boot
+
+        assert ui.activities[0].dismissed
+        assert ui.pending_messages[0].removed
+        assert "no key" in ui.messages[-1].text
+
+        assert await ctrl.on_submit("hi again") == ("", "")
         assert "Startup failed" in ui.messages[-1].text
-        assert "Still loading" not in ui.messages[-1].text
 
-    async def test_query_while_loading_still_says_loading(self):
-        ctrl, ui = _make_controller()
 
-        await ctrl.run_agent("analyse the data")
+class TestWhileAnApprovalIsPending:
+    async def _pause(self):
+        service = _make_service_stub(
+            astream_events=[
+                ToolCallEvent(tool="execute", tool_call_id="1", summary="Deleting x"),
+                ApprovalRequiredEvent(command="rm x", description="Deletes x.\n\nFor good."),
+            ]
+        )
+        ctrl, ui = _make_controller(service=service)
+        await ctrl.run_agent("clean up")
+        return ctrl, ui
 
-        assert "Still loading" in ui.messages[-1].text
+    async def test_the_command_is_shown_and_the_status_says_who_is_awaited(self):
+        _, ui = await self._pause()
+        assert ui.approval_prompts == [("rm x", "Deletes x.\n\nFor good.", "")]
+        assert [status.state for status in ui.turn_statuses] == ["waiting"]
+
+    async def test_a_message_is_queued_and_sent_after_the_answer(self):
+        ctrl, ui = await self._pause()
+        assert await ctrl.on_submit("then plot it") == ("", "")
+        assert not ui.pending_messages[0].removed
+        assert ctrl.awaiting_approval
+
+        await ctrl.resume_with_approval(True)
+        assert ui.pending_messages[0].removed
+        assert ui.messages[-1].text == "then plot it"
+
+    @pytest.mark.parametrize(("approved", "activity"), [(True, "Deleting x"), (False, "Thinking")])
+    async def test_the_answer_resumes_the_same_turn(self, approved, activity):
+        ctrl, ui = await self._pause()
+        await ctrl.resume_with_approval(approved)
+        assert ui.activities[-1].label == activity
+        assert [status.state for status in ui.turn_statuses] == ["stopped"]
+
+
+class TestWhileAQuestionIsPending:
+    async def _ask(self, draft: str = ""):
+        """Have the agent ask a question while the user has typed *draft*."""
+        service = _make_service_stub(
+            astream_events=[InputRequiredEvent(content="Which?", choices=["Red", "Blue"])]
+        )
+        ctrl, ui = _make_controller(service=service)
+        ctrl.on_input_changed(draft)
+        await ctrl.run_agent("plot it")
+        return ctrl, ui
+
+    async def test_a_message_being_typed_is_queued_and_the_next_one_answers(self):
+        ctrl, ui = await self._ask(draft="also add")
+        assert await ctrl.on_submit("also add a title") == ("", "")
+        assert [m.text for m in ui.pending_messages] == ["also add a title"]
+        assert ctrl.awaiting_choice
+        assert await ctrl.on_submit("B") == ("resume_input", "Blue")
+
+    async def test_replacing_the_draft_answers(self):
+        ctrl, ui = await self._ask(draft="also add")
+        assert await ctrl.on_submit("A") == ("resume_input", "Red")
+        assert ui.pending_messages == []
+
+    async def test_the_question_does_not_mention_esc_once_answered(self):
+        _, ui = await self._ask()
+        assert "Esc" not in ui.messages[-1].text
+        assert "Esc to cancel" in ui.placeholders[-1]
+
+
+async def test_queued_messages_go_out_once_the_agent_is_stopped():
+    service = _make_service_stub()
+    sent = []
+    started = asyncio.Event()
+
+    async def astream(query):
+        sent.append(query)
+        if len(sent) == 1:
+            started.set()
+            await asyncio.Event().wait()
+        yield ResponseEvent(content="ok")
+
+    service.astream = astream
+    ctrl, ui = _make_controller(service=service)
+    turn = asyncio.create_task(ctrl.run_agent("plot it"))
+    await started.wait()
+    await ctrl.on_submit("use only 2026 data")
+    await ctrl.stop_agent()
+    await ctrl.send_queued()
+    assert turn.cancelled()
+    assert "use only 2026 data" in str(sent[1][0].content)
+    assert ui.pending_messages[0].removed

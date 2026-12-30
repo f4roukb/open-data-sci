@@ -6,10 +6,16 @@ from opendatasci._utils.message_utils import (
     get_message_text_content,
     get_thoughts,
     prepend_messages,
-    render_turn,
     to_text_content_blocks,
 )
-from opendatasci.memory.messages import AgentMessage, UserMessage, is_ongoing_turn
+from opendatasci.memory.messages import (
+    AgentMessage,
+    SkillMessage,
+    UserMessage,
+    is_ongoing_turn,
+    render_turn,
+)
+from opendatasci.skills.base import Skill, SkillFile
 
 # ---------------------------------------------------------------------------
 # prepend_messages
@@ -90,11 +96,12 @@ class TestIsOngoingTurn:
     def test_ends_with_human_message_returns_false(self) -> None:
         assert is_ongoing_turn([UserMessage(content=to_text_content_blocks("q"))]) is False
 
-    def test_ends_with_interrupt_reply_returns_true(self) -> None:
+    def test_a_message_sent_during_the_turn_does_not_end_it(self) -> None:
         turn = [
-            UserMessage(content=to_text_content_blocks("start")),
-            AgentMessage(content="", tool_calls=[{"name": "ask", "args": {}, "id": "1"}]),
-            UserMessage(content=to_text_content_blocks("answer"), is_input_on_interrupt=True),
+            UserMessage(content=to_text_content_blocks("q")),
+            AgentMessage(content="", tool_calls=[{"name": "t", "args": {}, "id": "1"}]),
+            ToolMessage(content="result", tool_call_id="1"),
+            UserMessage(content=to_text_content_blocks("use recall")),
         ]
         assert is_ongoing_turn(turn) is True
 
@@ -289,3 +296,11 @@ class TestExtractThinking:
     def test_unknown_block_type_ignored(self) -> None:
         msg = AgentMessage(content=[{"type": "tool_use", "id": "x"}])
         assert get_thoughts(msg) == ""
+
+
+def test_render_turn_names_a_loaded_skill_without_its_content() -> None:
+    turn = [
+        SkillMessage.of(Skill(name="alpha", content="long body")),
+        SkillMessage.of(SkillFile(skill="alpha", path="r.md", content="long file")),
+    ]
+    assert render_turn(turn) == "[SKILL LOADED: alpha]\n\n[SKILL FILE LOADED: alpha/r.md]"

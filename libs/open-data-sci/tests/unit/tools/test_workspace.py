@@ -22,9 +22,9 @@ def _get_tool(workspace_path: Path | None):
 
 
 class TestGetWorkspaceToolsStructure:
-    def test_returns_one_tool(self) -> None:
+    def test_returns_only_list_workspace_files(self) -> None:
         tools = create_workspace_tools(None)
-        assert len(tools) == 1
+        assert [t.name for t in tools] == ["list_workspace_files"]
 
     def test_tool_name_is_list_workspace_files(self) -> None:
         tools = create_workspace_tools(None)

@@ -4,8 +4,8 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessageChunk
 from langchain_core.outputs import ChatGenerationChunk
 
-from opendatasci.configs import OpenDataSciConfig
-from opendatasci.models.anthropic import supports_adaptive_thinking
+from opendatasci.entities.providers import SECONDARY_MAX_TOKENS
+from opendatasci.models.anthropic import ADAPTIVE_THINKING_NO_DISPLAY, THINKING_BINDING_BETA
 
 _BedrockBase: type[BaseChatModel] | None
 try:
@@ -49,26 +49,34 @@ else:
     _CustomBedrockConverse = None  # type: ignore[assignment,misc]
 
 
-def create_bedrock_model(config: OpenDataSciConfig) -> BaseChatModel:
+def create_bedrock_model(
+    model: str,
+    *,
+    aws_region: str | None,
+    secondary: bool = False,
+) -> BaseChatModel:
     """Instantiate a Bedrock Converse model with adaptive thinking and streaming enabled."""
     if _CustomBedrockConverse is None:
-        raise ValueError("langchain-aws is not installed.")
+        raise ModuleNotFoundError("langchain-aws is not installed", name="langchain_aws")
+    if not aws_region:
+        raise ValueError(
+            "AWS Bedrock needs a region, which decides where your data is processed: set "
+            "aws_region (OPENDATASCI_AWS_REGION), e.g. us-east-1 or eu-west-1"
+        )
     return _CustomBedrockConverse(
-        model=config.model,
-        region_name=config.aws_region,
-        # No explicit temperature: adaptive thinking doesn't require it, and
-        # Opus 4.7+/Sonnet 5 reject sampling parameters with a 400.
-        max_tokens=16000,
+        model=model,
+        region_name=aws_region,
+        max_tokens=SECONDARY_MAX_TOKENS if secondary else 16000,
         additional_model_request_fields={
-            "thinking": {"type": "adaptive"},
+            "thinking": ADAPTIVE_THINKING_NO_DISPLAY,
             "output_config": {"effort": "medium"},
+            "anthropic_beta": [THINKING_BINDING_BETA],
         },
         # langchain-aws's set_disable_streaming validator only recognises
-        # "claude-3" model IDs as streaming-capable.  Claude 4 models
-        # (claude-sonnet-5, etc.) match none of the patterns and default to
-        # disable_streaming=True, causing every response to arrive as a single
-        # non-streamed chunk.  Claude 4 supports Bedrock ConverseStream with
-        # tools, so we override the auto-detection explicitly.
+        # "claude-3" model IDs as streaming-capable, so current Claude IDs
+        # default to disable_streaming=True and every response would arrive as
+        # a single non-streamed chunk.  They support ConverseStream with tools,
+        # so override the auto-detection explicitly.
         disable_streaming=False,
     )
 
@@ -76,25 +84,6 @@ def create_bedrock_model(config: OpenDataSciConfig) -> BaseChatModel:
 def is_bedrock_model(llm: Any) -> bool:
     """Return True if *llm* is a Bedrock Converse chat model instance."""
     return _BedrockBase is not None and isinstance(llm, _BedrockBase)
-
-
-def create_bedrock_secondary_model(config: OpenDataSciConfig) -> BaseChatModel:
-    """Instantiate a cheap Bedrock model for auxiliary tasks (thinking disabled)."""
-    if _BedrockBase is None:
-        raise ValueError("langchain-aws is not installed.")
-    if supports_adaptive_thinking(config.secondary_model):
-        # Explicit temperature is rejected on Opus 4.7+ and Sonnet 5.
-        return _BedrockBase(
-            model=config.secondary_model,
-            region_name=config.aws_region,
-            max_tokens=1000,
-        )
-    return _BedrockBase(
-        model=config.secondary_model,
-        region_name=config.aws_region,
-        temperature=0,
-        max_tokens=1000,
-    )
 
 
 def cached_system_prompt(prompt: str) -> list[dict[str, Any]]:

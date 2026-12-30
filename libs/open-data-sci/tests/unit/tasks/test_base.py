@@ -1,11 +1,14 @@
-"""Unit tests for opendatasci.tasks.base.BackgroundTaskUpdate.to_message."""
+"""Unit tests for opendatasci.tasks.base."""
 
 from uuid import uuid4
 
 from opendatasci.tasks.base import (
+    MAX_ACTIVITY_ENTRY_LEN,
+    BackgroundTaskRecord,
     BackgroundTaskStatus,
     BackgroundTaskUpdate,
     BackgroundTaskUpdateKind,
+    truncate_activity,
 )
 
 
@@ -87,3 +90,27 @@ class TestToMessage:
         text = update.to_message().content[0]["text"]
 
         assert "cancelled" in text
+
+
+class TestToMarkdown:
+    def test_renders_summary_id_status_and_result(self) -> None:
+        task_id = uuid4()
+        record = BackgroundTaskRecord(
+            task_id=task_id,
+            summary="Train model",
+            status=BackgroundTaskStatus.COMPLETED,
+            result="accuracy 0.9",
+        )
+
+        assert record.to_markdown() == (
+            f"# Train model\n\ntask_id: {task_id}\nstatus: completed\n\n## Result\n\naccuracy 0.9\n"
+        )
+
+
+class TestTruncateActivity:
+    def test_short_entry_unchanged(self) -> None:
+        assert truncate_activity("ok") == "ok"
+
+    def test_long_entry_cut_and_marked(self) -> None:
+        entry = truncate_activity("x" * (MAX_ACTIVITY_ENTRY_LEN + 1))
+        assert entry == "x" * MAX_ACTIVITY_ENTRY_LEN + "... (truncated)"

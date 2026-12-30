@@ -1,33 +1,14 @@
 """Unit tests for opendatasci._tui.app."""
 
-import importlib.metadata
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from opendatasci._tui.adapter import SubmitAction
-from opendatasci._tui.app import OpenDataSciApp, _get_version, main
+from opendatasci._tui.app import OpenDataSciApp, main
+from opendatasci._tui.chat.widgets import SmartInput
 from opendatasci.configs import OpenDataSciConfig
-
-# ---------------------------------------------------------------------------
-# _get_version
-# ---------------------------------------------------------------------------
-
-
-class TestGetVersion:
-    def test_returns_installed_version(self) -> None:
-        with patch.object(importlib.metadata, "version", return_value="1.2.3"):
-            assert _get_version() == "1.2.3"
-
-    def test_falls_back_to_hardcoded_when_package_missing(self) -> None:
-        with patch.object(
-            importlib.metadata,
-            "version",
-            side_effect=importlib.metadata.PackageNotFoundError,
-        ):
-            assert _get_version() == "0.2.0"
-
 
 # ---------------------------------------------------------------------------
 # main() — argument parsing
@@ -37,7 +18,12 @@ class TestGetVersion:
 class TestMainArgparse:
     """Verify that main() correctly parses TUI arguments and passes them to OpenDataSciApp."""
 
-    def _run_main(self, argv: list[str]) -> MagicMock:
+    def _run_main(
+        self,
+        argv: list[str],
+        settings: dict[str, object] | None = None,
+        secrets: dict[str, object] | None = None,
+    ) -> MagicMock:
         """Run main() with the given argv and return the OpenDataSciApp class mock."""
         app_instance = MagicMock()
         app_instance.run = MagicMock()
@@ -47,8 +33,8 @@ class TestMainArgparse:
             patch("sys.argv", ["opendatasci"] + argv),
             patch("opendatasci._tui.app.OpenDataSciApp", app_cls),
             patch("dotenv.load_dotenv"),
-            patch("opendatasci._tui.app.load_secrets", return_value={}),
-            patch("opendatasci._tui.app.load_settings", return_value={}),
+            patch("opendatasci._tui.app.load_secrets", return_value=secrets or {}),
+            patch("opendatasci._tui.app.load_settings", return_value=settings or {}),
         ):
             main()
 
@@ -62,11 +48,25 @@ class TestMainArgparse:
         app_cls = self._run_main(["data.csv"])
         assert app_cls.call_args[1]["workspace_path"] == "data.csv"
 
+    @pytest.mark.parametrize(
+        ("settings", "secrets", "first"),
+        [
+            ({}, {}, True),
+            ({"theme": "dark"}, {}, False),
+            ({}, {"openai_api_key": "sk"}, True),
+        ],
+    )
+    def test_it_is_the_first_launch_until_settings_are_saved(
+        self, settings: dict[str, object], secrets: dict[str, object], first: bool
+    ) -> None:
+        app_cls = self._run_main(["data.csv"], settings, secrets)
+        assert app_cls.call_args[1]["first_launch"] is first
+
     def test_default_provider_is_anthropic(self) -> None:
         assert self._agent_config(["data.csv"]).provider == "anthropic"
 
-    def test_default_model_anthropic_is_claude_sonnet(self) -> None:
-        assert self._agent_config(["data.csv"]).model == "claude-sonnet-5"
+    def test_default_model_anthropic_is_claude_opus(self) -> None:
+        assert self._agent_config(["data.csv"]).model == "claude-opus-5-6"
 
     def test_region_flag_is_removed(self) -> None:
         """--region is no longer a valid flag; aws_region defaults via OpenDataSciConfig."""
@@ -89,7 +89,7 @@ class TestMainArgparse:
 
     def test_missing_selection_excludes_fields_set_by_config_yaml(self, tmp_path: Path) -> None:
         yaml_file = tmp_path / "cfg.yaml"
-        yaml_file.write_text("provider: openai\nmodel: gpt-4o\n")
+        yaml_file.write_text("provider: openai\nmodel: gpt-6.2-sol\n")
         app_cls = self._run_main(["data.csv", "--config", str(yaml_file)])
         missing = app_cls.call_args[1]["missing_selection"]
         assert "provider" not in missing
@@ -111,7 +111,7 @@ class TestMainArgparse:
                 patch("opendatasci._tui.app.load_secrets", return_value={}),
                 patch(
                     "opendatasci._tui.app.load_settings",
-                    return_value={"theme": "light", "provider": "openai", "model": "gpt-4o"},
+                    return_value={"theme": "light", "provider": "openai", "model": "gpt-6.2-sol"},
                 ),
             ):
                 main()
@@ -141,13 +141,98 @@ class TestMainArgparse:
     def test_config_flag_loads_yaml(self, tmp_path: Path) -> None:
         yaml_file = tmp_path / "cfg.yaml"
         yaml_file.write_text(
-            "provider: openai\nmodel: gpt-4o\nsecondary_provider: anthropic\nsecondary_model: claude-haiku-4-5\n"
+            "provider: openai\nmodel: gpt-6.2-sol\nsecondary_provider: anthropic\nsecondary_model: claude-haiku-5-5\n"
         )
         cfg = self._agent_config(["data.csv", "--config", str(yaml_file)])
         assert cfg.provider == "openai"
-        assert cfg.model == "gpt-4o"
+        assert cfg.model == "gpt-6.2-sol"
         assert cfg.secondary_provider == "anthropic"
-        assert cfg.secondary_model == "claude-haiku-4-5"
+        assert cfg.secondary_model == "claude-haiku-5-5"
+
+    def test_config_file_wins_over_saved_settings(self, tmp_path: Path) -> None:
+        yaml_file = tmp_path / "cfg.yaml"
+        yaml_file.write_text("name: FromFile\ndisabled_tools: []\n")
+        app_cls = self._run_main(
+            ["data.csv", "--config", str(yaml_file)],
+            settings={
+                "name": "Saved",
+                "disabled_tools": ["web_search"],
+                "model": "claude-opus-5-5",
+            },
+        )
+        cfg = app_cls.call_args[1]["datasci_config"]
+        assert cfg.name == "FromFile"
+        assert cfg.disabled_tools == []
+        assert cfg.model == "claude-opus-5-5"  # not in the file: the saved setting applies
+
+    def test_saved_desktop_settings_fill_in_the_section(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("OPENDATASCI_DESKTOP_NOTEBOOK_CELL_TIMEOUT", "9")
+        yaml_file = tmp_path / "cfg.yaml"
+        yaml_file.write_text("desktop:\n  code_exec_timeout: 5\n")
+        saved = {
+            "desktop_code_exec_timeout": "60",
+            "desktop_notebook_cell_timeout": "60",
+            "deep_learning": True,
+            "database_connections": {"sales": "postgresql://h/db"},
+        }
+        app_cls = self._run_main(["data.csv", "--config", str(yaml_file)], settings=saved)
+        desktop = app_cls.call_args[1]["datasci_config"].desktop
+        assert desktop.code_exec_timeout == 5  # the file wins
+        assert desktop.notebook_cell_timeout == 9  # so does the environment
+        assert desktop.deep_learning is True
+        assert list(desktop.database_connections) == ["sales"]
+
+    def test_a_setting_that_moved_stops_with_where_it_went(self, tmp_path: Path) -> None:
+        yaml_file = tmp_path / "cfg.yaml"
+        yaml_file.write_text("deep_learning: true\n")
+        with pytest.raises(SystemExit, match="deep_learning is desktop.deep_learning"):
+            self._run_main(["data.csv", "--config", str(yaml_file)])
+
+    def test_a_missing_config_file_stops_with_one_line(self, tmp_path: Path) -> None:
+        missing = tmp_path / "nope.yaml"
+        with pytest.raises(SystemExit) as stop:
+            self._run_main(["data.csv", "--config", str(missing)])
+        assert stop.value.code == (
+            f"Can't read the config file {missing}: No such file or directory"
+        )
+
+    @pytest.mark.parametrize("content", ["a: [", "- a\n", "provider: nope\n"])
+    def test_a_config_file_with_mistakes_stops_with_one_line(
+        self, tmp_path: Path, content: str
+    ) -> None:
+        yaml_file = tmp_path / "cfg.yaml"
+        yaml_file.write_text(content)
+        with pytest.raises(SystemExit, match="Invalid config file") as stop:
+            self._run_main(["data.csv", "--config", str(yaml_file)])
+        assert "\n" not in str(stop.value.code)
+
+    def test_an_unknown_name_in_dotenv_is_named_in_full(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (tmp_path / ".env").write_text("OPENDATASCI_FOO=1\n")
+        monkeypatch.chdir(tmp_path)
+        with patch("opendatasci._tui.app.load_dotenv"), pytest.raises(SystemExit) as stop:
+            self._run_main(["data.csv"])
+        assert stop.value.code == (
+            "Invalid configuration: OPENDATASCI_FOO in .env is not a setting"
+        )
+
+    def test_tool_calls_are_hidden_by_default(self) -> None:
+        assert self._run_main(["data.csv"]).call_args[1]["show_tool_calls"] is False
+
+    def test_show_tool_calls_comes_from_saved_settings(self) -> None:
+        app_cls = self._run_main(["data.csv"], settings={"show_tool_calls": True})
+        assert app_cls.call_args[1]["show_tool_calls"] is True
+
+    def test_app_builds_the_desktop_python_env(self) -> None:
+        create_python_env = self._run_main(["data.csv"]).call_args[1]["create_python_env"]
+        with patch("opendatasci._tui.app.create_desktop_python_env") as create:
+            create_python_env(True)
+        create.assert_called_once_with(
+            deep_learning=True, operating_system=OpenDataSciConfig().operating_system
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -207,63 +292,48 @@ class TestOnSubmitHistory:
 # ---------------------------------------------------------------------------
 
 
-class TestOnInputKeyHistory:
-    def _app(self) -> tuple[OpenDataSciApp, MagicMock]:
-        return _make_app()
+class TestOnInputVerticalMove:
+    def _app(
+        self, *, completing: bool = False, moves_row: bool = False, navigates: bool = True
+    ) -> tuple[OpenDataSciApp, MagicMock]:
+        app, mock_input = _make_app()
+        app._controller.has_completion_matches = completing
+        mock_input.move_cursor_row.return_value = moves_row
+        mock_input.navigate_history.return_value = navigates
+        return app, mock_input
 
-    def test_up_navigates_history_when_no_completions(self) -> None:
+    @pytest.mark.parametrize("direction", [-1, 1])
+    def test_navigates_history_at_the_edge_of_the_text(self, direction: int) -> None:
         app, mock_input = self._app()
-        app._controller.has_completion_matches = False
-        mock_input.navigate_history.return_value = True
-        event = MagicMock()
-        event.key = "up"
 
-        with patch.object(type(app), "focused", new_callable=PropertyMock, return_value=mock_input):
-            app.on_input_key(event)
+        app.on_input_vertical_move(SmartInput.VerticalMove(direction))
 
-        mock_input.navigate_history.assert_called_once_with(-1)
-        event.stop.assert_called_once()
-        event.prevent_default.assert_called_once()
+        mock_input.navigate_history.assert_called_once_with(direction)
         app._controller.suppress_next_input_change.assert_called_once()
         app._controller.cancel_input_change_suppression.assert_not_called()
 
-    def test_down_navigates_history_when_no_completions(self) -> None:
-        app, mock_input = self._app()
-        app._controller.has_completion_matches = False
-        mock_input.navigate_history.return_value = True
-        event = MagicMock()
-        event.key = "down"
+    def test_moving_within_the_text_leaves_history_alone(self) -> None:
+        app, mock_input = self._app(moves_row=True)
 
-        with patch.object(type(app), "focused", new_callable=PropertyMock, return_value=mock_input):
-            app.on_input_key(event)
-
-        mock_input.navigate_history.assert_called_once_with(1)
-        event.stop.assert_called_once()
-
-    def test_completion_takes_precedence_over_history(self) -> None:
-        app, mock_input = self._app()
-        app._controller.has_completion_matches = True
-        app._controller.cycle_completion.return_value = True
-        event = MagicMock()
-        event.key = "up"
-
-        with patch.object(type(app), "focused", new_callable=PropertyMock, return_value=mock_input):
-            app.on_input_key(event)
+        app.on_input_vertical_move(SmartInput.VerticalMove(-1))
 
         mock_input.navigate_history.assert_not_called()
+        app._controller.suppress_next_input_change.assert_not_called()
+
+    def test_completion_takes_precedence(self) -> None:
+        app, mock_input = self._app(completing=True)
+
+        app.on_input_vertical_move(SmartInput.VerticalMove(-1))
+
         app._controller.cycle_completion.assert_called_once()
+        mock_input.move_cursor_row.assert_not_called()
+        mock_input.navigate_history.assert_not_called()
 
-    def test_event_not_consumed_and_completing_reset_when_navigation_fails(self) -> None:
-        app, mock_input = self._app()
-        app._controller.has_completion_matches = False
-        mock_input.navigate_history.return_value = False
-        event = MagicMock()
-        event.key = "up"
+    def test_completing_is_reset_when_navigation_fails(self) -> None:
+        app, _ = self._app(navigates=False)
 
-        with patch.object(type(app), "focused", new_callable=PropertyMock, return_value=mock_input):
-            app.on_input_key(event)
+        app.on_input_vertical_move(SmartInput.VerticalMove(-1))
 
-        event.stop.assert_not_called()
         app._controller.suppress_next_input_change.assert_called_once()
         app._controller.cancel_input_change_suppression.assert_called_once()
 
@@ -280,6 +350,7 @@ class TestCtrlCDuringTurn:
         app, _ = _make_app()
         app._controller.agent_running = agent_running
         app._controller.stop_agent = AsyncMock()
+        app._send_queued = MagicMock()
         app._quit_requested = False
         app._quit_timer = None
         app.exit = MagicMock()
@@ -293,6 +364,7 @@ class TestCtrlCDuringTurn:
         await app.action_request_quit()
 
         app._controller.stop_agent.assert_awaited_once()
+        app._send_queued.assert_called_once()
         assert app._quit_requested is False
         app.exit.assert_not_called()
 
@@ -333,6 +405,8 @@ class TestEscDuringTurn:
         controller.has_paste_attachment = has_paste
         controller.awaiting_choice = awaiting_choice
         controller.stop_agent = AsyncMock()
+        app._send_queued = MagicMock()
+        app._send_queued = MagicMock()
         app._run_agent = MagicMock()
         app._resume_with_input = MagicMock()
         return app

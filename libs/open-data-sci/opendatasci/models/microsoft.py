@@ -1,62 +1,69 @@
+from typing import Callable
+
 from langchain_core.language_models import BaseChatModel
+from pydantic import SecretStr
 
-from opendatasci.configs import OpenDataSciConfig
+from opendatasci.entities.providers import SECONDARY_MAX_TOKENS
 
-# Stable routing hint for Azure OpenAI's prompt cache.  Automatic prefix
-# caching is available on gpt-4o and newer deployments; this key keeps
-# repeated requests from the same session routed consistently.
+# Stable routing hint for Azure OpenAI's prompt cache.  Prefix caching is
+# automatic; this key keeps repeated requests from the same session routed
+# consistently.
 _PROMPT_CACHE_KEY = "open-data-sci-system-v1"
 
+# Entra ID token scope for the Azure OpenAI v1 API.
+_ENTRA_TOKEN_SCOPE = "https://ai.azure.com/.default"
 
-def _resolve_azure_endpoint(config: OpenDataSciConfig) -> str:
-    if not config.azure_endpoint:
+
+def _resolve_v1_base_url(azure_endpoint: str | None) -> str:
+    """Return the Azure OpenAI v1 GA API base URL for the configured resource.
+
+    The v1 API (``{endpoint}/openai/v1/``) is the one Microsoft recommends and
+    takes no dated ``api-version``; it is called with the standard OpenAI
+    client rather than ``AzureOpenAI``.  Accepts an endpoint given either as
+    the bare resource URL or with the ``/openai/v1`` suffix already present.
+    """
+    if not azure_endpoint:
         raise ValueError(
             "Azure OpenAI endpoint is not configured. "
             "Set the AZURE_OPENAI_ENDPOINT environment variable or pass "
             "azure_endpoint in OpenDataSciConfig."
         )
-    return config.azure_endpoint
+    endpoint = azure_endpoint.rstrip("/")
+    if not endpoint.endswith("/openai/v1"):
+        endpoint += "/openai/v1"
+    return endpoint + "/"
 
 
-def create_azure_model(config: OpenDataSciConfig) -> BaseChatModel:
-    """Instantiate an ``AzureChatOpenAI`` model with a stable prompt cache key."""
-    try:
-        from langchain_openai import AzureChatOpenAI
-    except ImportError as exc:
-        raise ValueError("langchain-openai is not installed.") from exc
-    return AzureChatOpenAI(
-        azure_deployment=config.model,
-        azure_endpoint=_resolve_azure_endpoint(config),
-        api_key=config.azure_api_key,
-        api_version=config.azure_api_version,
-        temperature=config.primary_temperature,
-        model_kwargs={"prompt_cache_key": _PROMPT_CACHE_KEY},
-    )
+def _resolve_credential(azure_api_key: SecretStr | None) -> SecretStr | Callable[[], str]:
+    """Return the API key, or an Entra ID token provider when no key is set.
 
-
-def create_azure_secondary_model(config: OpenDataSciConfig) -> BaseChatModel:
-    """Instantiate a cheap ``AzureChatOpenAI`` model for auxiliary tasks."""
-    try:
-        from langchain_openai import AzureChatOpenAI
-    except ImportError as exc:
-        raise ValueError("langchain-openai is not installed.") from exc
-    return AzureChatOpenAI(
-        azure_deployment=config.secondary_model,
-        azure_endpoint=_resolve_azure_endpoint(config),
-        api_key=config.azure_api_key,
-        api_version=config.azure_api_version,
-        temperature=0,
-        max_tokens=1000,
-        model_kwargs={"prompt_cache_key": _PROMPT_CACHE_KEY},
-    )
-
-
-def cached_system_prompt(prompt: str) -> str:
-    """Return the system prompt unchanged.
-
-    Azure OpenAI performs automatic prompt caching for prefixes >= 1024
-    tokens on supported deployments. No client-side cache markers are
-    required; a stable ``prompt_cache_key`` is passed at model construction
-    to maximise routing consistency and cache hit rates.
+    Never left as ``None``: ``ChatOpenAI`` would then fall back to
+    ``OPENAI_API_KEY`` and send the OpenAI key to the Azure endpoint.
     """
-    return prompt
+    if azure_api_key:
+        return azure_api_key
+    from azure.identity import DefaultAzureCredential, get_bearer_token_provider
+
+    token_provider: Callable[[], str] = get_bearer_token_provider(
+        DefaultAzureCredential(), _ENTRA_TOKEN_SCOPE
+    )
+    return token_provider
+
+
+def create_azure_model(
+    model: str,
+    *,
+    azure_api_key: SecretStr | None,
+    azure_endpoint: str | None,
+    secondary: bool = False,
+) -> BaseChatModel:
+    """Instantiate an Azure OpenAI model (v1 API) with a stable prompt cache key."""
+    from langchain_openai import ChatOpenAI
+
+    return ChatOpenAI(
+        model=model,
+        base_url=_resolve_v1_base_url(azure_endpoint),
+        api_key=_resolve_credential(azure_api_key),
+        max_tokens=SECONDARY_MAX_TOKENS if secondary else None,
+        model_kwargs={"prompt_cache_key": _PROMPT_CACHE_KEY},
+    )

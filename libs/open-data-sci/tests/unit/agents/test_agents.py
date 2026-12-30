@@ -5,7 +5,7 @@ import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import AsyncIterator
+from typing import Any, AsyncIterator
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -14,20 +14,40 @@ from langchain_core.tools import BaseTool, StructuredTool
 from langgraph.checkpoint.memory import MemorySaver
 from pydantic import BaseModel, ConfigDict
 
+from opendatasci._utils.fs_utils import session_temp_dir
 from opendatasci._utils.message_utils import to_text_content_blocks
 from opendatasci.agents.agents import Agent, Invocation
 from opendatasci.agents.chat_history import ChatHistoryBuilder
 from opendatasci.agents.states import AgentState
-from opendatasci.agents.workers import SUBAGENT_TAG, WorkerAgent
+from opendatasci.agents.workers import WorkerAgent
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.context.base import BaseContextStore
-from opendatasci.context.local import LocalContextStore
+from opendatasci.context.desktop import DesktopContextStore
+from opendatasci.entities.mcp import MCPServerSpec
+from opendatasci.entities.modes import AgentMode
+from opendatasci.entities.providers import Provider
+from opendatasci.entities.subagents import SUBAGENT_TAG
+from opendatasci.inboxes import MemoryInbox
+from opendatasci.integrations.base import BaseMCPServerStore
 from opendatasci.memory.chat_memory import ChatTurnSummary
-from opendatasci.memory.messages import AgentMessage, MessageOrigin, TaskMessage, UserMessage
-from opendatasci.sandbox.base import BaseSandboxFactory
-from opendatasci.session import BaseSessionManager
+from opendatasci.memory.messages import (
+    AgentMessage,
+    AgentToAgentMessage,
+    MessageOrigin,
+    SkillMessage,
+    TaskMessage,
+    UserMessage,
+)
+from opendatasci.memory.plans import Plan
+from opendatasci.sandbox.base import BaseStatelessSandboxFactory
 from opendatasci.skills import BaseSkillStore
 from opendatasci.skills.base import Skill
+from opendatasci.tasks.desktop import DesktopBackgroundTaskDetailsStore
+from opendatasci.tasks.manager import BackgroundTaskManager
+from opendatasci.tools.factory import mode_tools
+from opendatasci.tools.mcp import MCPTool
+from opendatasci.tools.modes import ExitComputerUseModeTool
+from tests.unit.notebooks.test_desktop import FakeKernels
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -36,9 +56,8 @@ from opendatasci.skills.base import Skill
 
 def _make_mock_sandbox() -> MagicMock:
     sb = MagicMock()
-    sb.get_history = MagicMock(return_value=[])
-    sb.execute = AsyncMock()
-    sb.execute_cli = AsyncMock()
+    sb.execute_python = AsyncMock()
+    sb.execute_command = AsyncMock()
     return sb
 
 
@@ -47,7 +66,7 @@ def _make_mock_factory(sandbox: MagicMock | None = None) -> tuple[MagicMock, Mag
     if sandbox is None:
         sandbox = _make_mock_sandbox()
 
-    factory = MagicMock(spec=BaseSandboxFactory)
+    factory = MagicMock(spec=BaseStatelessSandboxFactory)
 
     @asynccontextmanager
     async def _create(*_args: object, **_kwargs: object) -> AsyncIterator[MagicMock]:
@@ -65,25 +84,6 @@ def _make_mock_llm() -> MagicMock:
     return llm
 
 
-class _InMemorySessionManager(BaseSessionManager):
-    """Session manager that keeps threads in memory instead of on disk."""
-
-    def __init__(self) -> None:
-        self._threads: list[uuid.UUID] = []
-
-    def get_or_create_thread(self) -> uuid.UUID:
-        return self._threads[-1] if self._threads else self.create_thread()
-
-    def create_thread(self) -> uuid.UUID:
-        self._threads.append(uuid.uuid4())
-        return self._threads[-1]
-
-    def get_current_thread(self) -> uuid.UUID:
-        if not self._threads:
-            raise LookupError("no threads yet")
-        return self._threads[-1]
-
-
 def _seed_messages(agent: Agent, messages: list) -> None:
     """Seed messages into the agent's graph state via the real checkpointer."""
     agent.graph.update_state(agent._graph_config, {"messages": messages})
@@ -92,6 +92,11 @@ def _seed_messages(agent: Agent, messages: list) -> None:
 def _get_messages(agent: Agent) -> list:
     """Read the current messages from the agent's graph state."""
     return agent.graph.get_state(agent._graph_config).values.get("messages", [])
+
+
+def _tools_in(agent: Agent, mode: AgentMode) -> list[str]:
+    """The names of the tools the model sees in *mode*."""
+    return [tool.name for tool in mode_tools(agent._tools, mode)]
 
 
 def _get_state_value(agent: Agent, key: str, default: object = None) -> object:
@@ -117,16 +122,18 @@ async def _make_agent_ctx(
 
     with (
         patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x),
-        patch("opendatasci.agents.agents.create_execution_mode_tools", return_value=[]),
+        patch("opendatasci.agents.agents.create_agent_tools", return_value=[]),
         patch("opendatasci.agents.agents.create_model", return_value=mock_llm),
         patch("opendatasci.agents.agents.create_secondary_model", return_value=mock_llm),
     ):
         agent = Agent(
             workspace=workspace,
             sandbox_factory=factory,
-            context_store=context_store or LocalContextStore(Path("/tmp/fake_workspace")),
+            context_store=context_store or DesktopContextStore(Path("/tmp/fake_workspace")),
             skill_store=skill_store or MagicMock(spec=BaseSkillStore),
-            session_manager=_InMemorySessionManager(),
+            background_task_manager=BackgroundTaskManager(DesktopBackgroundTaskDetailsStore()),
+            session_id="test-session",
+            tenant_id="test-tenant",
             config=OpenDataSciConfig(),
             checkpointer=MemorySaver(),
         )
@@ -137,15 +144,19 @@ async def _make_agent_ctx(
 @asynccontextmanager
 async def _agent_with_overrides_ctx(**kwargs: object) -> AsyncIterator[Agent]:
     """Build an agent passing arbitrary keyword overrides to the constructor."""
-    workspace = MagicMock()
-    workspace.get_reference.return_value = "/tmp/fake_workspace"
+    workspace = kwargs.pop("workspace", None)
+    if workspace is None:
+        workspace = MagicMock()
+        workspace.get_reference.return_value = "/tmp/fake_workspace"
 
     factory, _sandbox = _make_mock_factory()
     mock_llm = _make_mock_llm()
+    builtin_tools = kwargs.pop("builtin_tools", [])
+    create_tools = kwargs.pop("create_tools", MagicMock(return_value=builtin_tools))
 
     with (
         patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x),
-        patch("opendatasci.agents.agents.create_execution_mode_tools", return_value=[]),
+        patch("opendatasci.agents.agents.create_agent_tools", new=create_tools),
         patch("opendatasci.agents.agents.create_model", return_value=mock_llm),
         patch("opendatasci.agents.agents.create_secondary_model", return_value=mock_llm),
     ):
@@ -153,16 +164,78 @@ async def _agent_with_overrides_ctx(**kwargs: object) -> AsyncIterator[Agent]:
             workspace=workspace,
             sandbox_factory=kwargs.pop("sandbox_factory", factory),
             context_store=kwargs.pop(
-                "context_store", LocalContextStore(Path("/tmp/fake_workspace"))
+                "context_store", DesktopContextStore(Path("/tmp/fake_workspace"))
             ),
             skill_store=kwargs.pop("skill_store", MagicMock(spec=BaseSkillStore)),
-            session_manager=kwargs.pop("session_manager", _InMemorySessionManager()),  # type: ignore[arg-type]
-            config=OpenDataSciConfig(),
-            checkpointer=MemorySaver(),
+            background_task_manager=kwargs.pop(  # type: ignore[arg-type]
+                "background_task_manager",
+                BackgroundTaskManager(DesktopBackgroundTaskDetailsStore()),
+            ),
+            session_id=kwargs.pop("session_id", "test-session"),  # type: ignore[arg-type]
+            tenant_id=kwargs.pop("tenant_id", "test-tenant"),  # type: ignore[arg-type]
+            config=kwargs.pop("config", OpenDataSciConfig()),  # type: ignore[arg-type]
+            checkpointer=kwargs.pop("checkpointer", MemorySaver()),  # type: ignore[arg-type]
             **kwargs,
         )
         async with agent:
             yield agent
+
+
+class _AsyncOnlySaver(MemorySaver):
+    """A checkpointer that, like a remote one (DynamoDB), must only be used
+    asynchronously: a synchronous call would block the event loop."""
+
+    def get_tuple(self, config: Any) -> Any:
+        raise AssertionError("checkpoint read synchronously")
+
+    def list(self, *args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("checkpoints listed synchronously")
+
+    def put(self, *args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("checkpoint written synchronously")
+
+    def put_writes(self, *args: Any, **kwargs: Any) -> None:
+        raise AssertionError("checkpoint written synchronously")
+
+    async def aget_tuple(self, config: Any) -> Any:
+        return MemorySaver.get_tuple(self, config)
+
+    async def alist(self, *args: Any, **kwargs: Any) -> Any:
+        for item in MemorySaver.list(self, *args, **kwargs):
+            yield item
+
+    async def aput(self, *args: Any, **kwargs: Any) -> Any:
+        return MemorySaver.put(self, *args, **kwargs)
+
+    async def aput_writes(self, *args: Any, **kwargs: Any) -> None:
+        MemorySaver.put_writes(self, *args, **kwargs)
+
+
+class TestAsyncCheckpointing:
+    """The agent only reaches its checkpointer asynchronously."""
+
+    async def test_a_turn_its_state_and_its_maintenance(self) -> None:
+        async with _agent_with_overrides_ctx(checkpointer=_AsyncOnlySaver()) as agent:
+            agent._llms_by_mode[AgentMode.EXECUTION].ainvoke = AsyncMock(
+                return_value=AIMessage(content="answer")
+            )
+            events = [event async for event in agent.astream(Invocation.from_text("hello"))]
+            assert any(type(event).__name__ == "ResponseEvent" for event in events)
+
+            assert await agent.is_user_input_required() is False
+            assert await agent.is_approval_required() is False
+            with pytest.raises(RuntimeError, match="no interrupt"):
+                async for _ in agent.resume_with_input("x"):
+                    pass
+
+            agent._llm.ainvoke = AsyncMock(return_value=AIMessage(content="compact summary"))
+            assert await agent.compact_chat_history() == "compact summary"
+
+            agent._llms_by_mode[AgentMode.EXECUTION].ainvoke = AsyncMock(
+                return_value=AIMessage(content="again")
+            )
+            [event async for event in agent.astream(Invocation.from_text("hello again"))]
+            await agent.rewind_turn()
 
 
 # ---------------------------------------------------------------------------
@@ -179,19 +252,140 @@ class TestAgentInit:
         async with _make_agent_ctx() as agent:
             assert _get_messages(agent) == []
 
+    async def test_disabled_tools_are_left_out(self) -> None:
+        builtin = [
+            StructuredTool.from_function(lambda: "", name=n, description=n)
+            for n in ("execute", "grep")
+        ]
+        config = OpenDataSciConfig(disabled_tools=["grep"])
+        async with _agent_with_overrides_ctx(builtin_tools=builtin, config=config) as agent:
+            assert [t.name for t in agent._tools] == ["execute"]
+            assert agent.builtin_tools == {"execute": "execute", "grep": "grep"}
+
+    async def test_notebook_tools_only_in_notebook_mode(self, tmp_path: Path) -> None:
+        builtin = [
+            StructuredTool.from_function(lambda: "", name=n, description=n)
+            for n in ("execute", "execute_notebook_cell", "exit_notebook_mode", "read_file")
+        ]
+        async with _agent_with_overrides_ctx(builtin_tools=builtin) as agent:
+            assert _tools_in(agent, AgentMode.EXECUTION) == ["execute", "read_file"]
+            assert _tools_in(agent, AgentMode.NOTEBOOK) == [
+                "execute_notebook_cell",
+                "exit_notebook_mode",
+                "read_file",
+            ]
+
+    async def test_notebook_kernels_close_with_the_agent(self, tmp_path: Path) -> None:
+        manager = FakeKernels(tmp_path)
+        await manager.run_cell("a", await manager.edit_cell("a", "1"))
+        async with _agent_with_overrides_ctx(notebook_manager=manager):
+            pass
+        assert manager.kernels["a.ipynb"].closed
+
+    async def test_agent_id_is_short_and_set_on_creation(self) -> None:
+        async with _agent_with_overrides_ctx() as agent:
+            assert len(agent.agent_id) == 8
+        async with _agent_with_overrides_ctx(agent_id="a1b2c3d4") as agent:
+            assert agent.agent_id == "a1b2c3d4"
+
+    async def test_messaging_uses_the_agents_id(self, tmp_path: Path) -> None:
+        from opendatasci.communication import AgentType
+        from opendatasci.communication.desktop import DesktopCrossSessionCommunicationManager
+
+        workspace = DesktopCrossSessionCommunicationManager(tmp_path)
+        async with (
+            _agent_with_overrides_ctx(agent_id="main", cross_session_manager=workspace) as agent,
+            workspace.for_agent("other") as other,
+        ):
+            assert agent.cross_session_manager.agent_id == "main"  # type: ignore[union-attr]
+            (info,) = await other.list_agents()
+            assert (info.agent_id, info.agent_type) == ("main", AgentType.AGENT)
+
+    async def test_sandbox_is_created_for_the_workspace_reference(self) -> None:
+        # Passed as is, so an s3:// URI reaches a cloud sandbox intact.
+        received: list[object] = []
+        factory = MagicMock(spec=BaseStatelessSandboxFactory)
+
+        @asynccontextmanager
+        async def _create(
+            workspace: str | None = None, *, session_temp_dir: Path | None = None
+        ) -> AsyncIterator[MagicMock]:
+            received.extend([workspace, session_temp_dir])
+            yield _make_mock_sandbox()
+
+        factory.create = _create
+        async with _agent_with_overrides_ctx(sandbox_factory=factory) as agent:
+            own = session_temp_dir(agent._session_id)
+            assert received == ["/tmp/fake_workspace", own]
+
+    async def test_no_session_temp_dir_for_a_workspace_elsewhere(self, tmp_path: Path) -> None:
+        # A cloud workspace: nothing of the session is kept on this machine.
+        received: list[object] = []
+        factory = MagicMock(spec=BaseStatelessSandboxFactory)
+
+        @asynccontextmanager
+        async def _create(
+            workspace: str | None = None, *, session_temp_dir: Path | None = None
+        ) -> AsyncIterator[MagicMock]:
+            received.extend([workspace, session_temp_dir])
+            yield _make_mock_sandbox()
+
+        factory.create = _create
+        workspace = MagicMock()
+        workspace.get_reference.return_value = "s3://bucket/tenant/ws/"
+        workspace.local_directory = None
+        create_tools = MagicMock(return_value=[])
+        with patch("opendatasci._utils.fs_utils.tempfile.gettempdir", return_value=str(tmp_path)):
+            async with _agent_with_overrides_ctx(
+                workspace=workspace, sandbox_factory=factory, create_tools=create_tools
+            ):
+                pass
+        assert received == ["s3://bucket/tenant/ws/", None]
+        assert create_tools.call_args.kwargs["session_temp_dir"] is None
+        assert isinstance(create_tools.call_args.kwargs["tool_outputs"]._inbox, MemoryInbox)
+        assert list(tmp_path.iterdir()) == []
+
+    async def test_its_tool_outputs_wait_in_the_sessions_folder(self, tmp_path: Path) -> None:
+        create_tools = MagicMock(return_value=[])
+        with patch("opendatasci._utils.fs_utils.tempfile.gettempdir", return_value=str(tmp_path)):
+            async with _agent_with_overrides_ctx(create_tools=create_tools, agent_id="a1") as agent:
+                queue = create_tools.call_args.kwargs["tool_outputs"]
+                await queue.put(SkillMessage(content=[{"type": "text", "text": "x"}], skill="s"))
+                folder = session_temp_dir(agent._session_id) / "inbox" / "tool_outputs" / "a1"
+                assert len(list(folder.iterdir())) == 1
+
     async def test_task_manager_property_exposes_shared_manager(self) -> None:
-        from opendatasci.tasks.base import BackgroundTaskManagerBase
+        from opendatasci.tasks.base import BaseBackgroundTaskManager
 
         async with _make_agent_ctx() as agent:
-            assert isinstance(agent.task_manager, BackgroundTaskManagerBase)
+            assert isinstance(agent.task_manager, BaseBackgroundTaskManager)
             assert agent.task_manager is agent._background_task_manager
 
     async def test_task_manager_property_returns_explicit_override(self) -> None:
-        from opendatasci.tasks.local import BackgroundTaskManager
+        from opendatasci.tasks.desktop import DesktopBackgroundTaskDetailsStore
+        from opendatasci.tasks.manager import BackgroundTaskManager
 
-        explicit_manager = BackgroundTaskManager()
+        explicit_manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         async with _agent_with_overrides_ctx(background_task_manager=explicit_manager) as agent:
             assert agent.task_manager is explicit_manager
+
+    async def test_exit_closes_its_sandbox(self) -> None:
+        closed: list[bool] = []
+        factory = MagicMock(spec=BaseStatelessSandboxFactory)
+
+        @asynccontextmanager
+        async def create(*_args: object, **_kwargs: object) -> AsyncIterator[MagicMock]:
+            yield _make_mock_sandbox()
+            closed.append(True)
+
+        factory.create = create
+        async with _agent_with_overrides_ctx(sandbox_factory=factory):
+            assert closed == []
+        assert closed == [True]
+
+    async def test_workspace_property_is_the_workspace_it_works_in(self) -> None:
+        async with _make_agent_ctx() as agent:
+            assert agent.workspace.get_reference() == "/tmp/fake_workspace"
 
 
 # ---------------------------------------------------------------------------
@@ -259,41 +453,38 @@ class TestAgentConversation:
             assert builder._pending_task is None
             assert _get_state_value(agent, "turn_summaries", []) == []
 
-    async def test_clear_chat_history_starts_new_checkpointer_thread(self) -> None:
-        """Clearing must abandon the old thread so no checkpointed state survives."""
-        async with _make_agent_ctx() as agent:
-            assert agent._session_manager is not None
-            old_thread_id = agent._session_manager.get_or_create_thread()
+    async def test_clear_chat_history_deletes_the_sessions_checkpoints(self) -> None:
+        """The session keeps its id; its conversation is deleted, not abandoned."""
+        checkpointer = MemorySaver()
+        async with _agent_with_overrides_ctx(checkpointer=checkpointer) as agent:
             _seed_messages(
                 agent,
                 [UserMessage(content=to_text_content_blocks("hello")), AgentMessage(content="hi")],
             )
             await agent.clear_chat_history()
-            assert agent._session_manager.get_current_thread() != old_thread_id
+            assert checkpointer.get_tuple(agent._graph_config) is None
             assert _get_messages(agent) == []
 
-    async def test_clear_chat_history_resets_mode_flags_and_skills(self) -> None:
+    async def test_clear_chat_history_resets_the_mode_and_skills(self) -> None:
         async with _make_agent_ctx() as agent:
             agent.graph.update_state(
                 agent._graph_config,
                 {
-                    "is_plan_mode": True,
-                    "is_self_review_mode": True,
+                    "mode": AgentMode.NOTEBOOK,
                     "active_skills": [],
-                    "active_skill_domains": [],
+                    "active_skill_files": [],
                 },
             )
             await agent.clear_chat_history()
-            assert _get_state_value(agent, "is_plan_mode", False) is False
-            assert _get_state_value(agent, "is_self_review_mode", False) is False
+            assert _get_state_value(agent, "mode") is None
             assert _get_state_value(agent, "active_skills", []) == []
-            assert _get_state_value(agent, "active_skill_domains", []) == []
+            assert _get_state_value(agent, "active_skill_files", []) == []
 
-    async def test_clear_chat_history_clears_session_plan(self) -> None:
-        context_store = MagicMock(spec=BaseContextStore)
-        async with _make_agent_ctx(context_store=context_store) as agent:
+    async def test_clear_chat_history_drops_the_plan(self) -> None:
+        async with _make_agent_ctx() as agent:
+            agent.graph.update_state(agent._graph_config, {"plan": Plan(content="1. do X")})
             await agent.clear_chat_history()
-            context_store.clear_plans.assert_called_once_with(agent._session_id)
+            assert _get_state_value(agent, "plan", None) is None
 
     async def test_compact_chat_history_returns_placeholder_for_empty_history(self) -> None:
         async with _make_agent_ctx() as agent:
@@ -346,6 +537,24 @@ class TestAgentConversation:
             compaction = _get_state_value(agent, "chat_history_compaction")
             assert compaction is not None
             assert compaction.content == "compact summary"
+
+    async def test_compact_chat_history_follows_the_users_instructions(self) -> None:
+        _dt = datetime(2024, 1, 1, tzinfo=timezone.utc)
+        async with _make_agent_ctx() as agent:
+            summary = ChatTurnSummary(
+                turn_start_timestamp=_dt,
+                turn_end_timestamp=_dt,
+                user_message="question",
+                step_batches=[],
+                agent_response="answer",
+            )
+            agent.graph.update_state(agent._graph_config, {"turn_summaries": [summary]})
+            agent._llm.ainvoke = AsyncMock(return_value=AIMessage(content="compact summary"))
+
+            await agent.compact_chat_history(instructions="Keep the AUC")
+
+            system = agent._llm.ainvoke.call_args.args[0][0]
+            assert system.content.endswith("Compaction instructions from the user:\n\nKeep the AUC")
 
     async def test_compact_chat_history_wipes_ongoing_turn_messages(self) -> None:
 
@@ -413,7 +622,9 @@ class TestAgentConversation:
         Seeding state directly (as the other tests do) never exercises this path.
         """
         async with _make_agent_ctx() as agent:
-            agent._llm_with_tools.ainvoke = AsyncMock(return_value=AIMessage(content="answer"))
+            agent._llms_by_mode[AgentMode.EXECUTION].ainvoke = AsyncMock(
+                return_value=AIMessage(content="answer")
+            )
             events = [event async for event in agent.astream(Invocation.from_text("hello"))]
             assert any(type(event).__name__ == "ResponseEvent" for event in events)
 
@@ -429,7 +640,9 @@ class TestAgentConversation:
         """Regression: same routing crash as compact, via rewind_turn — removing
         the whole completed turn empties ``messages`` before the router runs."""
         async with _make_agent_ctx() as agent:
-            agent._llm_with_tools.ainvoke = AsyncMock(return_value=AIMessage(content="answer"))
+            agent._llms_by_mode[AgentMode.EXECUTION].ainvoke = AsyncMock(
+                return_value=AIMessage(content="answer")
+            )
             events = [event async for event in agent.astream(Invocation.from_text("hello"))]
             assert any(type(event).__name__ == "ResponseEvent" for event in events)
 
@@ -437,6 +650,38 @@ class TestAgentConversation:
 
             assert _get_messages(agent) == []
             assert agent.graph.get_state(agent._graph_config).next == ()
+
+    async def test_agent_carries_on_after_a_turn_is_cancelled_and_rewound(self) -> None:
+        """What the TUI does on Esc."""
+        async with _make_agent_ctx() as agent:
+            started = asyncio.Event()
+
+            async def hang(*_args: object, **_kwargs: object) -> None:
+                started.set()
+                await asyncio.Event().wait()
+
+            async def run(text: str) -> list:
+                return [event async for event in agent.astream(Invocation.from_text(text))]
+
+            agent._llms_by_mode[AgentMode.EXECUTION].ainvoke = AsyncMock(
+                return_value=AIMessage(content="one")
+            )
+            await run("first")
+            before = [m.content for m in _get_messages(agent)]
+            agent._llms_by_mode[AgentMode.EXECUTION].ainvoke = hang
+            turn = asyncio.create_task(run("second"))
+            await started.wait()
+            turn.cancel()
+            await asyncio.wait({turn})
+            await agent.rewind_turn()
+
+            remaining = [m.content for m in _get_messages(agent)]
+            assert to_text_content_blocks("second") not in remaining
+            assert remaining in (before, [])  # "first" may be summarized already
+            agent._llms_by_mode[AgentMode.EXECUTION].ainvoke = AsyncMock(
+                return_value=AIMessage(content="three")
+            )
+            assert (await run("third"))[-1].content == "three"
 
     async def test_rewind_turn_removes_incomplete_turn(self) -> None:
         async with _make_agent_ctx() as agent:
@@ -495,7 +740,7 @@ class TestAgentConversation:
 
 class TestAgentExplicitDependencies:
     async def test_explicit_context_store_used_as_is(self) -> None:
-        explicit_store = LocalContextStore(Path("/tmp/fake_workspace"))
+        explicit_store = DesktopContextStore(Path("/tmp/fake_workspace"))
         async with _agent_with_overrides_ctx(context_store=explicit_store) as agent:
             assert agent._context_store is explicit_store
 
@@ -517,25 +762,53 @@ class TestAgentExplicitDependencies:
 
 
 class TestActiveLlmWithToolsDispatch:
-    async def test_normal_mode_returns_full_binding(self) -> None:
+    async def test_each_mode_has_its_binding(self) -> None:
         async with _make_agent_ctx() as agent:
-            assert agent._get_active_llm_with_tools(AgentState()) is agent._llm_with_tools
+            for mode in AgentMode:
+                bound = agent._get_active_llm_with_tools(AgentState(mode=mode))
+                assert bound is agent._llms_by_mode[mode]
 
-    async def test_plan_mode_returns_plan_binding(self) -> None:
-        async with _make_agent_ctx() as agent:
-            assert (
-                agent._get_active_llm_with_tools(AgentState(is_plan_mode=True))
-                is agent._llm_with_tools_plan
-            )
 
-    async def test_self_review_mode_takes_priority_over_plan_mode(self) -> None:
+class TestStartingMode:
+    """The mode a turn starts in, from the one the last turn ended in."""
+
+    @staticmethod
+    async def _after(saved: AgentMode, *exit_tools: str) -> AgentMode:
+        tools = [
+            StructuredTool.from_function(lambda: "", name=name, description=name)
+            for name in exit_tools
+        ]
+        async with _agent_with_overrides_ctx(builtin_tools=tools) as agent:
+            agent.graph.update_state(agent._graph_config, {"mode": saved})
+            return await agent._starting_mode()
+
+    async def test_the_first_turn_starts_in_execution_mode(self) -> None:
         async with _make_agent_ctx() as agent:
-            assert (
-                agent._get_active_llm_with_tools(
-                    AgentState(is_plan_mode=True, is_self_review_mode=True)
-                )
-                is agent._llm_with_tools_self_review
-            )
+            assert await agent._starting_mode() is AgentMode.EXECUTION
+
+    async def test_the_notebook_and_the_desktop_carry_on(self) -> None:
+        notebook = await self._after(AgentMode.NOTEBOOK, "exit_notebook_mode")
+        assert notebook is AgentMode.NOTEBOOK
+        desktop = await self._after(AgentMode.COMPUTER_USE, "exit_computer_use_mode")
+        assert desktop is AgentMode.COMPUTER_USE
+
+    async def test_plan_and_self_review_end_with_the_turn(self) -> None:
+        assert await self._after(AgentMode.PLAN, "exit_plan_mode") is AgentMode.EXECUTION
+        review = await self._after(AgentMode.SELF_REVIEW, "exit_self_review_mode")
+        assert review is AgentMode.EXECUTION
+
+    async def test_a_mode_the_agent_no_longer_has_is_left(self) -> None:
+        """E.g. resumed where there are no notebooks: it has no tool to exit it."""
+        assert await self._after(AgentMode.NOTEBOOK) is AgentMode.EXECUTION
+
+
+async def test_parallel_mode_switches_keep_the_last() -> None:
+    async with _make_agent_ctx() as agent:
+        graph = agent.graph
+        mode = graph.channels["mode"]
+        channel = mode.from_checkpoint(AgentMode.EXECUTION)
+        channel.update([AgentMode.PLAN, AgentMode.NOTEBOOK])
+        assert channel.get() is AgentMode.NOTEBOOK
 
 
 # ---------------------------------------------------------------------------
@@ -554,16 +827,8 @@ class TestAgentAstream:
 
         Returns a context manager that activates the processor patch; tests must
         use it with ``with self._wire_astream_mocks(...):``."""
-        from opendatasci.streaming.events import MessageEvent
-
         final_ai = AIMessage(content="final-explanation")
-        # The first event is always the final AIMessage (captured as "message"),
-        # followed by the caller-supplied stream events (forwarded to the caller).
-        events_to_produce = [
-            MessageEvent(message=final_ai),
-            *stream_events,
-        ]
-        event_queue = list(events_to_produce)
+        event_queue = list(stream_events)
 
         # Capture kwargs so the session_id test can inspect them
         captured: list[dict] = []
@@ -578,7 +843,7 @@ class TestAgentAstream:
                 agent._graph_config,
                 {"messages": [UserMessage(content=to_text_content_blocks("q")), final_ai]},
             )
-            for _ in events_to_produce:
+            for _ in stream_events:
                 yield {}
 
         agent.graph.astream_events = fake_astream_events  # type: ignore[attr-defined]
@@ -619,18 +884,77 @@ class TestAgentAstream:
         prefix = [(e.type, e.content) for e in events[:-1]]
         assert prefix == [("token", "a"), ("token", "b")]
 
-    async def test_astream_uses_session_managers_thread_id(self) -> None:
+    async def test_astream_runs_in_the_sessions_conversation(self) -> None:
         from opendatasci.streaming.events import TokenEvent
 
         upstream = [TokenEvent(content="x")]
         async with _make_agent_ctx() as agent:
             with self._wire_astream_mocks(agent, upstream):
                 [ev async for ev in agent.astream(Invocation.from_text("q"))]
-            assert agent._session_manager is not None
-            thread_id = agent._session_manager.get_current_thread()
 
         config = agent._astream_captured[0]["config"]
-        assert config["configurable"]["thread_id"] == str(thread_id)
+        assert config["configurable"] == agent._graph_config["configurable"]
+
+    async def test_agents_of_one_session_share_its_conversation(self) -> None:
+        """A stateless replica picks the conversation up from the session id alone."""
+        checkpointer = MemorySaver()
+        async with (
+            _agent_with_overrides_ctx(checkpointer=checkpointer, session_id="s") as first,
+            _agent_with_overrides_ctx(checkpointer=checkpointer, session_id="s") as second,
+            _agent_with_overrides_ctx(checkpointer=checkpointer, session_id="t") as other,
+        ):
+            _seed_messages(first, [UserMessage(content=to_text_content_blocks("hello"))])
+            assert len(_get_messages(second)) == 1
+            assert _get_messages(other) == []
+
+    @pytest.mark.parametrize(
+        ("a", "b"),
+        [
+            (("a", "s"), ("b", "s")),  # same session id, another tenant
+            (("a/b", "c"), ("a", "b/c")),  # ids that would join to the same string
+        ],
+    )
+    async def test_conversations_are_kept_per_tenant(
+        self, a: tuple[str, str], b: tuple[str, str]
+    ) -> None:
+        # A session id that reached another tenant (a bug, a guess) finds nothing there.
+        workspace = MagicMock()
+        workspace.local_directory = None  # in the cloud, where ids come from requests
+        async with (
+            _agent_with_overrides_ctx(
+                workspace=workspace, tenant_id=a[0], session_id=a[1]
+            ) as first,
+            _agent_with_overrides_ctx(
+                workspace=workspace, tenant_id=b[0], session_id=b[1]
+            ) as second,
+        ):
+            assert (
+                first._graph_config["configurable"]["thread_id"]
+                != second._graph_config["configurable"]["thread_id"]
+            )
+
+    async def test_a_clear_during_a_turn_is_not_undone_by_it(self) -> None:
+        """The TUI stops a running turn on /clear, but the turn may still write once more."""
+        scheduled: list[list] = []
+        async with _make_agent_ctx() as agent:
+            agent._chat_history_builder.schedule_turn_summarization = (  # type: ignore[method-assign]
+                lambda messages: scheduled.append(messages)
+            )
+            with self._wire_astream_mocks(agent, []):
+
+                async def clear_then_write(state, **kwargs):
+                    await agent.clear_chat_history()
+                    agent.graph.update_state(  # the turn's late checkpoint write
+                        agent._graph_config,
+                        {"messages": [UserMessage(content=to_text_content_blocks("q"))]},
+                    )
+                    yield {}
+
+                agent.graph.astream_events = clear_then_write  # type: ignore[attr-defined]
+                events = [ev async for ev in agent.astream(Invocation.from_text("q"))]
+            assert _get_messages(agent) == []
+        assert scheduled == []
+        assert events == []
 
     async def test_astream_schedules_summarization_at_end(self) -> None:
         from opendatasci.streaming.events import TokenEvent
@@ -696,28 +1020,39 @@ def _approval_interrupt_value() -> dict:
 class TestAgentIsUserInputRequired:
     async def test_false_when_idle(self) -> None:
         async with _make_agent_ctx() as agent:
-            agent.graph.get_state = MagicMock(return_value=_fake_state_snapshot(None))
-            assert agent.is_user_input_required() is False
+            agent.graph.aget_state = AsyncMock(return_value=_fake_state_snapshot(None))
+            assert await agent.is_user_input_required() is False
 
     async def test_true_when_input_interrupt_pending(self) -> None:
         async with _make_agent_ctx() as agent:
-            agent.graph.get_state = MagicMock(
+            agent.graph.aget_state = AsyncMock(
                 return_value=_fake_state_snapshot(_INPUT_INTERRUPT_VALUE)
             )
-            assert agent.is_user_input_required() is True
+            assert await agent.is_user_input_required() is True
 
     async def test_true_when_approval_interrupt_pending(self) -> None:
         async with _make_agent_ctx() as agent:
-            agent.graph.get_state = MagicMock(
+            agent.graph.aget_state = AsyncMock(
                 return_value=_fake_state_snapshot(_approval_interrupt_value())
             )
-            assert agent.is_user_input_required() is True
+            assert await agent.is_user_input_required() is True
+
+
+class TestAgentIsApprovalRequired:
+    @pytest.mark.parametrize(
+        ("interrupt", "expected"),
+        [(None, False), (_INPUT_INTERRUPT_VALUE, False), (_approval_interrupt_value(), True)],
+    )
+    async def test_only_a_pending_approval(self, interrupt: Any, expected: bool) -> None:
+        async with _make_agent_ctx() as agent:
+            agent.graph.aget_state = AsyncMock(return_value=_fake_state_snapshot(interrupt))
+            assert await agent.is_approval_required() is expected
 
 
 class TestAgentAstreamRaisesOnInterrupt:
     async def test_astream_raises_when_input_interrupt_pending(self) -> None:
         async with _make_agent_ctx() as agent:
-            agent.graph.get_state = MagicMock(
+            agent.graph.aget_state = AsyncMock(
                 return_value=_fake_state_snapshot(_INPUT_INTERRUPT_VALUE)
             )
             with pytest.raises(RuntimeError):
@@ -726,7 +1061,7 @@ class TestAgentAstreamRaisesOnInterrupt:
 
     async def test_astream_raises_when_approval_interrupt_pending(self) -> None:
         async with _make_agent_ctx() as agent:
-            agent.graph.get_state = MagicMock(
+            agent.graph.aget_state = AsyncMock(
                 return_value=_fake_state_snapshot(_approval_interrupt_value())
             )
             with pytest.raises(RuntimeError):
@@ -737,14 +1072,14 @@ class TestAgentAstreamRaisesOnInterrupt:
 class TestAgentResumeMethods:
     async def test_resume_with_input_raises_when_nothing_pending(self) -> None:
         async with _make_agent_ctx() as agent:
-            agent.graph.get_state = MagicMock(return_value=_fake_state_snapshot(None))
+            agent.graph.aget_state = AsyncMock(return_value=_fake_state_snapshot(None))
             with pytest.raises(RuntimeError):
                 async for _ in agent.resume_with_input("answer"):
                     pass
 
     async def test_resume_with_approval_raises_when_nothing_pending(self) -> None:
         async with _make_agent_ctx() as agent:
-            agent.graph.get_state = MagicMock(return_value=_fake_state_snapshot(None))
+            agent.graph.aget_state = AsyncMock(return_value=_fake_state_snapshot(None))
             with pytest.raises(RuntimeError):
                 async for _ in agent.resume_with_approval(True):
                     pass
@@ -752,7 +1087,7 @@ class TestAgentResumeMethods:
     async def test_resume_with_input_raises_when_approval_pending(self) -> None:
         """Calling the free-text resume while an approval is pending must fail loud."""
         async with _make_agent_ctx() as agent:
-            agent.graph.get_state = MagicMock(
+            agent.graph.aget_state = AsyncMock(
                 return_value=_fake_state_snapshot(_approval_interrupt_value())
             )
             with pytest.raises(RuntimeError):
@@ -762,7 +1097,7 @@ class TestAgentResumeMethods:
     async def test_resume_with_approval_raises_when_input_pending(self) -> None:
         """Calling the approval resume while a free-text question is pending must fail loud."""
         async with _make_agent_ctx() as agent:
-            agent.graph.get_state = MagicMock(
+            agent.graph.aget_state = AsyncMock(
                 return_value=_fake_state_snapshot(_INPUT_INTERRUPT_VALUE)
             )
             with pytest.raises(RuntimeError):
@@ -799,8 +1134,13 @@ class TestPrepareBatchMessages:
     def test_empty_list_yields_no_messages(self) -> None:
         assert Agent._prepare_batch_messages([]) == []
 
+    def test_agent_origin_item_renders_as_agent_to_agent_message(self) -> None:
+        item = Invocation.from_text("from another agent", origin=MessageOrigin.AGENT)
+        (message,) = Agent._prepare_batch_messages([item])
+        assert isinstance(message, AgentToAgentMessage)
+
     def test_unrecognized_origin_raises(self) -> None:
-        item = Invocation.from_text("x", origin=MessageOrigin.AGENT)
+        item = Invocation.from_text("x", origin=MessageOrigin.HARNESS)
         with pytest.raises(ValueError):
             Agent._prepare_batch_messages([item])
 
@@ -813,9 +1153,10 @@ class TestAstreamDoesNotAutoDrainTaskManagerAtTurnStart:
     async def test_pending_task_updates_are_left_untouched(self) -> None:
         from opendatasci.streaming.events import TokenEvent
         from opendatasci.tasks.base import BackgroundTaskStatus, BackgroundTaskUpdateKind
-        from opendatasci.tasks.local import BackgroundTaskManager
+        from opendatasci.tasks.desktop import DesktopBackgroundTaskDetailsStore
+        from opendatasci.tasks.manager import BackgroundTaskManager
 
-        manager = BackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         await manager.record_task_update(
             uuid.uuid4(),
             BackgroundTaskUpdateKind.COMPLETED,
@@ -835,7 +1176,7 @@ class TestAstreamDoesNotAutoDrainTaskManagerAtTurnStart:
             assert len(messages) == 1
             assert isinstance(messages[0], UserMessage)
             # Nothing was drained — still sitting in the manager's own buffer.
-            assert manager.has_task_updates() is True
+            assert await manager.has_task_updates() is True
 
     async def test_no_finished_tasks_yields_only_user_message(self) -> None:
         from opendatasci.streaming.events import TokenEvent
@@ -962,9 +1303,76 @@ def _make_agent(
     mock_llm.bind_tools.return_value = mock_bound
 
     with patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x):
-        agent = WorkerAgent(tools=tools, llm=mock_llm)
+        agent = WorkerAgent(tools=tools, llm=mock_llm, provider=Provider.ANTHROPIC)
 
     return agent, mock_bound
+
+
+class TestWorkerAgentIdentity:
+    def test_agent_id_is_short_and_set_on_creation(self) -> None:
+        agent, _ = _make_agent()
+        assert len(agent.agent_id) == 8
+        with patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x):
+            assert (
+                WorkerAgent(
+                    tools=[], llm=MagicMock(), provider=Provider.ANTHROPIC, agent_id="w1"
+                ).agent_id
+                == "w1"
+            )
+
+    async def test_listed_as_a_worker_and_messageable_while_it_runs(self, tmp_path: Path) -> None:
+        from opendatasci.communication import AgentType
+        from opendatasci.communication.desktop import DesktopCrossSessionCommunicationManager
+
+        seen: dict[str, object] = {}
+        async with DesktopCrossSessionCommunicationManager(tmp_path).for_agent("main") as main:
+
+            async def _respond(*_: object, **__: object) -> AIMessage:
+                (info,) = await main.list_agents()
+                seen["listed"] = (info.agent_id, info.agent_type)
+                return AIMessage(content="done")
+
+            mock_llm = MagicMock()
+            mock_llm.bind_tools.return_value.ainvoke = _respond
+            worker = WorkerAgent(
+                tools=[],
+                llm=mock_llm,
+                provider=Provider.ANTHROPIC,
+                agent_id="w1",
+                cross_session_manager=main,
+            )
+            assert await worker.ainvoke("task", "prompt") == "done"
+            (tools,), _ = mock_llm.bind_tools.call_args
+            assert {"list_agents", "message_agent"} <= {t.name for t in tools}
+            assert seen["listed"] == ("w1", AgentType.WORKER)
+            assert await main.list_agents() == []  # withdrawn once it finishes
+
+    async def test_system_prompt_names_the_worker_and_its_parent(self, tmp_path: Path) -> None:
+        from opendatasci.communication.desktop import DesktopCrossSessionCommunicationManager
+
+        async with DesktopCrossSessionCommunicationManager(tmp_path).for_agent("main") as main:
+            mock_llm = MagicMock()
+            mock_llm.bind_tools.return_value.ainvoke = AsyncMock(
+                return_value=AIMessage(content="done")
+            )
+            worker = WorkerAgent(
+                tools=[],
+                llm=mock_llm,
+                provider=Provider.ANTHROPIC,
+                agent_id="w1",
+                cross_session_manager=main,
+            )
+            await worker.ainvoke("task", "base prompt")
+        messages = mock_llm.bind_tools.return_value.ainvoke.await_args.args[0]
+        system_prompt = str(messages[0].content)
+        assert "base prompt" in system_prompt
+        assert "`w1`" in system_prompt and "`main`" in system_prompt
+
+    async def test_no_messaging_prompt_without_a_manager(self) -> None:
+        agent, bound = _make_agent()
+        await agent.ainvoke("task", "base prompt")
+        messages = bound.ainvoke.await_args.args[0]
+        assert "Other Agents" not in str(messages[0].content)
 
 
 class TestWorkerAgentRun:
@@ -1012,7 +1420,7 @@ class TestWorkerAgentRun:
         mock_llm.bind_tools.return_value = mock_bound
 
         with patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x):
-            agent = WorkerAgent(tools=[tool], llm=mock_llm)
+            agent = WorkerAgent(tools=[tool], llm=mock_llm, provider=Provider.ANTHROPIC)
 
         result = await agent.ainvoke("task", "system")
         assert result == "final after tool"
@@ -1050,7 +1458,7 @@ class TestWorkerAgentRun:
         mock_llm.bind_tools.return_value = mock_bound
 
         with patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x):
-            agent = WorkerAgent(tools=[tool], llm=mock_llm)
+            agent = WorkerAgent(tools=[tool], llm=mock_llm, provider=Provider.ANTHROPIC)
 
         result = await agent.ainvoke("task", "system")
         assert result == "recovered from failure"
@@ -1070,7 +1478,7 @@ class TestWorkerAgentRun:
         mock_llm.bind_tools.return_value = mock_bound
 
         with patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x):
-            agent = WorkerAgent(tools=[tool], llm=mock_llm)
+            agent = WorkerAgent(tools=[tool], llm=mock_llm, provider=Provider.ANTHROPIC)
 
         await agent.ainvoke("task", "system")
         # Second call to ainvoke should receive the ToolMessage
@@ -1094,7 +1502,7 @@ class TestWorkerAgentRun:
         mock_llm.bind_tools.return_value = mock_bound
 
         with patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x):
-            agent = WorkerAgent(tools=[tool], llm=mock_llm)
+            agent = WorkerAgent(tools=[tool], llm=mock_llm, provider=Provider.ANTHROPIC)
 
         # GraphRecursionError subclasses RecursionError -> RuntimeError.
         with pytest.raises(RuntimeError):
@@ -1117,7 +1525,7 @@ class TestWorkerAgentCallbacks:
         mock_llm.bind_tools.return_value = mock_bound
 
         with patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x):
-            agent = WorkerAgent(tools=[tool], llm=mock_llm)
+            agent = WorkerAgent(tools=[tool], llm=mock_llm, provider=Provider.ANTHROPIC)
 
         events: list[tuple] = []
 
@@ -1145,7 +1553,7 @@ class TestWorkerAgentCallbacks:
         mock_llm.bind_tools.return_value = mock_bound
 
         with patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x):
-            agent = WorkerAgent(tools=[tool], llm=mock_llm)
+            agent = WorkerAgent(tools=[tool], llm=mock_llm, provider=Provider.ANTHROPIC)
 
         events: list[tuple] = []
         await agent.ainvoke("task", "system", on_event=lambda t, c, m: events.append((t, c, m)))
@@ -1168,7 +1576,7 @@ class TestWorkerAgentCallbacks:
         mock_llm.bind_tools.return_value = mock_bound
 
         with patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x):
-            agent = WorkerAgent(tools=[tool], llm=mock_llm)
+            agent = WorkerAgent(tools=[tool], llm=mock_llm, provider=Provider.ANTHROPIC)
 
         events: list[tuple] = []
         await agent.ainvoke("task", "system", on_event=lambda t, c, m: events.append((t, c, m)))
@@ -1197,7 +1605,7 @@ class TestWorkerAgentCallbacks:
         mock_llm.bind_tools.return_value = mock_bound
 
         with patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x):
-            agent = WorkerAgent(tools=[tool], llm=mock_llm)
+            agent = WorkerAgent(tools=[tool], llm=mock_llm, provider=Provider.ANTHROPIC)
 
         result = await agent.ainvoke("task", "system")
         assert result == "done"
@@ -1239,7 +1647,7 @@ class TestWorkerAgentSubagentTagging:
         mock_llm.bind_tools.return_value = mock_bound
 
         with patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x):
-            agent = WorkerAgent(tools=[tool], llm=mock_llm)
+            agent = WorkerAgent(tools=[tool], llm=mock_llm, provider=Provider.ANTHROPIC)
 
         await agent.ainvoke("task", "system")
         assert mock_bound.ainvoke.call_count == 2
@@ -1261,7 +1669,7 @@ class TestWorkerAgentSubagentTagging:
         mock_llm.bind_tools.return_value = mock_bound
 
         with patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x):
-            agent = WorkerAgent(tools=[tool], llm=mock_llm)
+            agent = WorkerAgent(tools=[tool], llm=mock_llm, provider=Provider.ANTHROPIC)
 
         await agent.ainvoke("task", "system")
         tool.ainvoke.assert_called_once()
@@ -1309,19 +1717,14 @@ def _make_agent_with_provider(
     mock_bound = AsyncMock()
     mock_bound.ainvoke = AsyncMock(side_effect=llm_responses)
     mock_llm.bind_tools.return_value = mock_bound
-    config = OpenDataSciConfig(provider=provider)  # type: ignore[arg-type]
     with patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x):
-        agent = WorkerAgent(tools=[], config=config, llm=mock_llm)
+        agent = WorkerAgent(tools=[], llm=mock_llm, provider=Provider(provider))
     return agent, mock_bound
 
 
 class TestWorkerAgentSystemPromptCaching:
-    """The worker mirrors SystemPromptBuilder's caching contract.
-
-    Same invariants: base prompt always cached, skill (when the session has
-    one) sits immediately after the base prompt and is also cached. Total
-    cache markers per request: 1 without a skill, 2 with a skill.
-    """
+    """The worker's system prompt is its base prompt alone, cached: its skill
+    is a message after the task, so loading one never changes that prefix."""
 
     @pytest.mark.parametrize("provider", ["anthropic", "bedrock"])
     async def test_base_prompt_carries_cache_marker(self, provider: str) -> None:
@@ -1332,68 +1735,433 @@ class TestWorkerAgentSystemPromptCaching:
         assert _has_cache_marker(messages_out[0].content)
         assert "worker base prompt" in _extract_text(messages_out[0].content)
 
-    @pytest.mark.parametrize("provider", ["anthropic", "bedrock"])
-    async def test_skill_message_immediately_after_base_and_cached(self, provider: str) -> None:
-        agent, _ = _make_agent_with_provider(provider)
-        messages_out: list = []
+    @pytest.mark.parametrize("provider", ["anthropic", "bedrock", "openai", "gemini"])
+    async def test_skill_follows_the_task_and_leaves_the_system_prompt_alone(
+        self, provider: str
+    ) -> None:
+        agent, _ = _make_agent_with_provider(
+            provider, [AIMessage(content="done"), AIMessage(content="done")]
+        )
+        with_skill: list = []
         await agent.ainvoke(
             "task",
-            "worker base prompt",
-            messages_out=messages_out,
+            "worker base",
+            messages_out=with_skill,
             initial_active_skills=[Skill(name="skill", content="worker skill body")],
         )
+        without: list = []
+        await agent.ainvoke("task", "worker base", messages_out=without)
 
-        # messages_out = [base, skill, HumanMessage(task), AIMessage(done)]
-        assert "worker base prompt" in _extract_text(messages_out[0].content)
-        assert "worker skill body" in _extract_text(messages_out[1].content)
-        assert _has_cache_marker(messages_out[1].content)
-
-    @pytest.mark.parametrize("provider", ["anthropic", "bedrock"])
-    async def test_exactly_one_cache_marker_without_skill(self, provider: str) -> None:
-        agent, _ = _make_agent_with_provider(provider)
-        messages_out: list = []
-        await agent.ainvoke("task", "worker base", messages_out=messages_out)
-        # Only SystemMessages can carry cache markers — count them.
-        marked = [m for m in messages_out if hasattr(m, "content") and _has_cache_marker(m.content)]
-        assert len(marked) == 1
-
-    @pytest.mark.parametrize("provider", ["anthropic", "bedrock"])
-    async def test_exactly_two_cache_markers_with_skill(self, provider: str) -> None:
-        agent, _ = _make_agent_with_provider(provider)
-        messages_out: list = []
-        await agent.ainvoke(
-            "task",
-            "worker base",
-            messages_out=messages_out,
-            initial_active_skills=[Skill(name="skill", content="skill body")],
-        )
-        marked = [m for m in messages_out if hasattr(m, "content") and _has_cache_marker(m.content)]
-        assert len(marked) == 2
-
-    async def test_session_without_skill_keeps_single_cache_marker(self) -> None:
-        agent, _ = _make_agent_with_provider("anthropic")
-        messages_out: list = []
-        await agent.ainvoke(
-            "task",
-            "worker base",
-            messages_out=messages_out,
-            initial_active_skills=[],
-        )
-        marked = [m for m in messages_out if hasattr(m, "content") and _has_cache_marker(m.content)]
-        assert len(marked) == 1
+        assert with_skill[0].content == without[0].content
+        assert "worker skill body" not in _extract_text(with_skill[0].content)
+        assert isinstance(with_skill[2], SkillMessage)
+        assert "worker skill body" in _extract_text(with_skill[2].content)
 
     @pytest.mark.parametrize("provider", ["openai", "gemini", "ollama", "openai_compatible_server"])
     async def test_non_breakpoint_providers_use_plain_strings(self, provider: str) -> None:
-        # Providers with server-side automatic caching get plain-string content
-        # for both base and skill so the prefix stays byte-identical.
         agent, _ = _make_agent_with_provider(provider)
         messages_out: list = []
-        await agent.ainvoke(
-            "task",
-            "worker base",
-            messages_out=messages_out,
-            initial_active_skills=[Skill(name="skill", content="skill body")],
-        )
+        await agent.ainvoke("task", "worker base", messages_out=messages_out)
         assert isinstance(messages_out[0].content, str)
-        assert isinstance(messages_out[1].content, str)
-        assert messages_out[1].content == "skill body"
+
+
+# ---------------------------------------------------------------------------
+# MCP servers
+# ---------------------------------------------------------------------------
+
+
+class _Servers(BaseMCPServerStore):
+    def __init__(self, *servers: MCPServerSpec, error: Exception | None = None) -> None:
+        self.servers = list(servers)
+        self.error = error
+
+    async def list_servers(self) -> list[MCPServerSpec]:
+        if self.error is not None:
+            raise self.error
+        return list(self.servers)
+
+
+async def test_a_failed_start_closes_what_it_opened() -> None:
+    closed: list[bool] = []
+
+    @asynccontextmanager
+    async def checkpointer() -> AsyncIterator[MemorySaver]:
+        try:
+            yield MemorySaver()
+        finally:
+            closed.append(True)
+
+    factory = MagicMock()
+    factory.create.side_effect = RuntimeError("not set up")
+    with pytest.raises(RuntimeError, match="not set up"):
+        async with _agent_with_overrides_ctx(sandbox_factory=factory, checkpointer=checkpointer()):
+            pass
+    assert closed == [True]
+
+
+class TestMCPServers:
+    async def test_tools_come_from_the_injected_store(self) -> None:
+        store = _Servers(MCPServerSpec(name="a", url="http://a"))
+        with patch(
+            "opendatasci.agents.agents.discover_mcp_tools", AsyncMock(return_value=[])
+        ) as discover:
+            async with _agent_with_overrides_ctx(mcp_server_store=store):
+                pass
+        discover.assert_awaited_once()
+        assert discover.await_args.args[0] == store.servers
+
+    async def test_the_store_is_asked_again_every_turn(self) -> None:
+        store = _Servers(MCPServerSpec(name="a", url="http://a"))
+        with patch(
+            "opendatasci.agents.agents.discover_mcp_tools", AsyncMock(return_value=[])
+        ) as discover:
+            async with _agent_with_overrides_ctx(mcp_server_store=store) as agent:
+                store.servers.append(MCPServerSpec(name="b", url="http://b"))
+                await agent._discover_mcp_tools()
+        assert discover.await_args_list[-1].args[0] == store.servers
+
+    async def test_new_mcp_tools_reach_every_mode(self) -> None:
+        store = _Servers(MCPServerSpec(name="a", url="http://a"))
+        found = MagicMock(spec=MCPTool)
+        found.name, found.server = "lookup", store.servers[0]
+        with patch(
+            "opendatasci.agents.agents.discover_mcp_tools", AsyncMock(return_value=[])
+        ) as discover:
+            async with _agent_with_overrides_ctx(mcp_server_store=store) as agent:
+                discover.return_value = [found]
+                with patch.object(agent, "_build_graph"):  # a mock tool can't be graphed
+                    await agent._discover_mcp_tools()
+                for mode in AgentMode:
+                    assert "lookup" in _tools_in(agent, mode)
+
+    async def test_a_server_turned_off_in_a_mode_leaves_it_next_turn(self) -> None:
+        server = MCPServerSpec(name="a", url="http://a")
+        store = _Servers(server)
+
+        def lookup(spec: MCPServerSpec) -> MagicMock:
+            tool = MagicMock(spec=MCPTool)
+            tool.name, tool.server = "lookup", spec
+            return tool
+
+        with patch(
+            "opendatasci.agents.agents.discover_mcp_tools", AsyncMock(return_value=[])
+        ) as discover:
+            async with _agent_with_overrides_ctx(mcp_server_store=store) as agent:
+                with patch.object(agent, "_build_graph"):  # a mock tool can't be graphed
+                    discover.return_value = [lookup(server)]
+                    await agent._discover_mcp_tools()
+                    off = server.model_copy(update={"modes": {AgentMode.EXECUTION}})
+                    discover.return_value = [lookup(off)]
+                    await agent._discover_mcp_tools()
+                assert "lookup" in _tools_in(agent, AgentMode.EXECUTION)
+                assert "lookup" not in _tools_in(agent, AgentMode.PLAN)
+
+    async def test_servers_reach_the_agent_its_workers_or_both(self) -> None:
+        def tool(audience: str) -> MagicMock:
+            found = MagicMock(spec=MCPTool)
+            found.name = audience
+            found.server = MCPServerSpec(name=audience, url="http://a", available_to=audience)
+            return found
+
+        store = _Servers(MCPServerSpec(name="a", url="http://a"))
+        create_tools = MagicMock(return_value=[])
+        with patch(
+            "opendatasci.agents.agents.discover_mcp_tools", AsyncMock(return_value=[])
+        ) as discover:
+            async with _agent_with_overrides_ctx(
+                mcp_server_store=store, create_tools=create_tools
+            ) as agent:
+                worker_tools = create_tools.call_args.kwargs["worker_mcp_tools"]
+                with patch.object(agent, "_build_graph"):  # a mock tool can't be graphed
+                    # Workers' tools are kept up to date even when the agent's don't change.
+                    discover.return_value = [tool("workers")]
+                    await agent._discover_mcp_tools()
+                    assert [t.name for t in worker_tools()] == ["workers"]
+                    discover.return_value = [tool("agent"), tool("workers"), tool("all")]
+                    await agent._discover_mcp_tools()
+                # Not even in the graph's tools: the agent can't call the workers' ones.
+                mine = {t.name for t in agent._tools or [] if isinstance(t, MCPTool)}
+                assert mine == {"agent", "all"}
+                assert [t.name for t in worker_tools()] == ["workers", "all"]
+
+    async def test_a_failing_store_leaves_the_agent_without_mcp_tools(self) -> None:
+        store = _Servers(error=RuntimeError("S3 down"))
+        with patch("opendatasci.agents.agents.discover_mcp_tools", AsyncMock()) as discover:
+            async with _agent_with_overrides_ctx(mcp_server_store=store) as agent:
+                await agent._discover_mcp_tools()
+                assert not any(isinstance(t, MCPTool) for t in agent._tools or [])
+        discover.assert_not_awaited()
+
+    async def test_config_servers_alone_are_not_used(self) -> None:
+        config = OpenDataSciConfig(
+            desktop={"mcp_servers": [MCPServerSpec(name="a", url="http://a")]}
+        )
+        with patch("opendatasci.agents.agents.discover_mcp_tools", AsyncMock()) as discover:
+            async with _agent_with_overrides_ctx(config=config):
+                pass
+        discover.assert_not_awaited()
+
+
+# ---------------------------------------------------------------------------
+# computer use
+# ---------------------------------------------------------------------------
+
+
+class TestComputerUse:
+    async def test_what_its_tools_queue_reaches_the_model_after_their_step(
+        self, tmp_path: Path
+    ) -> None:
+        from opendatasci.memory.messages import ToolOutputMessage
+        from tests.unit.computer_use.test_base import FakeComputer
+
+        computer = FakeComputer(tmp_path)
+        create_tools = MagicMock(return_value=[])
+        async with _agent_with_overrides_ctx(
+            computer_use_manager=computer, create_tools=create_tools
+        ) as agent:
+            kwargs = create_tools.call_args.kwargs
+            assert kwargs["computer_use_manager"] is computer
+            screenshot = ToolOutputMessage(content=to_text_content_blocks("screenshot"))
+            await kwargs["tool_outputs"].put(screenshot)
+            update = await agent._synchronization_node.ainvoke(AgentState())
+        assert update["messages"] == [screenshot]
+
+    async def test_the_system_prompt_offers_computer_use_mode(self, tmp_path: Path) -> None:
+        from tests.unit.computer_use.test_base import FakeComputer
+
+        async with _agent_with_overrides_ctx(
+            computer_use_manager=FakeComputer(tmp_path), builtin_tools=[ExitComputerUseModeTool()]
+        ) as agent:
+            offered = agent._build_system_context(AgentState())
+            active = agent._build_system_context(AgentState(mode=AgentMode.COMPUTER_USE))
+        assert 'switch_mode(mode="computer_use")' in str(offered[0].content)
+        assert "Computer Use Mode" not in str(offered[0].content)
+        assert "Computer Use Mode" in str(active[0].content)
+
+    async def test_no_computer_use_without_a_computer(self) -> None:
+        async with _make_agent_ctx() as agent:
+            offered = agent._build_system_context(AgentState())
+        assert "computer_use" not in str(offered[0].content)
+
+
+# ---------------------------------------------------------------------------
+# Checkpointing: durability, a checkpointer opened with the agent, resuming
+# ---------------------------------------------------------------------------
+
+
+class TestDurability:
+    """How often a turn saves its state: after every step by default."""
+
+    async def _durability_of_a_turn(self, **kwargs: object) -> object:
+        async with _agent_with_overrides_ctx(**kwargs) as agent:
+            captured: list[dict] = []
+            real = agent.graph.astream_events
+
+            def spy(*args: Any, **kw: Any) -> Any:
+                captured.append(kw)
+                return real(*args, **kw)
+
+            agent.graph.astream_events = spy  # type: ignore[method-assign]
+            agent._llms_by_mode[AgentMode.EXECUTION].ainvoke = AsyncMock(
+                return_value=AIMessage(content="answer")
+            )
+            [event async for event in agent.astream(Invocation.from_text("hello"))]
+        return captured[0]["durability"]
+
+    async def test_saves_after_every_step_by_default(self) -> None:
+        assert await self._durability_of_a_turn() == "async"
+
+    async def test_can_save_only_when_a_run_ends(self) -> None:
+        assert await self._durability_of_a_turn(durability="exit") == "exit"
+
+    async def test_a_turn_ending_saves_it(self) -> None:
+        checkpointer = MemorySaver()
+        async with _agent_with_overrides_ctx(checkpointer=checkpointer, durability="exit") as agent:
+            agent._llms_by_mode[AgentMode.EXECUTION].ainvoke = AsyncMock(
+                return_value=AIMessage(content="answer")
+            )
+            [event async for event in agent.astream(Invocation.from_text("hello"))]
+            assert [m.text for m in _get_messages(agent)] == ["hello", "answer"]
+            # One checkpoint for the run, none per step.
+            assert len(list(checkpointer.list(agent._graph_config))) == 1
+
+
+class TestCheckpointerOpenedWithTheAgent:
+    """A checkpointer with a connection to open is given as a context manager."""
+
+    async def test_is_opened_with_the_agent_and_closed_after_it(self) -> None:
+        saver = MemorySaver()
+        events: list[str] = []
+
+        @asynccontextmanager
+        async def open_saver() -> AsyncIterator[MemorySaver]:
+            events.append("open")
+            yield saver
+            events.append("close")
+
+        async with _agent_with_overrides_ctx(checkpointer=open_saver()) as agent:
+            assert events == ["open"]
+            _seed_messages(agent, [UserMessage(content=to_text_content_blocks("hello"))])
+            assert saver.get_tuple(agent._graph_config) is not None
+        assert events == ["open", "close"]
+
+
+def _summary(user_message: str, agent_response: str) -> ChatTurnSummary:
+    when = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    return ChatTurnSummary(
+        turn_start_timestamp=when,
+        turn_end_timestamp=when,
+        user_message=user_message,
+        step_batches=[],
+        agent_response=agent_response,
+    )
+
+
+class TestTranscript:
+    """The conversation as the user saw it, to show it again when resuming."""
+
+    async def test_empty_conversation(self) -> None:
+        async with _make_agent_ctx() as agent:
+            transcript = await agent.get_transcript()
+        assert transcript.turns == []
+        assert transcript.compacted is False
+        assert transcript.pending is None
+
+    async def test_summarized_turns_then_the_last_turn(self) -> None:
+        async with _make_agent_ctx() as agent:
+            agent.graph.update_state(
+                agent._graph_config,
+                {"turn_summaries": [_summary("first?", "one"), _summary("second?", "two")]},
+            )
+            _seed_messages(
+                agent,
+                [
+                    UserMessage(content=to_text_content_blocks("third?")),
+                    AIMessage(content="", tool_calls=[{"name": "t", "args": {}, "id": "1"}]),
+                    ToolMessage(content="result", tool_call_id="1"),
+                    AgentMessage(content="three"),
+                ],
+            )
+            transcript = await agent.get_transcript()
+        assert [(t.user_message, t.agent_response) for t in transcript.turns] == [
+            ("first?", "one"),
+            ("second?", "two"),
+            ("third?", "three"),
+        ]
+
+    async def test_an_unanswered_turn_has_no_response(self) -> None:
+        async with _make_agent_ctx() as agent:
+            _seed_messages(agent, [UserMessage(content=to_text_content_blocks("still going?"))])
+            transcript = await agent.get_transcript()
+        assert [(t.user_message, t.agent_response) for t in transcript.turns] == [
+            ("still going?", "")
+        ]
+
+    async def test_says_when_earlier_turns_were_compacted(self) -> None:
+        async with _make_agent_ctx() as agent:
+            agent._llm.ainvoke = AsyncMock(return_value=AIMessage(content="compact summary"))
+            agent.graph.update_state(
+                agent._graph_config, {"turn_summaries": [_summary("first?", "one")]}
+            )
+            await agent.compact_chat_history()
+            transcript = await agent.get_transcript()
+        assert transcript.compacted is True
+        assert transcript.turns == []
+
+    async def test_a_pending_question(self) -> None:
+        from opendatasci.streaming import InputRequiredEvent
+
+        async with _make_agent_ctx() as agent:
+            snapshot = _fake_state_snapshot(_INPUT_INTERRUPT_VALUE)
+            snapshot.values = {}
+            agent.graph.aget_state = AsyncMock(return_value=snapshot)
+            transcript = await agent.get_transcript()
+        assert transcript.pending == InputRequiredEvent(content="Pick one?", choices=["a", "b"])
+
+    async def test_a_pending_approval(self) -> None:
+        from opendatasci.streaming import ApprovalRequiredEvent
+
+        async with _make_agent_ctx() as agent:
+            snapshot = _fake_state_snapshot(_approval_interrupt_value())
+            snapshot.values = {}
+            agent.graph.aget_state = AsyncMock(return_value=snapshot)
+            transcript = await agent.get_transcript()
+        assert transcript.pending == ApprovalRequiredEvent(
+            command="rm -rf /tmp/x", description="Deletes a temp file.", heads_up=""
+        )
+
+
+class TestResumingAConversation:
+    """Another agent of the same session (e.g. after a restart) carries it on."""
+
+    async def test_the_last_turn_is_summarized_before_the_next_one(self) -> None:
+        # The agent that answered the last turn summarizes it in the background
+        # and records it at the next turn; an agent resuming the conversation
+        # never had that summary, so it makes it.
+        checkpointer = MemorySaver()
+        async with _agent_with_overrides_ctx(checkpointer=checkpointer) as first:
+            _seed_messages(
+                first,
+                [
+                    UserMessage(content=to_text_content_blocks("first?")),
+                    AgentMessage(content="one"),
+                ],
+            )
+        async with _agent_with_overrides_ctx(checkpointer=checkpointer) as resumed:
+            resumed._llms_by_mode[AgentMode.EXECUTION].ainvoke = AsyncMock(
+                return_value=AIMessage(content="two")
+            )
+            [event async for event in resumed.astream(Invocation.from_text("second?"))]
+            transcript = await resumed.get_transcript()
+        assert [(t.user_message, t.agent_response) for t in transcript.turns] == [
+            ("first?", "one"),
+            ("second?", "two"),
+        ]
+
+    async def test_the_agent_that_answered_does_not_summarize_twice(self) -> None:
+        async with _make_agent_ctx() as agent:
+            agent._llms_by_mode[AgentMode.EXECUTION].ainvoke = AsyncMock(
+                return_value=AIMessage(content="one")
+            )
+            [event async for event in agent.astream(Invocation.from_text("first?"))]
+            agent._llms_by_mode[AgentMode.EXECUTION].ainvoke = AsyncMock(
+                return_value=AIMessage(content="two")
+            )
+            [event async for event in agent.astream(Invocation.from_text("second?"))]
+            transcript = await agent.get_transcript()
+        assert [t.user_message for t in transcript.turns] == ["first?", "second?"]
+
+
+class TestSavedOnDisk:
+    """The desktop's SQLite checkpointer keeps the agent's state as it was."""
+
+    async def test_another_agent_finds_the_conversation_as_it_was(self, tmp_path: Path) -> None:
+        from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+
+        database = str(tmp_path / "checkpoints.sqlite")
+        async with _agent_with_overrides_ctx(
+            checkpointer=AsyncSqliteSaver.from_conn_string(database), durability="exit"
+        ) as first:
+            first._llms_by_mode[AgentMode.EXECUTION].ainvoke = AsyncMock(
+                return_value=AIMessage(content="one")
+            )
+            [event async for event in first.astream(Invocation.from_text("first?"))]
+            first._llms_by_mode[AgentMode.EXECUTION].ainvoke = AsyncMock(
+                return_value=AIMessage(content="two")
+            )
+            [event async for event in first.astream(Invocation.from_text("second?"))]
+            await first.graph.aupdate_state(first._graph_config, {"plan": Plan(content="1. do X")})
+
+        async with _agent_with_overrides_ctx(
+            checkpointer=AsyncSqliteSaver.from_conn_string(database)
+        ) as resumed:
+            state = (await resumed.graph.aget_state(resumed._graph_config)).values
+            transcript = await resumed.get_transcript()
+        assert isinstance(state["messages"][0], UserMessage)
+        assert isinstance(state["turn_summaries"][0], ChatTurnSummary)
+        assert isinstance(state["plan"], Plan)
+        assert state["plan"].content == "1. do X"
+        assert [(t.user_message, t.agent_response) for t in transcript.turns] == [
+            ("first?", "one"),
+            ("second?", "two"),
+        ]

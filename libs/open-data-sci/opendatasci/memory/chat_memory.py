@@ -1,6 +1,7 @@
 """Agent-level chat memory: rolling turn summaries and per-call context assembly."""
 
 import logging
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from typing import Any
 
@@ -12,7 +13,6 @@ from opendatasci._utils.message_utils import (
     get_final_ai_message,
     get_message_text_content,
     get_thoughts,
-    render_turn,
 )
 from opendatasci._utils.mixins import LLMDigestibleMixin
 from opendatasci._utils.pydantic_utils import (
@@ -21,16 +21,19 @@ from opendatasci._utils.pydantic_utils import (
     MutableStrictBaseModel,
 )
 from opendatasci.memory.messages import (
-    TaskMessage,
-    UserMessage,
     get_turn_end_timestamp,
+    get_turn_request,
     get_turn_start_timestamp,
+    render_turn,
 )
 from opendatasci.models.factory import bind_structured_output
 from opendatasci.prompts.prompt_templates import (
     CHAT_COMPACTOR_SYSTEM_PROMPT,
+    COMPACTION_INSTRUCTIONS_PROMPT,
     TURN_SUMMARIZER_SYSTEM_PROMPT,
 )
+
+__all__ = ["ChatHistoryCompaction", "ChatTurnContext", "ChatTurnSummary"]
 
 logger = logging.getLogger(__name__)
 
@@ -99,14 +102,15 @@ class ChatHistoryCompaction(MutableStrictBaseModel, LLMDigestibleMixin):
     """A folded compaction of multiple :class:`ChatTurnSummary` records.
 
     Produced by :class:`ChatHistoryCompactor` when the user explicitly requests
-    history compaction. Unlike a per-turn summary this record has no user
-    message or structured fields — only a free-form LLM-generated narrative and
-    the time range it covers.
+    history compaction. Unlike a per-turn summary this record has no structured
+    fields — only a free-form LLM-generated narrative, the time range it covers,
+    and what the conversation started with, by which the user recognizes it.
     """
 
     compacted_at: datetime
     timespan: tuple[datetime, datetime] | None
     content: str
+    first_user_message: str = ""
 
     def to_content(self) -> str:
         span_from = self.timespan[0] if self.timespan else None
@@ -148,7 +152,7 @@ class _TurnStepBatchSummaryOutput(FrozenBaseModel):
     artifacts: list[str] = Field(
         description=(
             "Paths of files this batch created or modified, especially anything written "
-            "under .opendatasci/artifacts/. Empty if nothing was created or modified."
+            "under opendatasci/artifacts/. Empty if nothing was created or modified."
         )
     )
 
@@ -242,13 +246,8 @@ class ChatTurnSummarizer:
         turn_start_timestamp = get_turn_start_timestamp(turn_messages)
         turn_end_timestamp = get_turn_end_timestamp(turn_messages) or turn_start_timestamp
 
-        user_msg = turn_messages[0]
-        if not isinstance(user_msg, (UserMessage, TaskMessage)):
-            raise ValueError("First message in turn is not a UserMessage or TaskMessage")
-        final_ai_msg = get_final_ai_message(turn_messages)
-
-        user_message = get_message_text_content(user_msg)
-        agent_response = get_message_text_content(final_ai_msg)
+        user_message = get_turn_request(turn_messages)
+        agent_response = get_message_text_content(get_final_ai_message(turn_messages))
 
         if self._structured_llm is not None and _has_tool_calls(turn_messages):
             try:
@@ -309,6 +308,19 @@ class ChatTurnContext(MutableStrictBaseModel):
 # ---------------------------------------------------------------------------
 
 
+def first_user_message(
+    compaction: ChatHistoryCompaction | None,
+    turn_summaries: Sequence[ChatTurnSummary],
+    messages: Sequence[BaseMessage],
+) -> str:
+    """What the conversation made of these, oldest first, started with, if known."""
+    if compaction is not None and compaction.first_user_message:
+        return compaction.first_user_message
+    if turn_summaries:
+        return turn_summaries[0].user_message
+    return get_message_text_content(messages[0]) if messages else ""
+
+
 class ChatHistoryCompactor:
     """Folds turn summaries and completed turns into a single :class:`ChatHistoryCompaction`."""
 
@@ -320,7 +332,11 @@ class ChatHistoryCompactor:
         existing_compaction: ChatHistoryCompaction | None,
         turn_summaries: list[ChatTurnSummary],
         completed_messages: list[BaseMessage],
+        instructions: str | None,
     ) -> list[BaseMessage]:
+        prompt = CHAT_COMPACTOR_SYSTEM_PROMPT
+        if instructions and instructions.strip():
+            prompt += COMPACTION_INSTRUCTIONS_PROMPT.format(instructions=instructions.strip())
         parts: list[str] = []
         if existing_compaction is not None:
             parts.append(existing_compaction.to_content())
@@ -329,7 +345,7 @@ class ChatHistoryCompactor:
         if completed_messages:
             parts.append(render_turn(completed_messages))
         return [
-            SystemMessage(content=CHAT_COMPACTOR_SYSTEM_PROMPT),
+            SystemMessage(content=prompt),
             HumanMessage(content="\n\n".join(parts)),
         ]
 
@@ -338,11 +354,13 @@ class ChatHistoryCompactor:
         existing_compaction: ChatHistoryCompaction | None,
         turn_summaries: list[ChatTurnSummary],
         completed_messages: list[BaseMessage],
+        instructions: str | None = None,
     ) -> ChatHistoryCompaction:
         """Fold all inputs into one new :class:`ChatHistoryCompaction`.
 
         The inputs are fed to the LLM in order: the existing compaction (if any),
-        then the turn summaries, then the completed turn messages.
+        then the turn summaries, then the completed turn messages. The user's
+        *instructions*, if any (e.g. what to keep), are added to the prompt.
 
         Raises:
             ValueError: if all inputs are empty (nothing to compact).
@@ -371,11 +389,16 @@ class ChatHistoryCompactor:
         )
 
         response = await self._llm.ainvoke(
-            self._build_llm_context(existing_compaction, turn_summaries, completed_messages)
+            self._build_llm_context(
+                existing_compaction, turn_summaries, completed_messages, instructions
+            )
         )
         text = response.content if isinstance(response.content, str) else str(response.content)
         return ChatHistoryCompaction(
             compacted_at=datetime.now(timezone.utc),
             timespan=timespan,
             content=text,
+            first_user_message=first_user_message(
+                existing_compaction, turn_summaries, completed_messages
+            ),
         )

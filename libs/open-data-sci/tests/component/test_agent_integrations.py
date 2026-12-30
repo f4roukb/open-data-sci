@@ -4,8 +4,8 @@ Each test mocks at the LLM/sandbox boundary and exercises an end-to-end flow
 that involves several real subsystems wired together:
 
 * ``task`` → ``WorkerAgent`` lifecycle (queues, sub-agent events, redactor)
-* Plan-mode round-trip (``switch_agentic_mode`` → ``exit_plan_mode``, ``LocalContextStore``)
-* Self-review-mode round-trip (``switch_agentic_mode`` → ``exit_self_review_mode``)
+* Plan-mode round-trip (``switch_mode`` → ``exit_plan_mode``)
+* Self-review-mode round-trip (``switch_mode`` → ``exit_self_review_mode``)
 * Turn summarization (``TurnSummarizer`` writing to ``ChatMemory``)
 """
 
@@ -16,6 +16,7 @@ from langchain_core.messages import AIMessage
 
 from opendatasci.agents.agents import Invocation
 from opendatasci.agents.states import AgentState
+from opendatasci.entities.modes import AgentMode
 
 
 def _ai_with_tool_call(name: str, args: dict, call_id: str = "call_1") -> AIMessage:
@@ -30,33 +31,14 @@ def _ai_with_tool_call(name: str, args: dict, call_id: str = "call_1") -> AIMess
 class TestSpawnWorkersFlow:
     """End-to-end task exercising tools/workers.py + agent/worker.py.
 
-    Patches ``opendatasci.agents.workers.create_model`` so the spawned
-    :class:`WorkerAgent` uses a scripted LLM rather than calling a real provider.
+    The spawned :class:`WorkerAgent` uses a scripted LLM rather than calling a real
+    provider.
     The WorkerAgent has no tools required for the test — it just returns a
     final text on its first LLM call.
     """
 
     async def test_task_runs_real_worker_agent(self, loaded_scripted_service):
-        from tests.component.conftest import _ScriptedChatModel  # local import to avoid cycle
-
-        # The worker LLM yields a single message: a final text response with no tool_calls,
-        # so WorkerAgent's loop exits after one iteration.
-        worker_msgs = [
-            AIMessage(content="Worker 1: found 2 columns."),
-            AIMessage(content="Worker 2: rev=300."),
-        ]
-        # `iter(worker_msgs)` is shared, but each WorkerAgent constructs its own
-        # scripted model via create_model — we need a fresh scripted model per worker.
-        # Use a factory side_effect.
-        worker_iter = iter(worker_msgs)
-
-        def _worker_llm(_config):
-            return _ScriptedChatModel(messages=iter([next(worker_iter)]))
-
-        with (
-            patch("opendatasci.agents.workers.create_model", side_effect=_worker_llm),
-            patch("opendatasci.agents.workers.with_retry", side_effect=lambda x: x),
-        ):
+        with patch("opendatasci.agents.workers.with_retry", side_effect=lambda x: x):
             svc = await loaded_scripted_service(
                 [
                     _ai_with_tool_call(
@@ -82,7 +64,12 @@ class TestSpawnWorkersFlow:
                         call_id="sw_1",
                     ),
                     AIMessage(content="Workers complete. The data has 2 columns and revenue=300."),
-                ]
+                ],
+                # Each worker takes one: a final text without tool calls, so it stops there.
+                worker_messages=[
+                    AIMessage(content="Worker 1: found 2 columns."),
+                    AIMessage(content="Worker 2: rev=300."),
+                ],
             )
 
             events = [e async for e in svc.astream(Invocation.from_text("analyse in parallel"))]
@@ -94,9 +81,9 @@ class TestSpawnWorkersFlow:
         # Both workers emitted at least one task_done signal (consumed by orchestrator).
         task_done = [e for e in events if e.type == "task_done"]
         assert len(task_done) >= 2
-        # Sub-agent events (task_started, task_finished) propagate as subagent_event.
+        # Sub-agent events (task_started, the tools they use) propagate as subagent_event.
         subagent_events = [e for e in events if e.type == "subagent_event"]
-        assert subagent_events  # at least one (task_started or task_finished)
+        assert subagent_events
         # Final tool_result for task contains both workers' outputs.
         tool_result = next(e for e in events if e.type == "tool_result")
         assert "found 2 columns" in tool_result.content
@@ -109,9 +96,9 @@ class TestSpawnWorkersFlow:
 
 
 class TestPlanModeFlow:
-    """switch_agentic_mode(mode="plan") → exit_plan_mode round-trip.
+    """switch_mode(mode="plan") → exit_plan_mode round-trip.
 
-    Exercises tools/modes.py, context/local.py (LocalContextStore), and the
+    Exercises tools/modes.py, the plan in the agent state, and the
     plan-mode branch of SystemPromptBuilder via mode flag mutation.
     """
 
@@ -119,7 +106,7 @@ class TestPlanModeFlow:
         svc = await loaded_scripted_service(
             [
                 _ai_with_tool_call(
-                    "switch_agentic_mode",
+                    "switch_mode",
                     {
                         "mode": "plan",
                         "summary": "Planning task",
@@ -145,15 +132,14 @@ class TestPlanModeFlow:
         events = [e async for e in svc.astream(Invocation.from_text("complex task"))]
         await asyncio.sleep(0)
 
-        # The plan was persisted into the LocalContextStore.
-        plan = agent._context_store.get_current_plan(agent._session_id)
-        assert plan is not None
+        # The plan is part of the conversation.
+        plan = agent.graph.get_state(agent._graph_config).values["plan"]
         assert plan.content == "1. Profile the data\n2. Compute revenue"
 
         # Two tool_call events fired (switch + exit).
         tool_calls = [e for e in events if e.type == "tool_call"]
         assert {e.tool for e in tool_calls} == {
-            "switch_agentic_mode",
+            "switch_mode",
             "exit_plan_mode",
         }
 
@@ -162,35 +148,9 @@ class TestPlanModeFlow:
         svc = await loaded_scripted_service([AIMessage(content="ok")])
         agent = svc._agent
 
-        assert agent._get_active_llm_with_tools(AgentState()) is agent._llm_with_tools
-        assert (
-            agent._get_active_llm_with_tools(AgentState(is_plan_mode=True))
-            is agent._llm_with_tools_plan
-        )
-        assert (
-            agent._get_active_llm_with_tools(AgentState(is_self_review_mode=True))
-            is agent._llm_with_tools_self_review
-        )
-
-    def test_context_store_plan_persists_to_disk(self, tmp_path):
-        from opendatasci.context.local import LocalContextStore
-
-        store = LocalContextStore(tmp_path)
-        assert store.get_current_plan("abc12345") is None
-
-        store.save_plan("abc12345", "Step 1\nStep 2")
-        # Plan is read back fresh from disk — no in-memory caching.
-        plan = store.get_current_plan("abc12345")
-        assert plan is not None
-        assert plan.content == "Step 1\nStep 2"
-
-        # Save a newer plan — older one is pruned.
-        store.save_plan("abc12345", "Step 1\nStep 2\nStep 3")
-        plan_files = list(store._plans_root.glob("abc12345_*.json"))
-        assert len(plan_files) == 1
-        plan = store.get_current_plan("abc12345")
-        assert plan is not None
-        assert plan.content == "Step 1\nStep 2\nStep 3"
+        for mode in AgentMode:
+            bound = agent._get_active_llm_with_tools(AgentState(mode=mode))
+            assert bound is agent._llms_by_mode[mode]
 
 
 # ---------------------------------------------------------------------------
@@ -199,13 +159,13 @@ class TestPlanModeFlow:
 
 
 class TestSelfReviewModeFlow:
-    """switch_agentic_mode(mode="self_review") → exit_self_review_mode round-trip."""
+    """switch_mode(mode="self_review") → exit_self_review_mode round-trip."""
 
     async def test_self_review_round_trip_fires_tool_events(self, loaded_scripted_service):
         svc = await loaded_scripted_service(
             [
                 _ai_with_tool_call(
-                    "switch_agentic_mode",
+                    "switch_mode",
                     {
                         "mode": "self_review",
                         "summary": "Reviewing work",
@@ -232,26 +192,26 @@ class TestSelfReviewModeFlow:
 
         tool_calls = [e for e in events if e.type == "tool_call"]
         assert {e.tool for e in tool_calls} == {
-            "switch_agentic_mode",
+            "switch_mode",
             "exit_self_review_mode",
         }
 
     async def test_self_review_blocked_while_in_plan_mode(self, loaded_scripted_service):
-        """switch_agentic_mode refuses to enter self-review while plan mode is active.
+        """switch_mode refuses to enter self-review while plan mode is active.
 
-        Plan mode is established by scripting a first switch_agentic_mode call
-        so the is_plan_mode flag is set in LangGraph state before the second
-        switch_agentic_mode(mode="self_review") call runs.
+        Plan mode is established by scripting a first switch_mode call
+        so plan mode is set in LangGraph state before the second
+        switch_mode(mode="self_review") call runs.
         """
         svc = await loaded_scripted_service(
             [
                 _ai_with_tool_call(
-                    "switch_agentic_mode",
+                    "switch_mode",
                     {"mode": "plan", "summary": "Planning task", "communication": "planning first"},
                     call_id="ep1",
                 ),
                 _ai_with_tool_call(
-                    "switch_agentic_mode",
+                    "switch_mode",
                     {
                         "mode": "self_review",
                         "summary": "Reviewing work",
@@ -268,7 +228,7 @@ class TestSelfReviewModeFlow:
         await asyncio.sleep(0)
 
         tool_results = [e for e in events if e.type == "tool_result"]
-        # The second switch_agentic_mode call is the one that gets blocked.
+        # The second switch_mode call is the one that gets blocked.
         blocked = tool_results[1]
         assert "already in plan mode" in blocked.content.lower()
 

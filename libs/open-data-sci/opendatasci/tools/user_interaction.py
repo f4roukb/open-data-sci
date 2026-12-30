@@ -1,12 +1,11 @@
 """User interaction tools: ask_user_mcq."""
 
-from typing import Any, override
+from typing import Any, ClassVar, override
 
 from langchain_core.tools import BaseTool
-from langgraph.types import interrupt
 from pydantic import BaseModel, PrivateAttr
 
-from opendatasci.agents.interrupts import InterruptKind
+from opendatasci.agents.interrupts import InputRequest, ask_user
 from opendatasci.tools.base import OpenDataSciBaseTool
 
 
@@ -27,9 +26,10 @@ class AskUserMcqTool(OpenDataSciBaseTool):
         choice_b: str
         choice_c: str
         summary: str
-        communication: str
+        communication: str | None = None
 
-    name: str = "ask_user_mcq"
+    TOOL_NAME: ClassVar[str] = "ask_user_mcq"
+    name: str = TOOL_NAME
     description: str = """\
 Ask the user a multiple-choice question when the task cannot proceed without their input.
 
@@ -51,7 +51,10 @@ Args:
     choice_b:      Text for option B.
     choice_c:      Text for option C.
     summary:       3-4 word status label (e.g. "Asking user a question").
-    communication: Brief message to the user about what you're doing
+    communication: Optional update to the user that follows on from your previous ones:
+                   what you've found and what you're doing next. The user sees only
+                   these updates and your final answer, so keep them informed as you go,
+                   but leave it out when there's nothing new to say
                    (e.g. "I need your input before I can continue.").\
 """
     args_schema: type[BaseModel] = CallArgs
@@ -66,19 +69,15 @@ Args:
         choice_b: str,
         choice_c: str,
         summary: str,
-        communication: str,
+        communication: str | None = None,
         **kwargs: Any,
     ) -> str:
         key = (question, choice_a, choice_b, choice_c)
         if key in self._cache:
             return self._cache[key]
 
-        answer: str = interrupt(
-            {
-                "kind": InterruptKind.INPUT_REQUIRED,
-                "question": question,
-                "choices": [choice_a, choice_b, choice_c],
-            }
+        answer: str = ask_user(
+            InputRequest(question=question, choices=[choice_a, choice_b, choice_c])
         )
         self._cache[key] = answer
         return answer

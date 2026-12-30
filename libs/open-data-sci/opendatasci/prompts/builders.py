@@ -1,15 +1,27 @@
 from __future__ import annotations
 
+from collections.abc import Iterable, Sequence
+from typing import TYPE_CHECKING
+
 from langchain_core.messages import SystemMessage
 
-from opendatasci.configs import OpenDataSciConfig
+from opendatasci.entities.providers import Provider
 from opendatasci.prompts.caching import cached_system_prompt
 from opendatasci.prompts.prompt_templates import (
+    AGENT_MESSAGING_PROMPT,
     MAIN_SYSTEM_PROMPT,
-    PLAN_MODE_SYSTEM_PROMPT,
-    SELF_REVIEW_MODE_SYSTEM_PROMPT,
+    MODES_INTRO,
+    UNREACHABLE_MCP_SERVERS_PROMPT,
 )
-from opendatasci.skills.base import Skill, SkillDomain
+
+if TYPE_CHECKING:  # the tools import the prompts
+    from opendatasci.tools.modes import ModeSpec
+
+
+def modes_prompt(modes: Iterable[ModeSpec]) -> str:
+    """The "Modes" section of the main prompt: a paragraph on what each of *modes*,
+    those the agent has, is for and what it lets the agent do."""
+    return "\n\n".join([MODES_INTRO, *(mode.summary for mode in modes)])
 
 
 class SystemContextBuilder:
@@ -20,52 +32,49 @@ class SystemContextBuilder:
     invalidation on subsequent turns:
 
     1. Base prompt (main, plan, or self-review depending on mode) — cached.
-    2. The active skill domain, if one is loaded — cached.
-    3. The active skill, if one is loaded — cached.
+    2. The active skill's ``SKILL.md``, if one is loaded — cached.
+    3. The active file bundled with that skill, if one is loaded — cached.
     """
 
-    def __init__(self, config: OpenDataSciConfig) -> None:
-        self._config = config
+    def __init__(
+        self,
+        name: str,
+        provider: Provider,
+        modes: list[ModeSpec],
+        agent_messaging: bool = False,
+    ) -> None:
+        self._name = name
+        self._provider = provider
+        # Guidance for list_agents / message_agent, when the agent has them.
+        self._agent_messaging = agent_messaging
+        # The modes the agent has.
+        self._modes = modes
 
     def build(
-        self,
-        active_skills: list[Skill] | None = None,
-        active_skill_domain: SkillDomain | None = None,
-        is_plan_mode: bool = False,
-        is_self_review_mode: bool = False,
+        self, mode: ModeSpec, unreachable_mcp_servers: Sequence[str] = ()
     ) -> list[SystemMessage]:
-        """Build and return the system prompt messages for the current agent state."""
+        """Build and return the system prompt messages for an agent in *mode*,
+        with a note about the MCP servers it can't reach, if any."""
+        prompt = mode.system_prompt
+        if prompt is MAIN_SYSTEM_PROMPT:
+            prompt += "".join(available.main_guidance for available in self._modes)
+        prompt += mode.guidance
 
-        if is_plan_mode:
-            prompt = PLAN_MODE_SYSTEM_PROMPT
-        elif is_self_review_mode:
-            prompt = SELF_REVIEW_MODE_SYSTEM_PROMPT
-        else:
-            prompt = MAIN_SYSTEM_PROMPT
-
-        # Stable prefix — carries the cache breakpoint(s). The skill domain and
-        # skill, when loaded, sit immediately after the base prompt in that
-        # order so the cached prefix extends through them without
-        # invalidation on subsequent turns.
+        # Stable prefix — carries the cache breakpoint. Loaded skills are not
+        # part of it: they are messages in the conversation (SkillMessage), so
+        # loading one leaves this prefix, and the provider's cache of it, intact.
         base_msg = SystemMessage(
             content=cached_system_prompt(
-                prompt.format(name=self._config.name), self._config.provider
+                prompt.format(
+                    name=self._name,
+                    modes=modes_prompt(self._modes),
+                )
+                + (AGENT_MESSAGING_PROMPT if self._agent_messaging else ""),
+                self._provider,
             )  # type: ignore[arg-type]
         )
-        messages: list[SystemMessage] = [base_msg]
-
-        if active_skill_domain is not None:
-            messages.append(
-                SystemMessage(
-                    content=cached_system_prompt(active_skill_domain.content, self._config.provider)  # type: ignore[arg-type]
-                )
-            )
-
-        for skill in active_skills or []:
-            messages.append(
-                SystemMessage(
-                    content=cached_system_prompt(skill.content, self._config.provider)  # type: ignore[arg-type]
-                )
-            )
-
-        return messages
+        if not unreachable_mcp_servers:
+            return [base_msg]
+        # A message of its own, so that the prefix above stays cached.
+        note = UNREACHABLE_MCP_SERVERS_PROMPT.format(servers=", ".join(unreachable_mcp_servers))
+        return [base_msg, SystemMessage(content=note)]

@@ -1,4 +1,4 @@
-"""Component-test conftest: stubs native modules and provides shared fixtures.
+"""Component-test conftest: shared fixtures.
 
 Component tests exercise the TUI service layer with a *real* ``Agent``
 wired together, but with external boundaries (LLM API, sandbox) replaced by
@@ -6,67 +6,39 @@ lightweight stubs.  The agent is wrapped in the production
 ``OpenDataSciTuiService`` exactly as the controller wires it at boot.
 """
 
-# ---------------------------------------------------------------------------
-# Stub unavailable native modules BEFORE any opendatasci imports
-# ---------------------------------------------------------------------------
 import sys
-from types import ModuleType
-from unittest.mock import AsyncMock, MagicMock
-
-
-def _make_sandbox_runtime_stub() -> ModuleType:
-    mod = ModuleType("sandbox_runtime")
-    mod.__path__ = []  # mark as a package so `sandbox_runtime.utils.platform` resolves
-
-    config_cls = MagicMock(name="SandboxRuntimeConfig")
-    config_cls.return_value = MagicMock()
-
-    manager_cls = MagicMock(name="SandboxManager")
-    manager_cls.initialize = AsyncMock()
-    manager_cls.reset = AsyncMock()
-    manager_cls.wrap_with_sandbox = AsyncMock(return_value=("", "", 0))
-    manager_cls.check_dependencies = MagicMock(return_value=True)
-    manager_cls.is_supported_platform = MagicMock(return_value=True)
-
-    mod.SandboxRuntimeConfig = config_cls  # type: ignore[attr-defined]
-    mod.SandboxManager = manager_cls  # type: ignore[attr-defined]
-    return mod
-
-
-def _make_sandbox_runtime_utils_platform_stub() -> ModuleType:
-    mod = ModuleType("sandbox_runtime.utils.platform")
-    mod.get_platform = MagicMock(return_value="linux")  # type: ignore[attr-defined]
-    return mod
-
-
-if "sandbox_runtime" not in sys.modules:
-    sys.modules["sandbox_runtime"] = _make_sandbox_runtime_stub()
-    utils_mod = ModuleType("sandbox_runtime.utils")
-    utils_mod.__path__ = []
-    sys.modules["sandbox_runtime.utils"] = utils_mod
-    sys.modules["sandbox_runtime.utils.platform"] = _make_sandbox_runtime_utils_platform_stub()
-
-# ---------------------------------------------------------------------------
-# Standard imports (after stub is in place)
-# ---------------------------------------------------------------------------
-
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, AsyncIterator, Iterable
-from unittest.mock import patch
+from typing import Any, AsyncIterator, Iterable, Iterator, Mapping, Sequence
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
+from langgraph.checkpoint.memory import MemorySaver
+from PIL import Image
 
 from opendatasci._tui.service import OpenDataSciTuiService
+from opendatasci._utils.fs_utils import session_temp_dir
+from opendatasci.agents import agents_factory
 from opendatasci.agents.agents import Agent
 from opendatasci.configs import OpenDataSciConfig
-from opendatasci.context.local import LocalContextStore
-from opendatasci.sandbox.base import BaseSandbox, BaseSandboxFactory, SandboxExecResult
-from opendatasci.skills.local import LocalSkillStore
-from opendatasci.tools.factory import create_execution_mode_tools
-from opendatasci.workspace.local import LocalWorkspace
+from opendatasci.context.desktop import DesktopContextStore
+from opendatasci.python_env import vulnerabilities
+from opendatasci.python_env.desktop import CommandResult, DesktopPythonEnv, LineCallback
+from opendatasci.sandbox import desktop as desktop_module
+from opendatasci.sandbox.base import (
+    BaseStatelessSandbox,
+    BaseStatelessSandboxFactory,
+    SandboxExecResult,
+)
+from opendatasci.skills.desktop import DesktopSkillStore
+from opendatasci.tasks.desktop import DesktopBackgroundTaskDetailsStore
+from opendatasci.tasks.manager import BackgroundTaskManager
+from opendatasci.tools.base import ToolOutputQueue
+from opendatasci.tools.factory import create_agent_tools
+from opendatasci.workspace.desktop import DesktopWorkspace
+from tests.component.model_server import ModelServer, run_model_server
 
 # ---------------------------------------------------------------------------
 # Workspace fixtures
@@ -97,8 +69,8 @@ def data_dir(tmp_path):
 @pytest.fixture
 def mock_sandbox():
     """Minimal Sandbox stub that satisfies the agent interface without OS sandbox binaries."""
-    sb = MagicMock(spec=BaseSandbox)
-    sb.execute = AsyncMock(
+    sb = MagicMock(spec=BaseStatelessSandbox)
+    sb.execute_python = AsyncMock(
         return_value=SandboxExecResult(
             success=True,
             output=None,
@@ -107,7 +79,7 @@ def mock_sandbox():
             code="",
         )
     )
-    sb.execute_cli = AsyncMock(
+    sb.execute_command = AsyncMock(
         return_value=SandboxExecResult(
             success=True,
             output=None,
@@ -118,21 +90,20 @@ def mock_sandbox():
     )
     sb.close = AsyncMock()
     sb.reset = MagicMock()
-    sb.get_history = MagicMock(return_value=[])
     return sb
 
 
-class _StubSandboxFactory(BaseSandboxFactory):
+class _StubSandboxFactory(BaseStatelessSandboxFactory):
     """Yields a pre-built sandbox stub from its async-context ``create``."""
 
-    def __init__(self, sandbox: BaseSandbox) -> None:
+    def __init__(self, sandbox: BaseStatelessSandbox) -> None:
         self._sandbox = sandbox
 
-    def create(self, workspace_path: Path | None = None):
+    def create(self, workspace: str | None = None, *, session_temp_dir: Path | None = None):
         sandbox = self._sandbox
 
         @asynccontextmanager
-        async def _cm() -> AsyncIterator[BaseSandbox]:
+        async def _cm() -> AsyncIterator[BaseStatelessSandbox]:
             try:
                 yield sandbox
             finally:
@@ -211,7 +182,7 @@ class _ScriptedChatModel(GenericFakeChatModel):
 
 @pytest.fixture
 def datasci_config() -> OpenDataSciConfig:
-    return OpenDataSciConfig(provider="anthropic", model="claude-sonnet-4-6")
+    return OpenDataSciConfig(provider="anthropic", model="claude-sonnet-5-5")
 
 
 # ---------------------------------------------------------------------------
@@ -221,66 +192,68 @@ def datasci_config() -> OpenDataSciConfig:
 
 async def _build_entered_service(
     llm: Any,
-    sandbox: BaseSandbox,
+    sandbox: BaseStatelessSandbox,
     path: str,
     config: OpenDataSciConfig,
+    worker_llm: Any = None,
 ) -> tuple[OpenDataSciTuiService, Agent]:
     """Build a real ``Agent`` driven by *llm* and wrap it in the TUI service.
 
     The agent's external boundaries are mocked: ``create_model`` returns *llm*,
     ``create_secondary_model`` returns ``None`` (no summarizer), ``with_retry``
-    is identity, and ``tools.coding.create_model`` returns a structured-output
-    capable stub for the ``verify_python_code`` tool.  Tools are built explicitly
+    is identity, and the command-approval model is a stub.  Workers run on
+    *worker_llm* (one that answers nothing when omitted).  Tools are built explicitly
     (with a sandbox factory, context store, and session id) so worker spawning
     and plan-mode persistence work end-to-end.
     """
-    workspace = LocalWorkspace(path)
+    workspace = DesktopWorkspace(path)
     workspace_path = Path(workspace.get_reference())
     factory = _StubSandboxFactory(sandbox)
-    context_store = LocalContextStore(workspace_path)
-    skill_store = LocalSkillStore()
+    context_store = DesktopContextStore(workspace_path)
+    skill_store = DesktopSkillStore()
+    task_manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
     session_id = "testsess"
 
     coding_llm = MagicMock()
     coding_llm.with_structured_output = MagicMock(return_value=AsyncMock())
 
-    with (
-        patch("opendatasci.tools.coding.create_model", return_value=coding_llm),
-        patch(
-            "opendatasci.human_inputs.human_approval.create_secondary_model",
-            return_value=coding_llm,
-        ),
-    ):
-        tools = create_execution_mode_tools(
-            workspace,
-            sandbox,
-            context_store,
-            sandbox_factory=factory,
-            session_id=session_id,
-            skill_store=skill_store,
-            datasci_config=config,
-        )
+    tool_outputs = ToolOutputQueue()
+    tools = create_agent_tools(
+        workspace,
+        sandbox,
+        context_store,
+        sandbox_factory=factory,
+        skill_store=skill_store,
+        background_task_manager=task_manager,
+        tool_outputs=tool_outputs,
+        session_temp_dir=session_temp_dir(session_id),
+        llm=worker_llm or _ScriptedChatModel(messages=iter([])),
+        secondary_llm=coding_llm,
+        datasci_config=config,
+    )
 
     with (
         patch("opendatasci.agents.agents.create_model", return_value=llm),
         patch("opendatasci.agents.agents.create_secondary_model", return_value=None),
         patch("opendatasci.agents.agents.with_retry", side_effect=lambda x: x),
-        patch("opendatasci.tools.coding.create_model", return_value=coding_llm),
     ):
         agent = Agent(
             workspace=workspace,
             session_id=session_id,
+            tenant_id="test-tenant",
             context_store=context_store,
             skill_store=skill_store,
             sandbox_factory=factory,
+            background_task_manager=task_manager,
+            checkpointer=MemorySaver(),
             config=config,
             tools=tools,
+            tool_outputs=tool_outputs,
         )
         await agent.__aenter__()
 
     service = OpenDataSciTuiService(
         agent=agent,
-        sandbox=sandbox,
         workspace_path=workspace_path,
     )
     return service, agent
@@ -306,9 +279,16 @@ async def make_scripted_service(mock_sandbox, datasci_config):
     """
     agents: list[Agent] = []
 
-    async def _build(scripted_messages: Iterable[AIMessage], path: str) -> OpenDataSciTuiService:
+    async def _build(
+        scripted_messages: Iterable[AIMessage],
+        path: str,
+        worker_messages: Iterable[AIMessage] = (),
+    ) -> OpenDataSciTuiService:
         llm = _ScriptedChatModel(messages=iter(list(scripted_messages)))
-        service, agent = await _build_entered_service(llm, mock_sandbox, path, datasci_config)
+        worker_llm = _ScriptedChatModel(messages=iter(list(worker_messages)))
+        service, agent = await _build_entered_service(
+            llm, mock_sandbox, path, datasci_config, worker_llm
+        )
         agents.append(agent)
         return service
 
@@ -322,7 +302,70 @@ async def make_scripted_service(mock_sandbox, datasci_config):
 async def loaded_scripted_service(make_scripted_service, data_file):
     """Factory returning a *loaded* TUI service driven by scripted AIMessages."""
 
-    async def _load(scripted_messages: Iterable[AIMessage]) -> OpenDataSciTuiService:
-        return await make_scripted_service(scripted_messages, str(data_file))
+    async def _load(
+        scripted_messages: Iterable[AIMessage], worker_messages: Iterable[AIMessage] = ()
+    ) -> OpenDataSciTuiService:
+        return await make_scripted_service(scripted_messages, str(data_file), worker_messages)
 
     return _load
+
+
+# ---------------------------------------------------------------------------
+# The real desktop agent, against a scripted model server
+# ---------------------------------------------------------------------------
+
+
+class ReadyPythonEnv(DesktopPythonEnv):
+    """The Python environment the tests run in, ready to use, which nothing is
+    really installed into: *installs* has what the installer was asked for."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            Path(sys.prefix),
+            uv_bin=Path("uv"),
+            requirements_file=Path("unused"),
+            operating_system=OpenDataSciConfig().operating_system,
+            run=self._uv,
+        )
+        self.latest = "1.0"  # the version of every package that PyPI has
+        self.installs: list[list[str]] = []
+
+    async def is_ready(self) -> bool:
+        return True
+
+    async def _uv(
+        self, argv: Sequence[str], env: Mapping[str, str], on_line: LineCallback | None
+    ) -> CommandResult:
+        if "--dry-run" not in argv:
+            self.installs.append(list(argv))
+        return CommandResult(0, f"Resolved 1 package in 2ms\n + somelib=={self.latest}\n")
+
+
+@pytest.fixture
+def python_env(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> ReadyPythonEnv:
+    """What ``create_desktop_agent`` runs code in; the user's home and the domains
+    code may reach are the test's own too."""
+    monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("home")))
+    monkeypatch.setattr(desktop_module, "_allowed_domains", [])
+    env = ReadyPythonEnv()
+    monkeypatch.setattr(agents_factory, "create_desktop_python_env", lambda **_: env)
+    return env
+
+
+@pytest.fixture
+def model(monkeypatch: pytest.MonkeyPatch) -> Iterator[ModelServer]:
+    with run_model_server() as server:
+        monkeypatch.setattr(vulnerabilities, "_OSV_QUERY_URL", f"{server.url}/osv")
+        yield server
+
+
+@pytest.fixture
+def workspace(tmp_path: Path) -> Path:
+    """A folder with a European CSV export and a chart."""
+    folder = tmp_path / "data"
+    folder.mkdir()
+    (folder / "sales.csv").write_text("month;revenue\njan;1,5\nfeb;2,5\n")
+    Image.new("RGB", (40, 30), "white").save(folder / "chart.png")
+    return folder

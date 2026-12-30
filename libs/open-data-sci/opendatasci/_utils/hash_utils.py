@@ -15,7 +15,7 @@ def _is_visible(file: Path, root: Path) -> bool:
 
 async def hash_path(path: Path) -> str:
     """Return the 128-bit xxh3 hex digest of *path* (file or directory)."""
-    if path.is_file():
+    if await asyncio.to_thread(path.is_file):
         return await run_in_executor(hash_file, path)
     return await hash_dir(path)
 
@@ -30,12 +30,17 @@ def hash_file(path: Path, chunk_size: int | None = None) -> str:
     return h.hexdigest()
 
 
-async def hash_dir(path: Path) -> str:
-    """Return a 128-bit hash of a directory tree, excluding hidden/system files."""
-    files: list[Path] = sorted(
+def _visible_files(path: Path) -> list[Path]:
+    """The files under *path*, hidden ones excepted, sorted."""
+    return sorted(
         (f for f in path.rglob("*") if f.is_file() and _is_visible(f, path)),
         key=lambda p: str(p),
     )
+
+
+async def hash_dir(path: Path) -> str:
+    """Return a 128-bit hash of a directory tree, excluding hidden/system files."""
+    files = await asyncio.to_thread(_visible_files, path)
 
     if not files:
         return xxhash.xxh3_128(b"").hexdigest()

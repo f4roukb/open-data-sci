@@ -1,16 +1,20 @@
 # OpenDataSci
 
-**OpenDataSci** is a production-grade AI agent for data science and machine learning. Point it at a CSV, Parquet, Excel, or any other data file and ask questions in plain English — it writes Python, executes it in an isolated sandbox, and returns answers, charts, and models.
+**The open-source data scientist you run on your own infrastructure, with the model you choose.**
 
-## Key features
+Give OpenDataSci your data and a goal, in plain English. It explores, trains and evaluates models, and hands you notebooks, charts and files you can open and check. Use it from your terminal, call it from Python, or deploy it as a multi-tenant service on AWS.
 
-- **Conversational analysis** — multi-turn sessions with full context; follow-up questions build on previous answers
-- **Sandboxed code execution** — all Python runs in an isolated sandbox; no side-effects to your environment
-- **Concurrent workers** — complex tasks (e.g. "compare five models") are split across concurrent sub-agents automatically
-- **Every major LLM provider** — Anthropic, OpenAI, AWS Bedrock, Google Gemini, Vertex AI, Azure OpenAI, Ollama, and any OpenAI-compatible server (e.g. vLLM)
-- **Adaptive thinking** — long-horizon reasoning via Anthropic and Bedrock's adaptive-thinking mode (Claude 4.6+)
-- **Skills system** — drop Markdown skill files into `.opendatasci/skills/` to inject domain methodology
-- **MCP tool servers** — connect the agent to external tool servers via `.opendatasci/mcp.json`
+## Why OpenDataSci?
+
+- **Your choice of model** — Anthropic, OpenAI, AWS Bedrock, Google Gemini, Vertex AI, Azure OpenAI, Ollama, or any OpenAI-compatible server (e.g. vLLM). Host both models (primary and secondary) yourself and your prompts and data never go to an LLM provider
+- **Your infrastructure** — run it on Linux or macOS, or [on AWS](api/cloud.md) with backends that keep tenants apart. Other stacks can be added by implementing the same interfaces
+- **Live notebooks** — on the desktop, the agent runs cells one by one in a sandboxed kernel and saves a standard `.ipynb`; your own edits are kept
+- **Knowledge of your data** — a profile and notes for each dataset, saved and read in later sessions
+- **Databases without shared passwords** — on the desktop, the agent queries your connections by name and never sees their credentials
+- **Sandboxed code execution** — commands and notebook cells run in a sandbox that [limits the files and sites they reach](getting-started.md#what-the-sandbox-allows); they can still [change or delete files in your workspace](getting-started.md#what-the-sandbox-does-not-protect)
+- **Your methodology** — built-in data science skills, plus your team's own in the open [Agent Skills](https://agentskills.io/specification) format, in `.opendatasci/skills/`
+- **Parallel workers** — independent subtasks (e.g. "compare three models") are split between up to 3 workers at a time
+- **Fits into your stack** — connect remote MCP servers, embed the async Python SDK, or [serve the agent over A2A](api/a2a.md) from a web app you own
 
 ## Quick links
 
@@ -23,17 +27,21 @@
 === "TUI"
 
     ```bash
-    pip install open-data-sci
+    pip install "open-data-sci[anthropic]"
     export ANTHROPIC_API_KEY=sk-ant-...
     opendatasci data.csv
     ```
 
 === "Python SDK"
 
-    ```python
-    from opendatasci import create_agent, Invocation
+    ```bash
+    pip install "open-data-sci[anthropic]"
+    ```
 
-    async with create_agent("data.csv") as agent:
+    ```python
+    from opendatasci import create_desktop_agent, Invocation
+
+    async with create_desktop_agent("data.csv") as agent:
         invocation = Invocation.from_text("Summarise this dataset.")
         async for event in agent.astream(invocation):
             if event.type == "token":

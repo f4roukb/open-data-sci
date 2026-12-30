@@ -5,44 +5,25 @@ LLM provider factory for the Agent.
 import asyncio
 import logging
 import random
+from importlib.util import find_spec
 from typing import Any
 
 from langchain_core.language_models import BaseChatModel
 
+from opendatasci._utils.import_utils import import_function
+from opendatasci._utils.package_extras_utils import install_command
 from opendatasci.configs import OpenDataSciConfig
-from opendatasci.models.providers import Provider
+from opendatasci.entities.internal_calls import INTERNAL_CALL_TAG
+from opendatasci.entities.providers import PROVIDER_SPECS, Provider
+from opendatasci.models._rejections import API_REJECTION_LOGGER, is_transient_error
 
 _LOG = logging.getLogger(__name__)
-
-_TRANSIENT_KEYWORDS = frozenset(
-    [
-        "rate limit",
-        "ratelimit",
-        "rate_limit",
-        "429",
-        "too many requests",
-        "overloaded",
-        "overload",
-        "503",
-        "service unavailable",
-        "throttl",
-        "connection error",
-        "connection refused",
-        "connecterror",
-        "apiconnectionerror",
-    ]
-)
 
 _MAX_RETRY_WAIT = 60.0
 _DEFAULT_MAX_ATTEMPTS = 5
 
 
-def _is_transient(exc: Exception) -> bool:
-    text = (type(exc).__name__ + " " + str(exc)).lower()
-    return any(kw in text for kw in _TRANSIENT_KEYWORDS)
-
-
-class _RetryRunnable:
+class RetryRunnable:
     """Wraps a LangChain Runnable, retrying transient errors with exponential backoff."""
 
     def __init__(self, runnable: Any, max_attempts: int = _DEFAULT_MAX_ATTEMPTS) -> None:
@@ -54,7 +35,7 @@ class _RetryRunnable:
             try:
                 return await self._runnable.ainvoke(*args, **kwargs)
             except Exception as exc:
-                if _is_transient(exc) and attempt < self._max_attempts - 1:
+                if is_transient_error(exc) and attempt < self._max_attempts - 1:
                     wait = min(_MAX_RETRY_WAIT, (2**attempt) + random.random())
                     _LOG.warning(
                         "LLM transient error (attempt %d/%d), retrying in %.1fs: %s",
@@ -68,127 +49,89 @@ class _RetryRunnable:
                     raise
 
 
-def with_retry(runnable: Any, max_attempts: int = _DEFAULT_MAX_ATTEMPTS) -> _RetryRunnable:
+def with_retry(runnable: Any, max_attempts: int = _DEFAULT_MAX_ATTEMPTS) -> RetryRunnable:
     """Wrap *runnable* so that transient LLM errors are retried with exponential backoff."""
-    return _RetryRunnable(runnable, max_attempts=max_attempts)
-
-
-def _supported_providers() -> str:
-    return ", ".join(f"'{p}'" for p in Provider)
+    return RetryRunnable(runnable, max_attempts=max_attempts)
 
 
 def bind_structured_output(llm: BaseChatModel, schema: type[Any], **kwargs: Any) -> Any:
     """Bind *schema* as *llm*'s structured-output parser.
 
-    Bedrock models use ``method="json_schema"`` to get Bedrock's native
-    constrained-decoding structured output (``outputConfig.textFormat``),
-    which guarantees schema-conformant JSON, instead of the forced-tool-call
-    method every other provider (and Bedrock's own default) uses.
+    Claude models (Anthropic and Bedrock) use ``method="json_schema"`` to get
+    native constrained-decoding structured output (``output_config.format`` /
+    Bedrock's ``outputConfig.textFormat``), which guarantees schema-conformant
+    JSON.  The forced-tool-call method every other provider uses is not an
+    option there: current Claude models reject forced ``tool_choice``.
     """
     from opendatasci.models.aws import is_bedrock_model
 
-    if is_bedrock_model(llm):
+    if is_bedrock_model(llm) or _is_anthropic_model(llm):
         return llm.with_structured_output(schema, method="json_schema", **kwargs)
     return llm.with_structured_output(schema, **kwargs)
+
+
+def _is_anthropic_model(llm: Any) -> bool:
+    try:
+        from langchain_anthropic import ChatAnthropic
+    except ImportError:
+        return False
+    return isinstance(llm, ChatAnthropic)
+
+
+def _with_rejection_logging(llm: BaseChatModel) -> BaseChatModel:
+    """Attach the handler that logs refusals and rejected API requests as errors."""
+    llm.callbacks = [*(llm.callbacks or []), API_REJECTION_LOGGER]  # type: ignore[misc]
+    return llm
+
+
+def missing_client_message(provider: Provider) -> str | None:
+    """How to install *provider*'s client, or ``None`` when it is there."""
+    spec = PROVIDER_SPECS[provider]
+    if spec.extra is None or spec.client_module is None or find_spec(spec.client_module):
+        return None
+    return _install_message(spec.label, spec.client_module, spec.extra)
+
+
+def _install_message(label: str, module: str | None, extra: str) -> str:
+    return f"{label} needs {module!r}. Run: {install_command(extra)}"
+
+
+def _create(provider: Provider, config: OpenDataSciConfig, *, secondary: bool) -> BaseChatModel:
+    spec = PROVIDER_SPECS[provider]
+    try:
+        llm = import_function(spec.constructor)(
+            config.secondary_model if secondary else config.model,
+            secondary=secondary,
+            **{setting.field: getattr(config, setting.field) for setting in spec.required_fields},
+        )
+    except ModuleNotFoundError as exc:
+        if spec.extra is None:
+            raise
+        raise ImportError(_install_message(spec.label, exc.name, spec.extra)) from exc
+    return _with_rejection_logging(llm)
 
 
 def create_model(config: OpenDataSciConfig) -> BaseChatModel:
     """Instantiate the primary LLM for the agent and workers.
 
-    Thinking is enabled by default for providers that support it (Anthropic, Bedrock).
-    Falls back to the provider's default primary model when none is specified.
+    Refusals and rejected API requests are logged as errors.
+
+    Raises:
+        ImportError: If the provider's client isn't installed; it says how to.
     """
-    match config.provider:
-        case Provider.ANTHROPIC:
-            from opendatasci.models.anthropic import create_anthropic_model as _create
-
-            return _create(config)
-        case Provider.BEDROCK:
-            from opendatasci.models.aws import create_bedrock_model as _create
-
-            return _create(config)
-        case Provider.OPENAI:
-            from opendatasci.models.openai import create_openai_model as _create
-
-            return _create(config)
-        case Provider.GEMINI:
-            from opendatasci.models.google import create_gemini_model as _create
-
-            return _create(config)
-        case Provider.VERTEXAI:
-            from opendatasci.models.google import create_vertexai_model as _create
-
-            return _create(config)
-        case Provider.AZURE:
-            from opendatasci.models.microsoft import create_azure_model as _create
-
-            return _create(config)
-        case Provider.OLLAMA:
-            from opendatasci.models.local import create_ollama_model as _create
-
-            return _create(config)
-        case Provider.OPENAI_COMPATIBLE_SERVER:
-            from opendatasci.models.local import create_openai_compatible_model as _create
-
-            return _create(config)
-
-    raise ValueError(
-        f"Unknown provider '{config.provider}'. Supported providers: {_supported_providers()}."
-    )
+    return _create(config.provider, config, secondary=False)
 
 
 def create_secondary_model(config: OpenDataSciConfig) -> BaseChatModel:
     """Instantiate the secondary (auxiliary) LLM for lightweight tasks such as summarization.
 
-    Thinking is disabled. Falls back to the provider's default secondary model when none is
-    specified.
+    It may be another provider's than the primary model: each reads its own
+    credentials. Refusals and rejected API requests are logged as errors. Its calls
+    are tagged as internal, so its output never shows as the agent's.
 
-    When ``config.secondary_provider`` differs from ``config.provider``, a
-    lightweight config copy is used so the secondary model's factory resolves its
-    API key from its own environment variable rather than the primary provider's.
+    Raises:
+        ImportError: If the provider's client isn't installed; it says how to.
     """
-    secondary_provider = config.secondary_provider
-
-    # When the secondary model uses a different provider, switch the provider
-    # field so the factory dispatches correctly.  Each provider reads its own
-    # dedicated API-key field, so no credential clearing is needed.
-    if secondary_provider != config.provider:
-        config = config.model_copy(update={"provider": secondary_provider})
-
-    match secondary_provider:
-        case Provider.ANTHROPIC:
-            from opendatasci.models.anthropic import create_anthropic_secondary_model as _create
-
-            return _create(config)
-        case Provider.BEDROCK:
-            from opendatasci.models.aws import create_bedrock_secondary_model as _create
-
-            return _create(config)
-        case Provider.OPENAI:
-            from opendatasci.models.openai import create_openai_secondary_model as _create
-
-            return _create(config)
-        case Provider.GEMINI:
-            from opendatasci.models.google import create_gemini_secondary_model as _create
-
-            return _create(config)
-        case Provider.VERTEXAI:
-            from opendatasci.models.google import create_vertexai_secondary_model as _create
-
-            return _create(config)
-        case Provider.AZURE:
-            from opendatasci.models.microsoft import create_azure_secondary_model as _create
-
-            return _create(config)
-        case Provider.OLLAMA:
-            from opendatasci.models.local import create_ollama_secondary_model as _create
-
-            return _create(config)
-        case Provider.OPENAI_COMPATIBLE_SERVER:
-            from opendatasci.models.local import create_openai_compatible_secondary_model as _create
-
-            return _create(config)
-
-    raise ValueError(
-        f"Unknown provider '{secondary_provider}'. Supported providers: {_supported_providers()}."
-    )
+    llm = _create(config.secondary_provider, config, secondary=True)
+    llm.tags = [*(llm.tags or []), INTERNAL_CALL_TAG]
+    return llm

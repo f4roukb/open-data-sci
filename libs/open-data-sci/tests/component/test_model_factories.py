@@ -1,7 +1,7 @@
 """Component tests: per-provider model factories (``opendatasci.models.*``).
 
-Each provider module exposes ``create_*_model`` / ``create_*_secondary_model``
-factories plus a ``cached_system_prompt`` helper.  These tests exercise:
+Each provider module exposes ``create_*_model`` factories, which create the primary
+or the secondary model.  These tests exercise:
 
 * the real construction path where the provider SDK is a hard dependency
   (``langchain_openai`` → openai / azure / openai-compatible), asserting the
@@ -20,26 +20,30 @@ from unittest.mock import patch
 import pytest
 from langchain_core.messages import AIMessageChunk, HumanMessage
 from langchain_core.outputs import ChatGenerationChunk
+from pydantic import SecretStr
 
 from opendatasci.configs import OpenDataSciConfig
-from opendatasci.models import aws, google, microsoft, openai
-from opendatasci.models import local as local_models
+from opendatasci.entities.providers import SECONDARY_MAX_TOKENS
+from opendatasci.models import aws
+from opendatasci.models.factory import create_model, create_secondary_model
 
 
 @pytest.fixture
 def openai_config() -> OpenDataSciConfig:
     return OpenDataSciConfig(
         provider="openai",
-        model="gpt-4o",
+        model="gpt-6.2-sol",
         secondary_provider="openai",
-        secondary_model="gpt-4o-mini",
+        secondary_model="gpt-6-luna",
         openai_api_key="sk-test",
-        primary_temperature=0.3,
     )
 
 
 class _RecordingModel:
     """Stands in for an optional provider's chat-model class; records kwargs."""
+
+    callbacks = None
+    tags = None
 
     def __init__(self, **kwargs: object) -> None:
         self.kwargs = kwargs
@@ -59,30 +63,19 @@ def _fake_module(name: str, **attrs: object) -> ModuleType:
 
 class TestOpenAIFactory:
     def test_primary_model_parameters(self, openai_config) -> None:
-        model = openai.create_openai_model(openai_config)
-        assert model.model_name == "gpt-4o"
-        assert model.temperature == 0.3
+        model = create_model(openai_config)
+        assert model.model_name == "gpt-6.2-sol"
+        assert model.temperature is None
         assert model.openai_api_key.get_secret_value() == "sk-test"
         assert model.reasoning_effort == "medium"
         assert model.model_kwargs["prompt_cache_key"] == "open-data-sci-system-v1"
 
-    def test_secondary_model_is_cheap_and_deterministic(self, openai_config) -> None:
-        model = openai.create_openai_secondary_model(openai_config)
-        assert model.model_name == "gpt-4o-mini"
-        assert model.temperature == 0
-        assert model.max_tokens == 1000
+    def test_secondary_model_is_cheap(self, openai_config) -> None:
+        model = create_secondary_model(openai_config)
+        assert model.model_name == "gpt-6-luna"
+        assert model.temperature is None
+        assert model.max_tokens == SECONDARY_MAX_TOKENS
         assert model.model_kwargs["prompt_cache_key"] == "open-data-sci-system-v1"
-
-    @pytest.mark.parametrize(
-        "factory", [openai.create_openai_model, openai.create_openai_secondary_model]
-    )
-    def test_missing_dependency_raises_value_error(self, factory, openai_config) -> None:
-        with patch.dict(sys.modules, {"langchain_openai": None}):
-            with pytest.raises(ValueError, match="langchain-openai is not installed"):
-                factory(openai_config)
-
-    def test_cached_system_prompt_is_identity(self) -> None:
-        assert openai.cached_system_prompt("sys prompt") == "sys prompt"
 
 
 # ---------------------------------------------------------------------------
@@ -99,42 +92,33 @@ def azure_config() -> OpenDataSciConfig:
         secondary_model="my-mini-deployment",
         azure_api_key="azure-key",
         azure_endpoint="https://example.openai.azure.com",
-        primary_temperature=0.4,
     )
 
 
 class TestAzureFactory:
     def test_primary_model_parameters(self, azure_config) -> None:
-        model = microsoft.create_azure_model(azure_config)
-        assert model.deployment_name == "my-deployment"
-        assert model.azure_endpoint == "https://example.openai.azure.com"
-        assert model.temperature == 0.4
+        model = create_model(azure_config)
+        assert model.model_name == "my-deployment"
+        # v1 GA API: the standard OpenAI client against {endpoint}/openai/v1/.
+        assert model.openai_api_base == "https://example.openai.azure.com/openai/v1/"
+        assert model.openai_api_key.get_secret_value() == "azure-key"
+        assert model.temperature is None
         assert model.model_kwargs["prompt_cache_key"] == "open-data-sci-system-v1"
 
-    def test_secondary_model_is_cheap_and_deterministic(self, azure_config) -> None:
-        model = microsoft.create_azure_secondary_model(azure_config)
-        assert model.deployment_name == "my-mini-deployment"
-        assert model.temperature == 0
-        assert model.max_tokens == 1000
+    def test_secondary_model_is_cheap(self, azure_config) -> None:
+        model = create_secondary_model(azure_config)
+        assert model.model_name == "my-mini-deployment"
+        assert model.temperature is None
+        assert model.max_tokens == SECONDARY_MAX_TOKENS
 
     @pytest.mark.parametrize(
-        "factory", [microsoft.create_azure_model, microsoft.create_azure_secondary_model]
+        "factory",
+        [create_model, create_secondary_model],
     )
     def test_missing_endpoint_raises_value_error(self, factory, azure_config) -> None:
         config = azure_config.model_copy(update={"azure_endpoint": None})
         with pytest.raises(ValueError, match="Azure OpenAI endpoint is not configured"):
             factory(config)
-
-    @pytest.mark.parametrize(
-        "factory", [microsoft.create_azure_model, microsoft.create_azure_secondary_model]
-    )
-    def test_missing_dependency_raises_value_error(self, factory, azure_config) -> None:
-        with patch.dict(sys.modules, {"langchain_openai": None}):
-            with pytest.raises(ValueError, match="langchain-openai is not installed"):
-                factory(azure_config)
-
-    def test_cached_system_prompt_is_identity(self) -> None:
-        assert microsoft.cached_system_prompt("sys prompt") == "sys prompt"
 
 
 # ---------------------------------------------------------------------------
@@ -151,47 +135,34 @@ def compat_config() -> OpenDataSciConfig:
         secondary_model="llama3-small",
         openai_api_key=None,
         llm_server_base_url=None,
-        primary_temperature=0.2,
     )
 
 
 class TestOpenAICompatibleFactory:
     def test_primary_defaults_base_url_and_api_key(self, compat_config) -> None:
-        model = local_models.create_openai_compatible_model(compat_config)
+        model = create_model(compat_config)
         assert model.model_name == "llama3"
         assert model.openai_api_base == "http://localhost:8000/v1"
         assert model.openai_api_key.get_secret_value() == "EMPTY"
-        assert model.temperature == 0.2
+        assert model.temperature is None
 
     def test_primary_uses_configured_base_url_and_key(self, compat_config) -> None:
         config = compat_config.model_copy(
-            update={"llm_server_base_url": "http://gpu-box:9000/v1", "openai_api_key": "k"}
+            update={
+                "llm_server_base_url": "http://gpu-box:9000/v1",
+                "llm_server_api_key": SecretStr("k"),
+            }
         )
-        model = local_models.create_openai_compatible_model(config)
+        model = create_model(config)
         assert model.openai_api_base == "http://gpu-box:9000/v1"
         assert model.openai_api_key.get_secret_value() == "k"
 
-    def test_secondary_model_is_cheap_and_deterministic(self, compat_config) -> None:
-        model = local_models.create_openai_compatible_secondary_model(compat_config)
+    def test_secondary_model_is_cheap(self, compat_config) -> None:
+        model = create_secondary_model(compat_config)
         assert model.model_name == "llama3-small"
-        assert model.temperature == 0
-        assert model.max_tokens == 1000
+        assert model.temperature is None
+        assert model.max_tokens == SECONDARY_MAX_TOKENS
         assert model.openai_api_base == "http://localhost:8000/v1"
-
-    @pytest.mark.parametrize(
-        "factory",
-        [
-            local_models.create_openai_compatible_model,
-            local_models.create_openai_compatible_secondary_model,
-        ],
-    )
-    def test_missing_dependency_raises_value_error(self, factory, compat_config) -> None:
-        with patch.dict(sys.modules, {"langchain_openai": None}):
-            with pytest.raises(ValueError, match="langchain-openai is not installed"):
-                factory(compat_config)
-
-    def test_cached_system_prompt_is_identity(self) -> None:
-        assert local_models.cached_system_prompt("sys prompt") == "sys prompt"
 
 
 @pytest.fixture
@@ -202,42 +173,32 @@ def ollama_config() -> OpenDataSciConfig:
         secondary_provider="ollama",
         secondary_model="llama3-small",
         llm_server_base_url=None,
-        primary_temperature=0.2,
     )
 
 
 class TestOllamaFactory:
-    @pytest.mark.parametrize(
-        "factory",
-        [local_models.create_ollama_model, local_models.create_ollama_secondary_model],
-    )
-    def test_missing_dependency_raises_value_error(self, factory, ollama_config) -> None:
-        with patch.dict(sys.modules, {"langchain_ollama": None}):
-            with pytest.raises(ValueError, match="langchain-ollama is not installed"):
-                factory(ollama_config)
-
     def test_primary_model_kwargs_default_base_url(self, ollama_config) -> None:
         fake = _fake_module("langchain_ollama", ChatOllama=_RecordingModel)
         with patch.dict(sys.modules, {"langchain_ollama": fake}):
-            model = local_models.create_ollama_model(ollama_config)
+            model = create_model(ollama_config)
         assert model.kwargs["model"] == "llama3"
-        assert model.kwargs["temperature"] == 0.2
+        assert "temperature" not in model.kwargs
         assert model.kwargs["base_url"] == "http://localhost:11434"
 
     def test_primary_model_uses_configured_base_url(self, ollama_config) -> None:
         config = ollama_config.model_copy(update={"llm_server_base_url": "http://gpu-box:11434"})
         fake = _fake_module("langchain_ollama", ChatOllama=_RecordingModel)
         with patch.dict(sys.modules, {"langchain_ollama": fake}):
-            model = local_models.create_ollama_model(config)
+            model = create_model(config)
         assert model.kwargs["base_url"] == "http://gpu-box:11434"
 
     def test_secondary_model_kwargs(self, ollama_config) -> None:
         fake = _fake_module("langchain_ollama", ChatOllama=_RecordingModel)
         with patch.dict(sys.modules, {"langchain_ollama": fake}):
-            model = local_models.create_ollama_secondary_model(ollama_config)
+            model = create_secondary_model(ollama_config)
         assert model.kwargs["model"] == "llama3-small"
-        assert model.kwargs["temperature"] == 0
-        assert model.kwargs["num_predict"] == 1000
+        assert "temperature" not in model.kwargs
+        assert model.kwargs["num_predict"] == SECONDARY_MAX_TOKENS
         assert model.kwargs["base_url"] == "http://localhost:11434"
 
 
@@ -250,77 +211,61 @@ class TestOllamaFactory:
 def gemini_config() -> OpenDataSciConfig:
     return OpenDataSciConfig(
         provider="gemini",
-        model="gemini-2.5-pro",
+        model="gemini-4-neon",
         secondary_provider="gemini",
-        secondary_model="gemini-2.5-flash",
+        secondary_model="gemini-3.5-flash-lite",
         google_api_key="g-key",
         google_cloud_project="my-project",
         google_cloud_location="europe-west1",
-        primary_temperature=0.5,
     )
 
 
 class TestGeminiFactory:
-    @pytest.mark.parametrize(
-        "factory", [google.create_gemini_model, google.create_gemini_secondary_model]
-    )
-    def test_missing_dependency_raises_value_error(self, factory, gemini_config) -> None:
-        with patch.dict(sys.modules, {"langchain_google_genai": None}):
-            with pytest.raises(ValueError, match="langchain-google-genai is not installed"):
-                factory(gemini_config)
-
     def test_primary_model_kwargs(self, gemini_config) -> None:
         fake = _fake_module("langchain_google_genai", ChatGoogleGenerativeAI=_RecordingModel)
         with patch.dict(sys.modules, {"langchain_google_genai": fake}):
-            model = google.create_gemini_model(gemini_config)
+            model = create_model(gemini_config)
         assert model.kwargs == {
-            "model": "gemini-2.5-pro",
-            "google_api_key": "g-key",
-            "temperature": 0.5,
+            "model": "gemini-4-neon",
+            "google_api_key": SecretStr("g-key"),
+            "max_output_tokens": None,
         }
 
     def test_secondary_model_kwargs(self, gemini_config) -> None:
         fake = _fake_module("langchain_google_genai", ChatGoogleGenerativeAI=_RecordingModel)
         with patch.dict(sys.modules, {"langchain_google_genai": fake}):
-            model = google.create_gemini_secondary_model(gemini_config)
+            model = create_secondary_model(gemini_config)
         assert model.kwargs == {
-            "model": "gemini-2.5-flash",
-            "google_api_key": "g-key",
-            "temperature": 0,
-            "max_output_tokens": 1000,
+            "model": "gemini-3.5-flash-lite",
+            "google_api_key": SecretStr("g-key"),
+            "max_output_tokens": SECONDARY_MAX_TOKENS,
         }
 
-    def test_cached_system_prompt_is_identity(self) -> None:
-        assert google.cached_system_prompt("sys prompt") == "sys prompt"
+
+@pytest.fixture
+def vertexai_config(gemini_config) -> OpenDataSciConfig:
+    return gemini_config.updated({"provider": "vertexai", "secondary_provider": "vertexai"})
 
 
 class TestVertexAIFactory:
-    @pytest.mark.parametrize(
-        "factory", [google.create_vertexai_model, google.create_vertexai_secondary_model]
-    )
-    def test_missing_dependency_raises_value_error(self, factory, gemini_config) -> None:
-        with patch.dict(sys.modules, {"langchain_google_vertexai": None}):
-            with pytest.raises(ValueError, match="langchain-google-vertexai is not installed"):
-                factory(gemini_config)
-
-    def test_primary_model_kwargs(self, gemini_config) -> None:
+    def test_primary_model_kwargs(self, vertexai_config) -> None:
         fake = _fake_module("langchain_google_vertexai", ChatVertexAI=_RecordingModel)
         with patch.dict(sys.modules, {"langchain_google_vertexai": fake}):
-            model = google.create_vertexai_model(gemini_config)
+            model = create_model(vertexai_config)
         assert model.kwargs == {
-            "model": "gemini-2.5-pro",
+            "model": "gemini-4-neon",
             "project": "my-project",
             "location": "europe-west1",
-            "temperature": 0.5,
+            "max_output_tokens": None,
         }
 
-    def test_secondary_model_kwargs(self, gemini_config) -> None:
+    def test_secondary_model_kwargs(self, vertexai_config) -> None:
         fake = _fake_module("langchain_google_vertexai", ChatVertexAI=_RecordingModel)
         with patch.dict(sys.modules, {"langchain_google_vertexai": fake}):
-            model = google.create_vertexai_secondary_model(gemini_config)
-        assert model.kwargs["model"] == "gemini-2.5-flash"
-        assert model.kwargs["temperature"] == 0
-        assert model.kwargs["max_output_tokens"] == 1000
+            model = create_secondary_model(vertexai_config)
+        assert model.kwargs["model"] == "gemini-3.5-flash-lite"
+        assert "temperature" not in model.kwargs
+        assert model.kwargs["max_output_tokens"] == SECONDARY_MAX_TOKENS
 
 
 # ---------------------------------------------------------------------------
@@ -332,9 +277,9 @@ class TestVertexAIFactory:
 def bedrock_config() -> OpenDataSciConfig:
     return OpenDataSciConfig(
         provider="bedrock",
-        model="anthropic.claude-sonnet-4-6",
+        model="us.anthropic.claude-sonnet-5-5",
         secondary_provider="bedrock",
-        secondary_model="anthropic.claude-haiku",
+        secondary_model="us.anthropic.claude-haiku-5-5",
         aws_region="eu-west-1",
     )
 
@@ -345,6 +290,9 @@ def _chunk(usage: dict | None) -> ChatGenerationChunk:
 
 class _FakeBedrockBase:
     """Fake ``ChatBedrockConverse``: records kwargs and streams scripted chunks."""
+
+    callbacks = None
+    tags = None
 
     scripted_chunks: list[ChatGenerationChunk] = []
 
@@ -372,23 +320,37 @@ def aws_with_fake_sdk():
 
 class TestBedrockFactory:
     def test_primary_model_kwargs(self, aws_with_fake_sdk, bedrock_config) -> None:
-        model = aws_with_fake_sdk.create_bedrock_model(bedrock_config)
-        assert model.kwargs["model"] == "anthropic.claude-sonnet-4-6"
+        model = create_model(bedrock_config)
+        assert model.kwargs["model"] == "us.anthropic.claude-sonnet-5-5"
         assert model.kwargs["region_name"] == "eu-west-1"
-        # No explicit temperature: Opus 4.7+/Sonnet 5 reject sampling params.
+        # No temperature: current Claude models reject sampling params.
         assert "temperature" not in model.kwargs
         assert model.kwargs["max_tokens"] == 16000
         assert model.kwargs["additional_model_request_fields"] == {
-            "thinking": {"type": "adaptive"},
+            "thinking": {
+                "type": "adaptive",
+                "display": "omitted",
+                "block_binding": {"prefix_mismatch_behavior": "drop_block"},
+            },
             "output_config": {"effort": "medium"},
+            "anthropic_beta": ["thinking-binding-controls-2026-08-01"],
         }
         assert model.kwargs["disable_streaming"] is False
 
     def test_secondary_model_kwargs(self, aws_with_fake_sdk, bedrock_config) -> None:
-        model = aws_with_fake_sdk.create_bedrock_secondary_model(bedrock_config)
-        assert model.kwargs["model"] == "anthropic.claude-haiku"
-        assert model.kwargs["temperature"] == 0
-        assert model.kwargs["max_tokens"] == 1000
+        model = create_secondary_model(bedrock_config)
+        assert model.kwargs["model"] == "us.anthropic.claude-haiku-5-5"
+        assert "temperature" not in model.kwargs
+        assert model.kwargs["max_tokens"] == 4000
+        assert model.kwargs["additional_model_request_fields"] == {
+            "thinking": {
+                "type": "adaptive",
+                "display": "omitted",
+                "block_binding": {"prefix_mismatch_behavior": "drop_block"},
+            },
+            "output_config": {"effort": "medium"},
+            "anthropic_beta": ["thinking-binding-controls-2026-08-01"],
+        }
 
     def test_stream_strips_list_valued_usage_fields(
         self, aws_with_fake_sdk, bedrock_config
@@ -403,7 +365,7 @@ class TestBedrockFactory:
         )
         _FakeBedrockBase.scripted_chunks = [dirty]
         try:
-            model = aws_with_fake_sdk.create_bedrock_model(bedrock_config)
+            model = create_model(bedrock_config)
             chunks = list(model._stream([HumanMessage(content="q")]))
         finally:
             _FakeBedrockBase.scripted_chunks = []

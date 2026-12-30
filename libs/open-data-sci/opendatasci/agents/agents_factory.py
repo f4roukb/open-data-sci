@@ -1,80 +1,132 @@
+"""The desktop agent: an :class:`Agent` wired with the desktop implementations."""
+
 import uuid
 from pathlib import Path
+from typing import Awaitable, Callable
 
-from langgraph.checkpoint.memory import MemorySaver
+from pydantic import TypeAdapter
 
-from opendatasci.agents.agents import Agent
+from opendatasci._utils.fs_utils import (
+    SCREENSHOTS_DIR,
+    TASK_UPDATES_INBOX_DIR,
+    session_temp_dir,
+)
+from opendatasci.agents.agents import Agent, Invocation
+from opendatasci.agents.desktop_sessions import desktop_tenant_id, open_desktop_checkpointer
+from opendatasci.communication.desktop import DesktopCrossSessionCommunicationManager
+from opendatasci.computer_use import create_computer_use_manager
 from opendatasci.configs import OpenDataSciConfig
-from opendatasci.context.local import LocalContextStore
-from opendatasci.sandbox.srt import SRTSandboxFactory
-from opendatasci.skills.local import LocalSkillStore
-from opendatasci.workspace.local import LocalWorkspace
+from opendatasci.context.desktop import DesktopContextStore
+from opendatasci.entities.modes import OpenDataSciMode
+from opendatasci.inboxes.desktop import DesktopInbox
+from opendatasci.integrations.base import StaticMCPServerStore
+from opendatasci.notebooks.desktop import DesktopIPythonNotebookManager
+from opendatasci.python_env.desktop import create_desktop_python_env
+from opendatasci.sandbox.desktop import DesktopSandboxFactory
+from opendatasci.skills.desktop import DesktopSkillStore
+from opendatasci.tasks.base import BackgroundTaskUpdate
+from opendatasci.tasks.desktop import DesktopBackgroundTaskDetailsStore, worker_outputs_dir
+from opendatasci.tasks.manager import BackgroundTaskManager
+from opendatasci.workspace.base import OPENDATASCI_DIRNAME
+from opendatasci.workspace.desktop import WORKSPACE_SKILLS_DIRNAME, DesktopWorkspace
 
 
-def create_agent(
-    path: str,
+def create_desktop_agent(
+    path: str | Path,
     session_id: str | None = None,
     config: OpenDataSciConfig | None = None,
+    pull_user_messages: Callable[[], Awaitable[list[Invocation]]] | None = None,
 ) -> Agent:
-    """Return a fully wired :class:`Agent` for a local file or directory.
+    """Return an :class:`Agent` for a file or directory on the desktop's filesystem.
 
     The agent must be used as an async context manager so its sandbox is
     created and closed correctly::
 
-        async with create_agent("/data/sales.csv") as agent:
+        async with create_desktop_agent("/data/sales.csv") as agent:
             async for event in agent.astream(Invocation.from_text("summarise the data")):
                 ...
 
-    Resolves the workspace, sandbox factory, skill store, and persistence
-    stores from *path*, then constructs and returns an agent ready to enter.
+    Everything is kept on the desktop: dataset knowledge in the workspace's
+    ``.opendatasci/`` folder, the conversation and its plan in the session's
+    temporary folder, saved when a turn ends or pauses (see
+    :mod:`~opendatasci.agents.desktop_sessions`); an agent given the same
+    *session_id* carries it on. Code
+    runs in the SRT sandbox, in a managed Python environment the agent can
+    install packages into, and agents in the same workspace can message each
+    other. In notebook mode, the agent writes and runs notebooks in the
+    workspace's ``opendatasci/notebooks/`` folder. On macOS and on a Linux
+    desktop, computer-use mode opens the workspace's files in the user's apps
+    and takes screenshots, kept in the session's temporary folder. The agent
+    offers the built-in skills, the workspace's own ``.opendatasci/skills/``
+    and the configured ``skills_directory``, in increasing precedence.
 
     Args:
         path: Path to the data file or workspace directory to load.
+        session_id: Identifier for this session: the conversation saved under it
+            in this process is carried on.
+            Generated automatically when omitted.
         config: LLM provider and model settings. Falls back to the library
             default when omitted.
-        session_id: Identifier for this session's context store. Generated
-            automatically when omitted.
+        pull_user_messages: Gives the messages the user sent while the agent
+            works, as for :class:`Agent`.
 
     Raises:
         FileNotFoundError: If *path* does not exist.
+        ValueError: If *config* is for cloud mode.
     """
-    workspace = LocalWorkspace(path)
-
     config = config or OpenDataSciConfig()
-    workspace_path = workspace.get_reference()
-    sandbox_factory = SRTSandboxFactory()
-    context_store = LocalContextStore(Path(workspace_path))
-
+    if config.mode is not OpenDataSciMode.DESKTOP:
+        raise ValueError(f"create_desktop_agent needs mode 'desktop', not '{config.mode}'.")
+    workspace = DesktopWorkspace(path)
+    directory = workspace.local_directory
+    desktop = config.desktop
     session_id = session_id or uuid.uuid4().hex
-
-    # Skills and skill domains are loaded in increasing order of precedence:
-    # the bundled built-ins, then the workspace's own ``.opendatasci/skills/``
-    # (resp. ``.opendatasci/skill_domains/``) directory, then an explicit
-    # ``SKILLS_DIRECTORY`` (resp. ``SKILL_DOMAINS_DIRECTORY``) override.
-    # Missing directories are skipped.
-    workspace_skills_directory = context_store.root / "skills"
-    paths: list[Path] = [config.builtin_skills_directory, workspace_skills_directory]
-    if config.skills_directory is not None:
-        paths.append(config.skills_directory)
-
-    workspace_domains_directory = context_store.root / "skill_domains"
-    domain_paths: list[Path] = [
-        config.builtin_skill_domains_directory,
-        workspace_domains_directory,
+    tenant_id = desktop_tenant_id()
+    temp_dir = session_temp_dir(session_id)
+    python_env = create_desktop_python_env(
+        deep_learning=desktop.deep_learning, operating_system=config.operating_system
+    )
+    skill_directories = [
+        config.builtin_skills_directory,
+        directory / OPENDATASCI_DIRNAME / WORKSPACE_SKILLS_DIRNAME,
+        *([config.skills_directory] if config.skills_directory is not None else []),
     ]
-    if config.skill_domains_directory is not None:
-        domain_paths.append(config.skill_domains_directory)
-
-    skill_store = LocalSkillStore(paths, domain_paths)
-
-    checkpointer = MemorySaver()
-
     return Agent(
         workspace=workspace,
         session_id=session_id,
-        sandbox_factory=sandbox_factory,
-        skill_store=skill_store,
-        context_store=context_store,
+        tenant_id=tenant_id,
+        context_store=DesktopContextStore(workspace_path=directory),
+        skill_store=DesktopSkillStore(skill_directories, mode=OpenDataSciMode.DESKTOP),
+        background_task_manager=BackgroundTaskManager(
+            DesktopBackgroundTaskDetailsStore(output_root=worker_outputs_dir(session_id)),
+            updates_inbox=DesktopInbox(
+                temp_dir / TASK_UPDATES_INBOX_DIR, TypeAdapter(BackgroundTaskUpdate)
+            ),
+        ),
+        sandbox_factory=DesktopSandboxFactory(
+            command_timeout=desktop.code_exec_timeout,
+            python_env=python_env,
+            allowed_domains=desktop.sandbox_allowed_domains,
+            gpu_access=desktop.gpu_access,
+            operating_system=config.operating_system,
+        ),
+        checkpointer=open_desktop_checkpointer(directory, session_id),
+        durability="exit",
         config=config,
-        checkpointer=checkpointer,
+        cross_session_manager=DesktopCrossSessionCommunicationManager(directory),
+        mcp_server_store=StaticMCPServerStore(desktop.mcp_servers),
+        python_env=python_env,
+        notebook_manager=DesktopIPythonNotebookManager(
+            directory,
+            timeout=desktop.notebook_cell_timeout,
+            python_env=python_env,
+            allowed_domains=desktop.sandbox_allowed_domains,
+            gpu_access=desktop.gpu_access,
+            session_temp_dir=temp_dir,
+            operating_system=config.operating_system,
+        ),
+        computer_use_manager=create_computer_use_manager(
+            temp_dir / SCREENSHOTS_DIR, config.operating_system
+        ),
+        pull_user_messages=pull_user_messages,
     )

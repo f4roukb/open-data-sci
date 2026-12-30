@@ -8,29 +8,31 @@ import logging
 import re
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Any, Awaitable, Callable, override
+from typing import Annotated, Any, Awaitable, Callable, ClassVar, override
 from uuid import UUID
 
 from annotated_types import MaxLen, MinLen
 from langchain_core.callbacks.manager import adispatch_custom_event
+from langchain_core.language_models import BaseChatModel
 from langchain_core.runnables.config import RunnableConfig, ensure_config
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel, Field
 
 from opendatasci.agents.workers import WorkerAgent
+from opendatasci.communication.base import BaseCrossSessionCommunicationManager, new_agent_id
 from opendatasci.configs import OpenDataSciConfig
+from opendatasci.entities.subagents import TASK_TOOL_NAME
 from opendatasci.prompts.prompt_templates import WORKER_SYSTEM_PROMPT
-from opendatasci.sandbox.base import BaseSandboxFactory
+from opendatasci.sandbox.base import BaseStatelessSandboxFactory
 from opendatasci.skills import BaseSkillStore
 from opendatasci.tasks.base import (
-    BackgroundTaskManagerBase,
     BackgroundTaskRecord,
     BackgroundTaskStatus,
+    BaseBackgroundTaskManager,
     RunMode,
 )
-from opendatasci.tools.base import OpenDataSciBaseTool
-from opendatasci.tools.coding import create_cli_tools, create_coding_tools
-from opendatasci.tools.skills import create_skill_tools
+from opendatasci.tools.base import OpenDataSciBaseTool, ToolOutputQueue, desktop_tool_outputs_inbox
+from opendatasci.tools.shared import create_shared_tools
 from opendatasci.workspace.base import BaseWorkspace
 
 logger = logging.getLogger(__name__)
@@ -48,20 +50,23 @@ class TaskTool(OpenDataSciBaseTool):
         """3-4 word status label (e.g. ``'Shapiro-Wilk on age'``)."""
         skill: str | None = None
         """Optional skill profile to preload before the subtask runs
-        (e.g. ``'data_science'``, ``'ml_engineering'``). ``None`` = no skill."""
+        (e.g. ``'data-science'``, ``'machine-learning'``). ``None`` = no skill."""
 
     class CallArgs(BaseModel):
         subtasks: Annotated[list["TaskTool.TaskDetails"], MinLen(1), MaxLen(3)]
         summary: str
-        communication: str
+        communication: str | None = None
         run_mode: RunMode = RunMode.FOREGROUND
 
-    name: str = "task"
+    TOOL_NAME: ClassVar[str] = TASK_TOOL_NAME
+    name: str = TOOL_NAME
     description: str = """
 Spawn 1-3 independent workers to execute narrow, concrete subtasks.
 
 Workers are fully isolated: no shared state, no conversation history, no context from
 other subtasks. Each subtask runs to completion independently before results are collected.
+They can run commands, work with files, load skills and search the web, but not work in
+notebooks, install packages or ask the user anything: do that yourself before you delegate.
 
 # When to use this tool
 - For specific, orthogonal actions with a clearly defined outcome that can run concurrently:
@@ -97,7 +102,10 @@ other subtasks. Each subtask runs to completion independently before results are
 
 Args:
     subtasks:      1-3 subtask descriptors (see TaskDetails fields).
-    communication: Brief message to the user about what you're doing
+    communication: Optional update to the user that follows on from your previous ones:
+                   what you've found and what you're doing next. The user sees only
+                   these updates and your final answer, so keep them informed as you go,
+                   but leave it out when there's nothing new to say
                    (e.g. "Running three checks in parallel.").
     run_mode:      "foreground" to wait for and return the result; "background" to schedule
                    each subtask in the background and return its task ID immediately. Prefer
@@ -108,9 +116,22 @@ Args:
 
     workspace: BaseWorkspace
     datasci_config: OpenDataSciConfig
-    sandbox_factory: BaseSandboxFactory
+    # The model workers run on.
+    llm: BaseChatModel
+    sandbox_factory: BaseStatelessSandboxFactory
     skill_store: BaseSkillStore
-    background_task_manager: BackgroundTaskManagerBase
+    background_task_manager: BaseBackgroundTaskManager
+    # The session's folder, where workers' tools save their results too
+    # (``None``: the session keeps nothing on this machine).
+    session_temp_dir: Path | None
+    cross_session_manager: BaseCrossSessionCommunicationManager | None = None
+    # The MCP tools workers get, asked when each one starts.
+    mcp_tools: Callable[[], list[BaseTool]] = lambda: []
+
+    @staticmethod
+    def _worker_id(task_id: UUID) -> str:
+        # Short like every agent ID, and traceable to the background task.
+        return task_id.hex[:8]
 
     async def _arun_one(
         self,
@@ -122,11 +143,13 @@ Args:
         """Run a single worker subtask inside its own sandbox.
 
         *task_id* is the background task ID this worker is running under, or
-        ``None`` when running in the foreground.
+        ``None`` when running in the foreground, where ``worker_timeout_seconds``
+        limits it.
         """
+        timeout = self.datasci_config.worker_timeout_seconds if task_id is None else None
         initial_skill = None
         if subtask.skill is not None:
-            initial_skill = self.skill_store.load(subtask.skill)
+            initial_skill = await self.skill_store.load(subtask.skill)
             if initial_skill is None:
                 logger.warning("Subtask %d: skill %r not found", idx, subtask.skill)
 
@@ -168,24 +191,53 @@ Args:
         exc_info: BaseException | None = None
 
         async with self.sandbox_factory.create(
-            workspace_path=Path(self.workspace.get_reference())
+            workspace=self.workspace.get_reference(), session_temp_dir=self.session_temp_dir
         ) as worker_sandbox:
-            tools: list[BaseTool] = [
-                *create_coding_tools(worker_sandbox),
-                *create_cli_tools(worker_sandbox),
-                *create_skill_tools(self.skill_store),
+            worker_id = self._worker_id(task_id) if task_id is not None else new_agent_id()
+            tool_outputs = ToolOutputQueue(
+                desktop_tool_outputs_inbox(self.session_temp_dir, worker_id)
+                if self.session_temp_dir is not None
+                else None
+            )
+            tools = [
+                *create_shared_tools(
+                    self.workspace,
+                    worker_sandbox,
+                    self.skill_store,
+                    tool_outputs,
+                    self.session_temp_dir,
+                    self.datasci_config.fetch_url_credentials,
+                    agent_messaging=self.cross_session_manager is not None,
+                    list_packages=True,
+                ),
+                *self.mcp_tools(),
             ]
 
-            agent = WorkerAgent(tools=tools, config=self.datasci_config)
+            agent = WorkerAgent(
+                tools=tools,
+                llm=self.llm,
+                provider=self.datasci_config.provider,
+                disabled_tools=self.datasci_config.disabled_tools,
+                # With messaging, the worker is an agent others can list and message.
+                cross_session_manager=self.cross_session_manager,
+                agent_id=worker_id,
+                tool_outputs=tool_outputs,
+            )
             emit("task_started", subtask.summary)
 
             try:
-                return await agent.ainvoke(
-                    subtask.subtask,
-                    WORKER_SYSTEM_PROMPT,
-                    on_event=emit,
-                    initial_active_skills=[initial_skill] if initial_skill is not None else [],
-                )
+                async with asyncio.timeout(timeout) as time_limit:
+                    return await agent.ainvoke(
+                        subtask.subtask,
+                        WORKER_SYSTEM_PROMPT,
+                        on_event=emit,
+                        initial_active_skills=[initial_skill] if initial_skill is not None else [],
+                    )
+            except TimeoutError as exc:
+                exc_info = exc
+                if not time_limit.expired():
+                    raise
+                return f"Error: worker stopped after {timeout:g} seconds, before it finished."
             except asyncio.CancelledError:
                 cancelled = True
                 raise
@@ -197,22 +249,16 @@ Args:
                 raise
             finally:
                 if not cancelled:
-                    success = exc_info is None
-                    emit("task_finished", subtask.summary, {"success": success})
-                    emit("task_done", subtask.summary, {"success": success})
+                    emit("task_done", subtask.summary, {"success": exc_info is None})
 
     async def _run_to_completion(
         self,
         subtasks: list[TaskDetails],
         outer_config: RunnableConfig,
     ) -> str:
-        timeout = self.datasci_config.worker_timeout_seconds
-        results = await asyncio.wait_for(
-            asyncio.gather(
-                *[self._arun_one(i, t, None, outer_config) for i, t in enumerate(subtasks)],
-                return_exceptions=True,
-            ),
-            timeout=timeout,
+        results = await asyncio.gather(
+            *[self._arun_one(i, t, None, outer_config) for i, t in enumerate(subtasks)],
+            return_exceptions=True,
         )
 
         sections: list[str] = []
@@ -236,7 +282,7 @@ Args:
         self,
         subtasks: Annotated[list[TaskDetails], MinLen(1), MaxLen(3)],
         summary: str,
-        communication: str,
+        communication: str | None = None,
         run_mode: RunMode = RunMode.FOREGROUND,
         **kwargs: Any,
     ) -> str:
@@ -260,7 +306,13 @@ Args:
                 )
                 scheduled.append((task_id, subtask.summary))
             lines = [f"Scheduled {len(scheduled)} background task(s):"]
-            lines.extend(f"- task_id={tid} — {summary}" for tid, summary in scheduled)
+            for tid, summary in scheduled:
+                worker = (
+                    f" (worker agent ID: {self._worker_id(tid)})"
+                    if self.cross_session_manager is not None
+                    else ""
+                )
+                lines.append(f"- task_id={tid} — {summary}{worker}")
             lines.append(
                 "Use `check_task`/`list_tasks` to monitor, `stop_task` to stop any of them."
             )
@@ -272,9 +324,13 @@ Args:
 def create_task_tools(
     workspace: BaseWorkspace,
     datasci_config: OpenDataSciConfig,
-    sandbox_factory: BaseSandboxFactory,
-    background_task_manager: BackgroundTaskManagerBase,
+    llm: BaseChatModel,
+    sandbox_factory: BaseStatelessSandboxFactory,
+    background_task_manager: BaseBackgroundTaskManager,
     skill_store: BaseSkillStore,
+    session_temp_dir: Path | None,
+    cross_session_manager: BaseCrossSessionCommunicationManager | None = None,
+    mcp_tools: Callable[[], list[BaseTool]] = lambda: [],
 ) -> list[BaseTool]:
     """Return the ``task`` tool — task creation only.
 
@@ -286,21 +342,35 @@ def create_task_tools(
 
     Args:
         workspace:       Workspace the workers operate on.
-        datasci_config:  LLM configuration forwarded to each worker.
+        datasci_config:  Its worker timeout, disabled tools, provider and
+                         ``fetch_url`` credentials apply to the workers.
+        llm:             Model the workers run on, of the config's provider.
         sandbox_factory: Factory used to create an isolated sandbox for each worker.
         background_task_manager:    Shared task manager used to submit and track background
                          (``run_mode="background"``) task runs. Callers should share
                          the same instance with :func:`create_task_management_tools`
                          so ``check_task``/``list_tasks``/``stop_task`` can see these tasks.
         skill_store:     Skill store shared across all spawned workers.
+        cross_session_manager: The spawning agent's messaging, if any. Each worker
+                         then runs as an agent of its own (``agent_type`` "worker", ID the
+                         first 8 hex digits of its task ID) that other agents — including
+                         other workers — can list and message.
+        session_temp_dir: The session's temp folder (see
+                         :func:`~opendatasci.tools.factory.create_agent_tools`),
+                         which its workers share.
+        mcp_tools:       Returns the MCP tools workers get, asked when each one starts.
     """
     return [
         TaskTool(
             workspace=workspace,
             datasci_config=datasci_config,
+            llm=llm,
             sandbox_factory=sandbox_factory,
             skill_store=skill_store,
             background_task_manager=background_task_manager,
+            session_temp_dir=session_temp_dir,
+            cross_session_manager=cross_session_manager,
+            mcp_tools=mcp_tools,
         )
     ]
 
@@ -341,11 +411,12 @@ class CheckTaskTool(OpenDataSciBaseTool):
     class CallArgs(BaseModel):
         task_id: UUID
 
-    name: str = "check_task"
+    TOOL_NAME: ClassVar[str] = "check_task"
+    name: str = TOOL_NAME
     description: str = """
-Check the status of a background task previously scheduled via the `task` tool with
-`run_mode="background"`. Returns the task's summary, status, timestamps, its activity
-log, and its active monitors (see `monitor_task`), plus its result or error once it
+Check the status of a background task started with `run_mode="background"` (by `execute`,
+`execute_notebook_cell` or `task`). Returns the task's summary, status, timestamps, its
+activity log, and its active monitors (see `monitor_task`), plus its result or error once it
 reaches a terminal state.
 
 Args:
@@ -354,7 +425,7 @@ Args:
 
     args_schema: type[BaseModel] = CallArgs
 
-    background_task_manager: BackgroundTaskManagerBase
+    background_task_manager: BaseBackgroundTaskManager
 
     @override
     async def _arun(self, task_id: UUID, **kwargs: Any) -> str:
@@ -376,10 +447,12 @@ class ListTasksTool(OpenDataSciBaseTool):
         )
         show_monitors: bool = False
 
-    name: str = "list_tasks"
+    TOOL_NAME: ClassVar[str] = "list_tasks"
+    name: str = TOOL_NAME
     description: str = """
-List background tasks previously scheduled via the `task` tool with `run_mode="background"`,
-filtered by status. Returns task_id, summary, status, and start time for each.
+List background tasks started with `run_mode="background"` (by `execute`,
+`execute_notebook_cell` or `task`), filtered by status. Returns task_id, summary, status,
+and start time for each.
 
 Args:
     status_in:         Set of statuses to include (e.g. {"running"}, {"completed", "failed"}).
@@ -390,7 +463,7 @@ Args:
 
     args_schema: type[BaseModel] = CallArgs
 
-    background_task_manager: BackgroundTaskManagerBase
+    background_task_manager: BaseBackgroundTaskManager
 
     @override
     async def _arun(
@@ -427,9 +500,11 @@ class StopTaskTool(OpenDataSciBaseTool):
     class CallArgs(BaseModel):
         task_id: UUID
 
-    name: str = "stop_task"
+    TOOL_NAME: ClassVar[str] = "stop_task"
+    name: str = TOOL_NAME
     description: str = """
-Stop a background task previously scheduled via the `task` tool with `run_mode="background"`.
+Stop a background task started with `run_mode="background"` (by `execute`,
+`execute_notebook_cell` or `task`).
 
 Stopping is best-effort: a worker deep inside a tool call may take a moment to unwind, and its
 result is discarded once stopped.
@@ -440,7 +515,7 @@ Args:
 
     args_schema: type[BaseModel] = CallArgs
 
-    background_task_manager: BackgroundTaskManagerBase
+    background_task_manager: BaseBackgroundTaskManager
 
     @override
     async def _arun(self, task_id: UUID, **kwargs: Any) -> str:
@@ -457,13 +532,15 @@ class MonitorTaskTool(OpenDataSciBaseTool):
         task_id: UUID
         regex_patterns: Annotated[list[str], MinLen(1)]
 
-    name: str = "monitor_task"
+    TOOL_NAME: ClassVar[str] = "monitor_task"
+    name: str = TOOL_NAME
     description: str = """
-Register one or more regex monitors against the activity log of a background task previously
-scheduled via the `task` tool with `run_mode="background"`. Each monitor fires exactly once:
-the first activity entry that matches its pattern triggers an update and the monitor is then
-gone — call `monitor_task` again if you need to keep watching for that pattern. Use
-`check_task`/`list_tasks` to see which monitors are currently active and their IDs.
+Register one or more regex monitors against the activity log of a background task started
+with `run_mode="background"` (by `execute`, `execute_notebook_cell` or `task`). Each monitor
+fires exactly once: the first activity entry that matches its pattern triggers an update and
+the monitor is then gone — call `monitor_task` again if you need to keep watching for that
+pattern. Use `check_task`/`list_tasks` to see which monitors are currently active and their
+IDs.
 
 Each registered pattern gets its own monitor ID, even if the same regex is reused across
 different tasks or across multiple calls on the same task.
@@ -475,7 +552,7 @@ Args:
 
     args_schema: type[BaseModel] = CallArgs
 
-    background_task_manager: BackgroundTaskManagerBase
+    background_task_manager: BaseBackgroundTaskManager
 
     @override
     async def _arun(self, task_id: UUID, regex_patterns: list[str], **kwargs: Any) -> str:
@@ -494,12 +571,12 @@ Args:
 
 
 def create_task_management_tools(
-    background_task_manager: BackgroundTaskManagerBase,
+    background_task_manager: BaseBackgroundTaskManager,
 ) -> list[BaseTool]:
     """Return the ``check_task``, ``list_tasks``, ``stop_task``, and ``monitor_task`` tools.
 
     *background_task_manager* must be the same instance passed to :func:`create_task_tools`
-    so these tools can see the background tasks scheduled by the ``task`` tool.
+    so these tools can see the background tasks it schedules.
     """
     return [
         CheckTaskTool(background_task_manager=background_task_manager),

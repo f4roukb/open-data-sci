@@ -1,70 +1,70 @@
+"""Skills in the open Agent Skills format (https://agentskills.io/specification).
+
+A skill is a folder holding a ``SKILL.md`` file — YAML frontmatter (``name``,
+``description``, ...) followed by Markdown instructions — plus any bundled
+files (``references/``, ``scripts/``, ``assets/``) the instructions point to.
+"""
+
+import logging
 from abc import ABC, abstractmethod
 
-from opendatasci._utils.pydantic_utils import FrozenStrictBaseModel
+from opendatasci.entities.modes import OpenDataSciMode
+from opendatasci.entities.skills import Skill, SkillFile
+
+SKILL_FILE = "SKILL.md"
+"""The file that makes a folder a skill."""
+
+logger = logging.getLogger(__name__)
 
 
-class Skill(FrozenStrictBaseModel):
-    """Know-how for carrying out a specific task or subtask.
-
-    A skill is where domain *information* lives — methodologies, idioms,
-    defaults, conventions for a focused piece of work. It is injected into
-    the agent's system prompt when active.
-
-    Attributes:
-        name: Unique skill identifier. Either a bare name for a standalone
-            skill (e.g. ``"machine_learning"``) or a ``"<domain>::<skill>"``
-            qualified name for a skill that belongs to a skill domain (e.g.
-            ``"competitive_data_science::reconnaissance"``).
-        content: The prompt text injected into the agent's system prompt when
-            this skill is active.
-    """
-
-    name: str
-    content: str
-
-
-class SkillDomain(FrozenStrictBaseModel):
-    """A collection of skills scoped to a broad task domain.
-
-    A skill domain does not itself contain task-execution know-how — it is
-    the map of a domain: which skills exist under it and when each applies.
-    The agent loads a skill domain to orient itself, then loads the specific
-    skill(s) it points to for the actual how-to.
-
-    Attributes:
-        name: Unique skill domain identifier (e.g. ``"competitive_data_science"``).
-        content: The skill domain prompt text (pointers to the skills it
-            covers), injected into the agent's system prompt when this skill
-            domain is active.
-    """
-
-    name: str
-    content: str
+def parse_skill(name: str, data: bytes) -> Skill | None:
+    """The skill called *name*, from the contents of its ``SKILL.md``, or ``None``
+    (logged) if it can't be read: the other skills are still offered."""
+    try:
+        return Skill.parse(name, data.decode("utf-8"))
+    except ValueError as exc:
+        logger.warning("Skill %r left out: %s", name, exc)
+        return None
 
 
 class BaseSkillStore(ABC):
-    """Registry of named skills and skill domains available to the agent."""
+    """Registry of the skills available to the agent.
 
-    @abstractmethod
-    def load(self, name: str) -> Skill | None:
-        """Return the :class:`Skill` for *name*, or ``None`` if not found.
+    Args:
+        mode: Only offer the skills available in this mode; ``None`` offers every skill.
+    """
 
-        *name* is either a bare standalone-skill name or a
-        ``"<domain>::<skill>"`` qualified name.
+    def __init__(self, mode: OpenDataSciMode | None = None) -> None:
+        self._mode = mode
+
+    async def list_skills(self) -> dict[str, Skill]:
+        """Return all available skills keyed by name."""
+        return {name: s for name, s in (await self._list_skills()).items() if self._offers(s)}
+
+    async def load(self, name: str) -> Skill | None:
+        """Return the skill called *name*, or ``None`` if not found."""
+        skill = await self._load(name)
+        return skill if skill is not None and self._offers(skill) else None
+
+    async def load_file(self, skill: str, path: str) -> SkillFile | None:
+        """Return the text file at *path* inside *skill*, or ``None``.
+
+        *path* is relative to the skill's folder. Paths escaping the folder,
+        missing files and non-text files all yield ``None``.
         """
+        return await self._load_file(skill, path) if await self.load(skill) else None
+
+    def _offers(self, skill: Skill) -> bool:
+        return self._mode is None or skill.available_in(self._mode)
 
     @abstractmethod
-    def load_domain(self, name: str) -> SkillDomain | None:
-        """Return the :class:`SkillDomain` for *name*, or ``None`` if not found."""
+    async def _list_skills(self) -> dict[str, Skill]:
+        """Return every stored skill keyed by name, whatever its modes."""
 
     @abstractmethod
-    def list_skills(self) -> dict[str, Skill]:
-        """Return all available skills keyed by name.
-
-        Standalone skills are keyed by their bare name; skills that belong to
-        a skill domain are keyed by their ``"<domain>::<skill>"`` qualified name.
-        """
+    async def _load(self, name: str) -> Skill | None:
+        """Return the stored skill called *name*, or ``None``."""
 
     @abstractmethod
-    def list_domains(self) -> dict[str, SkillDomain]:
-        """Return all available skill domains keyed by name."""
+    async def _load_file(self, skill: str, path: str) -> SkillFile | None:
+        """Return the text file at *path* inside the stored *skill*, or ``None``."""

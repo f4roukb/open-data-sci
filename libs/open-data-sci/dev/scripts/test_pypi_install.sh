@@ -2,8 +2,8 @@
 # Install open-data-sci from TestPyPI, falling back to PyPI for dependencies.
 #
 # Usage:
-#   ./dev/scripts/test_install_open_data_sci.sh -e aws,gemini
-#   ./dev/scripts/test_install_open_data_sci.sh -v 0.1.0 -e aws
+#   ./dev/scripts/test_pypi_install.sh -e anthropic,aws
+#   ./dev/scripts/test_pypi_install.sh -v 0.1.0 -e aws
 set -euo pipefail
 
 PACKAGE="open-data-sci"
@@ -13,7 +13,7 @@ EXTRAS=""
 usage() {
     echo "Usage: $0 [-v VERSION] [-e EXTRA1,EXTRA2,...]"
     echo "  -v VERSION   Specific version to install (defaults to latest on TestPyPI)"
-    echo "  -e EXTRAS    Comma-separated list of extras (e.g. aws,gemini,gcp,azure,ollama,deep-learning,dev)"
+    echo "  -e EXTRAS    Comma-separated list of extras (e.g. anthropic,a2a,aws,gcp)"
     exit 1
 }
 

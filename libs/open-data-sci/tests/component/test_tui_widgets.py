@@ -12,18 +12,18 @@ production.
 """
 
 import asyncio
-import time
 from pathlib import Path
 
 import pytest
 from rich.text import Text
 from textual import events
 from textual.app import App, ComposeResult
-from textual.widgets import Input, Static
 from textual.widgets import Markdown as TUIMarkdown
+from textual.widgets import Static
 
 import opendatasci._tui as _tui_pkg
 from opendatasci._tui.chat.widgets import (
+    ActivityLine,
     AppHeader,
     AttachmentBar,
     ChatPane,
@@ -34,7 +34,7 @@ from opendatasci._tui.chat.widgets import (
     PendingMessageBubble,
     PendingMessagePanel,
     SmartInput,
-    ThinkingBlock,
+    TipsBar,
     TurnStatusBar,
     WorkspacePanel,
     _scroll_is_at_bottom,
@@ -113,26 +113,17 @@ class TestAppHeader:
         assert "v9.9.9" in info
         assert "/data" in info
 
-    async def test_does_not_render_a_model_line_when_unset(self, harness) -> None:
+    async def test_says_neither_the_model_nor_the_number_of_files(self, harness) -> None:
         app, pilot, _ = harness
         info = _plain(app.query_one("#header-info", Static))
         assert "Model" not in info
+        assert "file" not in info
 
-    async def test_set_model_info_renders_a_model_line(self, harness) -> None:
+    async def test_set_workspace_rerenders(self, harness) -> None:
         app, pilot, _ = harness
         header = app.query_one(AppHeader)
-        header.set_model_info("Anthropic  claude-sonnet-5")
-        info = _plain(app.query_one("#header-info", Static))
-        assert "Model" in info
-        assert "Anthropic  claude-sonnet-5" in info
-
-    async def test_set_file_count_and_workspace_rerender(self, harness) -> None:
-        app, pilot, _ = harness
-        header = app.query_one(AppHeader)
-        header.set_file_count("3 files")
         header.set_workspace("sales-analysis")
         info = _plain(app.query_one("#header-info", Static))
-        assert "(3 files)" in info
         assert "sales-analysis" in info
 
     async def test_clearing_workspace_name_removes_it(self, harness) -> None:
@@ -269,48 +260,74 @@ class TestMessageBubble:
 # ---------------------------------------------------------------------------
 
 
+async def test_a_message_goes_above_the_live_line(harness) -> None:
+    _, pilot, pane = harness
+    pane.add_activity("Thinking").finish("Thought for 2s")
+    live = pane.add_activity("Training")
+    message = pane.add_message("user", "use recall")
+    await pilot.pause()
+    assert list(pane.query_one("#messages").children)[1:] == [message, live]
+    live.dismiss()
+    answer = pane.add_message("agent", "ok")
+    await pilot.pause()
+    assert list(pane.query_one("#messages").children)[1:] == [message, answer]
+
+
 class TestTurnStatusBar:
-    async def test_running_label_and_stop_label(self, harness) -> None:
-        app, pilot, pane = harness
+    async def test_it_says_what_the_user_can_do(self, harness) -> None:
+        _, pilot, pane = harness
         bar = pane.add_turn_status_bar()
         await pilot.pause()
-        assert "Sciencing for 0s" in _plain(bar)
+        assert _plain(bar) == "Esc to stop"
+        bar.wait_for_user()
+        assert _plain(bar) == "Waiting for you"
+        bar.resume()
+        assert _plain(bar) == "Esc to stop"
         bar.stop()
-        assert _plain(bar).startswith("Scienced for")
-        assert bar._interval is not None and bar._stopped is True
+        assert _plain(bar) == ""
 
-    async def test_context_suffix_without_cache_info(self, harness) -> None:
-        app, pilot, pane = harness
+    async def test_the_size_of_the_context(self, harness) -> None:
+        _, pilot, pane = harness
         bar = pane.add_turn_status_bar()
         await pilot.pause()
-        bar.update_context(3250, None)
-        assert "Context: 3.2k tokens" in _plain(bar)
-        assert "cached" not in _plain(bar)
+        assert "Context" not in _plain(bar)
+        bar.update_context(3250)
+        assert _plain(bar) == "Esc to stop | Context: 3.2k tokens"
+        bar.stop()
+        assert _plain(bar) == "Context: 3.2k tokens"
 
-    async def test_context_suffix_with_cache_percentage(self, harness) -> None:
+    @pytest.mark.parametrize("tips_enabled", [True, False])
+    async def test_a_long_context_replaces_the_tip_with_a_warning(
+        self, harness, monkeypatch, tips_enabled: bool
+    ) -> None:
         app, pilot, pane = harness
+        monkeypatch.setattr("opendatasci._tui.tips.enabled", tips_enabled)
+        tips = app.query_one(TipsBar)
+        tips.apply_settings()
+        tip = _plain(tips)
         bar = pane.add_turn_status_bar()
         await pilot.pause()
-        bar.update_context(10_000, 5_000)
-        assert "Context: 10.0k tokens (50.0% cached)" in _plain(bar)
 
-    async def test_cache_percentage_is_clamped_below_100(self, harness) -> None:
-        app, pilot, pane = harness
-        bar = pane.add_turn_status_bar()
+        bar.update_context(150_000)
         await pilot.pause()
-        bar.update_context(1_000, 2_000)  # provider quirk: cached > context
-        assert "(99.9% cached)" in _plain(bar)
+        assert _plain(tips) == tip
 
-    async def test_minutes_formatting(self, harness) -> None:
-        app, pilot, pane = harness
-        bar = pane.add_turn_status_bar()
+        bar.update_context(163_400)
         await pilot.pause()
-        bar._start = time.monotonic() - 61
-        bar._tick()
-        assert "Sciencing for 1min 01s" in _plain(bar)
-        bar._start = time.monotonic() - 120
-        bar._tick()
-        assert "Sciencing for 2min" in _plain(bar)
+        warning = "Context is 163k tokens: /compact it or /clear to start a new chat"
+        assert _plain(tips) == warning
+        assert tips.styles.color.hex.lower() == _theme.active["warning"].lower()
+        assert "Context" not in _plain(bar)  # said once
+        tips._tick()
+        assert _plain(tips) == warning
+
+        pane.add_turn_status_bar()  # the next turn, before it has a size
+        await pilot.pause()
+        assert _plain(tips) == warning
+
+        pane.clear_turn_status()  # /clear or /compact
+        await pilot.pause()
+        assert "Context" not in _plain(tips)
 
     async def test_new_bar_replaces_previous_one(self, harness) -> None:
         app, pilot, pane = harness
@@ -335,10 +352,10 @@ class TestToolCallBlock:
         text = _plain(block)
         assert "Loading the data" in text
         assert "Loading sales.csv" in text
-        assert block.is_running() is True
+        assert block._done is False
 
         block.set_done()
-        assert block.is_running() is False
+        assert block._done is True
         assert block._spin_timer is None
         assert "Loading sales.csv" in _plain(block)
 
@@ -348,7 +365,7 @@ class TestToolCallBlock:
         await pilot.pause()
         block.set_error()
         assert "✗ Running code" in _plain(block)
-        assert block.is_running() is False
+        assert block._done is True
 
     async def test_summary_falls_back_to_label(self, harness) -> None:
         app, pilot, pane = harness
@@ -389,13 +406,13 @@ class TestToolCallBlock:
 
 
 class TestWorkerBlock:
-    async def test_worker_rows_and_parallelizing_header(self, harness) -> None:
+    async def test_worker_rows_and_header(self, harness) -> None:
         app, pilot, pane = harness
         block = pane.add_task_block("Fanning out", ["Clean data", "Fit model"])
         await pilot.pause()
         text = _plain(block)
         assert "Fanning out" in text
-        assert "Parallelizing" in text
+        assert "2 workers" in text
         assert "Worker 1 — Clean data" in text
         assert "Worker 2 — Fit model" in text
 
@@ -409,7 +426,7 @@ class TestWorkerBlock:
         block.mark_task_done(0)
         text = _plain(block)
         assert "Worker 1 — Clean data" in text  # activity replaced by summary again
-        assert block.is_running() is True  # worker 2 still running
+        assert block._done is False  # worker 2 still running
 
     async def test_all_workers_terminal_stops_spinner_and_marks_done(self, harness) -> None:
         app, pilot, pane = harness
@@ -417,7 +434,7 @@ class TestWorkerBlock:
         await pilot.pause()
         block.mark_task_done(0)
         block.mark_task_error(1)
-        assert block.is_running() is False
+        assert block._done is True
         assert block._spin_timer is None
         text = _plain(block)
         assert "✗ Worker 2 — b" in text
@@ -449,95 +466,139 @@ class TestWorkerBlock:
 
 
 class TestCommandApprovalPrompt:
-    async def test_enter_confirms_yes_by_default(self, harness) -> None:
+    async def test_arrow_up_then_enter_approves(self, harness) -> None:
         app, pilot, pane = harness
-        pane.show_approval_prompt("Install seaborn", "")
+        pane.show_approval_prompt("cmd", "Install seaborn", "")
         await pilot.pause()
         assert app.focused is app.query_one(CommandApprovalPrompt)
-        await pilot.press("enter")
+        await pilot.press("up", "enter")
         assert app.decisions == [True]
 
-    async def test_arrow_down_then_enter_selects_no(self, harness) -> None:
+    async def test_clicking_a_link_opens_it_without_answering(self, harness, monkeypatch) -> None:
         app, pilot, pane = harness
-        pane.show_approval_prompt("Delete rows", "Data loss possible")
+        opened: list[str] = []
+        monkeypatch.setattr(app, "open_url", opened.append)
+        url = "https://deps.dev/pypi/foo/1.0%2Bcpu"
+        pane.show_approval_prompt("cmd", f"It has [flaws]({url}) [x] (2 high).", "")
+        await pilot.pause()
+        content = app.query_one("#approval-prompt-content", Static)
+        text = _plain(content)
+        assert "It has flaws [x] (2 high)." in text
+        line = next(line for line in text.splitlines() if "flaws" in line)
+        await pilot.click(content, offset=(line.index("flaws") + 1, text.splitlines().index(line)))
+        await pilot.pause()
+        assert opened == [url]
+        assert app.decisions == []
+
+    async def test_it_leaves_the_keyboard_to_a_user_who_is_typing(self, harness) -> None:
+        app, pilot, pane = harness
+        inp = app.query_one("#user-input", SmartInput)
+        inp.focus()
+        await pilot.press("h", "i")
+        pane.show_approval_prompt("cmd", "Delete rows", "")
+        await pilot.press("up", "o", "enter")
+        assert app.focused is inp
+        assert app.decisions == []
+        assert "Tab to answer" in _plain(app.query_one("#approval-prompt-content", Static))
+
+        pane.focus_approval_prompt()
+        await pilot.pause()
+        assert "Enter confirm" in _plain(app.query_one("#approval-prompt-content", Static))
+
+    async def test_what_is_approved_is_in_view_however_long_the_command(self, harness) -> None:
+        app, pilot, pane = harness
+        command = "\n".join(f"step{i}()" for i in range(200))
+        prompt = pane.show_approval_prompt(command, "Rewrites the table", "No way back")
+        await pilot.pause()
+        in_view = prompt.region.bottom - 6  # from the description to the hint
+        assert in_view >= pane.query_one("#messages").region.y
+        assert prompt.region.bottom <= pane.query_one("#messages").region.bottom
+
+    async def test_enter_alone_declines(self, harness) -> None:
+        app, pilot, pane = harness
+        pane.show_approval_prompt("cmd", "Delete rows", "Data loss possible")
         await pilot.pause()
         assert "Data loss possible" in _plain(app.query_one("#approval-prompt-content", Static))
-        await pilot.press("down", "enter")
+        await pilot.press("enter")
         assert app.decisions == [False]
 
     async def test_escape_declines(self, harness) -> None:
         app, pilot, pane = harness
-        pane.show_approval_prompt("Run rm -rf tmp", "")
+        pane.show_approval_prompt("cmd", "Run rm -rf tmp", "")
         await pilot.pause()
         await pilot.press("escape")
         assert app.decisions == [False]
+        assert _plain(app.query_one("#approval-prompt-content", Static)) == "cmd\n✗ Declined"
 
     async def test_prompt_freezes_after_decision(self, harness) -> None:
         app, pilot, pane = harness
-        prompt = pane.show_approval_prompt("Do the thing", "")
+        prompt = pane.show_approval_prompt("cmd", "Do the thing", "")
         await pilot.pause()
-        await pilot.press("enter")
+        await pilot.press("up", "enter")
         await pilot.press("down", "enter", "escape")
         assert app.decisions == [True]  # no further decisions posted
         content = _plain(app.query_one("#approval-prompt-content", Static))
-        assert "✓ Yes" in content
+        assert content == "cmd\n✓ Approved"
         assert "Enter confirm" not in content  # hint removed once resolved
         assert prompt._resolved is True
 
     async def test_heads_up_omitted_when_empty(self, harness) -> None:
         app, pilot, pane = harness
-        pane.show_approval_prompt("Benign action", "")
+        pane.show_approval_prompt("cmd", "Benign action", "")
         await pilot.pause()
         lines = _plain(app.query_one("#approval-prompt-content", Static)).splitlines()
-        # Compact layout: header+description line, then straight to Yes/No —
+        # Compact layout: the command, header+description line, then Yes/No —
         # no heads-up line, and no blank-line padding anywhere.
-        assert lines[0] == "Approval required — Benign action"
-        assert lines[1].lstrip("▸ ").rstrip() == "Yes"
+        assert lines[:2] == ["cmd", "Approval required — Benign action"]
+        assert lines[2].lstrip("▸ ").rstrip() == "Yes"
         assert "" not in lines
 
     async def test_content_layout_signposts_description_and_heads_up(self, harness) -> None:
         app, pilot, pane = harness
-        pane.show_approval_prompt("Deletes temporary files", "Files are gone for good")
+        pane.show_approval_prompt("cmd", "Deletes temporary files", "Files are gone for good")
         await pilot.pause()
         text = _plain(app.query_one("#approval-prompt-content", Static))
         lines = text.splitlines()
-        assert lines[0] == "Approval required — Deletes temporary files"
-        assert lines[1] == "Files are gone for good"
+        assert lines[:3] == [
+            "cmd",
+            "Approval required — Deletes temporary files",
+            "Files are gone for good",
+        ]
 
 
 # ---------------------------------------------------------------------------
-# ThinkingBlock
+# ActivityLine
 # ---------------------------------------------------------------------------
 
 
-class TestThinkingBlock:
-    async def test_shows_thinking_and_animates(self, harness) -> None:
-        app, pilot, pane = harness
-        block = pane.add_thinking_block()
+class TestActivityLine:
+    async def test_it_spins_and_says_how_long_it_has_taken(self, harness) -> None:
+        _, pilot, pane = harness
+        line = pane.add_activity("Thinking")
         await pilot.pause()
-        assert "Thinking" in _plain(block)
-        first = _plain(block)
-        block._tick()
-        second = _plain(block)
-        # The spinner glyph cycles each tick, but the label text stays "Thinking".
-        assert "Thinking" in second
-        assert first != second
+        first = _plain(line)
+        assert first.endswith("Thinking")
 
-    async def test_finish_stops_animation_and_shows_summary(self, harness) -> None:
-        app, pilot, pane = harness
-        block = pane.add_thinking_block()
-        await pilot.pause()
-        block.finish("Thought for 3s")
-        assert block._spin_timer is None
-        assert _plain(block) == "Thought for 3s"
+        line._start -= 95
+        line._tick()
+        assert _plain(line).endswith("Thinking · 1min 35s")
+        assert _plain(line)[0] != first[0]
 
-    async def test_dismiss_removes_from_dom(self, harness) -> None:
+    async def test_finish_leaves_a_summary_that_no_longer_changes(self, harness) -> None:
+        _, pilot, pane = harness
+        line = pane.add_activity("Thinking")
+        await pilot.pause()
+        line.finish("Thought for 3s")
+        await pilot.pause(0.3)
+        assert _plain(line) == "Thought for 3s"
+
+    async def test_dismiss_removes_it(self, harness) -> None:
         app, pilot, pane = harness
-        block = pane.add_thinking_block()
+        line = pane.add_activity("Thinking")
         await pilot.pause()
-        block.dismiss()
+        line.dismiss()
         await pilot.pause()
-        assert not list(app.query(ThinkingBlock))
+        assert not app.query(ActivityLine)
 
 
 # ---------------------------------------------------------------------------
@@ -550,7 +611,7 @@ class TestSmartInput:
         app, pilot, pane = harness
         inp = app.query_one("#user-input", SmartInput)
         inp.focus()
-        inp._on_paste(events.Paste("line one\nline two"))
+        inp.post_message(events.Paste("line one\nline two"))
         await pilot.pause()
         assert app.pasted == ["line one\nline two"]
         assert inp.value == ""  # multi-line paste never lands in the input
@@ -560,10 +621,27 @@ class TestSmartInput:
         inp = app.query_one("#user-input", SmartInput)
         inp.focus()
         await pilot.pause()
-        inp._on_paste(events.Paste("just one line"))
+        inp.post_message(events.Paste("just one line"))
         await pilot.pause()
         assert app.pasted == []
         assert inp.value == "just one line"
+
+    async def test_ctrl_v_pastes_one_line_into_the_input(self, harness) -> None:
+        app, pilot, pane = harness
+        app.query_one("#user-input", SmartInput).focus()
+        app._clipboard = "sk-123"
+        await pilot.press("ctrl+v")
+        assert app.query_one("#user-input", SmartInput).value == "sk-123"
+
+    async def test_ctrl_v_turns_several_lines_into_an_attachment(self, harness) -> None:
+        app, pilot, pane = harness
+        inp = app.query_one("#user-input", SmartInput)
+        inp.focus()
+        app._clipboard = "line one\nline two"
+        await pilot.press("ctrl+v")
+        await pilot.pause()
+        assert app.pasted == ["line one\nline two"]
+        assert inp.value == ""
 
     async def test_tab_posts_tab_complete_instead_of_focus_change(self, harness) -> None:
         app, pilot, pane = harness
@@ -571,6 +649,78 @@ class TestSmartInput:
         await pilot.pause()
         await pilot.press("tab")
         assert app.tab_completes == [1]
+
+    @pytest.mark.parametrize(
+        ("value", "hint"),
+        [("/when-done", "what to do next?"), ("/compact ", "what should I remember?")],
+    )
+    async def test_a_commands_hint_shows_but_is_never_typed(
+        self, harness, value: str, hint: str
+    ) -> None:
+        app, pilot, pane = harness
+        inp = app.query_one("#user-input", SmartInput)
+        inp.focus()
+        inp.value = value
+        inp.cursor_position = len(value)
+        await pilot.pause()
+        await pilot.pause()
+        assert hint in inp.render_line(0).text
+
+        await pilot.press("right")
+        assert inp.value == value
+
+    async def test_the_hint_goes_once_the_user_types_an_argument(self, harness) -> None:
+        app, pilot, pane = harness
+        inp = app.query_one("#user-input", SmartInput)
+        inp.focus()
+        inp.value = "/when-done run the tests"
+        await pilot.pause()
+        await pilot.pause()
+        assert "what to do next?" not in inp.render_line(0).text
+
+    async def test_long_text_wraps_and_the_box_grows_to_show_it_all(self, harness) -> None:
+        app, pilot, pane = harness
+        inp = app.query_one("#user-input", SmartInput)
+        await pilot.pause()
+        assert inp.size.height == 1
+
+        words = [f"word{i}" for i in range(60)]
+        inp.value = " ".join(words)
+        await pilot.pause()
+        shown = " ".join(inp.render_line(y).text for y in range(inp.size.height))
+        assert inp.size.height > 1
+        assert shown.split() == words
+
+        inp.value = ""
+        await pilot.pause()
+        assert inp.size.height == 1
+
+    async def test_typing_past_the_edge_grows_the_box(self, harness) -> None:
+        app, pilot, pane = harness
+        inp = app.query_one("#user-input", SmartInput)
+        inp.focus()
+        inp.value = "a" * (inp.size.width - 1)
+        await pilot.pause()
+        before = inp.size.height
+        await pilot.press("b", "c", "d")
+        await pilot.pause()
+        assert inp.size.height == before + 1
+
+    async def test_the_box_leaves_room_for_the_conversation(self, harness) -> None:
+        app, pilot, pane = harness
+        inp = app.query_one("#user-input", SmartInput)
+        inp.value = "word " * 2000
+        await pilot.pause()
+        assert inp.outer_size.height == app.size.height // 2
+        assert app.query_one("#messages").size.height > 0
+        # What doesn't fit scrolls, following the cursor.
+        assert inp.scroll_offset.y == inp.max_scroll_y
+
+    async def test_a_command_is_highlighted(self, harness) -> None:
+        app, pilot, pane = harness
+        inp = app.query_one("#user-input", SmartInput)
+        inp.value = "/compact now"
+        assert [(s.start, s.end) for s in inp.get_line(0).spans] == [(0, len("/compact"))]
 
     async def test_history_navigation_round_trip(self, harness) -> None:
         app, pilot, pane = harness
@@ -739,7 +889,7 @@ class TestWorkspacePanel:
         panel = app.query_one(WorkspacePanel)
         assert not panel.has_class("active")
         assert panel._files == []
-        assert app.focused is app.query_one("#user-input", Input)
+        assert app.focused is app.query_one("#user-input", SmartInput)
 
 
 # ---------------------------------------------------------------------------
@@ -824,7 +974,7 @@ class TestChatPaneHousekeeping:
         app, pilot, pane = harness
         pane.add_message("user", "hello")
         pane.add_divider()
-        pane.add_thinking_block()
+        pane.add_activity("Thinking")
         await pilot.pause()
         pane.clear_messages()
         await pilot.pause()

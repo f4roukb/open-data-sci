@@ -1,0 +1,10 @@
+# Added on top of base.in when deep learning is enabled in the config.
+torch
+jax
+# The CUDA version must be the one torch is built for, whose libraries it shares.
+# Without cuda13-local: that one needs CUDA installed on the machine.
+jax[cuda13]; sys_platform == 'linux'
+flax
+optax
+transformers
+sentence-transformers

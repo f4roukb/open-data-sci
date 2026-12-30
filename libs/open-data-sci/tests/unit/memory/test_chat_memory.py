@@ -1,32 +1,28 @@
-"""Unit tests for opendatasci.memory.chat_memory and opendatasci.agents.chat_history.
+"""Unit tests for opendatasci.memory.chat_memory.
 
 Covers ChatTurnSummary rendering, ChatTurnSummarizer fallback path,
-ChatHistoryBuilder context assembly, and ChatHistoryCompactor.
+and ChatHistoryCompactor.
 """
 
-import asyncio
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 
-from opendatasci._utils.message_utils import get_message_text_content, to_text_content_blocks
+from opendatasci._utils.message_utils import to_text_content_blocks
 from opendatasci._utils.mixins import LLMDigestibleMixin
-from opendatasci.agents.chat_history import ChatHistoryBuilder
-from opendatasci.context.plans import Plan
 from opendatasci.memory.chat_memory import (
     ChatHistoryCompaction,
     ChatHistoryCompactor,
-    ChatTurnContext,
     ChatTurnSummarizer,
     ChatTurnSummary,
     TurnStepBatchSummary,
 )
 from opendatasci.memory.messages import (
     AgentMessage,
-    PlanMessage,
-    SummaryMessage,
+    AgentToAgentMessage,
+    TaskMessage,
     UserMessage,
 )
 
@@ -257,196 +253,17 @@ class TestChatTurnSummarizer:
         assert record is not None
         assert record.turn_start_timestamp == _TS1
 
-
-# ---------------------------------------------------------------------------
-# ChatHistoryBuilder
-# ---------------------------------------------------------------------------
-
-
-class TestChatHistoryBuilder:
-    def _builder(self, window_size: int = 3, **kwargs) -> ChatHistoryBuilder:
-        return ChatHistoryBuilder(summarizer_llm=None, window_size=window_size, **kwargs)
-
-    async def test_build_no_summaries_renders_ongoing_turn_only(self) -> None:
-        builder = self._builder()
-        ctx = await builder.build([UserMessage(content=to_text_content_blocks("hi"))], [], None)
-        assert isinstance(ctx, ChatTurnContext)
-        assert ctx.turn_summaries == []
-        assert len(ctx.messages) == 1
-        assert "hi" in get_message_text_content(ctx.messages[0])
-
-    async def test_build_flushes_and_prepends_recap_messages(self) -> None:
-        builder = self._builder()
-        builder.schedule_turn_summarization(_completed_turn("first query", "first answer"))
-        ctx = await builder.build([UserMessage(content=to_text_content_blocks("second"))], [], None)
-        assert len(ctx.turn_summaries) == 1
-        assert len(ctx.messages) == 2
-        assert "first query" in get_message_text_content(ctx.messages[0])
-        assert "second" in get_message_text_content(ctx.messages[1])
-
-    async def test_messages_are_rendered_with_metadata_tag(self) -> None:
-        builder = self._builder()
-        ctx = await builder.build([UserMessage(content=to_text_content_blocks("hi"))], [], None)
-        assert "<message_metadata>" in get_message_text_content(ctx.messages[0])
-
-    async def test_all_messages_are_human_messages(self) -> None:
-        builder = self._builder()
-        builder.schedule_turn_summarization(_completed_turn("q", "a"))
-        ctx = await builder.build([UserMessage(content=to_text_content_blocks("next"))], [], None)
-        assert not any(isinstance(m, SystemMessage) for m in ctx.messages)
-        assert all(isinstance(m, HumanMessage) for m in ctx.messages)
-
-    async def test_flush_pending_tasks_no_task_is_none(self) -> None:
-        builder = self._builder()
-        assert await builder.flush_pending_tasks() is None
-
-    async def test_cancel_pending_tasks_discards_summary(self) -> None:
-        builder = self._builder()
-        builder.schedule_turn_summarization(_completed_turn())
-        builder.cancel_pending_tasks()
-        ctx = await builder.build([UserMessage(content=to_text_content_blocks("x"))], [], None)
-        assert ctx.turn_summaries == []
-        assert len(ctx.messages) == 1
-
-    async def test_flush_pending_tasks_swallows_failure(self) -> None:
-        builder = self._builder()
-
-        async def boom() -> ChatTurnSummary:
-            raise RuntimeError("boom")
-
-        builder._pending_task = asyncio.create_task(boom())
-        assert await builder.flush_pending_tasks() is None
-
-    async def test_schedule_ongoing_turn_raises(self) -> None:
-        builder = self._builder()
-        ongoing = [
-            UserMessage(content=to_text_content_blocks("q")),
-            AgentMessage(content="", tool_calls=[{"name": "t", "args": {}, "id": "1"}]),
+    @pytest.mark.parametrize("opener", [UserMessage, TaskMessage, AgentToAgentMessage])
+    async def test_summarizes_a_turn_whatever_started_it(self, opener: type) -> None:
+        s = ChatTurnSummarizer(summarizer_llm=None)
+        turn = [
+            opener(content=to_text_content_blocks("q"), created_at=_TS1),
+            AgentMessage(content="a"),
         ]
-        with pytest.raises(ValueError, match="ongoing"):
-            builder.schedule_turn_summarization(ongoing)
-        assert builder._pending_task is None
-
-    async def test_schedule_empty_history_raises(self) -> None:
-        builder = self._builder()
-        with pytest.raises(ValueError, match="empty"):
-            builder.schedule_turn_summarization([])
-
-    async def test_plan_message_appended_after_recap_before_ongoing_turn(self) -> None:
-        plan = Plan(content="do the thing", metadata={})
-        context_store = MagicMock()
-        context_store.get_current_plan.return_value = plan
-        builder = self._builder(context_store=context_store, session_id="s1")
-        builder.schedule_turn_summarization(_completed_turn())
-        ctx = await builder.build([UserMessage(content=to_text_content_blocks("x"))], [], None)
-        assert len(ctx.messages) == 3
-        assert "current_plan" in get_message_text_content(ctx.messages[1])
-        assert "x" in get_message_text_content(ctx.messages[2])
-
-    async def test_no_plan_message_when_context_store_returns_none(self) -> None:
-        context_store = MagicMock()
-        context_store.get_current_plan.return_value = None
-        builder = self._builder(context_store=context_store, session_id="s1")
-        ctx = await builder.build([UserMessage(content=to_text_content_blocks("x"))], [], None)
-        assert len(ctx.messages) == 1
-
-    async def test_no_plan_message_without_context_store(self) -> None:
-        builder = self._builder()
-        ctx = await builder.build([UserMessage(content=to_text_content_blocks("x"))], [], None)
-        assert len(ctx.messages) == 1
-
-    async def test_compaction_message_included_when_below_window(self) -> None:
-        builder = self._builder(window_size=5)
-        compaction = ChatHistoryCompaction(
-            compacted_at=_TS1, timespan=(_TS1, _TS2), content="folded"
-        )
-        ctx = await builder.build(
-            [UserMessage(content=to_text_content_blocks("x"))], [], compaction
-        )
-        assert len(ctx.messages) == 2
-        assert "folded" in get_message_text_content(ctx.messages[0])
-
-    async def test_compaction_cleared_when_window_full(self) -> None:
-        builder = self._builder(window_size=2)
-        summaries = [_summary(), _summary()]
-        compaction = ChatHistoryCompaction(compacted_at=_TS1, timespan=None, content="folded")
-        ctx = await builder.build(
-            [UserMessage(content=to_text_content_blocks("x"))], summaries, compaction
-        )
-        assert ctx.chat_history_compaction is None
-
-    async def test_summary_window_trims_oldest(self) -> None:
-        builder = self._builder(window_size=2)
-        summaries = [_summary(user=f"q{i}") for i in range(5)]
-        ctx = await builder.build(
-            [UserMessage(content=to_text_content_blocks("x"))], summaries, None
-        )
-        assert len(ctx.turn_summaries) == 2
-        rendered = " ".join(get_message_text_content(m) for m in ctx.messages)
-        assert "q3" in rendered or "q4" in rendered
-        assert "q0" not in rendered
-
-
-# ---------------------------------------------------------------------------
-# ChatHistoryBuilder._build_plan_message
-# ---------------------------------------------------------------------------
-
-
-class TestBuildPlanMessage:
-    _builder = ChatHistoryBuilder(summarizer_llm=None)
-
-    def test_wraps_content_in_current_plan_tags(self) -> None:
-        plan = Plan(content="Step 1: do X", metadata={})
-        message = self._builder._build_plan_message(plan)
-        assert isinstance(message, PlanMessage)
-        assert "<current_plan>" in get_message_text_content(message)
-        assert "Step 1: do X" in get_message_text_content(message)
-
-    def test_returns_plan_message_type(self) -> None:
-        message = self._builder._build_plan_message(Plan(content="x", metadata={}))
-        assert isinstance(message, PlanMessage)
-
-    def test_reuses_created_at_metadata_as_timestamp(self) -> None:
-        ts = datetime(2024, 6, 1, tzinfo=timezone.utc)
-        message = self._builder._build_plan_message(
-            Plan(content="x", metadata={"created_at": "2024-06-01T00:00:00+00:00"})
-        )
-        assert message.created_at == ts
-
-
-# ---------------------------------------------------------------------------
-# ChatHistoryBuilder._build_summary_messages
-# ---------------------------------------------------------------------------
-
-
-class TestBuildSummaryMessages:
-    _builder = ChatHistoryBuilder(summarizer_llm=None)
-
-    def test_empty_renders_nothing(self) -> None:
-        assert self._builder._build_summary_messages([]) == []
-
-    def test_one_message_per_summary(self) -> None:
-        result = self._builder._build_summary_messages([_summary()])
-        assert len(result) == 1
-        assert isinstance(result[0], SummaryMessage)
-
-    def test_content_contains_summary_text(self) -> None:
-        result = self._builder._build_summary_messages(
-            [_summary(user="What is X?", agent="X is Y.")]
-        )
-        assert "What is X?" in get_message_text_content(result[0])
-        assert "X is Y." in get_message_text_content(result[0])
-
-    def test_returns_summary_message_type(self) -> None:
-        result = self._builder._build_summary_messages([_summary()])
-        assert isinstance(result[0], SummaryMessage)
-
-    def test_summaries_kept_in_order(self) -> None:
-        result = self._builder._build_summary_messages(
-            [_summary(user="first"), _summary(user="second")]
-        )
-        assert "first" in get_message_text_content(result[0])
-        assert "second" in get_message_text_content(result[1])
+        record = await s.summarize_turn(turn)
+        assert record is not None
+        assert record.turn_start_timestamp == _TS1
+        assert (record.user_message, record.agent_response) == ("q", "a")
 
 
 # ---------------------------------------------------------------------------
@@ -471,6 +288,56 @@ class TestChatHistoryCompactor:
         assert result.content == "folded summary"
         assert result.timespan is not None
 
+    async def test_keeps_what_the_conversation_started_with(self) -> None:
+        llm = MagicMock()
+        llm.ainvoke = AsyncMock(return_value=AIMessage(content="folded"))
+        compactor = ChatHistoryCompactor(llm=llm)
+        turn = [UserMessage(content=to_text_content_blocks("later?")), AgentMessage(content="a")]
+
+        assert (await compactor.compact(None, [], turn)).first_user_message == "later?"
+        first = await compactor.compact(None, [_summary()], turn)
+        assert first.first_user_message == _summary().user_message
+        again = await compactor.compact(first, [], turn)
+        assert again.first_user_message == _summary().user_message
+
+    async def test_compacts_a_turn_started_by_another_agent(self) -> None:
+        llm = MagicMock()
+        llm.ainvoke = AsyncMock(return_value=AIMessage(content="folded"))
+        turn = [
+            AgentToAgentMessage(content=to_text_content_blocks("q"), created_at=_TS1),
+            AgentMessage(content="a"),
+        ]
+
+        result = await ChatHistoryCompactor(llm=llm).compact(None, [], turn)
+
+        assert result.timespan is not None
+        assert result.timespan[0] == _TS1
+
+    async def test_the_users_instructions_end_the_prompt(self) -> None:
+        llm = MagicMock()
+        llm.ainvoke = AsyncMock(return_value=AIMessage(content="x"))
+        compactor = ChatHistoryCompactor(llm=llm)
+
+        await compactor.compact(None, [_summary()], [], instructions="Keep the churn numbers")
+
+        system = llm.ainvoke.call_args.args[0][0]
+        assert system.content.endswith(
+            "\n\nCompaction instructions from the user:\n\nKeep the churn numbers"
+        )
+
+    @pytest.mark.parametrize("instructions", [None, "", "  \n"])
+    async def test_no_instructions_section_without_instructions(
+        self, instructions: str | None
+    ) -> None:
+        llm = MagicMock()
+        llm.ainvoke = AsyncMock(return_value=AIMessage(content="x"))
+        compactor = ChatHistoryCompactor(llm=llm)
+
+        await compactor.compact(None, [_summary()], [], instructions=instructions)
+
+        system = llm.ainvoke.call_args.args[0][0]
+        assert "Compaction instructions" not in system.content
+
     async def test_compaction_timespan_spans_all_summaries(self) -> None:
         ts_early = datetime(2024, 1, 1, tzinfo=timezone.utc)
         ts_late = datetime(2024, 12, 31, tzinfo=timezone.utc)
@@ -485,3 +352,19 @@ class TestChatHistoryCompactor:
         assert result.timespan is not None
         assert result.timespan[0] == ts_early
         assert result.timespan[1] == ts_late
+
+
+async def test_a_turns_summary_keeps_what_the_user_said_after_interrupting_it() -> None:
+    first, correction = (
+        UserMessage(content=to_text_content_blocks(text)) for text in ("Plot churn", "Only 2026")
+    )
+    turn = [
+        first,
+        AIMessage(content="", tool_calls=[{"name": "execute", "args": {}, "id": "1"}]),
+        ToolMessage("Interrupted before it finished.", tool_call_id="1"),
+        correction,
+        AgentMessage(content="Done."),
+    ]
+    summary = await ChatTurnSummarizer(summarizer_llm=None).summarize_turn(turn)
+    assert summary is not None
+    assert summary.user_message == "Plot churn\n\nOnly 2026"

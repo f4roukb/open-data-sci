@@ -1,6 +1,6 @@
 """Unit tests for opendatasci.models.aws factory functions.
 
-Covers create_bedrock_model / create_bedrock_secondary_model, the error paths that
+Covers create_bedrock_model, the error paths that
 fire when langchain-aws is unavailable, and the streaming-fix regressions
 (disable_streaming override and _strip_list_usage_fields for Bedrock's
 list-valued cacheDetails usage field).
@@ -17,13 +17,18 @@ from opendatasci.configs import OpenDataSciConfig
 from opendatasci.models.aws import (
     _strip_list_usage_fields,
     cached_system_prompt,
-    create_bedrock_model,
 )
+from opendatasci.models.factory import create_model, create_secondary_model
+
+
+@pytest.fixture(autouse=True)
+def _region(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENDATASCI_AWS_REGION", "us-east-1")
 
 
 def _create_model(model_id: str):
     config = OpenDataSciConfig(provider="bedrock", model=model_id)  # type: ignore[arg-type]
-    return create_bedrock_model(config)
+    return create_model(config)
 
 
 class TestCachedSystemPrompt:
@@ -36,65 +41,63 @@ class TestCachedSystemPrompt:
 
 
 class TestCreateBedrockSecondaryModel:
-    def test_returns_bedrock_base_instance(self) -> None:
-        # Secondary model uses the plain _BedrockBase (no streaming override needed).
-        model = aws_module.create_bedrock_secondary_model(
-            OpenDataSciConfig(provider="bedrock")  # type: ignore[arg-type]
+    def test_streams_through_the_usage_fix(self) -> None:
+        # The secondary model streams too, so it needs the same cacheDetails fix.
+        model = create_secondary_model(
+            OpenDataSciConfig(provider="bedrock"),  # type: ignore[arg-type]
         )
-        assert isinstance(model, aws_module._BedrockBase)
+        assert isinstance(model, aws_module._CustomBedrockConverse)
+        assert model.disable_streaming is False
 
     def test_uses_resolved_secondary_model(self) -> None:
         config = OpenDataSciConfig(provider="bedrock", secondary_model="us.anthropic.fake-haiku")  # type: ignore[arg-type]
-        model = aws_module.create_bedrock_secondary_model(config)
+        model = create_secondary_model(config)
         assert model.model_id == "us.anthropic.fake-haiku"
 
     def test_region_from_config_preferred_over_env(self, monkeypatch) -> None:
-        monkeypatch.setenv("REGION", "eu-west-1")
+        monkeypatch.setenv("OPENDATASCI_AWS_REGION", "eu-west-1")
         config = OpenDataSciConfig(provider="bedrock", aws_region="us-east-2")  # type: ignore[arg-type]
-        model = aws_module.create_bedrock_secondary_model(config)
+        model = create_secondary_model(config)
         assert model.region_name == "us-east-2"
 
     def test_region_falls_back_to_env(self, monkeypatch) -> None:
-        monkeypatch.setenv("REGION", "ap-south-1")
+        monkeypatch.setenv("OPENDATASCI_AWS_REGION", "ap-south-1")
         config = OpenDataSciConfig(provider="bedrock")  # type: ignore[arg-type]
-        model = aws_module.create_bedrock_secondary_model(config)
+        model = create_secondary_model(config)
         assert model.region_name == "ap-south-1"
 
-    def test_region_defaults_to_us_east_1_when_unset(self, monkeypatch) -> None:
-        monkeypatch.delenv("REGION", raising=False)
+    @pytest.mark.parametrize("secondary", [False, True])
+    def test_the_region_must_be_given(self, monkeypatch, secondary: bool) -> None:
+        monkeypatch.delenv("OPENDATASCI_AWS_REGION")
         config = OpenDataSciConfig(provider="bedrock")  # type: ignore[arg-type]
-        model = aws_module.create_bedrock_secondary_model(config)
-        assert model.region_name == "us-east-1"
+        with pytest.raises(ValueError, match="aws_region"):
+            (create_secondary_model if secondary else create_model)(config)
 
-    def test_temperature_is_zero(self) -> None:
-        model = aws_module.create_bedrock_secondary_model(
-            OpenDataSciConfig(provider="bedrock")  # type: ignore[arg-type]
+    def test_no_sampling_params(self) -> None:
+        model = create_secondary_model(
+            OpenDataSciConfig(provider="bedrock"),  # type: ignore[arg-type]
         )
-        assert model.temperature == 0
+        assert model.temperature is None
 
-    def test_max_tokens_is_capped_low(self) -> None:
-        model = aws_module.create_bedrock_secondary_model(
-            OpenDataSciConfig(provider="bedrock")  # type: ignore[arg-type]
+    def test_adaptive_thinking_at_medium_effort(self) -> None:
+        model = create_secondary_model(
+            OpenDataSciConfig(provider="bedrock"),  # type: ignore[arg-type]
         )
-        assert model.max_tokens == 1000
+        assert model.additional_model_request_fields == {
+            "thinking": {
+                "type": "adaptive",
+                "display": "omitted",
+                "block_binding": {"prefix_mismatch_behavior": "drop_block"},
+            },
+            "output_config": {"effort": "medium"},
+            "anthropic_beta": ["thinking-binding-controls-2026-08-01"],
+        }
 
-
-class TestMissingLangchainAws:
-    """When langchain-aws is not installed, both factories must raise ValueError."""
-
-    def test_create_bedrock_model_raises_when_custom_base_is_none(self) -> None:
-        with patch.object(aws_module, "_CustomBedrockConverse", None):
-            with pytest.raises(ValueError, match="langchain-aws"):
-                aws_module.create_bedrock_model(
-                    OpenDataSciConfig(provider="bedrock")  # type: ignore[arg-type]
-                )
-
-    def test_create_bedrock_secondary_model_raises_when_base_is_none(self) -> None:
-        with patch.object(aws_module, "_BedrockBase", None):
-            with pytest.raises(ValueError, match="langchain-aws"):
-                aws_module.create_bedrock_secondary_model(
-                    OpenDataSciConfig(provider="bedrock")  # type: ignore[arg-type]
-                )
+    def test_max_tokens_leaves_room_for_thinking(self) -> None:
+        model = create_secondary_model(
+            OpenDataSciConfig(provider="bedrock"),  # type: ignore[arg-type]
+        )
+        assert model.max_tokens == 4000
 
 
 class TestCustomBedrockConverseStream:
@@ -140,45 +143,45 @@ class TestCustomBedrockConverseStream:
 
 class TestBedrockStreamingEnabled:
     """disable_streaming=False must be passed explicitly to ChatBedrockConverse
-    so that Claude 4 (and any future) model IDs get streaming, regardless of
+    so that current Claude model IDs get streaming, regardless of
     what the library's auto-detection decides."""
 
     def test_disable_streaming_is_false_for_default_model(self) -> None:
         config = OpenDataSciConfig(provider="bedrock")  # type: ignore[arg-type]
-        model = create_bedrock_model(config)
+        model = create_model(config)
         assert model.disable_streaming is False, (
             "disable_streaming must be explicitly False; without it the library "
-            "validator defaults to True for Claude 4 model IDs, silently "
+            "validator defaults to True for current Claude model IDs, silently "
             "disabling streaming and making every response arrive as one chunk."
         )
 
     @pytest.mark.parametrize(
         "model_id",
         [
-            # Cross-region inference prefixed IDs (us., eu., ap.)
-            "us.anthropic.claude-sonnet-4-6",
-            "eu.anthropic.claude-sonnet-4-6",
-            # Direct Bedrock model IDs for Claude 4
-            "anthropic.claude-sonnet-4-6-20250514-v1:0",
-            "us.anthropic.claude-haiku-4-5",
-            "us.anthropic.claude-haiku-4-5-20251001-v1:0",
-            "us.anthropic.claude-opus-4-7",
+            # Cross-region inference profile IDs (us., eu., global.)
+            "us.anthropic.claude-sonnet-5-5",
+            "eu.anthropic.claude-sonnet-5-5",
+            "global.anthropic.claude-fable-5-2",
+            "us.anthropic.claude-haiku-5-5",
+            "us.anthropic.claude-opus-5-5",
+            # Direct Bedrock model ID
+            "anthropic.claude-sonnet-5-5",
         ],
     )
-    def test_disable_streaming_false_for_claude4_ids(self, model_id: str) -> None:
-        """None of these Claude 4 model IDs contain 'claude-3', so without the
-        explicit override they would all get disable_streaming=True."""
+    def test_disable_streaming_false_for_current_claude_ids(self, model_id: str) -> None:
+        """None of these model IDs contain 'claude-3', so without the explicit
+        override they would all get disable_streaming=True."""
         model = _create_model(model_id)
         assert model.disable_streaming is False
 
     def test_model_id_is_forwarded_to_constructor(self) -> None:
-        model_id = "us.anthropic.claude-sonnet-4-6"
+        model_id = "us.anthropic.claude-sonnet-5-5"
         model = _create_model(model_id)
         assert model.model_id == model_id
 
     def test_thinking_fields_are_present(self) -> None:
         """Adaptive thinking configuration must still be forwarded."""
-        model = _create_model("us.anthropic.claude-sonnet-4-6")
+        model = _create_model("us.anthropic.claude-sonnet-5-5")
         amrf = model.additional_model_request_fields or {}
         assert "thinking" in amrf
 

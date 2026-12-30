@@ -13,8 +13,6 @@ from opendatasci.streaming import (
     ToolCallEvent,
     ToolCommunicationEvent,
     ToolResultEvent,
-    ImageRenderEvent,
-    MessageEvent,
     TaskDoneEvent,
     SubagentEvent,
     InputRequiredEvent,
@@ -25,25 +23,32 @@ from opendatasci.streaming import (
 )
 ```
 
-Each class has a `type` class variable (matching the table below) so
-existing `event.type == "token"` comparisons continue to work alongside
-`isinstance` checks.
+Each event has a `type` field (matching the table below), so compare
+`event.type == "token"` or use `isinstance`. It is part of the serialised event,
+so a frontend in another process can tell events apart, and Python can read them back:
+
+```python
+from pydantic import TypeAdapter
+
+from opendatasci import AgentStreamEvent
+
+line = event.model_dump_json()  # {"type": "token", "content": "..."}
+event = TypeAdapter(AgentStreamEvent).validate_json(line)
+```
 
 ### Event reference
 
 | Class | `type` | Key fields | Description |
 |-------|--------|------------|-------------|
-| `ReasoningEvent` | `"reasoning"` | `content` | Thinking token (Anthropic / Bedrock only) |
+| `ReasoningEvent` | `"reasoning"` | `content` | Reasoning text, from providers that return it (not Claude models, whose reasoning text is no longer returned) |
 | `TokenEvent` | `"token"` | `content` | Incremental response text |
-| `ToolCallEvent` | `"tool_call"` | `content`, `tool`, `tool_call_id`, `summary`, `task_summaries` | Agent is invoking a tool |
+| `ToolCallEvent` | `"tool_call"` | `tool`, `args`, `tool_call_id`, `summary`, `task_summaries` | Agent is invoking a tool. `args` holds everything it was called with, which may be long or private (file contents, code): pick what to show rather than forwarding it whole |
 | `ToolCommunicationEvent` | `"tool_communication"` | `content`, `tool_call_id`, `tool_name` | In-progress status from a long-running tool |
-| `ToolResultEvent` | `"tool_result"` | `content`, `tool_call_id`, `is_error` | Tool returned its result |
-| `ImageRenderEvent` | `"image_render"` | `tool_call_id`, `path`, `caption` | A tool pointed at a static image to render inline (TUI-only; no image bytes cross this boundary) |
-| `MessageEvent` | `"message"` | `message` | A completed `BaseMessage`, for callers that own their own conversation-history accumulation |
+| `ToolResultEvent` | `"tool_result"` | `content`, `tool_call_id`, `is_error` | Tool returned its result; `is_error` when its work failed (e.g. a command's exit code isn't 0) |
 | `TaskDoneEvent` | `"task_done"` | `task_idx`, `success` | A concurrent worker finished |
-| `SubagentEvent` | `"subagent_event"` | `content`, `task_idx`, `event_type`, `success`, `summary` | Lifecycle event from inside a running worker |
+| `SubagentEvent` | `"subagent_event"` | `content`, `task_idx`, `event_type`, `success`, `summary` | A worker started (`event_type` `"task_started"`), called a tool (`"task_tool_call"`) or got its result (`"task_tool_result"`); `TaskDoneEvent` tells when it ends |
 | `InputRequiredEvent` | `"input_required"` | `content`, `choices` | Agent paused at a free-text/choice interrupt; call `agent.resume_with_input(answer)` to resume |
-| `ApprovalRequiredEvent` | `"approval_required"` | `command`, `description`, `heads_up` | Agent paused waiting for command approval; call `agent.resume_with_approval(True)` or `agent.resume_with_approval(False)` to resume |
+| `ApprovalRequiredEvent` | `"approval_required"` | `command`, `description`, `heads_up` | Agent paused waiting for approval of an action — a command or notebook cell to run, or a notebook cell to delete (`command` is the action); call `agent.resume_with_approval(True)` or `agent.resume_with_approval(False)` to resume |
 | `UsageEvent` | `"usage"` | `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_creation_tokens` | Token usage update (fields are `int \| None`) |
 | `ResponseEvent` | `"response"` | `content` | End-of-turn marker with the full assembled response |
 | `ErrorEvent` | `"error"` | `content` | Unrecoverable error |
@@ -56,8 +61,14 @@ use in type annotations.
 ```python
 from opendatasci import Invocation
 from opendatasci.streaming import (
-    ApprovalRequiredEvent, InputRequiredEvent, ResponseEvent, TokenEvent,
-    ToolCallEvent, UsageEvent, TaskDoneEvent, ErrorEvent,
+    ApprovalRequiredEvent,
+    InputRequiredEvent,
+    ResponseEvent,
+    TokenEvent,
+    ToolCallEvent,
+    UsageEvent,
+    TaskDoneEvent,
+    ErrorEvent,
 )
 
 async for event in agent.astream(Invocation.from_text("Analyse this dataset")):
@@ -107,8 +118,6 @@ async for event in agent.astream(Invocation.from_text("Analyse this dataset")):
         - ToolCallEvent
         - ToolCommunicationEvent
         - ToolResultEvent
-        - ImageRenderEvent
-        - MessageEvent
         - TaskDoneEvent
         - SubagentEvent
         - InputRequiredEvent

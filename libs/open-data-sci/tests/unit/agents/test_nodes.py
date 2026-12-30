@@ -1,15 +1,22 @@
 """Unit tests for opendatasci.agents.nodes."""
 
 import uuid
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
-from langchain_core.messages import AIMessage, SystemMessage
+import pytest
+from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
 
 from opendatasci._utils.message_utils import get_message_text_content, to_text_content_blocks
+from opendatasci.agents.chat_history import ChatHistoryBuilder
 from opendatasci.agents.nodes import AgentNode, SynchronizationNode
 from opendatasci.agents.states import AgentState
-from opendatasci.memory.messages import AgentMessage, TaskMessage, UserMessage
-from opendatasci.tasks.local import BackgroundTaskManager
+from opendatasci.entities.modes import AgentMode
+from opendatasci.memory.messages import AgentMessage, TaskMessage, ToolOutputMessage, UserMessage
+from opendatasci.memory.turn_memory import _CompactedAgentLoop
+from opendatasci.models.factory import with_retry
+from opendatasci.tasks.desktop import DesktopBackgroundTaskDetailsStore
+from opendatasci.tasks.manager import BackgroundTaskManager
 
 
 def _make_state(messages: list | None = None) -> AgentState:
@@ -111,6 +118,28 @@ class TestAgentNode:
         assert sent[1] is recap_message
         assert sent[2].content == to_text_content_blocks("q")
 
+    async def test_the_conversations_plan_is_recalled(self) -> None:
+        from opendatasci.agents.chat_history import ChatHistoryBuilder
+        from opendatasci.memory.chat_memory import ChatTurnContext
+        from opendatasci.memory.plans import Plan
+
+        mock_builder = MagicMock(spec=ChatHistoryBuilder)
+        mock_builder.build = AsyncMock(
+            return_value=ChatTurnContext(
+                messages=[], turn_summaries=[], chat_history_compaction=None
+            )
+        )
+        llm = AsyncMock()
+        llm.ainvoke = AsyncMock(return_value=AIMessage(content="ok"))
+        node = AgentNode(
+            get_llm_with_tools=lambda state: llm,
+            build_system_context=_one_system,
+            chat_history_builder=mock_builder,
+        )
+        plan = Plan(content="1. do X")
+        await node.ainvoke(AgentState(plan=plan))
+        assert mock_builder.build.call_args.kwargs["plan"] == plan
+
     async def test_build_system_context_called_without_recap_param(self) -> None:
         from opendatasci.agents.chat_history import ChatHistoryBuilder
         from opendatasci.memory.chat_memory import ChatTurnContext
@@ -204,12 +233,12 @@ class TestAgentNode:
             chat_history_builder=None,
         )
         state = AgentState(
-            messages=[UserMessage(content=to_text_content_blocks("hi"))], is_plan_mode=True
+            messages=[UserMessage(content=to_text_content_blocks("hi"))], mode=AgentMode.PLAN
         )
         await node.ainvoke(state)
 
         assert len(received_states) == 1
-        assert received_states[0].is_plan_mode is True
+        assert received_states[0].mode is AgentMode.PLAN
 
 
 # ---------------------------------------------------------------------------
@@ -302,14 +331,31 @@ class TestTaskMessageFromRecord:
 
 
 class TestSynchronizationNode:
+    async def test_drains_agent_messages_without_a_task_manager(self, tmp_path: Path) -> None:
+        # Workers have no task manager of their own but still receive messages.
+        from opendatasci.communication.desktop import DesktopCrossSessionCommunicationManager
+        from opendatasci.memory.messages import AgentToAgentMessage
+
+        async with (
+            DesktopCrossSessionCommunicationManager(tmp_path).for_agent("worker") as worker,
+            DesktopCrossSessionCommunicationManager(tmp_path).for_agent("main") as main,
+        ):
+            await main.send("stop after the plot", agent_id="worker")
+            node = SynchronizationNode(cross_session_manager=worker)
+            (message,) = (await node.ainvoke(_make_state()))["messages"]
+        assert isinstance(message, AgentToAgentMessage)
+        assert "stop after the plot" in message.content[0]["text"]
+
     async def test_returns_empty_dict_when_nothing_to_drain(self) -> None:
-        node = SynchronizationNode(background_task_manager=BackgroundTaskManager())
+        node = SynchronizationNode(
+            background_task_manager=BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
+        )
         assert await node.ainvoke(_make_state()) == {}
 
     async def test_drains_and_wraps_records_as_task_messages(self) -> None:
         from opendatasci.tasks.base import BackgroundTaskStatus, BackgroundTaskUpdateKind
 
-        manager = BackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         await manager.record_task_update(
             uuid.uuid4(),
             BackgroundTaskUpdateKind.COMPLETED,
@@ -330,7 +376,7 @@ class TestSynchronizationNode:
     async def test_multiple_records_from_different_tasks_all_wrapped(self) -> None:
         from opendatasci.tasks.base import BackgroundTaskStatus, BackgroundTaskUpdateKind
 
-        manager = BackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         await manager.record_task_update(
             uuid.uuid4(),
             BackgroundTaskUpdateKind.COMPLETED,
@@ -355,7 +401,7 @@ class TestSynchronizationNode:
     async def test_multiple_updates_for_the_same_task_are_merged(self) -> None:
         from opendatasci.tasks.base import BackgroundTaskStatus, BackgroundTaskUpdateKind
 
-        manager = BackgroundTaskManager()
+        manager = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
         task_id = uuid.uuid4()
         await manager.record_task_update(
             task_id,
@@ -379,3 +425,184 @@ class TestSynchronizationNode:
 
         assert len(result["messages"]) == 1
         assert isinstance(result["messages"][0], TaskMessage)
+
+
+class TestSynchronizationNodeAgentMessages:
+    async def test_delivers_messages_from_other_agents(self, tmp_path: Path) -> None:
+        from opendatasci.communication.desktop import DesktopCrossSessionCommunicationManager
+        from opendatasci.memory.messages import AgentToAgentMessage
+
+        def manager(agent_id: str) -> DesktopCrossSessionCommunicationManager:
+            return DesktopCrossSessionCommunicationManager(tmp_path).for_agent(agent_id)
+
+        async with manager("me") as me, manager("other") as other:
+            await other.send("done with notes.md", agent_id="me")
+            node = SynchronizationNode(
+                background_task_manager=BackgroundTaskManager(DesktopBackgroundTaskDetailsStore()),
+                cross_session_manager=me,
+            )
+            result = await node.ainvoke(_make_state())
+
+        (message,) = result["messages"]
+        assert isinstance(message, AgentToAgentMessage)
+        text = message.content[0]["text"]
+        assert "other" in text
+        assert "done with notes.md" in text
+        assert await node.ainvoke(_make_state()) == {}
+
+
+class TestSynchronizationNodeToolOutputs:
+    async def test_delivers_what_tools_queued_before_the_other_updates(self) -> None:
+        from opendatasci.memory.messages import ToolOutputMessage
+        from opendatasci.tasks.base import BackgroundTaskStatus, BackgroundTaskUpdateKind
+        from opendatasci.tools.base import ToolOutputQueue
+
+        tasks = BackgroundTaskManager(DesktopBackgroundTaskDetailsStore())
+        await tasks.record_task_update(
+            uuid.uuid4(),
+            BackgroundTaskUpdateKind.COMPLETED,
+            summary="s",
+            status=BackgroundTaskStatus.COMPLETED,
+            result="done",
+        )
+        outputs = ToolOutputQueue()
+        screenshot = ToolOutputMessage(content=to_text_content_blocks("screenshot"))
+        await outputs.put(screenshot)
+        node = SynchronizationNode(background_task_manager=tasks, tool_outputs=outputs)
+
+        first, second = (await node.ainvoke(_make_state()))["messages"]
+        assert first is screenshot
+        assert isinstance(second, TaskMessage)
+        assert await node.ainvoke(_make_state()) == {}
+
+
+class TestContextOverflow:
+    """The model says its context is too long: shrink it and try again."""
+
+    @staticmethod
+    def _turn() -> list:
+        def step(call_id: str, size: int) -> list:
+            call = {"name": "execute", "args": {}, "id": call_id}
+            return [
+                AgentMessage(content="", tool_calls=[call]),
+                ToolMessage("x" * size, tool_call_id=call_id),
+            ]
+
+        user = UserMessage(content=to_text_content_blocks("go"))
+        return [user, *step("1", 20_000), *step("2", 20_000), *step("3", 20_000)]
+
+    @staticmethod
+    def _node(limit: int) -> tuple[AgentNode, MagicMock, list[int]]:
+        """A node whose model has a context of *limit* characters, its summarizer,
+        and the size of each request the model accepted."""
+        accepted: list[int] = []
+
+        def size(messages: list) -> int:
+            return sum(len(str(m.content)) for m in messages)
+
+        async def answer(messages: list, config: object = None) -> AIMessage:
+            if size(messages) > limit:
+                raise RuntimeError("request (429 tokens) exceeds the available context size")
+            accepted.append(size(messages))
+            return AIMessage(content="ok")
+
+        async def summarize(messages: list) -> _CompactedAgentLoop:
+            await answer(messages)
+            return _CompactedAgentLoop(content="summary")
+
+        structured = MagicMock()
+        structured.ainvoke = AsyncMock(side_effect=summarize)
+        builder = ChatHistoryBuilder(
+            summarizer_llm=None, loop_compactor_llm=MagicMock(), autocompaction_threshold=250_000
+        )
+        assert builder._loop_compactor is not None
+        builder._loop_compactor._structured_llm = structured
+        llm = MagicMock()
+        llm.ainvoke = answer
+        node = AgentNode(lambda _state: with_retry(llm), _no_system, builder)
+        return node, structured, accepted
+
+    async def test_earlier_steps_are_compacted_and_the_call_made_again(self) -> None:
+        node, summarizer, accepted = self._node(limit=50_000)
+        result = await node.ainvoke(_make_state(self._turn()))
+        assert result["messages"][0].content == "ok"
+        assert summarizer.ainvoke.await_count == 1
+        assert accepted[-1] < 25_000  # the last step is whole
+
+    async def test_the_turns_next_calls_reuse_the_summary(self) -> None:
+        node, summarizer, _ = self._node(limit=50_000)
+        turn = self._turn()
+        await node.ainvoke(_make_state(turn))
+        extra = AgentMessage(content="", tool_calls=[{"name": "execute", "args": {}, "id": "4"}])
+        await node.ainvoke(_make_state([*turn, extra, ToolMessage("small", tool_call_id="4")]))
+        assert summarizer.ainvoke.await_count == 1
+
+    async def test_steps_too_long_to_summarize_at_once_are_done_in_parts(self) -> None:
+        node, summarizer, _ = self._node(limit=35_000)
+        result = await node.ainvoke(_make_state(self._turn()))
+        assert result["messages"][0].content == "ok"
+        assert summarizer.ainvoke.await_count == 3  # refused whole, then two halves
+
+    async def test_then_the_last_results_are_cut_until_they_fit(self) -> None:
+        turn = self._turn()
+        node, _, accepted = self._node(limit=12_000)
+        result = await node.ainvoke(_make_state([turn[0], *turn[-2:]]))
+        assert result["messages"][0].content == "ok"
+        assert accepted[-1] > 5_000  # no shorter than needed
+
+    async def test_what_cannot_fit_fails_with_the_models_error(self) -> None:
+        node, _, _ = self._node(limit=1)
+        with pytest.raises(RuntimeError, match="available context size"):
+            await node.ainvoke(_make_state(self._turn()))
+
+
+class TestImagesRefused:
+    """The model can't view images: it is told so in their place, and the call made again."""
+
+    IMAGE = {"type": "image", "base64": "aGk=", "mime_type": "image/png"}
+
+    @staticmethod
+    def _node(error: str = "image input is not supported") -> tuple[AgentNode, AsyncMock]:
+        async def answer(messages: list, config: object = None) -> AIMessage:
+            if any(
+                b["type"] == "image" for m in messages for b in m.content if isinstance(b, dict)
+            ):
+                raise RuntimeError(error)
+            return AIMessage(content="ok")
+
+        llm = AsyncMock()
+        llm.ainvoke = AsyncMock(side_effect=answer)
+        return AgentNode(lambda _state: llm, _no_system, None), llm
+
+    def _state(self) -> AgentState:
+        image = ToolOutputMessage(content=[{"type": "text", "text": "Image a.png"}, self.IMAGE])
+        return _make_state([UserMessage(content=to_text_content_blocks("plot it")), image])
+
+    async def test_images_are_replaced_with_a_note_and_the_call_made_again(self) -> None:
+        node, llm = self._node()
+        result = await node.ainvoke(self._state())
+        assert result["messages"][0].content == "ok"
+        user, image = llm.ainvoke.await_args.args[0]
+        assert "plot it" in get_message_text_content(user)
+        assert "Image a.png" in get_message_text_content(image)
+        assert "can't view images" in get_message_text_content(image)
+
+    async def test_the_conversation_keeps_its_images(self) -> None:
+        # For a model that can view them, if the user switches to one.
+        node, _ = self._node()
+        state = self._state()
+        await node.ainvoke(state)
+        assert self.IMAGE in state.messages[1].content
+
+    async def test_other_errors_are_not_retried(self) -> None:
+        node, llm = self._node(error="invalid API key")
+        with pytest.raises(RuntimeError, match="invalid API key"):
+            await node.ainvoke(self._state())
+        assert llm.ainvoke.await_count == 1
+
+    async def test_without_images_the_error_is_raised(self) -> None:
+        node, llm = self._node()
+        llm.ainvoke.side_effect = RuntimeError("image input is not supported")
+        with pytest.raises(RuntimeError, match="image input"):
+            await node.ainvoke(_make_state())
+        assert llm.ainvoke.await_count == 1

@@ -1,6 +1,6 @@
 # Background Tasks
 
-The agent can delegate work to concurrent sub-agents via its internal `task` tool. Each spawned worker runs in its own sandbox, so code and CLI-command executions across workers are genuinely parallelized, not just interleaved. By default (`run_mode="foreground"`) this blocks until every subtask finishes and returns the combined result — visible in the stream as [`ToolCallEvent`/`SubagentEvent`/`TaskDoneEvent`](types.md). For long-running subtasks (heavy training runs, large-scale processing) the agent can instead schedule work in the background (`run_mode="background"`): each subtask becomes its own tracked task and the tool call returns immediately with a task ID, so the agent can keep the conversation moving and check back on it later.
+The agent can delegate work to concurrent sub-agents via its internal `task` tool. Each spawned worker runs in its own sandbox, so commands across workers are genuinely parallelized, not just interleaved. By default (`run_mode="foreground"`) this blocks until every subtask finishes and returns the combined result — visible in the stream as [`ToolCallEvent`/`SubagentEvent`/`TaskDoneEvent`](types.md). For long-running subtasks (heavy training runs, large-scale processing) the agent can instead schedule work in the background (`run_mode="background"`): each subtask becomes its own tracked task and the tool call returns immediately with a task ID, so the agent can keep the conversation moving and check back on it later.
 
 This background-scheduling layer is backed by `opendatasci.tasks`.
 
@@ -12,7 +12,7 @@ This background-scheduling layer is backed by `opendatasci.tasks`.
 
 ## Task manager
 
-`agent.task_manager` is a **`BackgroundTaskManagerBase`** — the interface for querying and observing background work from outside the agent:
+`agent.task_manager` is a **`BaseBackgroundTaskManager`** — the interface for querying and observing background work from outside the agent:
 
 | Method | Use it to |
 |---|---|
@@ -26,15 +26,17 @@ This background-scheduling layer is backed by `opendatasci.tasks`.
 | `list_task_monitors(task_id)` | Return `{monitor_id: pattern}` for a task's currently active monitors. |
 | `record_task_update(task_id, kind, ...)` | The single write path behind both delivery mechanisms below — store a `BackgroundTaskUpdate` and notify both the doorbell and the content buffer. Most callers use `push_activity`/`monitor_task` rather than this directly. |
 | `listen_task_updates()` | `async for event in agent.task_manager.listen_task_updates(): task_id, update_id = event.task_id, event.update_id` — yields a `BackgroundTaskUpdateEvent` as soon as an update (a completion or a monitor match) is recorded against a task. Use this to show a notification or trigger your own follow-up logic without polling. Single-consumer: each update is delivered exactly once. |
-| `pull_task_updates()` / `has_task_updates()` | Non-blocking drain of updates collected since the last pull — independent of `listen_task_updates()`, so each can have its own consumer without racing. |
+| `pull_task_updates()` / `has_task_updates()` | Non-blocking (both async) drain of, or look at, the updates waiting in the manager's `updates_inbox` since the last pull — independent of `listen_task_updates()`, so each can have its own consumer without racing. |
 
 While a turn is already in progress, the agent drains its own task manager automatically as work completes, so a result can change what it does next within the same turn rather than sitting unused until the turn ends. Starting a *new* turn to deliver a result — when the agent is otherwise idle, or once the current turn wraps up — is the driving caller's job: the bundled TUI does this for you by watching `listen_task_updates()` and kicking off a turn as soon as one is warranted, so if you're using the TUI you never need to think about this at all.
 
-**Bringing your own task tracking.** `BackgroundTaskManagerBase` is an abstract interface, not a hardwired implementation. The bundled **`BackgroundTaskManager`** runs tasks in-process via `asyncio` (pass `output_root` to its constructor to also persist each result to `<output_root>/<task_id>.md`), but a deployment that already tracks work elsewhere — a database, a job queue, a message broker — can back `agent.task_manager` with its own implementation instead, as long as it satisfies the same interface. Driving a turn's start is always the caller's job regardless of implementation: build an `Invocation` tagged `origin=MessageOrigin.TASK` for a finished task's result and pass it to `astream()` alongside (or instead of) user text — see [Agent](agent.md).
+**Where updates wait.** Every manager takes an `updates_inbox`, a `BaseInbox[BackgroundTaskUpdate]` where updates wait until pulled; the default, `MemoryInbox`, is lost with the process. `create_desktop_agent()` passes a `DesktopInbox` in the session's temp folder (`<tmp>/opendatasci-<session_id>/inbox/task_updates/`), so the agent rebuilt after `/config` or `/resume` still gets them. A `DesktopInbox` drains a message by deleting its file.
+
+**Where task details are kept.** `BaseBackgroundTaskManager` is only the interface. The bundled **`BackgroundTaskManager`** implements it, the same on the desktop and in the cloud: it runs tasks in-process via `asyncio`, and keeps their records, monitors and updates in the `BaseBackgroundTaskDetailsStore` it is given. **`DesktopBackgroundTaskDetailsStore`** keeps them in memory (pass `output_root` to also persist each result to `<output_root>/<task_id>.md`), and **`DynamoDBBackgroundTaskDetailsStore`** in DynamoDB (see [Deploying on AWS](cloud.md)). To keep them elsewhere — a database, a message broker — implement a store; to run tasks some other way, such as on a job queue, implement `BaseBackgroundTaskManager` itself. Driving a turn's start is always the caller's job regardless of implementation: build an `Invocation` tagged `origin=MessageOrigin.TASK` for a finished task's result and pass it to `astream()` alongside (or instead of) user text — see [Agent](agent.md).
 
 ## Activity log
 
-Every background task accumulates a plain-text `activity` log on its `BackgroundTaskRecord`: one entry per tool call the worker makes, appended as each call completes. It's capped at 200 entries and 32KB per entry (oldest entries/characters dropped first) to bound memory on a long-running worker, and it's readable through the `check_task` tool without any extra setup.
+Every background task accumulates a plain-text `activity` log on its `BackgroundTaskRecord`: one entry per tool call the worker makes, appended as each call completes. It's capped at 200 entries (oldest dropped first) and 32,768 characters per entry (the rest of a longer entry is cut and marked `... (truncated)`) to bound memory on a long-running worker, and it's readable through the `check_task` tool without any extra setup.
 
 ## Monitoring task activity
 
@@ -80,14 +82,28 @@ This is exposed to the agent as the `monitor_task` tool, alongside `check_task`/
 
 ---
 
-::: opendatasci.tasks.base.BackgroundTaskManagerBase
+::: opendatasci.tasks.base.BaseBackgroundTaskManager
     options:
       show_root_heading: true
       show_source: false
 
 ---
 
-::: opendatasci.tasks.local.BackgroundTaskManager
+::: opendatasci.tasks.manager.BackgroundTaskManager
+    options:
+      show_root_heading: true
+      show_source: false
+
+---
+
+::: opendatasci.tasks.base.BaseBackgroundTaskDetailsStore
+    options:
+      show_root_heading: true
+      show_source: false
+
+---
+
+::: opendatasci.tasks.desktop.DesktopBackgroundTaskDetailsStore
     options:
       show_root_heading: true
       show_source: false

@@ -49,12 +49,19 @@ vllm serve Qwen/Qwen3.5-4B --quantization awq
 ```
 
 The server listens on `http://localhost:8000/v1` by default.
-Set `LLM_SERVER_BASE_URL` only if you change the port or host, or if you're
+Set `OPENDATASCI_LLM_SERVER_BASE_URL` only if you change the port or host, or if you're
 pointing at a different OpenAI-compatible server entirely:
 
 ```bash
-export LLM_SERVER_BASE_URL=http://localhost:9000/v1   # non-default port
+export OPENDATASCI_LLM_SERVER_BASE_URL=http://localhost:9000/v1   # non-default port
 ```
+
+If you started the server with an API key (`vllm serve ... --api-key <key>`), set
+`OPENDATASCI_LLM_SERVER_API_KEY` to it.
+
+Without a config file, the first-run wizard asks for the server URL and its
+optional API key, then offers the models the server lists. `/config` → Providers →
+OpenAI-compatible server changes them later.
 
 ### 3 — Download models from Hugging Face
 
@@ -78,7 +85,7 @@ opendatasci sales.csv --config examples/configs/config_openai_compatible_server.
 # what the running server is serving
 
 # Custom server URL
-LLM_SERVER_BASE_URL=http://192.168.1.10:8000/v1 \
+OPENDATASCI_LLM_SERVER_BASE_URL=http://192.168.1.10:8000/v1 \
   opendatasci sales.csv --config examples/configs/config_openai_compatible_server.yaml
 ```
 
@@ -117,12 +124,13 @@ cloud providers; only the setup differs.
 |---------|--------------|
 | `/cancel-all-messages` | Cancel all messages queued while the agent was busy |
 | `/cancel-message` | Cancel the most recently queued message |
-| `/compact` | Summarise and compress the conversation to free context |
-| `/reset` | Clear sandbox state and reload data from disk |
+| `/compact` | Summarise and compress the conversation to free context; text after it says what to remember (`/compact keep the model scores`) |
 | `/clear` | Clear conversation history |
 | `/ls-workspace` | List every file in the workspace |
-| `/models` | Show primary and secondary model in use |
+| `/models` | Pick the primary and secondary provider and model |
+| `/resume` | List the earlier conversations in this workspace; `/resume 2` carries on the second one |
 | `/config` (alias `/settings`) | Open the configuration panel (display, models, personalization, and more) |
+| `/when-done` | Send the text after it only once the agent has given its final answer (`/when-done now write the report`) |
 | `/exit` | Quit |
 
 ---
@@ -138,10 +146,9 @@ OpenAI to avoid running out of context.
 but may struggle with complex multi-step ML pipelines. Upgrade to a larger model
 (e.g. `Qwen/Qwen3.5-27B`) for harder problems — but check VRAM requirements.
 
-**Secondary model:** The secondary model (used for memory summarisation) defaults to
-the same model as the primary. This is fine for local setups but doubles VRAM usage
-if both are running concurrently. Set `secondary_provider: anthropic` (and
-`secondary_model`) in your config file to offload lightweight tasks to a cloud
-model if you prefer.
+**Secondary model:** The secondary model (used for memory summarisation) uses the
+same provider as the primary one, so everything stays local. Set `secondary_model` in
+your config file to use another model for it; serving it alongside the primary model
+adds to VRAM usage.
 
 **Keyboard shortcuts:** identical to [`010_tui_anthropic.md`](010_tui_anthropic.md).

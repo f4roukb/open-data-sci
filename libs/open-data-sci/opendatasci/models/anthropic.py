@@ -1,77 +1,53 @@
-import re
 from typing import Any
 
 from langchain_core.language_models import BaseChatModel
+from pydantic import SecretStr
 
-from opendatasci.configs import OpenDataSciConfig
+from opendatasci.entities.providers import SECONDARY_MAX_TOKENS
 
-# Matches modern Claude IDs, including provider-prefixed Bedrock IDs
-# (us.anthropic.claude-sonnet-5) and IDs without a minor version
-# (claude-sonnet-5).
-_CLAUDE_ID = re.compile(r"claude-(opus|sonnet|haiku)-(\d+)(?:-(\d+))?")
+# Only Claude 5.5 and 5.6 models (Opus / Sonnet 5.6, Opus / Sonnet / Haiku 5.5)
+# and Fable 5.2 are supported.  All of them share the same request surface:
+#   * adaptive thinking is the only thinking mode (budget_tokens -> 400, and
+#     ``{"type": "disabled"}`` -> 400 on Opus / Sonnet);
+#   * sampling parameters (temperature / top_p / top_k) are rejected -> 400;
+#   * forced ``tool_choice`` (``any`` / ``tool``) is rejected -> 400, so
+#     structured output uses native JSON-schema output (see
+#     ``factory.bind_structured_output``).
+# Reasoning text is not needed downstream, so the API is asked to omit it:
+# thinking blocks come back with an empty ``thinking`` field (plus the
+# signature that must be passed back), and no summary is generated.
+#
+# A thinking block is only valid after the exact system prompt, tools and messages
+# it was produced from, and the agent changes those: switching mode, compacting a
+# turn, updating the plan.  The 5.6 models reject such a request (400) unless
+# asked, with this beta, to drop the blocks that no longer apply.
+ADAPTIVE_THINKING_NO_DISPLAY = {
+    "type": "adaptive",
+    "display": "omitted",
+    "block_binding": {"prefix_mismatch_behavior": "drop_block"},
+}
+THINKING_BINDING_BETA = "thinking-binding-controls-2026-08-01"
 
 
-def supports_adaptive_thinking(model_id: str) -> bool:
-    """Return True for Claude models that use adaptive thinking.
+def create_anthropic_model(
+    model: str,
+    *,
+    anthropic_api_key: SecretStr | None,
+    secondary: bool = False,
+) -> BaseChatModel:
+    """Instantiate a ``ChatAnthropic`` model with adaptive thinking at ``medium`` effort.
 
-    Claude 4.6+ (Opus 4.6/4.7/4.8, Sonnet 4.6, Sonnet 5) uses
-    ``thinking: {"type": "adaptive"}``.  On Opus 4.7+ and Sonnet 5 the legacy
-    ``budget_tokens`` config and explicit sampling parameters
-    (``temperature``/``top_p``/``top_k``) are rejected with a 400.
+    The *secondary* model too: thinking can't be turned off on current Claude models.
     """
-    m = _CLAUDE_ID.search(model_id)
-    if m is None:
-        # Legacy Claude 3.x IDs place the version before the variant
-        # (claude-3-5-haiku-...) and never support adaptive thinking.
-        return False
-    variant, major, minor = m.group(1), int(m.group(2)), int(m.group(3) or 0)
-    if variant == "haiku":
-        return False  # haiku-4-5 still uses budget_tokens-style thinking
-    return (major, minor) >= (4, 6)
+    from langchain_anthropic import ChatAnthropic
 
-
-def create_anthropic_model(config: OpenDataSciConfig) -> BaseChatModel:
-    """Instantiate a ``ChatAnthropic`` model with adaptive thinking where supported."""
-    try:
-        from langchain_anthropic import ChatAnthropic
-    except ImportError as exc:
-        raise ValueError("langchain-anthropic is not installed.") from exc
-    if supports_adaptive_thinking(config.model):
-        # Claude 4.6+ / Sonnet 5: adaptive thinking; explicit sampling
-        # parameters are rejected.
-        return ChatAnthropic(
-            model=config.model,
-            api_key=config.anthropic_api_key,
-            max_tokens=16000,
-            thinking={"type": "adaptive"},
-        )
-    # Models without adaptive thinking (e.g. haiku-4-5) run without thinking.
     return ChatAnthropic(
-        model=config.model,
-        api_key=config.anthropic_api_key,
-        temperature=config.primary_temperature,
-        max_tokens=16000,
-    )
-
-
-def create_anthropic_secondary_model(config: OpenDataSciConfig) -> BaseChatModel:
-    """Instantiate a cheap ``ChatAnthropic`` model for auxiliary tasks (thinking disabled)."""
-    try:
-        from langchain_anthropic import ChatAnthropic
-    except ImportError as exc:
-        raise ValueError("langchain-anthropic is not installed.") from exc
-    if supports_adaptive_thinking(config.secondary_model):
-        # Explicit temperature is rejected on Opus 4.7+ and Sonnet 5.
-        return ChatAnthropic(
-            model=config.secondary_model,
-            api_key=config.anthropic_api_key,
-            max_tokens=1000,
-        )
-    return ChatAnthropic(
-        model=config.secondary_model,
-        api_key=config.anthropic_api_key,
-        temperature=0,
-        max_tokens=1000,
+        model=model,
+        api_key=anthropic_api_key,
+        max_tokens=SECONDARY_MAX_TOKENS if secondary else 16000,
+        thinking=ADAPTIVE_THINKING_NO_DISPLAY,
+        betas=[THINKING_BINDING_BETA],
+        effort="medium",
     )
 
 

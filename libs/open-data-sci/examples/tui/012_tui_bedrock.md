@@ -36,7 +36,7 @@ pip install "open-data-sci[aws]"
 
 Bedrock uses the standard boto3 credential chain. Any of the following works:
 
-**Environment variables (quickest for local use):**
+**Environment variables (quickest on the desktop):**
 
 ```bash
 export AWS_ACCESS_KEY_ID=AKIA...
@@ -69,24 +69,33 @@ aws sso login && opendatasci sales.csv --config examples/configs/config_bedrock.
 ## Launching
 
 ```bash
-# Default region (us-east-1) and default model
-REGION=us-east-1 opendatasci sales.csv --config examples/configs/config_bedrock.yaml
+# In the US: Claude Opus 5.6
+OPENDATASCI_AWS_REGION=us-east-1 opendatasci sales.csv --config examples/configs/config_bedrock.yaml
 
-# Explicit region — edit `model:` in a copy of the config for a different model
-REGION=us-west-2 opendatasci sales.csv --config examples/configs/config_bedrock.yaml
+# In the EU: Claude Opus 5.5
+OPENDATASCI_AWS_REGION=eu-west-1 opendatasci sales.csv --config examples/configs/config_bedrock.yaml
 ```
+
+The region is required: it decides where your data is processed. Set `model:` in a
+copy of the config for a different model.
 
 ### Cross-region inference model IDs
 
 Bedrock cross-region inference prefixes the model ID with the inference profile
-region (`us.`, `eu.`, `ap.`). Always use the prefixed form:
+region (`us.`, `eu.`) or `global.` for global routing. Always use the prefixed form:
 
 | Profile | Model ID |
 |---------|----------|
-| US | `us.anthropic.claude-sonnet-5` |
-| US | `us.anthropic.claude-haiku-4-5-20251001-v1:0` |
-| EU | `eu.anthropic.claude-sonnet-5` |
-| AP | `ap.anthropic.claude-sonnet-5` |
+| US | `us.anthropic.claude-opus-5-6` |
+| US | `us.anthropic.claude-sonnet-5-6` |
+| US | `us.anthropic.claude-haiku-5-5` |
+| EU | `eu.anthropic.claude-opus-5-5` |
+| EU | `eu.anthropic.claude-sonnet-5-5` |
+| EU | `eu.anthropic.claude-haiku-5-5` |
+| Global | `global.anthropic.claude-opus-5-6` |
+
+Opus 5.6 and Sonnet 5.6 have no EU profile. An EU region reaches them through
+`global.` only, which may process your data anywhere.
 
 ---
 
@@ -123,19 +132,19 @@ only the setup and launch command differ.
 |---------|--------------|
 | `/cancel-all-messages` | Cancel all messages queued while the agent was busy |
 | `/cancel-message` | Cancel the most recently queued message |
-| `/compact` | Summarise and compress the conversation to free context |
-| `/reset` | Clear sandbox state and reload data from disk |
+| `/compact` | Summarise and compress the conversation to free context; text after it says what to remember (`/compact keep the model scores`) |
 | `/clear` | Clear conversation history |
 | `/ls-workspace` | List every file in the workspace |
-| `/models` | Show primary and secondary model in use |
+| `/models` | Pick the primary and secondary provider and model |
 | `/config` (alias `/settings`) | Open the configuration panel (display, models, personalization, and more) |
+| `/when-done` | Send the text after it only once the agent has given its final answer (`/when-done now write the report`) |
 | `/exit` | Quit |
 
 ---
 
 ## Tips
 
-**Region selection:** Use `REGION=us-east-1` for the widest model availability.
+**Region selection:** Use `OPENDATASCI_AWS_REGION=us-east-1` for the widest model availability.
 Not all models are available in every region — the Bedrock console shows coverage.
 
 **IAM permissions:** The calling principal needs the `bedrock:InvokeModel` and

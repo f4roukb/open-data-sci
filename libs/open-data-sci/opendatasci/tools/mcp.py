@@ -1,35 +1,35 @@
-"""MCP (Model Context Protocol) integration: connect to HTTP/SSE MCP servers,
-discover their tools, and wrap each as an :class:`~opendatasci.tools.base.OpenDataSciBaseTool`.
+"""MCP (Model Context Protocol) integration: connect to MCP servers, discover
+their tools, and wrap each as an :class:`~opendatasci.tools.base.OpenDataSciBaseTool`.
 
-Only the two remote transports are supported — ``"http"`` (Streamable HTTP)
-and ``"sse"`` (the older Server-Sent Events transport some servers still use).
-stdio servers (``command``/``args``/``env``) are out of scope: this process
-never launches a child process to talk to an MCP server, only HTTP(S) calls.
+A remote server is reached over ``"http"`` (Streamable HTTP) or ``"sse"`` (the
+older Server-Sent Events transport some servers still use), a local one by
+running its command (``"stdio"``). A local server runs as the user, outside the
+sandbox, so only the user may configure one (see
+:func:`~opendatasci.integrations.base.parse_mcp_servers` and ``DesktopConfig``).
 """
 
 import asyncio
 import hashlib
 import json
+import logging
 import re
-import sys
+import tempfile
 from contextlib import asynccontextmanager
-from enum import StrEnum
 from pathlib import Path
-from typing import Any, AsyncIterator, Optional, override
+from typing import Any, AsyncIterator, Self, override
 
 import httpx2
-from langchain_core.tools import BaseTool
-from mcp import ClientSession
+from langchain_core.tools import BaseTool, ToolException
+from mcp import ClientSession, MCPError, StdioServerParameters
 from mcp.client.sse import sse_client
+from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared._httpx_utils import create_mcp_http_client
-from mcp.types import TextContent
+from mcp.types import CONNECTION_CLOSED, TextContent
 from mcp.types import Tool as MCPToolDef
-from pydantic import BaseModel, ConfigDict, Field, create_model
 
+from opendatasci.entities.mcp import MCPServerSpec, MCPTransport
 from opendatasci.tools.base import OpenDataSciBaseTool
-
-_MCP_GLOBAL_CONFIG_PATH = Path.home() / ".opendatasci" / "integrations" / "mcp.json"
 
 # Timeout for an actual tool call — these can legitimately take a while.
 _MCP_CALL_TIMEOUT = 30.0
@@ -37,33 +37,12 @@ _MCP_CALL_TIMEOUT = 30.0
 # run on the manual-add path and at the start of every agent turn and must
 # not let one slow/unreachable server stall the whole session.
 _MCP_DISCOVERY_TIMEOUT = 8.0
+# For a local server to start: npx or uvx may have to download it first.
+_STDIO_START_TIMEOUT = 120.0
+# For a local server's tool to answer: unlike a remote one, it shows no sign of life.
+_STDIO_CALL_TIMEOUT = 300.0
 
-_JSON_SCHEMA_TYPE_MAP: dict[str, type] = {
-    "string": str,
-    "integer": int,
-    "number": float,
-    "boolean": bool,
-    "array": list,
-    "object": dict,
-}
-
-
-class MCPTransport(StrEnum):
-    """The remote MCP transports this client speaks."""
-
-    HTTP = "http"
-    SSE = "sse"
-
-
-class MCPServerSpec(BaseModel):
-    """One configured MCP server: how to connect to it and what to call it."""
-
-    model_config = ConfigDict(frozen=True)
-
-    name: str
-    url: str
-    transport: MCPTransport = MCPTransport.HTTP
-    headers: dict[str, str] = Field(default_factory=dict)
+logger = logging.getLogger(__name__)
 
 
 def _sanitize_tool_name_part(value: str) -> str:
@@ -83,7 +62,8 @@ def _server_tag(server: MCPServerSpec) -> str:
     runs and processes, which matters since this tag is what the model
     learns to call the tool by.
     """
-    digest = hashlib.sha256(f"{server.transport.value}:{server.url}".encode("utf-8")).hexdigest()
+    connection = f"{server.transport.value}:{server.identity}"
+    digest = hashlib.sha256(connection.encode("utf-8")).hexdigest()
     return digest[:5]
 
 
@@ -93,7 +73,10 @@ async def _mcp_session(
 ) -> AsyncIterator[ClientSession]:
     """Open a connection to *server*, complete the MCP handshake, and yield a ready session."""
     headers = server.headers or None
-    if server.transport is MCPTransport.SSE:
+    if server.transport is MCPTransport.STDIO:
+        async with _stdio_session(server) as session:
+            yield session
+    elif server.transport is MCPTransport.SSE:
         transport_cm = sse_client(server.url, headers=headers, timeout=timeout)
         async with transport_cm as streams:
             read_stream, write_stream = streams[0], streams[1]
@@ -112,27 +95,150 @@ async def _mcp_session(
                     yield session
 
 
+@asynccontextmanager
+async def _stdio_session(server: MCPServerSpec) -> AsyncIterator[ClientSession]:
+    """Run *server*'s command and yield a session with it, until the context ends."""
+    parameters = StdioServerParameters(
+        command=server.command,
+        args=server.args,
+        # Added to a few variables such as PATH and HOME: not the user's API keys.
+        env=server.env,
+        # Not the current folder, often the workspace: npx or python would run
+        # code from it, which the agent could have written.
+        cwd=Path.home(),
+    )
+    # Its messages would otherwise be printed over the terminal app.
+    with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as log:
+        started = False
+        try:
+            async with (
+                stdio_client(parameters, errlog=log) as (read_stream, write_stream),
+                ClientSession(read_stream, write_stream) as session,
+            ):
+                async with asyncio.timeout(_STDIO_START_TIMEOUT):
+                    await session.initialize()
+                started = True
+                yield session
+        except Exception as exc:
+            if started:
+                raise
+            log.seek(0)
+            printed = log.read().strip().splitlines()
+            reason = f"{_describe(exc)} ({printed[-1]})" if printed else _describe(exc)
+            raise ConnectionError(f"{server.command!r} didn't start: {reason}") from exc
+
+
+class _LocalServer:
+    """A stdio server kept running, and the session with it.
+
+    A task of its own holds them: they must be closed by the task that opened
+    them, while any may use them.
+    """
+
+    def __init__(self, server: MCPServerSpec) -> None:
+        self._server = server
+        self._session: asyncio.Future[ClientSession] = asyncio.get_running_loop().create_future()
+        self._stop = asyncio.Event()
+        self._task = asyncio.create_task(self._run())
+
+    async def _run(self) -> None:
+        try:
+            async with _mcp_session(self._server) as session:
+                self._session.set_result(session)
+                await self._stop.wait()
+        except Exception as exc:
+            if self._session.done():
+                logger.debug("MCP server %r ended: %s", self._server.name, _describe(exc))
+            else:
+                self._session.set_exception(exc)
+                self._session.exception()  # seen, though no one may be waiting for it
+
+    async def session(self, timeout: float) -> ClientSession:
+        """The session, once the server has started: waits for up to *timeout*."""
+        try:
+            return await asyncio.wait_for(asyncio.shield(self._session), timeout)
+        except TimeoutError:
+            raise TimeoutError("it is still starting; its tools are added once it has") from None
+
+    async def is_running(self) -> bool:
+        """Whether the server is starting or answers. One too busy to answer is running."""
+        if self._task.done():
+            return False
+        if not self._session.done():
+            return True
+        try:
+            await asyncio.wait_for(self._session.result().send_ping(), _MCP_DISCOVERY_TIMEOUT)
+        except MCPError as exc:
+            return exc.code != CONNECTION_CLOSED
+        except TimeoutError:
+            pass
+        return True
+
+    async def stop(self) -> None:
+        if self._session.done():
+            self._stop.set()
+        else:
+            self._task.cancel()
+        await asyncio.wait([self._task])
+
+
+class MCPConnections:
+    """An agent's connections to MCP servers.
+
+    Each request to a remote server has a connection of its own. A local server
+    is started once and kept running until the agent closes: starting it can take
+    seconds, and it may hold state from one call to the next, such as a browser.
+    """
+
+    def __init__(self) -> None:
+        self._local: dict[str, _LocalServer] = {}
+        # The servers the last discovery got no tools from: name to why.
+        self.unreachable: dict[str, str] = {}
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, *exc_info: object) -> None:
+        await self.keep_only([])
+
+    @asynccontextmanager
+    async def session(
+        self, server: MCPServerSpec, *, timeout: float = _MCP_CALL_TIMEOUT
+    ) -> AsyncIterator[ClientSession]:
+        """A ready session with *server*, started (again) if it is local and isn't running."""
+        if server.transport is not MCPTransport.STDIO:
+            async with _mcp_session(server, timeout=timeout) as session:
+                yield session
+            return
+        key = server.identity
+        local = self._local.get(key)
+        if local is not None and not await local.is_running():
+            await local.stop()
+            if self._local.get(key) is local:
+                del self._local[key]
+        local = self._local.get(key)  # another call may have started it again meanwhile
+        if local is None:
+            local = self._local[key] = _LocalServer(server)
+        yield await local.session(timeout)
+
+    async def keep_only(self, servers: list[MCPServerSpec]) -> None:
+        """Stop the local servers that aren't among *servers*."""
+        kept = {server.identity for server in servers}
+        stopped = [self._local.pop(key) for key in set(self._local) - kept]
+        await asyncio.gather(*(local.stop() for local in stopped))
+
+
+def _describe(exc: BaseException) -> str:
+    """What went wrong: the transports wrap it in exception groups."""
+    while isinstance(exc, BaseExceptionGroup):
+        exc = exc.exceptions[0]
+    return f"{type(exc).__name__}: {exc}"
+
+
 async def check_mcp_server(server: MCPServerSpec) -> None:
     """Verify *server* is reachable and speaks MCP, raising on failure."""
     async with _mcp_session(server, timeout=_MCP_DISCOVERY_TIMEOUT) as session:
         await session.list_tools()
-
-
-def _build_args_model(tool_name: str, input_schema: dict[str, Any]) -> type[BaseModel]:
-    """Convert a JSON Schema object into a Pydantic model for the tool's args."""
-    properties: dict[str, Any] = input_schema.get("properties", {})
-    required: set[str] = set(input_schema.get("required", []))
-    fields: dict[str, Any] = {}
-
-    for prop_name, prop in properties.items():
-        py_type = _JSON_SCHEMA_TYPE_MAP.get(prop.get("type", "string"), str)
-        description = prop.get("description", "")
-        if prop_name in required:
-            fields[prop_name] = (py_type, Field(description=description))
-        else:
-            fields[prop_name] = (Optional[py_type], Field(default=None, description=description))
-
-    return create_model(f"_{tool_name}_args", **fields)
 
 
 class MCPTool(OpenDataSciBaseTool):
@@ -148,17 +254,34 @@ class MCPTool(OpenDataSciBaseTool):
 
     server: MCPServerSpec
     mcp_tool_name: str
+    connections: MCPConnections
+
+    @override
+    def _parse_input(
+        self, tool_input: str | dict[str, Any], tool_call_id: str | None
+    ) -> str | dict[str, Any]:
+        """The arguments as the model gave them: the server names them, in camelCase
+        or not, and checks them against its schema."""
+        return tool_input
 
     @override
     async def _arun(self, **kwargs: Any) -> str:
         try:
-            async with _mcp_session(self.server) as session:
-                result = await session.call_tool(self.mcp_tool_name, kwargs)
+            async with self.connections.session(self.server) as session:
+                result = await session.call_tool(
+                    self.mcp_tool_name,
+                    kwargs,
+                    read_timeout_seconds=(
+                        _STDIO_CALL_TIMEOUT
+                        if self.server.transport is MCPTransport.STDIO
+                        else None  # the connection's
+                    ),
+                )
         except Exception as exc:
-            return (
+            raise ToolException(
                 f"Error calling MCP tool '{self.mcp_tool_name}' on "
-                f"'{self.server.name}': {type(exc).__name__}: {exc}"
-            )
+                f"'{self.server.name}': {_describe(exc)}"
+            ) from exc
 
         parts = [block.text for block in result.content if isinstance(block, TextContent)]
         if parts:
@@ -169,26 +292,29 @@ class MCPTool(OpenDataSciBaseTool):
             text = json.dumps([block.model_dump(mode="json") for block in result.content])
 
         if result.is_error:
-            return f"MCP error from '{self.mcp_tool_name}': {text or 'unknown error'}"
+            raise ToolException(f"MCP error from '{self.mcp_tool_name}': {text or 'unknown error'}")
         return text or "(no output)"
 
 
-async def _discover_server_tools(server: MCPServerSpec) -> list[BaseTool]:
+async def _discover_server_tools(
+    server: MCPServerSpec, connections: MCPConnections
+) -> list[BaseTool]:
     """Fetch *server*'s tool manifest and wrap each entry as an :class:`MCPTool`.
 
-    Returns an empty list (with a warning to stderr) if the server can't be
+    Returns an empty list (with a logged warning) if the server can't be
     reached or doesn't respond in time — one bad server never blocks the
     others' tools from loading.
     """
     try:
-        async with _mcp_session(server, timeout=_MCP_DISCOVERY_TIMEOUT) as session:
-            result = await session.list_tools()
+        async with connections.session(server, timeout=_MCP_DISCOVERY_TIMEOUT) as session:
+            result = await asyncio.wait_for(session.list_tools(), _MCP_DISCOVERY_TIMEOUT)
     except Exception as exc:
-        print(
-            f"Warning: Failed to connect to MCP server '{server.name}' ({server.url}): "
-            f"{type(exc).__name__}: {exc}",
-            file=sys.stderr,
+        # Not a command's arguments, which may hold credentials.
+        where = server.url or server.command
+        logger.warning(
+            "Failed to connect to MCP server %r (%s): %s", server.name, where, _describe(exc)
         )
+        connections.unreachable[server.name] = _describe(exc)
         return []
 
     server_tag = _server_tag(server)
@@ -196,127 +322,39 @@ async def _discover_server_tools(server: MCPServerSpec) -> list[BaseTool]:
     tool_def: MCPToolDef
     for tool_def in result.tools:
         try:
-            args_model = _build_args_model(tool_def.name, tool_def.input_schema or {})
             tools.append(
                 MCPTool(
                     name=f"mcp{server_tag}__{_sanitize_tool_name_part(tool_def.name)}",
                     description=tool_def.description or "",
-                    args_schema=args_model,
+                    # The server's own schema. LangChain needs "properties", which a
+                    # tool without arguments may leave out.
+                    args_schema={"type": "object", "properties": {}, **tool_def.input_schema},
                     server=server,
                     mcp_tool_name=tool_def.name,
+                    connections=connections,
                 )
             )
         except Exception as exc:
-            print(
-                f"Warning: Failed to wrap MCP tool {tool_def.name!r} from '{server.name}': {exc}",
-                file=sys.stderr,
+            logger.warning(
+                "Failed to wrap MCP tool %r from %r: %s", tool_def.name, server.name, exc
             )
     return tools
 
 
-async def discover_mcp_tools(servers: list[MCPServerSpec]) -> list[BaseTool]:
+async def discover_mcp_tools(
+    servers: list[MCPServerSpec], connections: MCPConnections
+) -> list[BaseTool]:
     """Connect to each of *servers* concurrently and return every tool they expose.
+
+    The local servers of *connections* that are no longer among them are stopped,
+    and its ``unreachable`` says which servers couldn't be reached.
 
     Meant to be called regularly (once per agent turn), not just at startup —
     a server can enable or disable tools between calls, and this is how the
     agent picks that up. Each server gets a bounded discovery timeout so one
     unreachable server can't stall the rest.
     """
-    if not servers:
-        return []
-    results = await asyncio.gather(*(_discover_server_tools(s) for s in servers))
+    await connections.keep_only(servers)
+    connections.unreachable = {}
+    results = await asyncio.gather(*(_discover_server_tools(s, connections) for s in servers))
     return [tool for server_tools in results for tool in server_tools]
-
-
-def _parse_mcp_servers(data: dict[str, Any]) -> list[MCPServerSpec]:
-    """Extract :class:`MCPServerSpec` entries from a decoded ``mcp.json`` document."""
-    servers: dict[str, dict[str, Any]] = data.get("mcpServers", {})
-    specs: list[MCPServerSpec] = []
-    for name, entry in servers.items():
-        if not isinstance(entry, dict) or "url" not in entry:
-            continue
-        try:
-            transport = MCPTransport(entry.get("type", entry.get("transport", "http")))
-        except ValueError:
-            transport = MCPTransport.HTTP
-        headers = entry.get("headers")
-        specs.append(
-            MCPServerSpec(
-                name=name,
-                url=entry["url"],
-                transport=transport,
-                headers=headers if isinstance(headers, dict) else {},
-            )
-        )
-    return specs
-
-
-def load_global_mcp_servers() -> list[MCPServerSpec]:
-    """Read the configured MCP servers from ``~/.opendatasci/integrations/mcp.json``.
-
-    The file format mirrors the Cursor/VS Code ``mcp.json`` convention::
-
-        {
-            "mcpServers": {
-                "my-server": {
-                    "url": "http://localhost:8080",
-                    "type": "http",
-                    "headers": {"Authorization": "Bearer ..."}
-                },
-                "another": { "url": "http://localhost:9000", "type": "sse" }
-            }
-        }
-
-    ``type`` defaults to ``"http"`` and ``headers`` defaults to ``{}`` when
-    omitted. Returns an empty list when the file is absent, empty, or
-    malformed (a warning is printed to stderr in the latter case).
-    """
-    config_path = _MCP_GLOBAL_CONFIG_PATH
-    if not config_path.exists():
-        return []
-
-    try:
-        data = json.loads(config_path.read_text(encoding="utf-8"))
-        return _parse_mcp_servers(data)
-    except Exception as exc:
-        print(
-            f"Warning: Failed to parse {config_path}: {type(exc).__name__}: {exc}",
-            file=sys.stderr,
-        )
-        return []
-
-
-def save_global_mcp_servers(servers: list[MCPServerSpec]) -> None:
-    """Write *servers* to ``~/.opendatasci/integrations/mcp.json``.
-
-    Replaces the file's whole ``mcpServers`` block, creating the
-    ``integrations`` directory if needed.
-    """
-    config_path = _MCP_GLOBAL_CONFIG_PATH
-    config_path.parent.mkdir(parents=True, exist_ok=True)
-    data = {
-        "mcpServers": {
-            server.name: {
-                "url": server.url,
-                "type": server.transport.value,
-                **({"headers": server.headers} if server.headers else {}),
-            }
-            for server in servers
-        }
-    }
-    config_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-
-
-def load_named_mcp_servers(config_path: Path) -> list[MCPServerSpec]:
-    """Read the configured MCP servers from an ``mcp.json``-formatted file at *config_path*.
-
-    Unlike :func:`load_global_mcp_servers`, this reads *config_path*
-    directly (it is not resolved relative to the global ``integrations``
-    directory) and raises on a missing or malformed file instead of
-    degrading to an empty list — callers driving an interactive picker want
-    to show the user why the file couldn't be used.
-    """
-    if not config_path.is_file():
-        raise FileNotFoundError(f"No such file: {config_path}")
-    data = json.loads(config_path.read_text(encoding="utf-8"))
-    return _parse_mcp_servers(data)
