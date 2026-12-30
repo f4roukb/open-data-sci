@@ -37,7 +37,7 @@ async def serious_vulnerabilities(name: str, version: str) -> Counter[Severity] 
                 response = await client.post(_OSV_QUERY_URL, json=query)
                 response.raise_for_status()
                 page = response.json()
-                records += page.get("vulns", [])
+                records += page.get("vulns") or []
                 if not (token := page.get("next_page_token")):
                     return _serious(records)
                 query["page_token"] = token
@@ -51,7 +51,7 @@ def _serious(records: list[dict[str, Any]]) -> Counter[Severity]:
     counts: Counter[Severity] = Counter()
     for record in records:
         rating = str((record.get("database_specific") or {}).get("severity")).lower()
-        ids = {record["id"], *record.get("aliases", [])}
+        ids = {record["id"], *(record.get("aliases") or [])}
         if rating not in list(Severity) or record.get("withdrawn") or ids & seen:
             continue
         seen |= ids

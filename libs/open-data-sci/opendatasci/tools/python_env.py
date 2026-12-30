@@ -112,13 +112,16 @@ def _question(found: dict[tuple[str, str], Counter[Severity] | None]) -> str:
     listed = ", ".join(f"{name} {version}" for name, version in found)
     sentences = [f"OpenDataSci wants to install {listed} from PyPI."]
     for (name, version), counts in found.items():
-        this = "This version" if len(found) == 1 else f"{name} {version}"
+        this = "this version" if len(found) == 1 else f"{name} {version}"
+        url = vulnerabilities_url(name, version)
         if counts is None:
-            sentences.append(f"{this} couldn't be checked for known vulnerabilities.")
+            sentences.append(
+                f"It couldn't confirm how many [critical or high CVEs]({url}) {this} has."
+            )
         elif counts:
             totals = ", ".join(f"{counts[s]} {s}" for s in Severity if counts[s])
-            url = vulnerabilities_url(name, version)
-            sentences.append(f"{this} has [known vulnerabilities]({url}) ({totals}).")
+            subject = "This version" if len(found) == 1 else this
+            sentences.append(f"{subject} has [known vulnerabilities]({url}) ({totals}).")
     return " ".join([*sentences, "Do you approve?"])
 
 

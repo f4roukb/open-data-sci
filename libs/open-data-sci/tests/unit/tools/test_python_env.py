@@ -2,12 +2,18 @@
 
 from collections import Counter
 from collections.abc import Sequence
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.errors import GraphInterrupt
+from langgraph.graph import START, StateGraph
+from langgraph.types import Command
 
-from opendatasci.human_inputs.human_approval import BaseHumanApprovalManager
+from opendatasci.agents.interrupts import ApprovalRequest, pending_request
+from opendatasci.human_inputs.human_approval import BaseHumanApprovalManager, HumanApprovalManager
 from opendatasci.python_env.base import BasePythonEnv, PythonEnvSetupError
 from opendatasci.python_env.requirements import UntrustedRequirementError
 from opendatasci.python_env.vulnerabilities import Severity
@@ -101,6 +107,51 @@ async def test_the_approved_version_is_installed_even_if_a_newer_one_comes_out()
     assert install.await_args.args == (["foo==2.0"],)
 
 
+@pytest.mark.parametrize("approves", [True, False])
+async def test_pausing_a_real_graph_for_the_answer(approves: bool) -> None:
+    install = AsyncMock(return_value="ok")
+    env = _python_env(install, ["foo"], {"foo": "1.0"})
+    llm = GenericFakeChatModel(messages=iter([]))
+    with patch("opendatasci.human_inputs.human_approval.bind_structured_output"):
+        (tool,) = create_python_env_tools(env, HumanApprovalManager(llm))
+    lookup = AsyncMock(return_value=Counter({Severity.HIGH: 2}))
+    tool.find_vulnerabilities = lookup  # type: ignore[attr-defined]  # InstallFromPyPITool
+
+    async def call(_: dict[str, str]) -> dict[str, str]:
+        return {"result": await tool.ainvoke({"packages": ["foo"], "summary": "s"})}
+
+    builder = StateGraph(dict)
+    builder.add_node("call", call)
+    builder.add_edge(START, "call")
+    graph = builder.compile(checkpointer=InMemorySaver())
+    config: RunnableConfig = {"configurable": {"thread_id": "t"}}
+
+    paused = await graph.ainvoke({}, config)
+    request = pending_request(paused["__interrupt__"][0].value)
+    assert isinstance(request, ApprovalRequest)
+    assert request.command == "Install foo==1.0"
+    assert "(2 high)" in request.description
+    install.assert_not_awaited()
+
+    env.resolve.return_value = {"foo": "2.0"}
+    done = await graph.ainvoke(Command(resume=approves), config)
+    lookup.assert_awaited_once_with("foo", "1.0")
+    if approves:
+        install.assert_awaited_once_with(["foo==1.0"], approved=["foo==1.0"])
+    else:
+        install.assert_not_awaited()
+        assert "declined to install foo==1.0" in done["result"]
+
+
+async def test_does_not_ask_when_no_version_can_be_installed() -> None:
+    install, user = AsyncMock(), _user()
+    env = _python_env(install, ["foo==99"])
+    env.resolve.side_effect = PythonEnvSetupError("No solution found")
+    assert "No solution found" in await _invoke(env, ["foo==99"], user)
+    user.ask_for_approval.assert_not_awaited()
+    install.assert_not_awaited()
+
+
 async def _question(versions: dict[str, str], known: Counter[Severity] | None) -> str:
     user = _user()
     await _invoke(_python_env(AsyncMock(), [*versions], versions), [*versions], user, known)
@@ -119,7 +170,26 @@ async def test_tells_the_user_the_vulnerabilities_of_the_version() -> None:
 
 
 async def test_tells_the_user_when_vulnerabilities_cannot_be_checked() -> None:
-    assert "couldn't be checked" in await _question({"foo": "1.0"}, None)
+    assert await _question({"foo": "1.0"}, None) == (
+        "OpenDataSci wants to install foo 1.0 from PyPI. It couldn't confirm how many "
+        "[critical or high CVEs](https://deps.dev/pypi/foo/1.0) this version has. "
+        "Do you approve?"
+    )
+
+
+async def test_each_package_gets_its_own_vulnerabilities() -> None:
+    user = _user()
+    env = _python_env(AsyncMock(), ["a", "b", "c"], {"a": "1", "b": "2", "c": "3"})
+    found = {"a": Counter({Severity.CRITICAL: 1}), "b": Counter[Severity](), "c": None}
+    tool = _tool(env, user)
+    tool.find_vulnerabilities = AsyncMock(side_effect=lambda name, _: found[name])
+    await tool.ainvoke({"packages": ["a", "b", "c"], "summary": "s"})
+    assert user.ask_for_approval.await_args.kwargs["description"] == (
+        "OpenDataSci wants to install a 1, b 2, c 3 from PyPI. "
+        "a 1 has [known vulnerabilities](https://deps.dev/pypi/a/1) (1 critical). "
+        "It couldn't confirm how many [critical or high CVEs](https://deps.dev/pypi/c/3) c 3 has. "
+        "Do you approve?"
+    )
 
 
 async def test_does_not_ask_about_what_is_installed_already() -> None:

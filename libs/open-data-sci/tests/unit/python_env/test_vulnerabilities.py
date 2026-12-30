@@ -11,6 +11,7 @@ from opendatasci.python_env import vulnerabilities
 from opendatasci.python_env.vulnerabilities import (
     Severity,
     serious_vulnerabilities,
+    vulnerabilities_url,
 )
 
 
@@ -64,8 +65,17 @@ async def test_every_page_is_read(osv: Callable[..., Any]) -> None:
     assert queries[1]["page_token"] == "t"
 
 
-async def test_none_known(osv: Callable[..., Any]) -> None:
-    osv(httpx.Response(200, json={}))
+@pytest.mark.parametrize(
+    "page",
+    [
+        {},
+        {"vulns": None},
+        {"vulns": [{"id": "PYSEC-1", "aliases": None, "database_specific": None}]},
+        {"vulns": [_record("A", severity="LOW"), _record("B", severity="MODERATE")]},
+    ],
+)
+async def test_no_serious_ones(osv: Callable[..., Any], page: dict[str, Any]) -> None:
+    osv(httpx.Response(200, json=page))
     assert await serious_vulnerabilities("foo", "1.0") == {}
 
 
@@ -75,3 +85,25 @@ async def test_a_failed_lookup_is_not_taken_for_none_known(
 ) -> None:
     osv(response)
     assert await serious_vulnerabilities("foo", "1.0") is None
+
+
+async def test_a_failure_halfway_does_not_give_a_partial_count(osv: Callable[..., Any]) -> None:
+    first = {"next_page_token": "t", "vulns": [_record("CVE-1", severity="HIGH")]}
+    osv(httpx.Response(200, json=first), httpx.Response(500))
+    assert await serious_vulnerabilities("foo", "1.0") is None
+
+
+@pytest.mark.parametrize("error", [httpx.ConnectError("offline"), httpx.ReadTimeout("slow")])
+async def test_being_offline_is_a_failed_lookup(
+    monkeypatch: pytest.MonkeyPatch, error: httpx.HTTPError
+) -> None:
+    def fail(_: httpx.Request) -> httpx.Response:
+        raise error
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(fail))
+    monkeypatch.setattr(vulnerabilities.httpx, "AsyncClient", lambda **_: client)
+    assert await serious_vulnerabilities("foo", "1.0") is None
+
+
+def test_the_link_is_to_the_exact_version() -> None:
+    assert vulnerabilities_url("foo", "1.0+cpu") == "https://deps.dev/pypi/foo/1.0%2Bcpu"

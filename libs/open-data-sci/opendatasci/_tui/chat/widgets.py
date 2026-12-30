@@ -43,12 +43,19 @@ _LINK = re.compile(r"\[([^\[\]]+)\]\((https://[\w./%+~:-]+)\)")
 
 
 def _with_links(text: str) -> str:
-    """*text* as Rich markup, where its Markdown links run ``action_open_link``."""
+    """*text* as Rich markup, its Markdown links made clickable in a :class:`_LinkedText`."""
     parts = _LINK.split(text)  # text, label, URL, text, ...
     markup = escape(parts[0])
     for label, url, rest in zip(parts[1::3], parts[2::3], parts[3::3], strict=True):
-        markup += f"[underline @click=open_link('{url}')]{escape(label)}[/]{escape(rest)}"
+        markup += f"[@click=open_link('{url}')][underline]{escape(label)}[/][/]{escape(rest)}"
     return markup
+
+
+class _LinkedText(Static):
+    """Text whose links (see :func:`_with_links`) open when clicked."""
+
+    def action_open_link(self, url: str) -> None:
+        self.app.open_url(url)
 
 
 def _scroll_is_at_bottom(container: ScrollableContainer) -> bool:
@@ -900,7 +907,7 @@ class CommandApprovalPrompt(Widget):
         self._resolved = False
 
     def compose(self) -> ComposeResult:
-        yield Static(id="approval-prompt-content")
+        yield _LinkedText(id="approval-prompt-content")
 
     def on_mount(self) -> None:
         self._refresh_content()
@@ -947,9 +954,6 @@ class CommandApprovalPrompt(Widget):
         hint = "↑↓ select  Enter confirm  Esc decline" if self.has_focus else "Tab to answer"
         lines.append(f"[dim {theme['text_secondary']}]{hint}[/dim {theme['text_secondary']}]")
         return lines
-
-    def action_open_link(self, url: str) -> None:
-        self.app.open_url(url)
 
     def action_move_up(self) -> None:
         if not self._resolved and self._selected > 0:
