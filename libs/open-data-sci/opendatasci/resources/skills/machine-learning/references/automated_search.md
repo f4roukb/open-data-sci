@@ -61,7 +61,7 @@ automl.fit(X_train, y_train)
 
 **Falcata**
 
-- Worth trying with an NVIDIA GPU, when a tree ensemble fits the problem and a hard time budget doesn't matter
+- Worth trying with an NVIDIA GPU, when a tree ensemble fits the problem and a hard time budget doesn't matter, particularly when the result must be simple to deploy: it is one model file that needs only Falcata and NumPy and predicts single rows quickly, on a CPU too
 - Install with `install_from_pypi(["falcata>=1.4.0"])` (Linux x86_64 only). `DiverseEnsemble` handles binary classification and regression, not multiclass
 - One `fit` cross-validates many tree families (boosting at several depths, DART, random forest, Extra-Trees, oblivious and oblique trees), weights them on their out-of-fold predictions, drops the ones that do not help and merges the rest into one model
 - The core call:
@@ -81,8 +81,8 @@ pred = automl.predict(X_test)  # probabilities for binary
 model = automl.to_booster()  # one ordinary Falcata model
 ```
 
-- There is no time limit setting; the preset sets the cost. Median fit times in its authors' benchmark on ten OpenML datasets (RTX 5090) were 10 s, 49 s and 86 s. The two larger presets beat a 120 s FLAML run on 8 of the 10; AutoGluon, which adds neural networks, was more accurate still but far slower to predict
-- `imbalance="auto"` (the default) adds class-weighted, resampling, Tomek-link and focal-loss families when the rare class is under 15% of rows (how many depends on the preset), and keeps probabilities calibrated to the real class rate. In its authors' benchmark on ten imbalanced datasets, every preset beat a 120 s FLAML run and AutoGluon's `medium` preset on mean PR-AUC, ROC-AUC and log loss; AutoGluon's `best` preset was slightly better on all three
+- There is no time limit setting; the preset sets the cost. Median fit times in its authors' benchmark on ten OpenML datasets (RTX 5090) were 10 s, 49 s and 86 s. The two larger presets beat a 120 s FLAML run on 8 of the 10, with one split per dataset and FLAML on the CPU; AutoGluon, which adds neural networks, was more accurate still but far slower to predict
+- `imbalance="auto"` (the default) adds class-weighted, resampling, Tomek-link and focal-loss families when the rare class is under 15% of rows (how many depends on the preset), and keeps probabilities calibrated to the real class rate.
 - `automl.predict_classes(X_test)` applies a threshold tuned on out-of-fold rows; `automl.optimize_threshold(metric="fbeta", beta=2.0)` retunes it, here to favour recall
 - Results: `automl.selected_summary()` lists each family with its weight and out-of-fold score
 
