@@ -453,5 +453,5 @@ async def test_a_skill_file_without_read_permission_is_left_out(
     _write_skill(tmp_path, "good")
     _write_skill(tmp_path, "locked")
     (tmp_path / "locked" / "SKILL.md").chmod(0)
-    assert [skill.name for skill in await DesktopSkillStore(tmp_path).list_skills()] == ["good"]
+    assert list(await DesktopSkillStore([tmp_path]).list_skills()) == ["good"]
     assert "Skill 'locked' left out" in caplog.text
