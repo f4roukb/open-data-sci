@@ -7,6 +7,8 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
 
+from opendatasci.configs import OpenDataSciConfig
+
 MODEL = "main-model"
 SECONDARY_MODEL = "small-model"
 
@@ -53,6 +55,16 @@ class ModelServer:
 
     def will_reply(self, *replies: str | dict[str, Any]) -> None:
         self._replies += replies
+
+    def config(self, **settings: Any) -> OpenDataSciConfig:
+        """The configuration of an agent whose models are this server's."""
+        return OpenDataSciConfig(
+            provider="openai_compatible_server",
+            model=MODEL,
+            secondary_model=SECONDARY_MODEL,
+            llm_server_base_url=f"{self.url}/v1",
+            **settings,
+        )
 
     @property
     def last_request(self) -> Request:

@@ -12,6 +12,8 @@ Two seams are exercised:
 
 import asyncio
 import contextlib
+import os
+import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -969,6 +971,31 @@ def app_cls_stub():
 def _run_main(monkeypatch, *argv: str) -> None:
     monkeypatch.setattr(sys, "argv", ["opendatasci", *argv])
     main()
+
+
+@pytest.mark.parametrize(
+    ("arguments", "dotenv", "message"),
+    [
+        (["--config", "missing.yaml"], "", "Can't read the config file missing.yaml"),
+        (["--config", "bad.yaml"], "", "Invalid config file bad.yaml"),
+        ([], "OPENDATASCI_FOO=1\n", "OPENDATASCI_FOO in .env is not a setting"),
+    ],
+    ids=["missing", "mistakes", "dotenv"],
+)
+def test_a_mistake_in_the_settings_ends_the_command_with_one_line(
+    tmp_path: Path, arguments: list[str], dotenv: str, message: str
+) -> None:
+    """The command itself, run in a shell: no traceback, and it fails."""
+    (tmp_path / "bad.yaml").write_text("provider: nope\n")
+    (tmp_path / ".env").write_text(dotenv)
+    run = subprocess.run(
+        [sys.executable, "-c", "from opendatasci._tui.app import main; main()", ".", *arguments],
+        cwd=tmp_path, env={**os.environ, "HOME": str(tmp_path)},
+        capture_output=True, text=True, timeout=60,
+    )  # fmt: skip
+    assert run.returncode == 1
+    assert message in run.stderr
+    assert len(run.stderr.splitlines()) == 1, run.stderr
 
 
 class TestMainArgParsing:

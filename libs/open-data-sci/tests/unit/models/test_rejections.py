@@ -105,6 +105,11 @@ class TestErrorLogging:
             handler.on_llm_error(RuntimeError("image input is not supported"))
         assert not caplog.records
 
+    def test_context_overflow_left_to_the_agent(self, handler, caplog) -> None:
+        with caplog.at_level(logging.ERROR):
+            handler.on_llm_error(RuntimeError("exceeds the available context size"))
+        assert not caplog.records
+
     def test_cancellation_not_logged(self, handler, caplog) -> None:
         with caplog.at_level(logging.DEBUG, logger=_LOGGER):
             handler.on_llm_error(asyncio.CancelledError())

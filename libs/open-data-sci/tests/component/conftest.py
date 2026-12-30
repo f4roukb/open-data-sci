@@ -6,21 +6,27 @@ lightweight stubs.  The agent is wrapped in the production
 ``OpenDataSciTuiService`` exactly as the controller wires it at boot.
 """
 
+import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, AsyncIterator, Iterable
+from typing import Any, AsyncIterator, Iterable, Iterator, Mapping, Sequence
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import MemorySaver
+from PIL import Image
 
 from opendatasci._tui.service import OpenDataSciTuiService
 from opendatasci._utils.fs_utils import session_temp_dir
+from opendatasci.agents import agents_factory
 from opendatasci.agents.agents import Agent
 from opendatasci.configs import OpenDataSciConfig
 from opendatasci.context.desktop import DesktopContextStore
+from opendatasci.python_env import vulnerabilities
+from opendatasci.python_env.desktop import CommandResult, DesktopPythonEnv, LineCallback
+from opendatasci.sandbox import desktop as desktop_module
 from opendatasci.sandbox.base import (
     BaseStatelessSandbox,
     BaseStatelessSandboxFactory,
@@ -32,6 +38,7 @@ from opendatasci.tasks.manager import BackgroundTaskManager
 from opendatasci.tools.base import ToolOutputQueue
 from opendatasci.tools.factory import create_agent_tools
 from opendatasci.workspace.desktop import DesktopWorkspace
+from tests.component.model_server import ModelServer, run_model_server
 
 # ---------------------------------------------------------------------------
 # Workspace fixtures
@@ -301,3 +308,64 @@ async def loaded_scripted_service(make_scripted_service, data_file):
         return await make_scripted_service(scripted_messages, str(data_file), worker_messages)
 
     return _load
+
+
+# ---------------------------------------------------------------------------
+# The real desktop agent, against a scripted model server
+# ---------------------------------------------------------------------------
+
+
+class ReadyPythonEnv(DesktopPythonEnv):
+    """The Python environment the tests run in, ready to use, which nothing is
+    really installed into: *installs* has what the installer was asked for."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            Path(sys.prefix),
+            uv_bin=Path("uv"),
+            requirements_file=Path("unused"),
+            operating_system=OpenDataSciConfig().operating_system,
+            run=self._uv,
+        )
+        self.latest = "1.0"  # the version of every package that PyPI has
+        self.installs: list[list[str]] = []
+
+    async def is_ready(self) -> bool:
+        return True
+
+    async def _uv(
+        self, argv: Sequence[str], env: Mapping[str, str], on_line: LineCallback | None
+    ) -> CommandResult:
+        if "--dry-run" not in argv:
+            self.installs.append(list(argv))
+        return CommandResult(0, f"Resolved 1 package in 2ms\n + somelib=={self.latest}\n")
+
+
+@pytest.fixture
+def python_env(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> ReadyPythonEnv:
+    """What ``create_desktop_agent`` runs code in; the user's home and the domains
+    code may reach are the test's own too."""
+    monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("home")))
+    monkeypatch.setattr(desktop_module, "_allowed_domains", [])
+    env = ReadyPythonEnv()
+    monkeypatch.setattr(agents_factory, "create_desktop_python_env", lambda **_: env)
+    return env
+
+
+@pytest.fixture
+def model(monkeypatch: pytest.MonkeyPatch) -> Iterator[ModelServer]:
+    with run_model_server() as server:
+        monkeypatch.setattr(vulnerabilities, "_OSV_QUERY_URL", f"{server.url}/osv")
+        yield server
+
+
+@pytest.fixture
+def workspace(tmp_path: Path) -> Path:
+    """A folder with a European CSV export and a chart."""
+    folder = tmp_path / "data"
+    folder.mkdir()
+    (folder / "sales.csv").write_text("month;revenue\njan;1,5\nfeb;2,5\n")
+    Image.new("RGB", (40, 30), "white").save(folder / "chart.png")
+    return folder

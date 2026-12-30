@@ -6,29 +6,23 @@ These tests look only at what the user gets (events, files) and what the model i
 
 import os
 import sys
-from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
 import pytest
-from PIL import Image
 
-from opendatasci import Invocation, OpenDataSciConfig, create_desktop_agent
+from opendatasci import Invocation, create_desktop_agent
 from opendatasci._utils.fs_utils import session_temp_dir
-from opendatasci.agents import agents_factory
 from opendatasci.agents.agents import Agent
-from opendatasci.python_env import vulnerabilities
-from opendatasci.python_env.desktop import CommandResult, DesktopPythonEnv, LineCallback
-from opendatasci.sandbox import desktop as desktop_module
 from opendatasci.streaming import (
     ApprovalRequiredEvent,
     ErrorEvent,
     ResponseEvent,
     ToolResultEvent,
 )
+from tests.component.conftest import ReadyPythonEnv
 from tests.component.model_server import (
-    MODEL,
-    SECONDARY_MODEL,
     ModelServer,
     Request,
     calls,
@@ -44,71 +38,12 @@ pytestmark = [
     pytest.mark.skipif(not _srt_available(), reason="needs the real sandbox"),
     # As in test_sandbox_desktop_real: the sandbox's proxies live on one event loop.
     pytest.mark.asyncio(loop_scope="module"),
+    pytest.mark.usefixtures("python_env"),
 ]
 
 
-class _TestsPythonEnv(DesktopPythonEnv):
-    """The Python environment the tests run in, ready to use, which nothing is
-    really installed into: *installs* has what the installer was asked for."""
-
-    def __init__(self) -> None:
-        super().__init__(
-            Path(sys.prefix),
-            uv_bin=Path("uv"),
-            requirements_file=Path("unused"),
-            operating_system=OpenDataSciConfig().operating_system,
-            run=self._uv,
-        )
-        self.latest = "1.0"
-        self.installs: list[list[str]] = []
-
-    async def is_ready(self) -> bool:
-        return True
-
-    async def _uv(
-        self, argv: Sequence[str], env: Mapping[str, str], on_line: LineCallback | None
-    ) -> CommandResult:
-        if "--dry-run" not in argv:
-            self.installs.append(list(argv))
-        return CommandResult(0, f"Resolved 1 package in 2ms\n + somelib=={self.latest}\n")
-
-
-@pytest.fixture(autouse=True)
-def python_env(
-    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
-) -> _TestsPythonEnv:
-    monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("home")))
-    monkeypatch.setattr(desktop_module, "_allowed_domains", [])
-    env = _TestsPythonEnv()
-    monkeypatch.setattr(agents_factory, "create_desktop_python_env", lambda **_: env)
-    return env
-
-
-@pytest.fixture
-def model(monkeypatch: pytest.MonkeyPatch) -> Iterator[ModelServer]:
-    with run_model_server() as server:
-        monkeypatch.setattr(vulnerabilities, "_OSV_QUERY_URL", f"{server.url}/osv")
-        yield server
-
-
-@pytest.fixture
-def workspace(tmp_path: Path) -> Path:
-    folder = tmp_path / "data"
-    folder.mkdir()
-    (folder / "sales.csv").write_text("month;revenue\njan;1,5\nfeb;2,5\n")
-    Image.new("RGB", (40, 30), "white").save(folder / "chart.png")
-    return folder
-
-
 def _agent(workspace: Path, model: ModelServer, session_id: str = "s", **config: Any) -> Agent:
-    settings = OpenDataSciConfig(
-        provider="openai_compatible_server",
-        model=MODEL,
-        secondary_model=SECONDARY_MODEL,
-        llm_server_base_url=f"{model.url}/v1",
-        **config,
-    )
-    return create_desktop_agent(workspace, session_id=session_id, config=settings)
+    return create_desktop_agent(workspace, session_id=session_id, config=model.config(**config))
 
 
 async def _all(stream: AsyncIterator[Any]) -> list[Any]:
@@ -204,7 +139,9 @@ async def test_a_turn_longer_than_the_models_context_is_carried_on(
         await _ask(agent, "hi")
         limit = _size(model.last_request) + 25_000  # the prompt, and about one long result
         model.refuse = lambda request: (
-            (400, "the request exceeds the available context size") if _size(request) > limit else None
+            (400, "the request exceeds the available context size")
+            if _size(request) > limit
+            else None
         )
         long_output = calls(("execute", {"command": "python3 -c 'print(\"x\" * 20000)'"}))
         model.will_reply(long_output, long_output, long_output, "Done.", "Still here.")
@@ -235,7 +172,7 @@ _INSTALL = calls(("install_from_pypi", {"packages": ["somelib"]}))
 
 
 async def test_a_package_is_installed_at_the_version_the_user_approved(
-    workspace: Path, model: ModelServer, python_env: _TestsPythonEnv
+    workspace: Path, model: ModelServer, python_env: ReadyPythonEnv
 ) -> None:
     model.vulnerabilities = [{"id": "CVE-1", "database_specific": {"severity": "HIGH"}}]
     model.will_reply(_INSTALL, "Installed.")
@@ -257,7 +194,7 @@ async def test_a_package_is_installed_at_the_version_the_user_approved(
 
 
 async def test_a_package_the_user_declines_is_not_installed(
-    workspace: Path, model: ModelServer, python_env: _TestsPythonEnv
+    workspace: Path, model: ModelServer, python_env: ReadyPythonEnv
 ) -> None:
     model.will_reply(_INSTALL, "I'll do without.")
     async with _agent(workspace, model) as agent:
@@ -270,7 +207,7 @@ async def test_a_package_the_user_declines_is_not_installed(
 
 
 async def test_a_trusted_package_is_installed_without_asking(
-    workspace: Path, model: ModelServer, python_env: _TestsPythonEnv
+    workspace: Path, model: ModelServer, python_env: ReadyPythonEnv
 ) -> None:
     model.will_reply(calls(("install_from_pypi", {"packages": ["mlflow"]})), "Installed.")
     async with _agent(workspace, model) as agent:
@@ -414,9 +351,7 @@ async def test_the_agent_cannot_change_its_own_data_but_can_use_tmp(
         'echo x > "$TMPDIR/scratch" && cat "$TMPDIR/scratch"': True,
         "echo x > result.txt": True,
     }
-    model.will_reply(
-        *(calls(("execute", {"command": command})) for command in attempts), "Done."
-    )
+    model.will_reply(*(calls(("execute", {"command": command})) for command in attempts), "Done.")
     async with _agent(workspace, model) as agent:
         events = await _ask(agent, "try")
     results = [event for event in events if isinstance(event, ToolResultEvent)]

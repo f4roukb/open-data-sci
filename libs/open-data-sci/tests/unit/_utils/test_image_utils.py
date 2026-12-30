@@ -7,9 +7,15 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from langchain_core.messages import HumanMessage
 from PIL import Image
 
-from opendatasci._utils.image_utils import MAX_IMAGE_BYTES, MAX_IMAGE_EDGE, image_block
+from opendatasci._utils.image_utils import (
+    MAX_IMAGE_BYTES,
+    MAX_IMAGE_EDGE,
+    image_block,
+    without_images,
+)
 
 
 def _decode(block: dict[str, Any]) -> Image.Image:
@@ -92,3 +98,18 @@ def test_a_truncated_image(tmp_path: Path) -> None:
     content = _save(noise, tmp_path / "a.png").read_bytes()
     with pytest.raises(ValueError, match="image"):
         image_block(content[: len(content) // 2])
+
+
+def test_images_are_replaced_with_a_note_where_they_were() -> None:
+    text = {"type": "text", "text": "Image a.png"}
+    seen = {"type": "image", "base64": "aGk=", "mime_type": "image/png"}
+    linked = {"type": "image_url", "image_url": {"url": "https://example.com/a.png"}}
+    plain = HumanMessage("hello")
+    messages = [plain, HumanMessage([text, seen, linked, "and?"])]
+
+    kept, changed = without_images(messages)
+    assert kept is plain
+    first, note, other_note, last = changed.content
+    assert (first, last) == (text, "and?")
+    assert note == other_note and "can't view images" in note["text"]
+    assert messages[1].content[1] == seen  # the original is left as it was

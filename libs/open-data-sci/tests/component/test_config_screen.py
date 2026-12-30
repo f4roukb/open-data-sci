@@ -467,6 +467,27 @@ class TestAddingALocalMcpServer:
         check.assert_awaited_once_with(expected)
         assert h.applied_servers[0][-1] == expected
 
+    @pytest.mark.parametrize(
+        ("command", "erased", "message"),
+        [
+            ("npx 'pkg", 0, "The command can't be read: No closing quotation"),
+            ("", 0, "Server name and command are required"),
+            ("npx pkg", len("val"), "Each variable needs both a name and a value"),
+        ],
+    )
+    async def test_a_mistake_in_the_form_is_said_and_nothing_is_run(
+        self, command: str, erased: int, message: str
+    ) -> None:
+        h = McpHarness()
+        with patch("opendatasci._tui.screens.config_screen.check_mcp_server", AsyncMock()) as check:
+            async with h.app.run_test() as pilot:
+                await pilot.pause()
+                await self._fill_in(pilot, command=command)
+                await _press(pilot, *["backspace"] * erased, *["down"] * 3, "enter")
+                shown = str(h.screen.query_one("#config-breadcrumb", Static).render())
+                assert message in shown
+        check.assert_not_awaited()
+
     async def test_a_remote_server_with_a_header(self) -> None:
         h = McpHarness()
         with patch("opendatasci._tui.screens.config_screen.check_mcp_server", AsyncMock()) as check:
