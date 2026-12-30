@@ -28,11 +28,14 @@ Classical machine learning on tabular data. The `machine-learning` skill covers 
 
 ### Falcata
 - When: large tabular data on a machine with an NVIDIA GPU, where training time is what limits the work: long boosting runs, large random forests, wide tables with column sampling, many seeds, folds or configurations. Also for tree models LightGBM and XGBoost lack, such as honest or sparse oblique trees. A fork of LightGBM with the same API and parameters, so LightGBM code ports by changing the import
+- Compatible with LightGBM: models from Falcata and LightGBM work across the two libraries. Save with `booster.save_model("model.txt")` in one, load with `Booster(model_file="model.txt")` in the other, and the predictions are the same, so a model trained with Falcata on a GPU can be served with LightGBM alone, on a CPU
+  - Exceptions: `DiverseEnsemble` models don't predict in LightGBM, and multiclass random forests and sparse oblique splits load there without an error but predict wrongly. Compare predictions on a few rows before handing a model over
+  - ONNX: tools that convert LightGBM models, such as `onnxmltools` (not installable here), convert the loaded model too, except with linear trees
+  - XGBoost: one way only; `falcata.from_xgboost` imports its models, but XGBoost can't load Falcata's
 - Not when: the data is small or there is no NVIDIA GPU, where LightGBM or XGBoost serve as well and are more widely supported (SHAP's `TreeExplainer` and MLflow autologging don't take Falcata models directly); on macOS and ARM Linux there is no wheel, so the install fails
 - Speed: in its authors' benchmarks on one RTX 5090 (500 trees, depth 10, six datasets), XGBoost took 10x as long to train, CatBoost 29x and LightGBM's CUDA build 30x (18x with fixes not yet released), as geometric means, at similar quality; time both on a sample of your data when it matters. Details, including where it loses: https://mechafauna.ai/blog/falcata-1.4.0
 - Package: `falcata` (import `falcata`, not `lightgbm`; the two can be installed side by side) — install `"falcata>=1.4.0"`; Linux x86_64 only
 - Use: `falcata.train(params, falcata.Dataset(X, label=y))`, or `falcata.FalcataClassifier`, `FalcataRegressor` and `FalcataRanker` with scikit-learn. For these, leave `device_type` unset to train on the GPU when one is usable and on the CPU otherwise; the training log says when it picked the GPU
-- Train on the GPU, serve anywhere: `booster.save_model("model.txt")` writes LightGBM's format, and `lightgbm.Booster(model_file="model.txt")` predicts the same values without Falcata or a GPU. This covers boosting, DART, honest, oblivious and linear trees and random forests other than multiclass; not `DiverseEnsemble`, nor sparse oblique splits, which LightGBM loads without an error but predicts wrongly. Compare predictions on a few rows before handing a model over
 - GPU needs: a Turing (RTX 20 / GTX 16 series) or newer card and driver R580 or newer; no CUDA toolkit
 - Docs: https://docs.mechafauna.ai/Falcata/
 - Popular extras: `scikit-learn`, `pandas`, `polars`, `plotting`, `multigpu` (training on several GPUs)

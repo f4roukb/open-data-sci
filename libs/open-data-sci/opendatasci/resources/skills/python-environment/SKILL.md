@@ -78,7 +78,7 @@ NetworkX for building and analysing graphs and deriving graph features; load whe
 
 - file: references/machine_learning.md
 
-scikit-learn, LightGBM, XGBoost, CatBoost, Falcata (gradient boosting, random forests and tree ensembles on an NVIDIA GPU), Optuna, MLflow, imbalanced-learn, category-encoders, PyOD and UMAP — which to install for which tabular problem; load when choosing a model library or a helper for imbalance, encoding, outliers or tuning. For the modelling workflow, see the `machine-learning` skill.
+scikit-learn, LightGBM, XGBoost, CatBoost, Falcata (gradient boosting, random forests and tree ensembles on an NVIDIA GPU, with models compatible with LightGBM), Optuna, MLflow, imbalanced-learn, category-encoders, PyOD and UMAP — which to install for which tabular problem; load when choosing a model library or a helper for imbalance, encoding, outliers or tuning. For the modelling workflow, see the `machine-learning` skill.
 
 ## Time Series and Forecasting
 
