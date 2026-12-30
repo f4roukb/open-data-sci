@@ -140,13 +140,6 @@ def _objects_in_the_reference() -> list[object]:
 
 # Public names the reference doesn't describe yet. Only ever remove from it.
 NOT_YET_IN_THE_REFERENCE = {
-    "opendatasci.AgentStreamEvent",
-    "opendatasci.Invocation",
-    "opendatasci.agents.ApprovalRequest",
-    "opendatasci.agents.InputRequest",
-    "opendatasci.agents.Invocation",
-    "opendatasci.agents.ask_user",
-    "opendatasci.agents.pending_request",
     "opendatasci.aws_credentials.assume_role_session",
     "opendatasci.configs.OpenDataSciMode",
     "opendatasci.configs.OperatingSystem",
@@ -168,8 +161,6 @@ NOT_YET_IN_THE_REFERENCE = {
     "opendatasci.sandbox.aws.AgentCoreSandboxFactory",
     "opendatasci.sandbox.desktop.WindowsUnsandboxedPolicy",
     "opendatasci.skills.aws.S3SkillStore",
-    "opendatasci.streaming.AgentStreamEvent",
-    "opendatasci.streaming.AgentTurnStreamProcessor",
     "opendatasci.tasks.RunMode",
     "opendatasci.tasks.aws.DynamoDBBackgroundTaskDetailsStore",
     "opendatasci.tasks.aws.create_table",

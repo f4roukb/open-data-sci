@@ -23,7 +23,7 @@ Prefer to chat with it? The package also has a terminal app: run `opendatasci sa
 |---|---|
 | Install it | [Installation](get-started/installation.md) |
 | Run a first analysis from Python | [Quickstart](get-started/quickstart.md) |
-| Show the agent's work in your own app | [Events](api/types.md) |
+| Show the agent's work in your own app | [Events](guides/events.md) |
 | Choose a model or provider | [Models and providers](guides/models.md) |
 | Know what the agent's code can reach | [Sandbox limits](guides/sandbox-limits.md) |
 | Teach it your team's methods | [Skills](api/skills.md) |

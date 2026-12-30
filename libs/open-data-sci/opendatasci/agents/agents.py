@@ -89,15 +89,14 @@ AGENT_RECURSION_LIMIT: int = 1000
 
 
 class Invocation(FrozenStrictBaseModel):
-    """One message to fold into a single turn, alongside others.
+    """A message for the agent, given to :meth:`Agent.astream`.
 
-    ``origin`` marks whether this is a background task's output
-    (:attr:`MessageOrigin.TASK`), a message from another agent in the
-    workspace (:attr:`MessageOrigin.AGENT`), or user-typed text
-    (:attr:`MessageOrigin.USER`); each is rendered as a different message
-    type so the model can tell them apart. ``content`` follows the same content-block shape as
-    :attr:`~langchain_core.messages.BaseMessage.content` (a list of
-    ``{"type": ..., ...}`` blocks), not a plain string.
+    Attributes:
+        content: The message as LangChain content blocks, e.g.
+            ``[{"type": "text", "text": "..."}]``. For plain text, use :meth:`from_text`.
+        created_at: When it was sent. The model sees it.
+        origin: Who it is from: the user, a background task or another agent.
+            The model is told, so it can tell them apart.
     """
 
     content: list[dict[str, Any]]
@@ -112,7 +111,13 @@ class Invocation(FrozenStrictBaseModel):
         origin: MessageOrigin = MessageOrigin.USER,
         created_at: datetime | None = None,
     ) -> "Invocation":
-        """Build an Invocation from plain text."""
+        """An invocation of plain text.
+
+        Args:
+            text: The message.
+            origin: Who it is from.
+            created_at: When it was sent. Now, when omitted.
+        """
         return cls(
             content=to_text_content_blocks(text),
             created_at=created_at if created_at is not None else datetime.now(timezone.utc),
@@ -231,14 +236,11 @@ class Agent(BaseOpenDataSciAgent):
         tenant_id: Who the agent works for (on the desktop, the OS user). The
             conversation is keyed by tenant and session, so it is found only by
             agents of the same tenant, whatever session id they use.
-        context_store: Store that supplies dataset profiles and notes for the
-            active workspace.
-        skill_store: Registry that the agent queries to resolve named skills
-            at runtime.
-        background_task_manager: Tracks background tasks spawned via the ``task``
-            tool.
-        sandbox_factory: Factory used to create the execution sandbox.
-            The sandbox lifetime is tied to the agent's context manager scope.
+        context_store: Where dataset profiles and notes are kept.
+        skill_store: The skills the agent can load.
+        background_task_manager: Tracks the work the agent runs in the background.
+        sandbox_factory: Creates the sandbox that code runs in, opened and closed
+            with the agent.
         checkpointer: Checkpoint backend for graph state.  A conversation
             paused on a question or an approval resumes from it, so a service
             with several replicas needs one they all share.  One with a
@@ -248,9 +250,8 @@ class Agent(BaseOpenDataSciAgent):
             :data:`~opendatasci.agents.states.STATE_TYPES`.
         config: LLM provider and model settings.  Defaults to
             :class:`OpenDataSciConfig` with its built-in defaults.
-        tools: Full set of tools available to the agent.  Plan mode and
-            self-review mode use this list minus worker-spawning tools.
-            Override to restrict capabilities or inject custom tools.
+        tools: The agent's tools.  Plan mode and self-review mode use this list
+            minus worker-spawning tools.
         tool_outputs: Where tools leave what the model gets after their step
             (a loaded skill, an image).  Pass the queue the given *tools* were
             made with; when omitted, the agent makes its own, kept in the
@@ -434,12 +435,8 @@ class Agent(BaseOpenDataSciAgent):
 
     @property
     def task_manager(self) -> BaseBackgroundTaskManager:
-        """The task manager tracking this agent's background (``task``, ``run_mode="background"``) work.
-
-        Exposed so a caller driving this agent (the TUI, or a hosted-service
-        equivalent) can watch for background-task completions via
-        :meth:`BaseBackgroundTaskManager.listen_task_updates`.
-        """
+        """The agent's background tasks, e.g. to learn that one finished while the
+        agent was idle, with :meth:`BaseBackgroundTaskManager.listen_task_updates`."""
         return self._background_task_manager
 
     @property
@@ -602,32 +599,30 @@ class Agent(BaseOpenDataSciAgent):
     async def astream(
         self, invocation: Invocation | list[Invocation]
     ) -> AsyncIterator[AgentStreamEvent]:
-        """Stream a response to *invocation*, yielding :class:`AgentStreamEvent` objects.
+        """Run a turn: give the agent *invocation* and stream what it does.
 
-        Starts (or continues) a turn. A list of :class:`Invocation` is **not**
-        several separate requests — it is one request whose items are all folded
-        into a single turn, producing exactly one response.
-
-        Each item's :attr:`~Invocation.origin` decides how it's rendered:
-        :attr:`MessageOrigin.TASK` becomes a :class:`TaskMessage`,
-        :attr:`MessageOrigin.USER` (the default) becomes a :class:`UserMessage`.
-        A caller that already drained its own task manager (e.g. one backed by
-        an external queue/broker) can build ``Invocation``s with
-        ``origin=MessageOrigin.TASK`` itself and pass them in here directly,
-        ahead of any user text — the same channel user input travels through,
-        just tagged differently. This method does not drain :attr:`task_manager`
-        on its own at turn start — a background task's result reaches the
-        model either through a caller-supplied item like this, or through the
-        agent's own mid-turn draining once a tool call returns, never both.
+        The stream ends when the agent has answered, needs the user, or failed.
 
         A turn that was interrupted (its stream cancelled, or the process ended)
-        stays in the conversation: the agent sees what it had done when it gets
-        *invocation*. Call :meth:`rewind_turn` first to drop it instead.
+        stays in the conversation: the agent sees what it had done. Call
+        :meth:`rewind_turn` first to drop it instead.
 
-        Raises :class:`RuntimeError` if the agent is currently paused awaiting a
-        response to an :class:`~opendatasci.streaming.InputRequiredEvent` or
-        :class:`~opendatasci.streaming.ApprovalRequiredEvent` — resume it with
-        :meth:`resume_with_input` or :meth:`resume_with_approval` instead.
+        This doesn't collect the results of background tasks that finished while
+        the agent was idle: pass them as invocations with the origin
+        :attr:`MessageOrigin.TASK`. Those that finish during the turn reach the
+        agent on their own.
+
+        Args:
+            invocation: The message. A list is one turn with a single response,
+                not several requests.
+
+        Yields:
+            The events of the turn, as they happen.
+
+        Raises:
+            RuntimeError: The agent is paused on a question or an approval:
+                answer it with :meth:`resume_with_input` or :meth:`resume_with_approval`.
+            ValueError: An invocation's origin isn't the user, a task or an agent.
         """
         if await self.is_user_input_required():
             raise RuntimeError(
@@ -686,32 +681,45 @@ class Agent(BaseOpenDataSciAgent):
 
     @override
     async def resume_with_input(self, answer: str) -> AsyncIterator[AgentStreamEvent]:
-        """Answer a pending :class:`~opendatasci.streaming.InputRequiredEvent` with *answer*.
+        """Answer the question the agent is paused on, and stream the rest of the turn.
 
-        Raises :class:`RuntimeError` if the agent isn't currently paused on a
-        free-text/choice question.
+        Args:
+            answer: One of the event's ``choices``, or any other text.
+
+        Yields:
+            The events of the turn, as they happen.
+
+        Raises:
+            RuntimeError: The agent isn't paused, or is paused on an approval.
         """
         async for event in self._stream_turn(await self._answer(answer)):
             yield event
 
     @override
     async def resume_with_approval(self, approved: bool) -> AsyncIterator[AgentStreamEvent]:
-        """Answer a pending :class:`~opendatasci.streaming.ApprovalRequiredEvent` with *approved*.
+        """Approve or refuse the action the agent is paused on, and stream the
+        rest of the turn.
 
-        Raises :class:`RuntimeError` if the agent isn't currently paused on a
-        command-approval request.
+        Args:
+            approved: Whether the agent may do it. If not, it is told so and carries on.
+
+        Yields:
+            The events of the turn, as they happen.
+
+        Raises:
+            RuntimeError: The agent isn't paused, or is paused on a question.
         """
         async for event in self._stream_turn(await self._answer(approved)):
             yield event
 
     @override
     async def is_user_input_required(self) -> bool:
-        """True iff the agent is paused awaiting the user's answer to a pending question or approval request."""
+        """Whether the agent is paused on the user: on a question or on an approval."""
         return next_interrupt(await self._graph.aget_state(self._graph_config)) is not None
 
     @override
     async def is_approval_required(self) -> bool:
-        """True iff the pending request is a command approval, answered with :meth:`resume_with_approval`."""
+        """Whether the agent is paused on an approval, answered with :meth:`resume_with_approval`."""
         request = self._pending_request(await self._graph.aget_state(self._graph_config))
         return isinstance(request, ApprovalRequest)
 
@@ -765,7 +773,10 @@ class Agent(BaseOpenDataSciAgent):
 
     @override
     async def rewind_turn(self) -> None:
-        """Remove the last turn from the conversation history."""
+        """Remove the last turn from the conversation, along with the question or
+        approval it may be paused on. Only one turn can be undone, and what it did
+        to files stays.
+        """
         snapshot = await self._graph.aget_state(self._graph_config)
         ongoing_turn_messages = snapshot.values.get("messages", [])
         if not ongoing_turn_messages:
@@ -782,15 +793,11 @@ class Agent(BaseOpenDataSciAgent):
 
     @override
     async def clear_chat_history(self) -> None:
-        """Clear all conversation context.
+        """Forget the whole conversation: its turns, plan and pending question or
+        approval. Files and dataset notes stay.
 
-        Drops the conversation history, turn summaries, compaction, active
-        skills, mode flags, and any pending interrupt by deleting the session's
-        checkpoints (the plan with them), and cancels any in-flight turn
-        summarization. A turn still running for this agent writes nothing back
-        once it notices.
-
-        The *checkpointer* must support ``adelete_thread``.
+        It deletes the session's checkpoints, so the *checkpointer* must support
+        ``adelete_thread``. The stream of a turn still running ends.
         """
         self._chat_history_builder.cancel_pending_tasks()
         self._clears += 1
@@ -834,18 +841,16 @@ class Agent(BaseOpenDataSciAgent):
 
     @override
     async def compact_chat_history(self, instructions: str | None = None) -> str:
-        """Fold the rolling turn summaries into a single compaction summary.
+        """Replace the conversation so far with one summary, to free up context.
 
-        Includes any existing compaction, all turn summaries, and the current
-        completed turn (if any) in the compaction context. Clears turn summaries
-        and replaces any existing compaction with the new one. An ongoing (incomplete)
-        turn is left untouched.
+        A turn that isn't finished is left as it is.
 
         Args:
             instructions: The user's instructions for the compaction, e.g. what to
-                keep ("the AUC of each model"). Added to the compaction prompt.
+                keep ("the AUC of each model").
 
-        Returns the compaction text, or a placeholder when there is nothing to compact.
+        Returns:
+            The summary, or ``"(no conversation to compact)"``.
         """
         snapshot = await self._graph.aget_state(self._graph_config)
         turn_summaries = snapshot.values.get("turn_summaries", [])

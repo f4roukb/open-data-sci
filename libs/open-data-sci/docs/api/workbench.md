@@ -23,7 +23,7 @@ ws = DesktopWorkspace("data/")
 # Both raise FileNotFoundError if the path does not exist
 ```
 
-`create_desktop_agent()` creates one from its `path` argument; when [constructing `Agent` directly](agent.md#lifecycle), pass one as `workspace`.
+`create_desktop_agent()` creates one from its `path` argument; when [constructing `Agent` directly](../guides/create-an-agent.md#choose-every-part-yourself), pass one as `workspace`.
 
 ## What the agent adds to it
 

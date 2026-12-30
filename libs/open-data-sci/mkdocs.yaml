@@ -42,8 +42,11 @@ plugins:
         python:
           paths: [.]
           options:
+            extensions:
+              - dev/docs/sphinx_roles.py
             docstring_style: google
-            show_source: true
+            docstring_section_style: list
+            show_source: false
             show_root_heading: true
             show_root_full_path: false
             show_symbol_type_heading: true
@@ -63,12 +66,15 @@ nav:
       - Quickstart: get-started/quickstart.md
   - Guides:
       - Running the agent:
-          - create_desktop_agent: api/open_data_sci.md
-          - Agent: api/agent.md
-          - Events: api/types.md
+          - Create an agent: guides/create-an-agent.md
+          - Run turns: guides/run-turns.md
+          - Events: guides/events.md
+          - Questions and approvals: guides/questions-and-approvals.md
+          - Saved conversations: guides/saved-conversations.md
       - Configuration:
           - Settings: api/config.md
           - Models and providers: guides/models.md
+          - Built-in tools: guides/tools.md
       - Data and code execution:
           - Workspace: api/workbench.md
           - Sandbox limits: guides/sandbox-limits.md

@@ -5,7 +5,6 @@ These tests look only at what the user gets (events, files) and what the model i
 """
 
 import os
-import re
 import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -222,27 +221,6 @@ async def test_a_trusted_package_is_installed_without_asking(
     assert events[-1] == ResponseEvent(content="Installed.")
     [install] = python_env.installs
     assert "mlflow" in install
-
-
-# ── The quickstart ───────────────────────────────────────────────────────────
-
-
-async def test_the_quickstart_answers_every_pause_of_a_turn(
-    workspace: Path, model: ModelServer, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    page = Path(__file__).parents[2] / "docs" / "get-started" / "quickstart.md"
-    [code] = [
-        c for c in re.findall(r"```python\n(.*?)```", page.read_text(), re.S) if "def ask(" in c
-    ]
-    quickstart: dict[str, Any] = {}
-    exec(code, quickstart)
-    answers = iter(["revenue", "y"])
-    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
-    question = {"question": "Which target?", "choice_a": "a", "choice_b": "b", "choice_c": "c"}
-    model.will_reply(calls(("ask_user_mcq", question)), _INSTALL, "Done.")
-    async with _agent(workspace, model) as agent:
-        assert await quickstart["ask"](agent, "train a model") == "Done."
-    assert next(answers, None) is None
 
 
 # ── MCP servers ──────────────────────────────────────────────────────────────

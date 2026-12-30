@@ -46,27 +46,18 @@ def create_desktop_agent(
             async for event in agent.astream(Invocation.from_text("summarise the data")):
                 ...
 
-    Everything is kept on the desktop: dataset knowledge in the workspace's
-    ``.opendatasci/`` folder, the conversation and its plan in the session's
-    temporary folder, saved when a turn ends or pauses (see
-    :mod:`~opendatasci.agents.desktop_sessions`); an agent given the same
-    *session_id* carries it on. Code
-    runs in the SRT sandbox, in a managed Python environment the agent can
-    install packages into, and agents in the same workspace can message each
-    other. In notebook mode, the agent writes and runs notebooks in the
-    workspace's ``opendatasci/notebooks/`` folder. On macOS and on a Linux
-    desktop, computer-use mode opens the workspace's files in the user's apps
-    and takes screenshots, kept in the session's temporary folder. The agent
-    offers the built-in skills, the workspace's own ``.opendatasci/skills/``
-    and the configured ``skills_directory``, in increasing precedence.
+    Dataset knowledge is kept in the workspace's ``.opendatasci/`` folder, and
+    the conversation in the session's temporary folder. Code runs in a sandbox,
+    in a managed Python environment. Agents in the same workspace can message
+    each other. Skills come from the built-in ones, the workspace's
+    ``.opendatasci/skills/`` and the configured ``skills_directory``: for the same
+    name, the last one wins.
 
     Args:
-        path: Path to the data file or workspace directory to load.
-        session_id: Identifier for this session: the conversation saved under it
-            in this process is carried on.
-            Generated automatically when omitted.
-        config: LLM provider and model settings. Falls back to the library
-            default when omitted.
+        path: The data file, or the directory to work in.
+        session_id: The conversation to carry on, or the ID of a new one
+            (letters, digits, ``_`` and ``-``). A new one when omitted.
+        config: The settings. The defaults and the environment's when omitted.
         pull_user_messages: Gives the messages the user sent while the agent
             works, as for :class:`Agent`.
 

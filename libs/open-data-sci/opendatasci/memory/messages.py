@@ -30,7 +30,17 @@ __all__ = [
 
 
 class MessageOrigin(StrEnum):
-    """The origin of a message"""
+    """Where a message in the conversation came from.
+
+    An :class:`~opendatasci.Invocation` is from the user, a task or an agent.
+
+    Attributes:
+        USER: The user typed it.
+        HARNESS: OpenDataSci wrote it, e.g. a summary of earlier turns.
+        AGENT: Another agent in the workspace sent it.
+        TASK: It is a background task's result.
+        TOOL: A tool left it for the model, e.g. an image.
+    """
 
     USER = auto()
     HARNESS = auto()

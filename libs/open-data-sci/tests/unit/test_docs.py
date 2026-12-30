@@ -1,6 +1,7 @@
 """The docs name every setting and extra there is, and their examples are valid Python."""
 
 import ast
+import importlib.util
 import re
 import textwrap
 import tomllib
@@ -65,3 +66,14 @@ def test_the_python_examples_are_valid(page: str) -> None:
     blocks = re.findall(r"^( *)```python\n(.*?)^\1```", (_ROOT / page).read_text(), re.M | re.S)
     for _, code in blocks:
         compile(textwrap.dedent(code), page, "exec", ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
+
+
+def test_the_docs_site_shows_sphinx_references_as_code() -> None:
+    pytest.importorskip("griffe")
+    path = _ROOT / "dev" / "docs" / "sphinx_roles.py"
+    spec = importlib.util.spec_from_file_location("sphinx_roles", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    docstring = "See :class:`~a.b.Name` and :meth:`run`::\n\n    run()"
+    assert module.to_markdown(docstring) == "See `Name` and `run`:\n\n    run()"

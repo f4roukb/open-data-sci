@@ -93,8 +93,8 @@ config = OpenDataSciConfig.from_yaml("opendatasci_config.yaml")
 | Field | Env var | Default | Description |
 |-------|---------|---------|-------------|
 | `fetch_url_credentials` | `OPENDATASCI_FETCH_URL_CREDENTIALS` | `{}` | Host pattern (as in `desktop.sandbox_allowed_domains`) → `Authorization` header `fetch_url` sends there, e.g. `{"api.github.com": "Bearer <token>"}`. Sent only to matching hosts, dropped on a redirect to another host, never shown to the agent or the sandbox. Prefer `~/.opendatasci/secrets/api.yaml` |
-| `disabled_tools` | `OPENDATASCI_DISABLED_TOOLS` | `[]` | Names of [built-in tools](agent.md#built-in-tools) the agent and its workers are not given; set per tool in the TUI's `/config` > Tools. Disabling `switch_mode` also removes the plan, self-review, notebook and computer-use modes |
-| `enabled_tools` | `OPENDATASCI_ENABLED_TOOLS` | `[]` | Names of [built-in tools](agent.md#built-in-tools) kept on even if a release ships them off; a tool whose requirement is missing (e.g. `query_database` without `desktop.database_connections`) is still left out. A tool in neither list is as shipped |
+| `disabled_tools` | `OPENDATASCI_DISABLED_TOOLS` | `[]` | Names of [built-in tools](../guides/tools.md) the agent and its workers are not given; set per tool in the TUI's `/config` > Tools. Disabling `switch_mode` also removes the plan, self-review, notebook and computer-use modes |
+| `enabled_tools` | `OPENDATASCI_ENABLED_TOOLS` | `[]` | Names of [built-in tools](../guides/tools.md) kept on even if a release ships them off; a tool whose requirement is missing (e.g. `query_database` without `desktop.database_connections`) is still left out. A tool in neither list is as shipped |
 
 ### Desktop
 

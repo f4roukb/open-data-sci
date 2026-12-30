@@ -1,0 +1,189 @@
+"""The code in the guides, run as it is written against a real agent and a scripted model."""
+
+import asyncio
+import json
+import re
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from langgraph.checkpoint.memory import MemorySaver
+
+from opendatasci import Agent, DesktopWorkspace, Invocation, create_desktop_agent
+from opendatasci.agents import agents_factory
+from opendatasci.configs import OpenDataSciMode
+from opendatasci.context.desktop import DesktopContextStore
+from opendatasci.sandbox.desktop import DesktopSandboxFactory
+from opendatasci.skills.desktop import DesktopSkillStore
+from opendatasci.streaming import ApprovalRequiredEvent, InputRequiredEvent, ResponseEvent
+from opendatasci.tasks import BackgroundTaskManager
+from opendatasci.tasks.desktop import DesktopBackgroundTaskDetailsStore
+from tests.component.model_server import ModelServer, calls, tool_results
+from tests.component.test_sandbox_desktop_real import _srt_available
+
+pytestmark = [
+    pytest.mark.skipif(not _srt_available(), reason="needs the real sandbox"),
+    # As in test_sandbox_desktop_real: the sandbox's proxies live on one event loop.
+    pytest.mark.asyncio(loop_scope="module"),
+    pytest.mark.usefixtures("python_env"),
+]
+
+_DOCS = Path(__file__).parents[2] / "docs"
+_QUESTION = calls(
+    ("ask_user_mcq", {"question": "Which?", "choice_a": "a", "choice_b": "b", "choice_c": "c"})
+)
+_INSTALL = calls(("install_from_pypi", {"packages": ["somelib"]}))
+_COMMAND = calls(("execute", {"command": "echo hi"}))
+
+
+def _code(page: str, defines: str) -> dict[str, Any]:
+    """The names defined by the block of *page* that defines *defines*."""
+    blocks = re.findall(r"^```python\n(.*?)^```", (_DOCS / page).read_text(), re.M | re.S)
+    [code] = [block for block in blocks if f"def {defines}(" in block]
+    names: dict[str, Any] = {}
+    exec(code, names)
+    return names
+
+
+async def _all(stream: AsyncIterator[Any]) -> list[Any]:
+    return [event async for event in stream]
+
+
+async def _messages(agent: Agent) -> list[str]:
+    return [turn.user_message for turn in (await agent.get_transcript()).turns]
+
+
+async def test_the_quickstart_answers_every_pause_of_a_turn(
+    workspace: Path, model: ModelServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ask = _code("get-started/quickstart.md", "ask")["ask"]
+    answers = iter(["revenue", "y"])
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+    model.will_reply(_QUESTION, _INSTALL, "Done.")
+    async with create_desktop_agent(workspace, config=model.config()) as agent:
+        assert await ask(agent, "train a model") == "Done."
+    assert next(answers, None) is None
+
+
+async def test_an_unattended_turn_refuses_approvals_and_answers_questions(
+    workspace: Path, model: ModelServer
+) -> None:
+    run = _code("guides/questions-and-approvals.md", "run_unattended")["run_unattended"]
+    model.will_reply(_QUESTION, _INSTALL, "Done.")
+    async with create_desktop_agent(workspace, config=model.config()) as agent:
+        assert await run(agent, "train a model") == "Done."
+    results = tool_results(model.last_request)
+    assert "best judgment" in results[0]
+    assert "The user declined" in results[1]
+
+
+async def test_an_unattended_turn_that_fails_raises(workspace: Path, model: ModelServer) -> None:
+    run = _code("guides/questions-and-approvals.md", "run_unattended")["run_unattended"]
+    model.refuse = lambda _request: (400, "no credit left")
+    async with create_desktop_agent(workspace, config=model.config()) as agent:
+        with pytest.raises(RuntimeError, match="no credit left"):
+            await run(agent, "train a model")
+
+
+async def test_what_a_paused_conversation_waits_for(workspace: Path, model: ModelServer) -> None:
+    waiting_for = _code("guides/questions-and-approvals.md", "waiting_for")["waiting_for"]
+    model.will_reply(_QUESTION, "Done.")
+    async with create_desktop_agent(workspace, config=model.config()) as agent:
+        assert await waiting_for(agent) is None
+        await _all(agent.astream(Invocation.from_text("go")))
+        assert await waiting_for(agent) == "Which?"
+
+
+async def test_a_tool_of_your_own_asks_the_user(
+    workspace: Path, model: ModelServer, tmp_path: Path
+) -> None:
+    tool = _code("guides/questions-and-approvals.md", "publish_report")["publish_report"]
+    call = calls(("publish_report", {}))
+    call["tool_calls"][0]["function"]["arguments"] = json.dumps({"title": "Q3"})
+    model.will_reply(call, "Done.")
+    config = model.config()
+    async with Agent(
+        workspace=DesktopWorkspace(workspace),
+        session_id="s",
+        tenant_id="me",
+        context_store=DesktopContextStore(workspace),
+        skill_store=DesktopSkillStore(mode=OpenDataSciMode.DESKTOP),
+        background_task_manager=BackgroundTaskManager(
+            DesktopBackgroundTaskDetailsStore(output_root=tmp_path)
+        ),
+        sandbox_factory=DesktopSandboxFactory(operating_system=config.operating_system),
+        checkpointer=MemorySaver(),
+        config=config,
+        tools=[tool],
+    ) as agent:
+        events = await _all(agent.astream(Invocation.from_text("publish")))
+        assert events[-1] == InputRequiredEvent(
+            content="Which space?", choices=["Sales", "Finance"]
+        )
+        events = await _all(agent.resume_with_input("Finance"))
+        assert isinstance(events[-1], ApprovalRequiredEvent)
+        assert events[-1].command == "Publish 'Q3' in Finance"
+        events = await _all(agent.resume_with_approval(True))
+        assert events[-1] == ResponseEvent(content="Done.")
+    assert tool_results(model.last_request) == ["Published in Finance."]
+
+
+async def test_a_message_sent_while_the_agent_works_reaches_it(
+    workspace: Path, model: ModelServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    guide = _code("guides/run-turns.md", "pull_user_messages")
+    assert len(guide["outbox"]) == 1  # the example's own message
+    model.will_reply(_COMMAND, "Done.")
+    async with create_desktop_agent(
+        workspace, config=model.config(), pull_user_messages=guide["pull_user_messages"]
+    ) as agent:
+        await _all(agent.astream(Invocation.from_text("summarise")))
+    assert guide["outbox"] == []
+    assert "Use the median, not the mean." in json.dumps(model.last_request["messages"])
+
+
+async def test_a_turn_stopped_stays_and_one_undone_does_not(
+    workspace: Path, model: ModelServer
+) -> None:
+    run_for = _code("guides/run-turns.md", "run_for")["run_for"]
+    model.will_reply(calls(("execute", {"command": "sleep 30"})))
+    async with create_desktop_agent(workspace, config=model.config()) as agent:
+
+        async def turn() -> None:
+            await _all(agent.astream(Invocation.from_text("train")))
+
+        await asyncio.wait_for(run_for(2, turn()), timeout=20)
+        assert await _messages(agent) == ["train"]
+        await agent.rewind_turn()
+        assert await _messages(agent) == []
+
+
+async def test_the_last_conversation_is_found_and_shown_again(
+    workspace: Path,
+    model: ModelServer,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    guide = "guides/saved-conversations.md"
+    open_latest = _code(guide, "open_latest")["open_latest"]
+    show_conversation = _code(guide, "show_conversation")["show_conversation"]
+    model.will_reply("Up 10%.")
+    async with create_desktop_agent(workspace, config=model.config()) as agent:
+        await _all(agent.astream(Invocation.from_text("How are sales?")))
+
+    monkeypatch.setattr(agents_factory, "OpenDataSciConfig", model.config)
+    async with await open_latest(str(workspace / "sales.csv")) as agent:
+        await show_conversation(agent)
+    assert "> How are sales?\nUp 10%." in capsys.readouterr().out
+
+
+def test_tokens_are_counted_once() -> None:
+    from opendatasci.streaming import UsageEvent
+
+    tokens_used = _code("guides/events.md", "tokens_used")["tokens_used"]
+    estimate = UsageEvent(input_tokens=100, output_tokens=5)
+    final = UsageEvent(
+        input_tokens=100, output_tokens=20, cache_read_tokens=0, cache_creation_tokens=0
+    )
+    assert tokens_used([estimate, final, final]) == (200, 40)

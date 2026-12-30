@@ -38,7 +38,7 @@ asyncio.run(main())
 
 - `create_desktop_agent` takes a file or a directory. For a file, the agent works in the directory that holds it.
 - `async with` starts the sandbox, and closes it at the end.
-- `astream` runs one **turn**: it yields [events](../api/types.md) until the agent has answered, or needs you.
+- `astream` runs one **turn**: it yields [events](../guides/events.md) until the agent has answered, or needs you.
 
 ## 3. Answer the agent
 
@@ -73,7 +73,7 @@ async def ask(agent: Agent, text: str) -> str:
 
 Check `is_approval_required()` first: `is_user_input_required()` is true for both kinds of pause.
 
-If nobody is there to answer, refuse approvals with `resume_with_approval(False)` and answer questions with something like "Use your best judgment".
+If nobody is there to answer, see [Run unattended](../guides/questions-and-approvals.md#run-unattended).
 
 ## 4. Follow up
 
@@ -106,7 +106,8 @@ Every setting also has an environment variable: see [Settings](../api/config.md)
 
 ## Next
 
-- [create_desktop_agent](../api/open_data_sci.md): batch jobs, long-lived sessions
-- [Events](../api/types.md): everything the agent streams
+- [Create an agent](../guides/create-an-agent.md): batch jobs, long-lived sessions
+- [Run turns](../guides/run-turns.md): stopping, undoing, sending messages while it works
+- [Events](../guides/events.md): everything the agent streams
 - [Settings](../api/config.md) and [Models and providers](../guides/models.md)
 - [Examples](https://github.com/f4roukb/open-data-sci/tree/main/libs/open-data-sci/examples): scripts, notebooks and a FastAPI service to run
