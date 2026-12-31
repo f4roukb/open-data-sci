@@ -45,7 +45,7 @@ The agent is in one mode at a time, which decides the tools it has. It switches 
 | `plan` | Thinking a complex task through | No workers |
 | `self_review` | Checking its own work | No workers |
 | `notebook` | Working in [notebooks](notebooks.md) | Has the notebook tools. Runs code in cells, not commands, and has no workers |
-| `computer_use` | Working with [apps on your screen](../api/computer_use.md) | Has the computer-use tools |
+| `computer_use` | Working with [apps on your screen](computer-use.md) | Has the computer-use tools |
 
 Desktop agents have the first four, and computer use on macOS, and on Linux with a desktop. An `Agent` you build yourself has notebook and computer-use modes if you give it their managers.
 
@@ -71,7 +71,7 @@ To keep the agent in execution mode, disable `switch_mode`.
 | Tool | What it does | Available |
 |---|---|---|
 | `profile_dataset` | Computes a dataset's shape, types, missing values and distributions | Desktop |
-| `read_dataset_info`, `update_dataset_info` | Keep notes on a dataset [from one conversation to the next](../api/memory.md) | Always |
+| `read_dataset_info`, `update_dataset_info` | Keep notes on a dataset [from one conversation to the next](memory.md) | Always |
 | `query_database` | Runs a reading query on one of your [databases](databases.md) | Desktop, with `database_connections` |
 
 ### Web
@@ -86,7 +86,7 @@ To keep the agent in execution mode, disable `switch_mode`.
 | Tool | What it does | Available |
 |---|---|---|
 | `ask_user_mcq` | [Asks you a question](questions-and-approvals.md), with choices | Always |
-| `list_skills`, `load_skill` | Find and load [skills](../api/skills.md) | Always |
+| `list_skills`, `load_skill` | Find and load [skills](skills.md) | Always |
 | `switch_mode` | Enters another [mode](#modes) | Always |
 | `exit_plan_mode`, `exit_self_review_mode`, `exit_notebook_mode`, `exit_computer_use_mode` | Leave it. They go with `switch_mode` | In their mode |
 

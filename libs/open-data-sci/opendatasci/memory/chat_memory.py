@@ -71,7 +71,15 @@ class TurnStepBatchSummary(FrozenStrictBaseModel):
 
 
 class ChatTurnSummary(MutableStrictBaseModel, LLMDigestibleMixin):
-    """Summary of a single completed conversation turn."""
+    """The summary of a turn that has ended.
+
+    Attributes:
+        turn_start_timestamp: When it started.
+        turn_end_timestamp: When it ended.
+        user_message: What the user wrote, word for word.
+        step_batches: The work done, in short: a goal, and what came of it, each.
+        agent_response: The agent's answer, word for word.
+    """
 
     # Metadata
     turn_start_timestamp: datetime
@@ -82,6 +90,7 @@ class ChatTurnSummary(MutableStrictBaseModel, LLMDigestibleMixin):
     agent_response: str
 
     def to_content(self) -> str:
+        """The summary as the model reads it."""
         batches = (
             "\n".join(batch.render(i) for i, batch in enumerate(self.step_batches, start=1))
             if self.step_batches
@@ -99,12 +108,13 @@ class ChatTurnSummary(MutableStrictBaseModel, LLMDigestibleMixin):
 
 
 class ChatHistoryCompaction(MutableStrictBaseModel, LLMDigestibleMixin):
-    """A folded compaction of multiple :class:`ChatTurnSummary` records.
+    """The summary of a conversation, made by :meth:`Agent.compact_chat_history`.
 
-    Produced by :class:`ChatHistoryCompactor` when the user explicitly requests
-    history compaction. Unlike a per-turn summary this record has no structured
-    fields — only a free-form LLM-generated narrative, the time range it covers,
-    and what the conversation started with, by which the user recognizes it.
+    Attributes:
+        compacted_at: When it was made.
+        timespan: When the first turn it covers started, and the last ended.
+        content: The summary.
+        first_user_message: What the conversation started with.
     """
 
     compacted_at: datetime
@@ -113,6 +123,7 @@ class ChatHistoryCompaction(MutableStrictBaseModel, LLMDigestibleMixin):
     first_user_message: str = ""
 
     def to_content(self) -> str:
+        """The summary as the model reads it."""
         span_from = self.timespan[0] if self.timespan else None
         span_to = self.timespan[1] if self.timespan else None
         return (

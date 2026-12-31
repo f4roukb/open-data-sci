@@ -13,6 +13,7 @@ from langgraph.checkpoint.memory import MemorySaver
 
 from opendatasci import Agent, DesktopWorkspace, Invocation, create_desktop_agent
 from opendatasci.agents import agents_factory
+from opendatasci.computer_use import App
 from opendatasci.configs import OpenDataSciMode
 from opendatasci.context.desktop import DesktopContextStore
 from opendatasci.sandbox.desktop import DesktopSandboxFactory
@@ -20,6 +21,7 @@ from opendatasci.skills.desktop import DesktopSkillStore
 from opendatasci.streaming import ApprovalRequiredEvent, InputRequiredEvent, ResponseEvent
 from opendatasci.tasks import BackgroundTaskManager
 from opendatasci.tasks.desktop import DesktopBackgroundTaskDetailsStore
+from opendatasci.tools import ToolOutputQueue
 from tests.component.model_server import ModelServer, calls, tool_results
 from tests.component.test_sandbox_desktop_real import _srt_available
 
@@ -96,15 +98,15 @@ async def test_what_a_paused_conversation_waits_for(workspace: Path, model: Mode
         assert await waiting_for(agent) == "Which?"
 
 
-async def test_a_tool_of_your_own_asks_the_user(
-    workspace: Path, model: ModelServer, tmp_path: Path
-) -> None:
-    tool = _code("guides/questions-and-approvals.md", "publish_report")["publish_report"]
-    call = calls(("publish_report", {}))
-    call["tool_calls"][0]["function"]["arguments"] = json.dumps({"title": "Q3"})
-    model.will_reply(call, "Done.")
+def _agent_with(
+    model: ModelServer,
+    workspace: Path,
+    tmp_path: Path,
+    tools: list[Any],
+    outputs: ToolOutputQueue | None = None,
+) -> Agent:
     config = model.config()
-    async with Agent(
+    return Agent(
         workspace=DesktopWorkspace(workspace),
         session_id="s",
         tenant_id="me",
@@ -116,8 +118,19 @@ async def test_a_tool_of_your_own_asks_the_user(
         sandbox_factory=DesktopSandboxFactory(operating_system=config.operating_system),
         checkpointer=MemorySaver(),
         config=config,
-        tools=[tool],
-    ) as agent:
+        tools=tools,
+        tool_outputs=outputs,
+    )
+
+
+async def test_a_tool_of_your_own_asks_the_user(
+    workspace: Path, model: ModelServer, tmp_path: Path
+) -> None:
+    tool = _code("guides/questions-and-approvals.md", "publish_report")["publish_report"]
+    call = calls(("publish_report", {}))
+    call["tool_calls"][0]["function"]["arguments"] = json.dumps({"title": "Q3"})
+    model.will_reply(call, "Done.")
+    async with _agent_with(model, workspace, tmp_path, [tool]) as agent:
         events = await _all(agent.astream(Invocation.from_text("publish")))
         assert events[-1] == InputRequiredEvent(
             content="Which space?", choices=["Sales", "Finance"]
@@ -250,6 +263,66 @@ async def test_an_implementation_of_your_own_has_every_method(
             if each != "__init__":
                 expected = inspect.signature(getattr(base, each)).parameters
                 assert list(inspect.signature(vars(implementation)[each]).parameters) == [*expected]
+
+
+async def test_skills_of_your_own_store_are_offered() -> None:
+    store = _code("guides/skills.md", "_list_skills")["MemorySkillStore"]
+    text = "---\nname: churn\ndescription: How we measure churn.\n---\nAfter 90 days."
+    skills = store({"churn": text})
+    assert (await skills.list_skills())["churn"].description == "How we measure churn."
+    assert (await skills.load("churn")).content.strip() == "After 90 days."
+    assert await skills.load("other") is None
+
+
+async def test_a_note_on_a_dataset_is_remembered_when_it_is_renamed(workspace: Path) -> None:
+    add_note = _code("guides/memory.md", "add_note")["add_note"]
+    assert "In thousands." in await add_note(workspace, "sales.csv", "In thousands.")
+    (workspace / "sales.csv").rename(workspace / "revenue.csv")
+    known = await add_note(workspace, "revenue.csv", "Checked.")
+    assert "In thousands." in known and "Checked." in known
+
+
+async def test_the_summaries_of_the_last_turns_are_readable(
+    workspace: Path, model: ModelServer
+) -> None:
+    summaries = _code("guides/messages.md", "summaries")["summaries"]
+    model.will_reply("Up 10%.", "Down.")
+    async with create_desktop_agent(workspace, session_id="s", config=model.config()) as agent:
+        await _all(agent.astream(Invocation.from_text("How are sales?")))
+        await _all(agent.astream(Invocation.from_text("And costs?")))
+        [summary] = await summaries(agent, "s")
+    assert "How are sales?" in summary and "Up 10%." in summary
+
+
+async def test_the_model_sees_an_image_of_your_tool(
+    workspace: Path, model: ModelServer, tmp_path: Path
+) -> None:
+    create_show_logo = _code("guides/tool-outputs.md", "create_show_logo")["create_show_logo"]
+    create_queue = _code("guides/tool-outputs.md", "create_queue")["create_queue"]
+    outputs = create_queue(tmp_path, "a1")
+    model.will_reply(calls(("show_logo", {})), "Blue.")
+    async with _agent_with(
+        model, workspace, tmp_path, [create_show_logo(outputs, workspace / "chart.png")], outputs
+    ) as agent:
+        events = await _all(agent.astream(Invocation.from_text("What colour is it?")))
+    assert events[-1] == ResponseEvent(content="Blue.")
+    assert "image/png;base64," in json.dumps(model.last_request["messages"][-1])
+
+
+async def test_a_file_opens_in_its_default_app(tmp_path: Path) -> None:
+    guide = _code("guides/computer-use.md", "open_in_default_app")
+    app = App(id="editor", name="Editor", is_default=True)
+
+    class Computer:
+        async def list_apps(self, path: Path) -> list[App]:
+            return [app]
+
+        async def open_file(self, path: Path, app_id: str) -> App:
+            assert app_id == "editor"
+            return app
+
+    guide["create_computer_use_manager"] = lambda *_: Computer()
+    assert await guide["open_in_default_app"](tmp_path, tmp_path) == "Editor"
 
 
 async def test_tokens_are_counted_once() -> None:

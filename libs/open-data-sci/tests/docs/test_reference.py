@@ -87,10 +87,8 @@ def _objects_in_the_reference() -> list[object]:
 # Public names the reference doesn't describe yet. Only ever remove from it.
 NOT_YET_IN_THE_REFERENCE = {
     "opendatasci.aws_credentials.assume_role_session",
-    "opendatasci.context.BaseContextStore",
     "opendatasci.context.aws.DynamoDBContextStore",
     "opendatasci.context.aws.create_table",
-    "opendatasci.context.desktop.DesktopContextStore",
     "opendatasci.human_inputs.BaseHumanApprovalManager",
     "opendatasci.human_inputs.CommandImpactAssessment",
     "opendatasci.human_inputs.HumanApprovalManager",
@@ -105,8 +103,6 @@ NOT_YET_IN_THE_REFERENCE = {
     "opendatasci.tasks.aws.DynamoDBBackgroundTaskDetailsStore",
     "opendatasci.tasks.aws.create_table",
     "opendatasci.tasks.desktop.worker_outputs_dir",
-    "opendatasci.tools.ToolOutput",
-    "opendatasci.tools.desktop_tool_outputs_inbox",
     "opendatasci.workspace.aws.S3Workspace",
 }
 

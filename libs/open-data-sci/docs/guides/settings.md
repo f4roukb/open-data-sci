@@ -143,7 +143,7 @@ Set those of the providers you use.
 | `disabled_tools` | `OPENDATASCI_DISABLED_TOOLS` | `[]` | [Built-in tools](tools.md#turn-tools-off) to take away |
 | `enabled_tools` | `OPENDATASCI_ENABLED_TOOLS` | `[]` | [Built-in tools](tools.md#turn-tools-off) to keep if a later version turns them off by default |
 | `fetch_url_credentials` | `OPENDATASCI_FETCH_URL_CREDENTIALS` | `{}` | Credentials for [private web APIs](tools.md#give-access-to-a-private-api), by host |
-| `skills_directory` | `OPENDATASCI_SKILLS_DIRECTORY` | none | A folder of your own [skills](../api/skills.md), added to the built-in ones |
+| `skills_directory` | `OPENDATASCI_SKILLS_DIRECTORY` | none | A folder of your own [skills](skills.md), added to the built-in ones |
 | `builtin_skills_directory` | `OPENDATASCI_BUILTIN_SKILLS_DIRECTORY` | the package's | A folder that replaces the built-in skills |
 
 ### Desktop

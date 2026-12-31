@@ -21,14 +21,9 @@ _DATASETS_DIR = "datasets"
 
 
 class DesktopContextStore(BaseContextStore):
-    """File-based context store for a single desktop workspace.
+    """What agents know about the datasets of a workspace on this machine, kept in it.
 
-    Persists dataset notes and profile cards (keyed by the dataset's content
-    hash).  All data lives
-    under the workspace's ``.opendatasci`` directory.
-
-    Notes and profile cards form an Open Knowledge Format bundle in
-    ``.opendatasci/knowledge/`` (see :mod:`opendatasci.context.okf`)::
+    It is an Open Knowledge Format bundle in ``.opendatasci/knowledge/``::
 
         knowledge/
         ├── index.md                       # lists every concept below

@@ -26,7 +26,7 @@ Prefer to chat with it? The package also has a terminal app: run `opendatasci sa
 | Show the agent's work in your own app | [Events](guides/events.md) |
 | Choose a model or provider | [Models and providers](guides/models.md) |
 | Know what the agent's code can reach | [Sandbox limits](guides/sandbox-limits.md) |
-| Teach it your team's methods | [Skills](api/skills.md) |
+| Teach it your team's methods | [Skills](guides/skills.md) |
 | Serve it to other agents or users | [Serving over A2A](api/a2a.md), [Deploying on AWS](api/cloud.md) |
 
 ## What you get

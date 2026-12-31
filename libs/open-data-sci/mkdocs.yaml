@@ -84,9 +84,11 @@ nav:
           - Databases: guides/databases.md
           - Run code in a sandbox: guides/sandbox.md
       - Knowledge and tools:
-          - Skills: api/skills.md
-          - Memory: api/memory.md
-          - Computer use: api/computer_use.md
+          - Skills: guides/skills.md
+          - Memory: guides/memory.md
+          - Computer use: guides/computer-use.md
+          - Show the model an image: guides/tool-outputs.md
+          - What the model is sent: guides/messages.md
       - Workers and coordination:
           - Background tasks: api/tasks.md
           - Agent messaging: api/communication.md

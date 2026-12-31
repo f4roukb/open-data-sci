@@ -23,7 +23,7 @@ my-project/
     └── skills/               # this workspace's own skills
 ```
 
-`opendatasci/` is for you to browse. `.opendatasci/` is the agent's: its [memory](../api/memory.md) and your [skills](../api/skills.md).
+`opendatasci/` is for you to browse. `.opendatasci/` is the agent's: its [memory](memory.md) and your [skills](skills.md).
 
 ## Files changed by someone else
 

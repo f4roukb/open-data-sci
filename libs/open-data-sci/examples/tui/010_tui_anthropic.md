@@ -175,4 +175,4 @@ automatically. You'll see their output stream in as each one finishes.
 in your project directory (`.opendatasci/skills/<skill-name>/SKILL.md`) to give
 OpenDataSci domain-specific methodology for that project only (e.g. your company's KPI
 definitions or preferred modelling approach). You can also ask the agent to write one.
-See [Skills](../../docs/api/skills.md) for the format.
+See [Skills](../../docs/guides/skills.md) for the format.
