@@ -4,10 +4,13 @@
 into an app you own. This example adds:
 
 * one workspace directory per tenant under ./workspaces/,
+* the Python environment the agents' code runs in, built the first time the app
+  starts, which downloads the data science libraries,
 * a /healthz route next to the A2A routes.
 
 Prerequisites:
     pip install "open-data-sci[a2a,anthropic]" fastapi uvicorn
+    # and the sandbox's system packages: see docs/get-started/installation.md
     export ANTHROPIC_API_KEY=sk-ant-...
 
 Run:
@@ -20,6 +23,8 @@ For an AWS deployment with no local state, see 041_fastapi_a2a_aws.py.
 """
 
 import re
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -29,6 +34,7 @@ from opendatasci import Agent, OpenDataSciConfig
 from opendatasci.api.a2a import agent_card, create_a2a_routes
 from opendatasci.configs import OpenDataSciMode
 from opendatasci.context.desktop import DesktopContextStore
+from opendatasci.python_env.desktop import create_desktop_python_env
 from opendatasci.sandbox.desktop import DesktopSandboxFactory
 from opendatasci.skills.desktop import DesktopSkillStore
 from opendatasci.tasks import BackgroundTaskManager
@@ -46,9 +52,11 @@ config = OpenDataSciConfig(mode=OpenDataSciMode.CLOUD, provider="anthropic")
 # replicas use a shared one (see 041_fastapi_a2a_aws.py).
 checkpointer = MemorySaver()
 # operating_system is None in cloud mode, and this sandbox needs the server's: ask in desktop mode.
-sandbox_factory = DesktopSandboxFactory(
-    operating_system=OpenDataSciConfig(mode=OpenDataSciMode.DESKTOP).operating_system
-)
+operating_system = OpenDataSciConfig(mode=OpenDataSciMode.DESKTOP).operating_system
+# Only the sandbox gets the environment, not the agent, which could otherwise
+# install packages that the other tenants' code would run.
+python_env = create_desktop_python_env(deep_learning=False, operating_system=operating_system)
+sandbox_factory = DesktopSandboxFactory(python_env=python_env, operating_system=operating_system)
 # Served to others: no desktop-only skills.
 skill_store = DesktopSkillStore(mode=OpenDataSciMode.CLOUD)
 
@@ -73,7 +81,13 @@ def build_agent(tenant: str, context_id: str) -> Agent:
     )
 
 
-app = FastAPI(title="OpenDataSci A2A")
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    await python_env.ensure(on_output=print)
+    yield
+
+
+app = FastAPI(title="OpenDataSci A2A", lifespan=lifespan)
 
 
 @app.get("/healthz")

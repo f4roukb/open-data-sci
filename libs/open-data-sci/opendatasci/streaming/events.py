@@ -8,33 +8,46 @@ from opendatasci._utils.pydantic_utils import MutableStrictBaseModel
 class BaseAgentStreamEvent(MutableStrictBaseModel):
     """Base class for all streaming agent events.
 
-    ``type`` names the event, in the object and in its serialised form.
+    Attributes:
+        type: The event's name, in the object and in its serialised form.
     """
 
     type: str
 
 
 class ReasoningEvent(BaseAgentStreamEvent):
-    """Extended-thinking / reasoning token(s)."""
+    """A piece of the model's reasoning, from providers that return it (Claude
+    models don't).
+
+    Attributes:
+        content: The text.
+    """
 
     type: Literal["reasoning"] = "reasoning"
     content: str = ""
 
 
 class TokenEvent(BaseAgentStreamEvent):
-    """Regular response text token."""
+    """A piece of the agent's text: its final answer, or what it says between tools.
+
+    Attributes:
+        content: The text.
+    """
 
     type: Literal["token"] = "token"
     content: str = ""
 
 
 class ToolCallEvent(BaseAgentStreamEvent):
-    """The agent is invoking a tool.
+    """The agent calls a tool.
 
-    ``task_summaries`` is populated only for ``task`` tool calls;
-    ``summary`` carries the agent-provided summary argument for all other calls.
-    ``args`` is everything the tool was called with, which may be long or
-    private (file contents, code): pick what to show.
+    Attributes:
+        args: Everything the tool is called with, which may be long or private
+            (file contents, code): pick what to show.
+        tool: The tool's name.
+        tool_call_id: Matches the call with its :class:`ToolResultEvent`.
+        summary: What the call is for, in the agent's words. Empty for ``task``.
+        task_summaries: For the ``task`` tool, what each worker is to do.
     """
 
     type: Literal["tool_call"] = "tool_call"
@@ -46,7 +59,14 @@ class ToolCallEvent(BaseAgentStreamEvent):
 
 
 class ToolCommunicationEvent(BaseAgentStreamEvent):
-    """A progress message emitted by a tool before it returns."""
+    """What the agent tells the user about the tool it is about to use. Comes
+    before that tool's :class:`ToolCallEvent`.
+
+    Attributes:
+        content: The message.
+        tool_call_id: The call it is about.
+        tool_name: The tool's name.
+    """
 
     type: Literal["tool_communication"] = "tool_communication"
     content: str = ""
@@ -55,7 +75,13 @@ class ToolCommunicationEvent(BaseAgentStreamEvent):
 
 
 class ToolResultEvent(BaseAgentStreamEvent):
-    """A tool returned a result."""
+    """A tool has finished.
+
+    Attributes:
+        content: What it returned to the model.
+        tool_call_id: The call it answers.
+        is_error: Whether its work failed, e.g. a command that exits with an error.
+    """
 
     type: Literal["tool_result"] = "tool_result"
     content: str = ""
@@ -64,7 +90,12 @@ class ToolResultEvent(BaseAgentStreamEvent):
 
 
 class TaskDoneEvent(BaseAgentStreamEvent):
-    """A single concurrent worker finished."""
+    """A worker has finished.
+
+    Attributes:
+        task_idx: Which worker, among those of its ``task`` call.
+        success: Whether it completed its subtask.
+    """
 
     type: Literal["task_done"] = "task_done"
     task_idx: int | None = None
@@ -74,8 +105,12 @@ class TaskDoneEvent(BaseAgentStreamEvent):
 class SubagentEvent(BaseAgentStreamEvent):
     """A worker started, or used a tool. :class:`TaskDoneEvent` tells when it ends.
 
-    ``content`` is the worker's summary of its subtask for ``"task_started"``,
-    and the tool's name for ``"task_tool_call"`` and ``"task_tool_result"``.
+    Attributes:
+        content: The worker's subtask when it starts, otherwise the tool's name.
+        task_idx: Which worker, among those of its ``task`` call.
+        event_type: What it did.
+        success: Whether the tool worked, for ``"task_tool_result"``.
+        summary: What the tool call is for, when the worker says so.
     """
 
     type: Literal["subagent_event"] = "subagent_event"
@@ -87,9 +122,12 @@ class SubagentEvent(BaseAgentStreamEvent):
 
 
 class InputRequiredEvent(BaseAgentStreamEvent):
-    """The agent is paused at an interrupt and needs input from the user.
+    """The agent asks the user a question, and waits. Always the last event of its
+    stream. Answer with :meth:`Agent.resume_with_input`.
 
-    ``content`` is the question.  Resume with ``resume_with_input(answer)``.
+    Attributes:
+        content: The question.
+        choices: Suggested answers. Any other text is accepted too.
     """
 
     type: Literal["input_required"] = "input_required"
@@ -98,13 +136,15 @@ class InputRequiredEvent(BaseAgentStreamEvent):
 
 
 class ApprovalRequiredEvent(BaseAgentStreamEvent):
-    """The agent is paused waiting for the user to approve an action: a
-    command, a notebook cell to run, a cell to delete.
+    """The agent asks the user to approve an action (a command or a notebook cell
+    to run, a package to install, ...), and waits. Always the last event of its
+    stream. Answer with :meth:`Agent.resume_with_approval`.
 
-    ``command`` is the action, ``description`` a plain-language summary of
-    what it does (LLM-generated for commands; may hold Markdown links), and ``heads_up`` warns about
-    potential negative impact, empty when none was identified.  Resume with
-    ``resume_with_approval(approved)``.
+    Attributes:
+        command: The action itself, e.g. the command.
+        description: What it does, in plain language. May hold Markdown links. A
+            model writes it for commands, so show ``command`` too.
+        heads_up: What could go wrong, or empty.
     """
 
     type: Literal["approval_required"] = "approval_required"
@@ -114,10 +154,17 @@ class ApprovalRequiredEvent(BaseAgentStreamEvent):
 
 
 class UsageEvent(BaseAgentStreamEvent):
-    """Per-call token usage.
+    """The tokens a call to the primary model used.
 
-    All fields are ``None`` when not reported by the underlying provider for
-    this event (e.g. incremental estimates omit cache fields).
+    While the model writes, estimates may come first, without the cache fields.
+    The call's last event has the final numbers. A field the provider didn't
+    report is ``None``.
+
+    Attributes:
+        input_tokens: Tokens sent, cached ones included.
+        output_tokens: Tokens written.
+        cache_read_tokens: Of the input, those read from the provider's cache.
+        cache_creation_tokens: Of the input, those written to it.
     """
 
     type: Literal["usage"] = "usage"
@@ -128,14 +175,23 @@ class UsageEvent(BaseAgentStreamEvent):
 
 
 class ResponseEvent(BaseAgentStreamEvent):
-    """Final assembled response for this turn (end-of-turn marker)."""
+    """The agent's final answer. The last event of a finished turn.
+
+    Attributes:
+        content: The whole answer, which was also streamed as :class:`TokenEvent`.
+    """
 
     type: Literal["response"] = "response"
     content: str = ""
 
 
 class ErrorEvent(BaseAgentStreamEvent):
-    """An unrecoverable error occurred."""
+    """The turn failed, e.g. the provider refused the request. Always the last
+    event of its stream.
+
+    Attributes:
+        content: What went wrong.
+    """
 
     type: Literal["error"] = "error"
     content: str = ""
@@ -155,3 +211,4 @@ AgentStreamEvent = (
     | ResponseEvent
     | ErrorEvent
 )
+"""Any event of a turn, for annotations and for reading serialised events back."""

@@ -16,21 +16,30 @@ from opendatasci._utils.pydantic_utils import FrozenStrictBaseModel
 
 
 class App(FrozenStrictBaseModel):
-    """An app on the computer that can open a file."""
+    """An app on the computer that can open a file.
 
-    # Stable across runs: a desktop entry ID on Linux (``code.desktop``), a
-    # bundle ID on macOS (``com.microsoft.VSCode``).
+    Attributes:
+        id: Its desktop entry on Linux (``code.desktop``), its bundle ID on macOS
+            (``com.microsoft.VSCode``).
+        name: Its name, for the user.
+        is_default: Whether it is the default app for the file.
+    """
+
     id: str
     name: str
-    # Whether the user made it the file type's default app.
     is_default: bool = False
 
 
 class Window(FrozenStrictBaseModel):
-    """A window on the screen."""
+    """A window on the screen.
+
+    Attributes:
+        id: What :meth:`BaseComputerUseManager.take_screenshot` takes.
+        app: The name of the app it belongs to.
+        title: Its title.
+    """
 
     id: str
-    # The name of the app it belongs to.
     app: str
     title: str
 
@@ -50,6 +59,10 @@ class AppNotFoundError(ComputerUseError):
 
 def choose_app(apps: list[App], app_id: str) -> App:
     """The app of *apps* with ID *app_id*.
+
+    Args:
+        apps: The apps that can open the file.
+        app_id: The one to pick.
 
     Raises:
         AppNotFoundError: If there is no such app.
@@ -78,11 +91,18 @@ class BaseComputerUseManager(ABC):
     @abstractmethod
     async def list_apps(self, path: Path) -> list[App]:
         """The apps that can open the file or folder *path*, best first, its
-        default app (if it has one) flagged."""
+        default app (if it has one) flagged.
+
+        Args:
+            path: The file or folder.
+        """
 
     async def open_file(self, path: Path, app_id: str) -> App:
-        """Open the file or folder *path* in the app *app_id* (one of
-        :meth:`list_apps`); return the app.
+        """Open a file or folder in an app, and return the app.
+
+        Args:
+            path: The file or folder.
+            app_id: The ID of one of its :meth:`list_apps`.
 
         Raises:
             FileNotFoundError: If *path* doesn't exist.
@@ -110,8 +130,11 @@ class BaseComputerUseManager(ABC):
         """
 
     async def take_screenshot(self, window_id: str | None = None) -> Path:
-        """Capture the screen, or the window *window_id* (one of
-        :meth:`list_windows`), as a new PNG file in the screenshots folder.
+        """Capture the screen as a new PNG file in the screenshots folder, and
+        return its path.
+
+        Args:
+            window_id: Capture only this window, one of :meth:`list_windows`.
 
         Raises:
             ComputerUseError: If there is no such window, or the capture fails.

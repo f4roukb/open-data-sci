@@ -41,8 +41,8 @@ class BasePythonEnv(ABC):
     async def ensure(self, on_output: Callable[[str], None] | None = None) -> None:
         """Create the environment and its base packages if it doesn't exist yet.
 
-        *on_output* receives each line the installer prints, so a long first-time
-        setup can show progress.
+        Args:
+            on_output: Called with each line the installer prints, to show progress.
 
         Raises:
             PythonEnvSetupError: The setup failed.
@@ -57,6 +57,9 @@ class BasePythonEnv(ABC):
         """Those of *requirements* the user must approve before :meth:`install`
         accepts them; the others are for trusted packages.
 
+        Args:
+            requirements: E.g. ``["xgboost", "somelib>=2"]``.
+
         Raises:
             UntrustedRequirementError: One can't be installed, approved or not.
         """
@@ -66,16 +69,23 @@ class BasePythonEnv(ABC):
         """The packages :meth:`install` would add or change for *requirements*,
         dependencies included: canonical name to exact version. Installs nothing.
 
+        Args:
+            requirements: As for :meth:`install`.
+
         Raises:
             PythonEnvSetupError: The environment is not set up, or no versions fit.
         """
 
     @abstractmethod
     async def install(self, requirements: Sequence[str], *, approved: Collection[str] = ()) -> str:
-        """Install *requirements* and return the installer's output.
+        """Install packages. Never builds the environment itself.
 
-        Each is for a trusted package, or among those the user *approved*. Never
-        builds the environment itself.
+        Args:
+            requirements: Each is for a trusted package, or approved.
+            approved: Those of *requirements* the user approved.
+
+        Returns:
+            The installer's output.
 
         Raises:
             UntrustedRequirementError: A requirement is neither.

@@ -149,11 +149,22 @@ def _parse_s3_uri(uri: str) -> tuple[str, str]:
 
 
 class AgentCoreSandbox(BaseStatelessSandbox):
-    """Sandbox running code in one AgentCore Code Interpreter session.
+    """A sandbox in one session of an AgentCore Code Interpreter.
 
-    Call :meth:`start` before use and :meth:`close` after (or acquire it via
-    :class:`AgentCoreSandboxFactory`). See the module docstring for workspace
-    sync semantics, IAM requirements and limitations.
+    :class:`AgentCoreSandboxFactory` makes one and starts it. To use it on its own, call
+    :meth:`start` first and :meth:`close` when done.
+
+    Args:
+        region_name: The interpreter's region. The default one when omitted.
+        code_interpreter_identifier: The interpreter's ID. To copy a workspace, it must
+            be a custom one that reaches S3.
+        session_timeout_seconds: How long a session may last. AWS's default when omitted.
+        client: A boto3 ``bedrock-agentcore`` client. One with the default credentials
+            when omitted.
+        workspace_uri: The workspace to copy, as ``s3://<bucket>/<prefix>/``.
+        session: The tenant's boto3 session, e.g. from
+            :func:`~opendatasci.aws_credentials.assume_role_session`: the code has its
+            permissions. When omitted, it has those of the interpreter's own role.
     """
 
     def __init__(
@@ -346,25 +357,21 @@ class AgentCoreSandbox(BaseStatelessSandbox):
 
 
 class AgentCoreSandboxFactory(BaseStatelessSandboxFactory):
-    """Factory yielding :class:`AgentCoreSandbox` instances, one session each.
+    """Makes sandboxes in an AgentCore Code Interpreter, one session each.
 
-    Usage::
+    It works with a workspace in S3. Make one factory per tenant.
 
-        factory = AgentCoreSandboxFactory(
-            region_name="us-east-1",
-            code_interpreter_identifier="my-custom-interpreter-id",
-            session=assume_role_session(tenant_role_arn, tenant_id),
-        )
-        async with factory.create(workspace="s3://bucket/tenant/workspace/") as sandbox:
-            result = await sandbox.execute_python(code)
-        # session stopped here
-
-    Arguments are forwarded to :class:`AgentCoreSandbox`; ``session`` is the
-    tenant's boto3 session, so build one factory per tenant (it holds no
-    connection, only these settings). See the module docstring for the
-    permissions this needs. The workspace is given per :meth:`create` call: an
-    ``s3://`` URI (``S3Workspace.get_reference()``) is synced into the session;
-    a local path is refused, as the session cannot see the local filesystem.
+    Args:
+        region_name: The interpreter's region. The default one when omitted.
+        code_interpreter_identifier: The interpreter's ID. To copy a workspace, it must
+            be a custom one that reaches S3.
+        session_timeout_seconds: How long a session may last. AWS's default when omitted.
+        client: A boto3 ``bedrock-agentcore`` client. One with the default credentials
+            when omitted.
+        session: The tenant's boto3 session, e.g. from
+            :func:`~opendatasci.aws_credentials.assume_role_session`: the code has its
+            permissions. When omitted, it has those of the interpreter's own role, which
+            every tenant then shares.
     """
 
     def __init__(

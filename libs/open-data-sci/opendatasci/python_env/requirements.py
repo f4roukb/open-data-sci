@@ -116,8 +116,14 @@ _WITH_DEEP_LEARNING_ONLY = DEEP_LEARNING_PACKAGES | _names(
 
 
 def trusted_packages(*, deep_learning: bool) -> frozenset[str]:
-    """Names the agent may install without asking the user; deep-learning ones only
-    when *deep_learning*."""
+    """The packages the agent may install without asking the user.
+
+    Args:
+        deep_learning: Whether to include the deep-learning ones.
+
+    Returns:
+        Their names, in canonical form (``scikit-learn``).
+    """
     if deep_learning:
         return TRUSTED_PACKAGES
     return TRUSTED_PACKAGES - _WITH_DEEP_LEARNING_ONLY
@@ -132,6 +138,10 @@ def untrusted_requirements(
 ) -> list[str]:
     """Those of *requirements* for a package that isn't *trusted*: installing one
     needs the user's approval.
+
+    Args:
+        requirements: E.g. ``["xgboost", "somelib>=2"]``.
+        trusted: The packages that need none, e.g. from :func:`trusted_packages`.
 
     Raises:
         UntrustedRequirementError: One can't be installed even with it. It isn't a

@@ -17,14 +17,19 @@ from opendatasci.memory.messages import AgentToAgentMessage
 
 
 class AgentType(StrEnum):
-    """Whether an agent is a session's main agent or a worker one started."""
+    """What an agent is.
+
+    Attributes:
+        AGENT: The agent of a conversation.
+        WORKER: A worker started by one.
+    """
 
     AGENT = auto()
     WORKER = auto()
 
 
 def new_agent_id() -> str:
-    """Return a new agent ID: 8 hex characters, short enough for a model to copy reliably."""
+    """A new agent ID: 8 characters, short enough for a model to copy."""
     return uuid.uuid4().hex[:8]
 
 
@@ -65,57 +70,66 @@ class InterAgentMessage(FrozenStrictBaseModel):
 class BaseCrossSessionCommunicationManager(ABC):
     """Lets agents in the same workspace find and message each other.
 
-    You create one for a workspace and pass it to an agent; the agent binds it
-    to its own ID with :meth:`for_agent`. A bound manager is used as an async
-    context manager: the agent is listed to others, and can receive messages,
-    from :meth:`start` until :meth:`stop`.
+    Create one for a workspace and give it to an agent, which takes it under its
+    own ID with :meth:`for_agent`. The agent is listed to the others, and can
+    receive messages, from :meth:`start` until :meth:`stop`; ``async with`` calls both.
     """
 
     @property
     @abstractmethod
     def agent_id(self) -> str:
-        """The bound agent's identifier.
+        """The ID of the agent it acts for.
 
         Raises:
-            RuntimeError: if the manager is not bound to an agent.
+            RuntimeError: If it acts for none: see :meth:`for_agent`.
         """
 
     @abstractmethod
     def for_agent(
         self, agent_id: str, agent_type: AgentType = AgentType.AGENT
     ) -> "BaseCrossSessionCommunicationManager":
-        """Return a manager for this workspace, bound to the agent *agent_id*."""
+        """The manager of the same workspace that acts for one agent.
+
+        Args:
+            agent_id: The agent's ID.
+            agent_type: What it is.
+        """
 
     @abstractmethod
     async def start(self) -> None:
-        """Announce this agent to the others in the workspace."""
+        """List the agent to the others."""
 
     @abstractmethod
     async def stop(self) -> None:
-        """Withdraw this agent; undelivered messages to it are dropped."""
+        """Stop listing the agent, and drop the messages it hasn't read."""
 
     @abstractmethod
     async def list_agents(self) -> list[AgentInfo]:
-        """Return the other agents currently running in the workspace."""
+        """The other agents running in the workspace."""
 
     @abstractmethod
     async def send(self, content: str, *, agent_id: str | None) -> list[str]:
-        """Send *content* to *agent_id*, or to every other agent when ``None``.
+        """Write to another agent, or to all of them.
 
-        Returns the identifiers of the agents it was delivered to.
+        Args:
+            content: The message.
+            agent_id: Who to write to; ``None`` for every other agent.
+
+        Returns:
+            The IDs of the agents it reached.
 
         Raises:
-            ValueError: if *agent_id* is this agent's own identifier.
-            LookupError: if no running agent has identifier *agent_id*.
+            ValueError: If *agent_id* is this agent's own.
+            LookupError: If no such agent is running.
         """
 
     @abstractmethod
     async def receive(self) -> list[InterAgentMessage]:
-        """Remove and return the messages received so far, oldest first."""
+        """Take the messages received since the last call, oldest first."""
 
     @abstractmethod
     async def has_messages(self) -> bool:
-        """Cheap check: ``True`` iff :meth:`receive` would return messages."""
+        """Whether :meth:`receive` would return any. It leaves them unread."""
 
     async def __aenter__(self) -> Self:
         await self.start()

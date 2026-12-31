@@ -15,6 +15,7 @@ from opendatasci.agents.interrupts import (
 from opendatasci.agents.workers import (
     WorkerAgent,
 )
+from opendatasci.memory.messages import MessageOrigin
 
 __all__ = [
     "Agent",
@@ -22,6 +23,7 @@ __all__ = [
     "ConversationTurn",
     "InputRequest",
     "Invocation",
+    "MessageOrigin",
     "Transcript",
     "WorkerAgent",
     "ask_user",

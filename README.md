@@ -42,7 +42,7 @@ A setup wizard handles the rest. For another provider, see [Extras](libs/open-da
 - [Benchmark](#benchmark)
 - [Supported LLM providers](#supported-llm-providers)
 - [Desktop and AWS cloud](#desktop-and-aws-cloud)
-- [Built-in ML library surface](#built-in-ml-library-surface)
+- [Ready-made Python environment](#ready-made-python-environment)
 - [Documentation](#documentation)
 - [Setup](#setup)
 - [Examples](#examples)
@@ -60,8 +60,8 @@ General coding agents can write a pandas script. OpenDataSci is built around wha
 | **Work in notebooks** | Runs cells one by one in a live, sandboxed kernel and saves a standard `.ipynb` with its outputs. If you edit the notebook meanwhile, your changes are kept |
 | **Stop re-explaining your data** | Saves a profile and notes for each dataset as Markdown files in your workspace, and reads them in later sessions |
 | **Query a database without sharing its password** | The agent sees connection names, never URLs or passwords. Results are saved as Parquet, ready to analyse |
-| **Limit what generated code can reach** | Commands and notebook cells run in a sandbox that blocks writes outside your workspace (apart from temporary files and caches) and sites you haven't allowed. Not on Windows, where [code isn't sandboxed](https://opendatasci.readthedocs.io/en/latest/getting-started/#windows) unless you use WSL2. They can still change or delete files in the workspace, so [keep a copy of your data](https://opendatasci.readthedocs.io/en/latest/getting-started/#what-the-sandbox-does-not-protect) |
-| **Build it into your product** | An async Python SDK, A2A routes for your own web app, and AWS backends that keep tenants apart |
+| **Limit what generated code can reach** | Commands and notebook cells run in a sandbox that blocks writes outside your workspace (apart from temporary files and caches) and sites you haven't allowed. Not on Windows, where [code isn't sandboxed](libs/open-data-sci/docs/get-started/installation.md#windows) unless you use WSL2. They can still change or delete files in the workspace, so [keep a copy of your data](libs/open-data-sci/docs/guides/sandbox-limits.md#what-the-sandbox-does-not-protect) |
+| **Build it into your product** | An async Python SDK with typed streaming events, [A2A](https://a2a-protocol.org) routes that mount into your own web app, and AWS backends that keep tenants apart |
 
 ---
 
@@ -71,14 +71,17 @@ General coding agents can write a pandas script. OpenDataSci is built around wha
 |--|--|
 | **Full workflow** | Exploration, cleaning, feature engineering, modelling, evaluation, visualisation and reporting |
 | **Planning and self-review** | Plans multi-step work, and can step back to critique its methods and results before reporting them |
-| **Parallel workers** | Splits independent subtasks between up to 3 workers at a time, in the background if they take long |
-| **Methodology built in** | Skills for statistics, machine learning, deep learning, AutoML, Kaggle competitions and more. Add your team's own in the open [Agent Skills](https://agentskills.io/specification) format, or have the agent write them |
+| **Parallel workers** | Splits independent subtasks between up to 3 workers at a time. Long work runs in the background, and the agent picks up the results when they are ready |
+| **Agents that coordinate** | Agents working in the same workspace can find and message each other, for example to agree who edits what |
+| **Methodology built in** | 12 skills, covering statistics, machine learning, AutoML, deep learning, quantitative analysis, competitions, and sources such as arXiv, Hugging Face and Kaggle. Add your team's own in the open [Agent Skills](https://agentskills.io/specification) format, or have the agent write them |
 | **Research** | Looks up papers, docs and changelogs on the web mid-analysis |
-| **Your tools** | Connects to remote [MCP](https://modelcontextprotocol.io) servers |
+| **Deep learning on your GPU** | PyTorch on NVIDIA and Apple Silicon GPUs, and JAX on NVIDIA GPUs (on Windows, through WSL2) |
+| **Apps and dashboards** | Builds a Streamlit or Dash app and starts it for you to open in your browser |
+| **Your tools** | Connects to [MCP](https://modelcontextprotocol.io) servers, remote or run on your machine, for the agent, its workers or both |
 | **Computer use** | Opens its work in your apps (e.g., a notebook in VS Code) and looks at your screen, when you ask it to or approve it |
-| **Steer it as it works** | Can ask you questions along the way, and takes new messages while it works |
+| **Steer it as it works** | Can ask you questions along the way, takes new messages while it works, and carries on an earlier conversation with `/resume` (until your machine restarts) |
 
-Notebooks, database queries and computer use are desktop-only.
+Everything here works on the desktop, except computer use on Windows. On AWS, the agent has no notebooks, database queries, web research, apps, GPU, computer use, local MCP servers or messaging between agents, and has the `data-science`, `machine-learning` and `quantitative-analysis` skills plus your own.
 
 ---
 
@@ -115,25 +118,32 @@ You can also mix providers in one session: one model for the main work, another 
 
 ## Desktop and AWS cloud
 
-OpenDataSci runs both on your desktop and in the AWS cloud. Every stateful dependency the agent relies on is built behind a swappable interface: the desktop implementations are the defaults, and AWS ones (S3, DynamoDB, Bedrock AgentCore) turn the agent into a stateless, multi-tenant service. Support for other cloud providers, technologies and stacks can be added by implementing the same interfaces, without touching the agent itself. See [Desktop and AWS Cloud](libs/open-data-sci/README.md#desktop-and-aws-cloud) in the library README, and the [table of dependencies and their implementations](https://opendatasci.readthedocs.io/en/latest/api/#desktop-and-aws-cloud).
+The same agent runs on your desktop and as a stateless, multi-tenant service on AWS.
+
+- **On the desktop**, one command or one SDK call sets everything up: a sandbox, a Python environment and storage in your workspace.
+- **On AWS**, files and skills live in S3, conversations, dataset knowledge and background tasks in DynamoDB, and code runs in Bedrock AgentCore. Any replica can serve any request. Records are partitioned by tenant, and each tenant's files and code can use an IAM role of its own.
+- **On another stack**, implement the same interfaces. Each dependency is passed to the agent and can be replaced on its own, without changing the agent.
+
+See [Deploy on AWS](https://opendatasci.readthedocs.io/en/stable/deploy/aws/), and the [FastAPI example](libs/open-data-sci/examples/api/041_fastapi_a2a_aws.py).
 
 ---
 
-## Built-in ML library surface
+## Ready-made Python environment
 
-No setup friction. On the desktop, the agent's code runs in a managed Python environment, created on first launch, that the agent can extend: everyday packages at once, any other once you approve it.
+On the desktop, the agent's code runs in a Python environment of its own, created on first launch, so there is nothing to install by hand. The agent adds packages as it needs them: everyday ones at once, any other once you approve the exact version, shown with how many critical and high vulnerabilities are known in it.
 
 | | Libraries |
 |--|--|
 | Preinstalled | Polars, Pandas, DuckDB, NumPy, SciPy, scikit-learn, statsmodels, matplotlib, seaborn, plotly, Excel/Parquet/Feather readers, lxml |
-| Installed by the agent when needed | Falcata, LightGBM, XGBoost, CatBoost, Optuna, SHAP, MLflow, Prophet, PyOD, imbalanced-learn, UMAP, NetworkX, category-encoders, InterpretML, and database/cloud clients |
+| Installed when needed | LightGBM, XGBoost, CatBoost, Optuna, SHAP, MLflow, Prophet, imbalanced-learn, UMAP, NetworkX, spaCy, NLTK, GeoPandas, Altair, Streamlit, and more |
+| Installed once you approve | Any other PyPI package with prebuilt wheels, e.g., Falcata, FLAML, statsforecast, PyOD, category-encoders, InterpretML, and database/cloud clients |
 | Deep learning *(optional)* | PyTorch, JAX, Flax, Optax, Transformers, Sentence-Transformers |
 
 ---
 
 ## Documentation
 
-The full documentation is available at [opendatasci.readthedocs.io](https://opendatasci.readthedocs.io/en/latest/), covering getting started, the Python SDK API reference, and configuration.
+The full documentation is available at [opendatasci.readthedocs.io](https://opendatasci.readthedocs.io/en/stable/), with guides to the whole Python SDK, from a first analysis to a multi-tenant service on AWS.
 
 ---
 
@@ -145,13 +155,13 @@ Full installation and configuration instructions are in the [library README](lib
 
 ## Examples
 
-The [examples directory](libs/open-data-sci/examples/README.md) covers every supported provider across five usage patterns:
+The [examples directory](libs/open-data-sci/examples/README.md) covers five usage patterns:
 
 - **TUI walkthroughs**: interactive sessions with slash commands, file attachments, and keyboard shortcuts
 - **Batch scripts**: run the agent autonomously with no human in the loop
 - **Jupyter notebooks**: end-to-end ML workflows with the agent kept alive across cells
 - **A2A service**: a FastAPI app serving the agent over HTTP, locally or stateless on AWS
-- **YAML config files**: annotated provider configurations ready to drop in
+- **YAML config files**: an annotated configuration for every supported provider, ready to drop in
 
 ---
 

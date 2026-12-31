@@ -26,16 +26,16 @@ def _version(etag: str) -> str:
 
 
 class S3Workspace(BaseWorkspace):
-    """Workspace stored under ``s3://<bucket>/<tenant_id>/<workspace_id>/``.
+    """A workspace in S3, under ``s3://<bucket>/<tenant_id>/<workspace_id>/``.
 
-    A file's version is its S3 ETag. Writes use S3 conditional requests
-    (``If-None-Match`` / ``If-Match``), so concurrent writers cannot both win.
+    When two agents change the same file at once, only one succeeds: the other gets
+    a :class:`WorkspaceConflictError`.
 
     Args:
-        bucket: Bucket holding the workspace.
-        tenant_id: Leading key segment isolating one tenant's data.
-        workspace_id: Key segment identifying the workspace within the tenant.
-        client: A boto3 S3 client; defaults to a client from the default credentials.
+        bucket: The bucket.
+        tenant_id: The tenant.
+        workspace_id: The workspace, among the tenant's.
+        client: A boto3 S3 client. One with the default credentials when omitted.
     """
 
     def __init__(

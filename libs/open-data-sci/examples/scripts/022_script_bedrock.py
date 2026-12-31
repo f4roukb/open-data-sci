@@ -6,6 +6,7 @@ of the Anthropic API. Credentials are resolved through the standard boto3 chain
 
 Prerequisites:
     pip install "open-data-sci[aws]"
+    # and the sandbox's system packages: see docs/get-started/installation.md
 
     # Enable model access in the AWS Bedrock console, then authenticate:
     export AWS_ACCESS_KEY_ID=AKIA...
@@ -27,6 +28,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from opendatasci import Invocation, OpenDataSciConfig, create_desktop_agent
+from opendatasci.python_env.desktop import create_desktop_python_env
 
 # ── Logging ───────────────────────────────────────────────────────────────────
 
@@ -128,6 +130,14 @@ async def main() -> None:
     # aws_region comes from the OPENDATASCI_AWS_REGION env var. The default models
     # follow it: us. models in the US, eu. models in an EU region.
     config = OpenDataSciConfig(provider="bedrock")
+
+    # The agent's code runs in a Python environment of its own. The first run on a
+    # machine builds it, which downloads the data science libraries.
+    python_env = create_desktop_python_env(
+        deep_learning=config.desktop.deep_learning,
+        operating_system=config.operating_system,
+    )
+    await python_env.ensure(on_output=log.info)
 
     csv_files = sorted(data_dir.glob("*.csv"))
     log.info("Analysing %d file(s) via Bedrock (%s)", len(csv_files), config.model)

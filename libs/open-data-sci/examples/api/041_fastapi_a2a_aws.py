@@ -17,7 +17,7 @@ request and nothing is written to local disk:
 Prerequisites:
     pip install "open-data-sci[aws,a2a]" fastapi uvicorn
 
-    Create the tables and buckets first (see docs/api/cloud.md) and set:
+    Create the tables and buckets first (see docs/deploy/aws.md) and set:
         ODS_DATA_BUCKET, ODS_SKILLS_BUCKET, ODS_OUTPUTS_BUCKET, ODS_CONFIG_BUCKET
         ODS_CONTEXT_TABLE, ODS_TASKS_TABLE, ODS_CHECKPOINTS_TABLE
         ODS_INTERPRETER_ID      (custom AgentCore code interpreter, whose role allows nothing)
@@ -57,8 +57,11 @@ RPC_URL = "/a2a"
 
 # ── Shared, process-wide clients and stores ───────────────────────────────────
 
-# The service's own tables (context, tasks, checkpoints).
+# The service's own tables (context, tasks, checkpoints), and the tenants' MCP
+# servers and secrets, which model-written code mustn't reach.
 ddb = boto3.client("dynamodb")
+settings_s3 = boto3.client("s3")
+secrets = boto3.client("secretsmanager")
 
 config = OpenDataSciConfig(
     mode=OpenDataSciMode.CLOUD,
@@ -79,7 +82,6 @@ def tenant_aws(tenant: str) -> SimpleNamespace:
     session = assume_role_session(os.environ["ODS_TENANT_ROLE_ARN"].format(tenant=tenant), tenant)
     return SimpleNamespace(
         s3=session.client("s3"),
-        secrets=session.client("secretsmanager"),
         sandbox_factory=AgentCoreSandboxFactory(
             code_interpreter_identifier=os.environ["ODS_INTERPRETER_ID"], session=session
         ),
@@ -128,8 +130,8 @@ def build_agent(tenant: str, context_id: str) -> Agent:
         mcp_server_store=S3MCPServerStore(
             bucket=os.environ["ODS_CONFIG_BUCKET"],
             tenant_id=tenant,
-            client=aws.s3,
-            secrets_client=aws.secrets,
+            client=settings_s3,
+            secrets_client=secrets,
         ),
         checkpointer=checkpointer,
     )
@@ -146,6 +148,6 @@ async def healthz() -> dict[str, str]:
 # For several replicas, also pass `task_store=` a shared A2A task store, e.g. the
 # SDK's DatabaseTaskStore on Aurora/RDS; the default keeps A2A task records in
 # this process's memory. Either way, the routes keep tasks per tenant. See
-# docs/api/a2a.md.
+# docs/deploy/a2a.md.
 card = agent_card(url=os.environ.get("ODS_PUBLIC_URL", "http://localhost:8080") + RPC_URL)
 app.router.routes.extend(create_a2a_routes(build_agent, card, rpc_url=RPC_URL))

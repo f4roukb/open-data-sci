@@ -1,6 +1,6 @@
 site_name: OpenDataSci
 site_description: The open-source data scientist you run on your own infrastructure, with the model you choose.
-site_url: https://opendatasci.readthedocs.io/en/latest/
+site_url: https://opendatasci.readthedocs.io/en/stable/
 repo_url: https://github.com/f4roukb/open-data-sci
 repo_name: f4roukb/open-data-sci
 edit_uri: edit/main/libs/open-data-sci/docs/
@@ -42,8 +42,11 @@ plugins:
         python:
           paths: [.]
           options:
+            extensions:
+              - dev/docs/sphinx_roles.py
             docstring_style: google
-            show_source: true
+            docstring_section_style: list
+            show_source: false
             show_root_heading: true
             show_root_full_path: false
             show_symbol_type_heading: true
@@ -58,23 +61,50 @@ plugins:
 
 nav:
   - Home: index.md
-  - Getting Started: getting-started.md
-  - API Reference:
-      - Overview: api/index.md
-      - create_desktop_agent: api/open_data_sci.md
-      - Agent: api/agent.md
-      - OpenDataSciConfig: api/config.md
-      - Memory: api/memory.md
-      - Workspace: api/workbench.md
-      - Skills: api/skills.md
-      - Sandbox & Execution: api/session.md
-      - Background Tasks: api/tasks.md
-      - Agent Messaging: api/communication.md
-      - Computer Use: api/computer_use.md
-      - Python Environment: api/python_env.md
-      - Events & Types: api/types.md
-      - Serving over A2A: api/a2a.md
-      - Deploying on AWS: api/cloud.md
+  - Get started:
+      - Installation: get-started/installation.md
+      - Quickstart: get-started/quickstart.md
+  - Guides:
+      - Running the agent:
+          - Create an agent: guides/create-an-agent.md
+          - Run turns: guides/run-turns.md
+          - Events: guides/events.md
+          - Questions and approvals: guides/questions-and-approvals.md
+          - Saved conversations: guides/saved-conversations.md
+      - Configuration:
+          - Settings: guides/settings.md
+          - Models and providers: guides/models.md
+          - Tools and modes: guides/tools.md
+          - MCP servers: guides/mcp-servers.md
+      - Data and code execution:
+          - Workspace: guides/workspace.md
+          - Python environment: guides/python-environment.md
+          - Sandbox limits: guides/sandbox-limits.md
+          - Notebooks: guides/notebooks.md
+          - Databases: guides/databases.md
+          - Run code in a sandbox: guides/sandbox.md
+      - Knowledge and tools:
+          - Skills: guides/skills.md
+          - Memory: guides/memory.md
+          - Computer use: guides/computer-use.md
+          - Show the model an image: guides/tool-outputs.md
+          - What the model is sent: guides/messages.md
+      - Workers and coordination:
+          - Workers: guides/workers.md
+          - Background tasks: guides/background-tasks.md
+          - Agent messaging: guides/agent-messaging.md
+  - Deploy:
+      - Serve over A2A: deploy/a2a.md
+      - Keep tenants apart: deploy/tenants.md
+      - Deploy on AWS: deploy/aws.md
+      - Use your own backend: deploy/own-backend.md
+
+# With --strict (make docs), a broken link or anchor fails the build.
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn
 
 markdown_extensions:
   - admonition

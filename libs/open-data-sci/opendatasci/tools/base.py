@@ -68,7 +68,8 @@ class OpenDataSciBaseTool(BaseTool):
 
 
 ToolOutput = ToolOutputMessage | SkillMessage
-"""What a tool leaves for the model."""
+"""What a tool can leave for the model in a :class:`ToolOutputQueue`: something to
+look at, or a skill."""
 
 
 def _tool_output_kind(value: Any) -> str:
@@ -87,7 +88,12 @@ _TOOL_OUTPUT: TypeAdapter[ToolOutput] = TypeAdapter(
 
 
 def desktop_tool_outputs_inbox(session_temp_dir: Path, agent_id: str) -> DesktopInbox[ToolOutput]:
-    """The inbox of agent *agent_id*'s tool outputs, in its session's temp folder."""
+    """An inbox for an agent's :class:`ToolOutputQueue`, in its session's temp folder.
+
+    Args:
+        session_temp_dir: The session's temp folder.
+        agent_id: The agent.
+    """
     return DesktopInbox(session_temp_dir / TOOL_OUTPUTS_INBOX_DIR / agent_id, _TOOL_OUTPUT)
 
 
@@ -111,7 +117,11 @@ class ToolOutputQueue:
         self._inbox: BaseInbox[ToolOutput] = inbox or MemoryInbox()
 
     async def put(self, message: ToolOutput) -> None:
-        """Leave *message* for the model."""
+        """Leave *message* for the model.
+
+        Args:
+            message: E.g. a :class:`ToolOutputMessage` with an image.
+        """
         await self._inbox.write(message)
 
     async def pull(self) -> list[ToolOutput]:

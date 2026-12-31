@@ -8,10 +8,14 @@ class AgentMode(StrEnum):
 
     It is in one mode at a time: execution by default, another once it calls
     ``switch_mode``, until it calls that mode's exit tool. Workers have no modes.
-    Where an agent runs is :class:`OpenDataSciMode`, and
-    whether a tool call waits for its result :class:`~opendatasci.tasks.base.RunMode`.
+    Where an agent runs is :class:`OpenDataSciMode`.
 
-    What each mode has is in :data:`~opendatasci.tools.modes.MODE_SPECS`.
+    Attributes:
+        EXECUTION: Doing the work.
+        PLAN: Thinking a complex task through.
+        SELF_REVIEW: Checking its own work.
+        NOTEBOOK: Working in notebooks.
+        COMPUTER_USE: Working with the apps on the user's screen.
     """
 
     EXECUTION = "execution"
@@ -24,7 +28,12 @@ class AgentMode(StrEnum):
 class OpenDataSciMode(StrEnum):
     """Where an agent runs. A skill can be restricted to some modes
     (``metadata.app-modes``), and a skill store built for a mode offers
-    only the skills available in it."""
+    only the skills available in it.
+
+    Attributes:
+        DESKTOP: On the user's own machine.
+        CLOUD: Served to others.
+    """
 
     # On the user's own machine (the TUI, a script, a notebook): see create_desktop_agent.
     DESKTOP = "desktop"

@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 
 class DesktopSkillStore(BaseSkillStore):
-    """Loads Agent Skills from directories on the desktop's filesystem.
+    """Skills in directories on this machine.
 
     Each directory holds one folder per skill (``<dir>/<skill-name>/SKILL.md``);
     folders without a ``SKILL.md`` are ignored. Directories are scanned in

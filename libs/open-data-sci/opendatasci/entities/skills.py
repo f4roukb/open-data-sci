@@ -9,7 +9,7 @@ MODES_METADATA_KEY = "app-modes"
 
 
 class Skill(FrozenStrictBaseModel):
-    """A skill's ``SKILL.md``, injected into the system prompt when active.
+    """A skill: what its ``SKILL.md`` says.
 
     Attributes:
         name: Unique skill identifier — the skill's folder name.
@@ -27,6 +27,10 @@ class Skill(FrozenStrictBaseModel):
     @classmethod
     def parse(cls, name: str, text: str) -> "Skill":
         """Build the skill called *name* from the text of its ``SKILL.md``.
+
+        Args:
+            name: The skill's name, that of its folder.
+            text: The file's text, frontmatter included.
 
         Raises:
             ValueError: If ``metadata.app-modes`` names an unknown mode.

@@ -58,12 +58,11 @@ class _CommandImpactAssessment(BaseModel):
 
 
 class CommandImpactAssessment(FrozenStrictBaseModel):
-    """User-facing summary of a command the agent wants to execute.
+    """What a command does, explained to the user.
 
     Attributes:
-        description: Plain-language paragraph explaining what the command does.
-        heads_up: Warning about potential negative impact on the user's device
-            or active work, or ``None`` when no negative impact was identified.
+        description: What it does, in plain language.
+        heads_up: What could go wrong, or ``None``.
     """
 
     description: str
@@ -89,45 +88,39 @@ Be honest and specific; do not exaggerate risk for harmless read-only commands.\
 
 
 class BaseHumanApprovalManager(ABC):
-    """API for pausing the agent to request the user's approval of an action.
+    """Asks for approval before a tool acts.
 
-    Concrete implementations decide how the action is summarised and how the
-    user's decision is collected. Implementations must be stateless: a single
-    instance is created per agent and shared by every tool that needs it.
+    A tool runs again from its start after the user answers, so an
+    implementation must keep nothing between calls.
     """
 
     @abstractmethod
     async def ask_for_command_approval(self, command: str) -> bool:
-        """Pause the agent and ask the user to approve *command*.
+        """Ask to approve a command, and return whether it is approved.
 
-        Returns ``True`` when the user approves execution, ``False`` otherwise.
+        Args:
+            command: The command.
         """
 
     @abstractmethod
     async def ask_for_approval(self, action: str, description: str, heads_up: str = "") -> bool:
-        """Pause the agent and ask the user to approve *action*, which the
-        caller describes itself: *description* says what it does, *heads_up*
-        warns of its consequences, if any.
+        """Ask to approve any action, and return whether it is approved.
 
-        Returns ``True`` when the user approves it, ``False`` otherwise.
+        Args:
+            action: The action itself.
+            description: What it does, in plain language.
+            heads_up: What could go wrong, if anything.
         """
 
 
 class HumanApprovalManager(BaseHumanApprovalManager):
-    """LLM-backed approval manager using LangGraph's ``interrupt()`` mechanism.
+    """Asks the user, with a model's explanation of each command.
 
-    *llm* generates a :class:`CommandImpactAssessment` for the command, then the
-    graph is paused with an interrupt payload carrying the assessment; the caller
-    resumes it with the user's answer.  Pass the cheaper secondary model: the
-    assessment is a short, auxiliary task.
+    It pauses the turn, as :func:`~opendatasci.agents.ask_user` does. If the model
+    can't explain the command, the user is still asked, and warned.
 
-    If the assessment call fails, approval is still requested — the prompt
-    falls back to showing the raw command with a warning instead of silently
-    skipping the user's consent.
-
-    Stateless: nothing is cached between calls. Note that LangGraph replays the
-    interrupted tool call on resume, so the assessment LLM call runs once more
-    when the user answers; the replayed assessment is never shown.
+    Args:
+        llm: The model that explains commands.
     """
 
     def __init__(self, llm: BaseChatModel) -> None:

@@ -1,4 +1,4 @@
-.PHONY: help install install-dev install-system-dependencies format format-check lint lint-fix type-check deadcode import-layers static-checks all clean test test-unit test-component docs docs-serve pyenv-lock test-pyenv
+.PHONY: help install install-dev install-system-dependencies format format-check lint lint-fix type-check deadcode import-layers static-checks all clean test test-unit test-component test-docs docs docs-serve pyenv-lock test-pyenv
 
 PACKAGE = opendatasci
 RUFF_PATHS = $(PACKAGE) examples
@@ -94,13 +94,16 @@ test-pyenv:
 
 all: format lint-fix type-check
 
-test: test-unit test-component
+test: test-unit test-component test-docs
 
 test-unit:
 	uv run pytest tests/unit -n auto --cov=$(PACKAGE) --cov-report=term-missing --cov-report=html:coverage/unit --cov-report=xml:coverage/unit.xml --junitxml=coverage/unit-junit.xml -o junit_family=legacy
 
 test-component:
 	uv run pytest tests/component -n auto --cov=$(PACKAGE) --cov-report=term-missing --cov-report=html:coverage/component --cov-report=xml:coverage/component.xml --junitxml=coverage/component-junit.xml -o junit_family=legacy
+
+test-docs:
+	uv run pytest tests/docs -n auto
 
 clean:
 	rm -rf build/

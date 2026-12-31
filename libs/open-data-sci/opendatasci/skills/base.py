@@ -28,7 +28,10 @@ def parse_skill(name: str, data: bytes) -> Skill | None:
 
 
 class BaseSkillStore(ABC):
-    """Registry of the skills available to the agent.
+    """The skills an agent has.
+
+    Subclasses say where they are kept (:meth:`_list_skills`, :meth:`_load`,
+    :meth:`_load_file`); this class leaves out those not made for *mode*.
 
     Args:
         mode: Only offer the skills available in this mode; ``None`` offers every skill.

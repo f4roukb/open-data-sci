@@ -6,6 +6,7 @@ Patterns for working with OpenDataSci across every supported LLM provider, on yo
 
 - Python 3.12
 - An API key or server running for the provider you choose
+- The sandbox's [system packages](../docs/get-started/installation.md#system-packages)
 
 ```bash
 pip install "open-data-sci[anthropic]"  # the terminal app and the SDK, with Claude
@@ -14,6 +15,8 @@ pip install "open-data-sci[gcp]"        # with Vertex AI
 ```
 
 For the scripts, notebooks and services, the extras named at the top of each are enough.
+
+The agent's code runs in a [Python environment of its own](../docs/guides/python-environment.md). The examples build it the first time you run one, which downloads the data science libraries.
 
 ---
 
@@ -78,7 +81,7 @@ uvicorn 040_fastapi_a2a_local:app --port 8080     # from examples/api/
 python 042_a2a_client.py "What can you do with a CSV file?"
 ```
 
-See [Serving over A2A](../docs/api/a2a.md) and [Deploying on AWS](../docs/api/cloud.md).
+See [Serve over A2A](../docs/deploy/a2a.md) and [Deploy on AWS](../docs/deploy/aws.md).
 
 ---
 
@@ -98,7 +101,7 @@ cell is a follow-up turn in the same conversation.
 
 ## Config files
 
-Annotated `OpenDataSciConfig` YAML files — pass to any example with `--config`.
+Annotated `OpenDataSciConfig` YAML files. Pass one to the terminal app with `--config`, or load it in Python with `OpenDataSciConfig.from_yaml(path)`.
 
 | File | Provider | Auth |
 |------|----------|------|

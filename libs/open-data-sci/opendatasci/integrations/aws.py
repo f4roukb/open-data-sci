@@ -22,30 +22,20 @@ _SECRET_NAME = re.compile(r"[A-Za-z0-9_+=.@-]+")
 
 
 class S3MCPServerStore(BaseMCPServerStore):
-    """Reads a tenant's servers from ``s3://<bucket>/<tenant_id>/<key>``.
+    """A tenant's MCP servers, from the ``mcp.json`` file ``s3://<bucket>/<tenant_id>/<key>``.
 
-    The file has the desktop's ``mcp.json`` format. Credentials stay out of it:
-    a header given as ``{"secret": "<name>"}`` takes the value of the Secrets
-    Manager secret ``<secret_prefix><tenant_id>/<name>``, read on every
-    listing so rotated secrets apply on the next turn. A name can't contain
-    ``/``, so a tenant's file can only use that tenant's secrets::
-
-        {"mcpServers": {"github": {
-            "url": "https://api.githubcopilot.com/mcp/",
-            "headers": {"Authorization": {"secret": "github"}}
-        }}}
-
-    A server whose secret can't be read is left out, and a missing or
-    malformed file lists none; both are logged.
+    A header given as ``{"secret": "<name>"}`` takes the value of the Secrets Manager
+    secret ``<secret_prefix><tenant_id>/<name>``. A server whose secret can't be read
+    is left out, and a missing or malformed file lists none. Both are logged.
 
     Args:
-        bucket: Bucket holding the files.
-        tenant_id: Leading key segment and secret folder isolating one tenant.
-        key: Key of the file within the tenant.
-        secret_prefix: Leads every secret name.
-        client: A boto3 S3 client; defaults to a client from the default credentials.
-        secrets_client: A boto3 Secrets Manager client; defaults to
-            a client from the default credentials.
+        bucket: The bucket.
+        tenant_id: The tenant.
+        key: The file, in the tenant's folder.
+        secret_prefix: What the names of all secrets start with.
+        client: A boto3 S3 client. One with the default credentials when omitted.
+        secrets_client: A boto3 Secrets Manager client. One with the default
+            credentials when omitted.
     """
 
     def __init__(

@@ -30,7 +30,17 @@ __all__ = [
 
 
 class MessageOrigin(StrEnum):
-    """The origin of a message"""
+    """Where a message in the conversation came from.
+
+    An :class:`~opendatasci.Invocation` is from the user, a task or an agent.
+
+    Attributes:
+        USER: The user typed it.
+        HARNESS: OpenDataSci wrote it, e.g. a summary of earlier turns.
+        AGENT: Another agent in the workspace sent it.
+        TASK: It is a background task's result.
+        TOOL: A tool left it for the model, e.g. an image.
+    """
 
     USER = auto()
     HARNESS = auto()
@@ -72,14 +82,14 @@ class _TaggedHumanMessage(HumanMessage):
 
 @final
 class UserMessage(_TaggedHumanMessage, RenderableMessageMixin["UserMessage"]):
-    """A message that originated directly from the user."""
+    """What the user wrote."""
 
     origin: MessageOrigin = MessageOrigin.USER
 
 
 @final
 class CompactionMessage(_TaggedHumanMessage, RenderableMessageMixin["CompactionMessage"]):
-    """A harness message carrying a compacted history recall block."""
+    """The summary made by :meth:`Agent.compact_chat_history`, for the model."""
 
     origin: MessageOrigin = MessageOrigin.HARNESS
 
@@ -93,7 +103,7 @@ class AgentToAgentMessage(_TaggedHumanMessage, RenderableMessageMixin["AgentToAg
 
 @final
 class TaskMessage(_TaggedHumanMessage, RenderableMessageMixin["TaskMessage"]):
-    """A worker's output delivered back to the main agent (e.g. a finished background task)."""
+    """The result of a background task, or an update on one."""
 
     origin: MessageOrigin = MessageOrigin.TASK
 
@@ -114,6 +124,10 @@ class SkillMessage(_TaggedHumanMessage, RenderableMessageMixin["SkillMessage"]):
     It is not part of the system prompt: the conversation only grows, so a skill
     loaded mid-turn leaves the prompt before it, and the provider's cache of it,
     unchanged.
+
+    Attributes:
+        skill: The skill's name.
+        path: The file, or ``None`` for the skill itself.
     """
 
     origin: MessageOrigin = MessageOrigin.HARNESS
@@ -122,7 +136,11 @@ class SkillMessage(_TaggedHumanMessage, RenderableMessageMixin["SkillMessage"]):
 
     @classmethod
     def of(cls, loaded: "Skill | SkillFile") -> "SkillMessage":
-        """The message giving the model *loaded*."""
+        """The message giving the model a skill, or a file of one.
+
+        Args:
+            loaded: The skill or file.
+        """
         if isinstance(loaded, Skill):
             text = f'<skill name="{loaded.name}">\n{loaded.content}\n</skill>'
             return cls(content=[{"type": "text", "text": text}], skill=loaded.name)
@@ -135,7 +153,12 @@ class SkillMessage(_TaggedHumanMessage, RenderableMessageMixin["SkillMessage"]):
 
 @final
 class SummaryMessage(_TaggedHumanMessage, RenderableMessageMixin["SummaryMessage"]):
-    """Harness-constructed message carrying a turn-summary recall."""
+    """The summary of an earlier turn, for the model.
+
+    Attributes:
+        turn_start_timestamp: When the turn started.
+        turn_end_timestamp: When it ended.
+    """
 
     origin: MessageOrigin = MessageOrigin.HARNESS
     turn_start_timestamp: datetime
@@ -155,20 +178,25 @@ class SummaryMessage(_TaggedHumanMessage, RenderableMessageMixin["SummaryMessage
 
 @final
 class PlanMessage(_TaggedHumanMessage, RenderableMessageMixin["PlanMessage"]):
-    """Harness-constructed message carrying the current session plan."""
+    """The agent's plan, for the model."""
 
     origin: MessageOrigin = MessageOrigin.HARNESS
 
 
 @final
 class AgentMessage(AIMessage):
-    """A message produced by the LLM agent."""
+    """What the model wrote, and the tools it called."""
 
     origin: MessageOrigin = MessageOrigin.AGENT
     created_at: datetime = Field(default_factory=datetime_now)
 
     @classmethod
     def from_langchain(cls, msg: AIMessage) -> "AgentMessage":
+        """The same message, with its origin and time.
+
+        Args:
+            msg: What the model returned.
+        """
         return cls.model_validate(msg.model_dump())
 
 

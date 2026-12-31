@@ -55,16 +55,21 @@ _REQUEST: TypeAdapter[InterruptRequest] = TypeAdapter(InterruptRequest)
 
 
 def ask_user(request: ApprovalRequest | InputRequest) -> Any:
-    """Pause the graph with *request* until the user answers.
+    """Pause the agent on *request* until the user answers. Call it from a tool.
+
+    When the user has answered, the tool runs again from its start, and this
+    returns the answer instead of pausing. So do nothing that can't be repeated
+    before calling it.
 
     Returns:
-        The user's answer, once the graph is resumed with it.
+        A ``bool`` for an :class:`ApprovalRequest`, a ``str`` for an :class:`InputRequest`.
     """
     return interrupt(request.model_dump(mode="json"))
 
 
 def pending_request(value: object) -> InterruptRequest:
-    """The request a paused graph's interrupt *value* carries.
+    """Read back the request that :func:`ask_user` paused the graph with, from the
+    ``value`` of LangGraph's interrupt.
 
     Raises:
         pydantic.ValidationError: If *value* is not a request.

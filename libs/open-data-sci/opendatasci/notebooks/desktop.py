@@ -23,13 +23,12 @@ class DesktopIPythonNotebookManager(BaseNotebookManager):
     VS Code and other editors open as they are.
 
     Each notebook's cells run in its own :class:`DesktopIPythonSandbox`, in the
-    workspace, reaching only the allowed domains. Notebooks are saved with the workspace's conditional
-    writes (:meth:`DesktopWorkspace.write_file`), under the same lock as the
-    agents' file tools.
+    workspace, reaching only the allowed domains.
 
     Args:
         workspace_path: The workspace the notebooks belong to.
-        timeout: Seconds a cell may run before it is interrupted.
+        timeout: Seconds a cell may run before it is interrupted. Defaults to
+            12 hours.
         python_env: The Python environment cells run with, which needs
             ``ipython``. ``None`` uses the host's own interpreter.
         allowed_domains: Domains cells may reach (see

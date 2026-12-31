@@ -23,20 +23,27 @@ _CONCEPT_TITLES: dict[ConceptKind, str] = {
 
 
 class BaseContextStore(ABC):
-    """Context store for dataset notes and profile cards.
+    """What agents know about datasets, from one conversation to the next: a profile
+    of each, and notes.
 
-    Dataset notes and profile cards persist across agent sessions and are keyed
-    by the dataset's content hash; stores keep them as Open Knowledge Format
-    concepts (:mod:`opendatasci.context.okf`).
+    Both are found by the hash of the dataset's content, and kept as Open
+    Knowledge Format concepts: a mapping of fields, and a Markdown text.
     """
 
     @abstractmethod
     def session(self) -> AbstractAsyncContextManager[Self]:
-        """Return an async context manager that manages this store's lifecycle."""
+        """Open the store, for use in an ``async with``."""
         ...
 
     async def read_dataset_info(self, dataset_path: str) -> str:
-        """Return combined dataset info: profile card (if any) + session notes."""
+        """All that is known about a dataset, as Markdown: its profile, if any, and the notes.
+
+        Args:
+            dataset_path: The dataset, relative to the workspace.
+
+        Raises:
+            FileNotFoundError: If there is no such dataset.
+        """
         path, hash_hex = await self._resolve(dataset_path)
         return render_dataset_info(
             PurePath(path).name,
@@ -45,14 +52,30 @@ class BaseContextStore(ABC):
         )
 
     async def update_dataset_info(self, dataset_path: str, update: str, merge: bool = True) -> str:
-        """Persist dataset notes and return where they are stored."""
+        """Save notes on a dataset.
+
+        Args:
+            dataset_path: The dataset, relative to the workspace.
+            update: The notes, in Markdown.
+            merge: Whether to add them to the existing notes, or replace those.
+
+        Returns:
+            Where they are stored.
+
+        Raises:
+            FileNotFoundError: If there is no such dataset.
+        """
         path, hash_hex = await self._resolve(dataset_path)
         existing = await self._read_concept(hash_hex, "notes") if merge else None
         body = append_notes(existing[1] if existing else None, update)
         return await self._save_concept(path, hash_hex, "notes", body)
 
     async def get_profile_info(self, dataset_path: str) -> tuple[str, str, str | None]:
-        """Return ``(resolved_path, content_hash, existing_profile_or_None)`` for *dataset_path*."""
+        """A dataset's full path, the hash of its content, and its profile or ``None``.
+
+        Args:
+            dataset_path: The dataset, relative to the workspace.
+        """
         path, hash_hex = await self._resolve(dataset_path)
         profile = await self._read_profile(hash_hex)
         return path, hash_hex, profile[1] if profile else None
@@ -66,10 +89,12 @@ class BaseContextStore(ABC):
         return None if unquoted(profile[1]) != profile[1] else profile
 
     async def save_dataset_profile(self, dataset_path: str, hash_hex: str, content: str) -> None:
-        """Persist a completed profile card for the dataset at *dataset_path*.
+        """Save a dataset's profile.
 
-        *dataset_path* and *hash_hex* are the resolved path and content hash
-        returned by :meth:`get_profile_info`.
+        Args:
+            dataset_path: Its full path, from :meth:`get_profile_info`.
+            hash_hex: The hash of its content, from there too.
+            content: The profile, in Markdown.
         """
         await self._save_concept(dataset_path, hash_hex, "profile", content)
 

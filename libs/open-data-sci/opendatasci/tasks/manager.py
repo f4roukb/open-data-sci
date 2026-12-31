@@ -28,10 +28,6 @@ logger = logging.getLogger(__name__)
 class BackgroundTaskManager(BaseBackgroundTaskManager):
     """Runs submitted work as asyncio tasks in this process.
 
-    Their records, monitors and updates are kept in *details_store*. Updates
-    wait for :meth:`pull_task_updates` in *updates_inbox*; its listeners
-    (:meth:`listen_task_updates`) hear of them in-process.
-
     Args:
         details_store: Where the tasks' details are kept, e.g.
             :class:`~opendatasci.tasks.desktop.DesktopBackgroundTaskDetailsStore`

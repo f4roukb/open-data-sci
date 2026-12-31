@@ -98,10 +98,11 @@ New code must be fully typed. `mypy` runs in strict mode — `# type: ignore` co
 ```bash
 make test-unit   # fast, no API keys required
 make test-component    # component tests — no API keys required
-make test        # both
+make test-docs   # the docs are complete, and their code runs — no API keys required
+make test        # all of them
 ```
 
-Unit tests live in `tests/unit/` and must not call any external API or network service. Component tests live in `tests/component/` and wire real internal components together with external boundaries (LLM, sandbox) replaced by stubs — no API keys required.
+Unit tests live in `tests/unit/` and must not call any external API or network service. Component tests live in `tests/component/` and wire real internal components together with external boundaries (LLM, sandbox) replaced by stubs — no API keys required. Tests of the documentation live in `tests/docs/`.
 
 When adding a feature, add unit tests for the logic and, where appropriate, a component test that exercises the full service path.
 

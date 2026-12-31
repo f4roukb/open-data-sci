@@ -66,8 +66,14 @@ def _checkpoints_dir(session_id: str) -> Path:
 def open_desktop_checkpointer(
     workspace_dir: Path, session_id: str
 ) -> AbstractAsyncContextManager[AsyncSqliteSaver]:
-    """The checkpointer of session *session_id* about *workspace_dir*, in the
-    session's temp folder: opened and closed as an async context manager."""
+    """The checkpointer that saves a desktop conversation where
+    :func:`list_desktop_conversations` finds it, for an :class:`Agent` you wire
+    yourself: pass it as *checkpointer*, which opens and closes it.
+
+    Args:
+        workspace_dir: The workspace's :attr:`~DesktopWorkspace.local_directory`.
+        session_id: The agent's session.
+    """
     folder = _checkpoints_dir(session_id)
     folder.mkdir(parents=True, exist_ok=True)
     info = {"workspace": str(workspace_dir)}
@@ -111,9 +117,14 @@ async def _read_conversation(info_path: Path) -> DesktopConversation | None:
 async def list_desktop_conversations(
     workspace_dir: Path, *, current_session_id: str | None = None
 ) -> list[DesktopConversation]:
-    """The conversations about *workspace_dir* saved by desktop sessions on this
-    machine, newest first, but the current one (*current_session_id*, saved by
-    this desktop session) and empty ones."""
+    """The conversations about a workspace saved on this machine, newest first,
+    without the empty ones.
+
+    Args:
+        workspace_dir: The workspace's :attr:`~DesktopWorkspace.local_directory`:
+            an absolute path, as the conversations are saved under it.
+        current_session_id: A session to leave out, e.g. the one running.
+    """
     current = (
         _checkpoints_dir(current_session_id) / f"{current_session_id}.json"
         if current_session_id

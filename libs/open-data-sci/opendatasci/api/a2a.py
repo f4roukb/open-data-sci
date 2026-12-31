@@ -74,7 +74,14 @@ def agent_card(
     name: str = "OpenDataSci",
     description: str = "Data science agent: explores, analyses and models your datasets.",
 ) -> AgentCard:
-    """Return an Agent Card advertising the JSON-RPC endpoint at *url*, with streaming."""
+    """The Agent Card, which tells clients what the agent does and where it is.
+
+    Args:
+        url: Where clients send requests: the service's public address, with the
+            ``rpc_url`` of :func:`create_a2a_routes`.
+        name: The agent's name.
+        description: What it does, for the clients that choose among agents.
+    """
     return AgentCard(
         name=name,
         description=description,
@@ -102,15 +109,18 @@ def create_a2a_routes(
     task_store: TaskStore | None = None,
     context_builder: ServerCallContextBuilder | None = None,
 ) -> list[Route]:
-    """Return the A2A routes — Agent Card and JSON-RPC at *rpc_url* — for your app.
+    """The routes that serve an agent over A2A, to add to your web app.
 
-    *task_store* holds A2A task records; the in-memory default suits a single
-    process — pass a shared store (e.g. the SDK's ``DatabaseTaskStore``) when
-    running several replicas. *context_builder* lets your app put the
-    authenticated user and tenant on each request.
-
-    Whatever the store, tasks are kept per tenant: it sees each request's user
-    named after the tenant too, and the SDK's stores keep tasks per user.
+    Args:
+        agent_factory: Makes the agent for a message, from its tenant and its
+            ``contextId``. The agent is closed when its turn ends or pauses.
+        card: What :func:`agent_card` returns, served at
+            ``/.well-known/agent-card.json``.
+        rpc_url: The path that takes requests.
+        task_store: Where A2A tasks are kept. In memory by default; share one
+            between several copies of the service.
+        context_builder: Says who is calling, from the HTTP request. Set the
+            tenant there.
     """
     handler = DefaultRequestHandler(
         agent_executor=_AgentExecutor(agent_factory),

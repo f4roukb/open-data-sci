@@ -14,19 +14,15 @@ __all__ = ["S3SkillStore"]
 
 
 class S3SkillStore(BaseSkillStore):
-    """Loads Agent Skills from ``s3://<bucket>/<tenant_id>/<prefix>``.
-
-    Each skill is a folder holding a ``SKILL.md`` (``<prefix><skill-name>/SKILL.md``);
-    folders without one are ignored. Skills not found in S3 are looked up in
-    *fallback*; S3 wins on name clashes.
+    """A tenant's skills in S3, each in ``s3://<bucket>/<tenant_id>/<prefix><name>/``.
 
     Args:
-        bucket: Bucket holding the skills.
-        tenant_id: Leading key segment isolating one tenant's skills.
-        prefix: Key prefix of the skills folder within the tenant.
-        client: A boto3 S3 client; defaults to a client from the default credentials.
-        fallback: Store consulted for skills missing from S3, e.g.
-            ``DesktopSkillStore()`` for the built-in skills.
+        bucket: The bucket.
+        tenant_id: The tenant.
+        prefix: The folder of the tenant's skills.
+        client: A boto3 S3 client. One with the default credentials when omitted.
+        fallback: Where to find the skills that aren't in S3, e.g.
+            ``DesktopSkillStore()`` for the built-in ones.
         mode: Only offer the skills available in this mode, the fallback's
             included; ``None`` offers every skill.
     """

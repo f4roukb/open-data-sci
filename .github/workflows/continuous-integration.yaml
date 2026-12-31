@@ -1,4 +1,4 @@
-# Runs static checks, unit tests, docs build, and component tests on every
+# Runs static checks, unit tests, docs build and tests, and component tests on every
 # pull request and on pushes to main/release branches.
 name: CI
 
@@ -122,6 +122,31 @@ jobs:
 
       - name: Build docs
         run: mkdocs build -f mkdocs.yaml
+
+  docs-tests:
+    name: docs tests
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: libs/open-data-sci
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Install system dependencies
+        run: make install-system-dependencies
+
+      - name: Install dependencies
+        run: make install-dev EXTRAS="aws docs"
+
+      - name: Run docs tests
+        run: make test-docs
 
   component-tests:
     name: component tests

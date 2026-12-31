@@ -33,24 +33,18 @@ class WorkspaceFile(FrozenStrictBaseModel):
 
 
 class BaseWorkspace(ABC):
-    """Abstract workspace container.
-
-    A workspace represents the root of the data the agent operates on.
-    Implement this class to support custom storage backends.
+    """The folder of data an agent works in, wherever it is kept.
 
     File paths are relative to the workspace root. Implementations refuse
-    (``PermissionError``) paths outside the workspace and the workspace's
-    internal :data:`OPENDATASCI_DIRNAME` state, except what an implementation
-    lets agents edit there (``DesktopWorkspace`` allows its ``skills/`` folder).
+    (``PermissionError``) paths outside the workspace and in its internal
+    ``.opendatasci/`` folder, except what an implementation lets agents edit
+    there (``DesktopWorkspace`` allows its ``skills/`` folder).
     """
 
     @abstractmethod
     def get_reference(self) -> str:
-        """Return the canonical location of this workspace as a string.
-
-        For desktop workspaces this is the absolute directory path; other
-        backends may return a URI or a cloud bucket path.
-        """
+        """Where the workspace is, for the sandbox to find it: a directory's
+        absolute path, or a URI such as ``s3://bucket/prefix/``."""
         ...
 
     @property
@@ -66,6 +60,9 @@ class BaseWorkspace(ABC):
     async def read_file(self, path: str) -> WorkspaceFile:
         """Return the file at *path* with its current version.
 
+        Args:
+            path: The file, relative to the workspace.
+
         Raises:
             FileNotFoundError: if there is no file at *path*.
             PermissionError: if *path* is outside what the agent may access.
@@ -80,6 +77,9 @@ class BaseWorkspace(ABC):
         changes whenever any file within changes. Stores use it to key what
         they know about a dataset to the dataset's content.
 
+        Args:
+            path: The file or directory, relative to the workspace.
+
         Raises:
             FileNotFoundError: if nothing exists at *path*.
             PermissionError: if *path* is outside what the agent may access.
@@ -88,11 +88,18 @@ class BaseWorkspace(ABC):
 
     @abstractmethod
     async def write_file(self, path: str, content: bytes, *, expected_version: str | None) -> str:
-        """Write *content* to *path* only if the file is in the expected state.
+        """Write *content* to *path* only if the file is at the expected version.
 
-        With ``expected_version=None`` the file must not exist yet; otherwise
-        its current version must equal *expected_version*. The check and the
-        write are atomic, even across processes. Returns the new version.
+        The check and the write are atomic, even across processes.
+
+        Args:
+            path: The file, relative to the workspace.
+            content: Its new content.
+            expected_version: The version it replaces. ``None``: the file must
+                not exist yet.
+
+        Returns:
+            The new version.
 
         Raises:
             WorkspaceConflictError: if the file is not in the expected state.

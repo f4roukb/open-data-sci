@@ -18,7 +18,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - NPUs: with deep learning on, the agent can run trained models on Apple's Neural Engine (ONNX Runtime) and Intel NPUs (OpenVINO), libraries it installs when needed. Not yet tested on a real NPU.
 - The `deep-learning` skill picks the framework for the machine's GPU, and covers PyTorch (Macs included) and running models on an NPU.
 - `OpenDataSciConfig.mode` (`desktop`, the default, or `cloud`) and `OpenDataSciConfig.operating_system` (an `OperatingSystem`, `None` in cloud mode).
-- Windows support, **without a sandbox**: the agent's code runs as you, through Git Bash. Use WSL2 to run it in the sandbox ([details](libs/open-data-sci/docs/getting-started.md#windows)).
+- Windows support, **without a sandbox**: the agent's code runs as you, through Git Bash. Use WSL2 to run it in the sandbox ([details](libs/open-data-sci/docs/get-started/installation.md#windows)).
 - Claude Opus 5.6 and Sonnet 5.6 on Anthropic and AWS Bedrock. `/config` and the startup wizard offer them, Opus 5.5 and Sonnet 5.5 along with the defaults. Opus 5.6 requires 30-day data retention: under zero data retention, use `claude-opus-5-5`.
 - Copy and paste work in terminals that ignore the terminal's way of copying (GNOME's, built on VTE): copying also goes through the desktop's clipboard tool (`wl-copy`, `xclip` or `pbcopy`) and says "Copied", and Ctrl+V pastes from the system clipboard instead of only what was copied in OpenDataSci. When the tool is missing, the setup installs it (`wl-clipboard` on Wayland, `xclip` on X11) along with the rest, as a step you can skip; it never opens the setup by itself.
 - AutoML: the agent may install FLAML and statsforecast once you approve them, the `python-environment` skill documents them with their docs, and the `machine-learning` skill covers when to run a search, running it, validating it without leakage and checking what it found.
@@ -65,7 +65,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `Agent(durability=...)` sets when a turn saves its state (LangGraph's `"async"` by default, `"exit"` on the desktop), and `Agent` takes a checkpointer that must be opened as an async context manager.
 - `OpenDataSciConfig.updated(changes)` returns a validated copy with some fields changed.
 - `fetch_url_credentials` (host → `Authorization` header) lets `fetch_url` call APIs as you, without the agent or the sandbox seeing the credentials.
-- The public API is declared: the modules and names listed in the [API reference](libs/open-data-sci/docs/api/index.md#what-is-public), each in its module's `__all__`. `opendatasci.agents`, `notebooks`, `python_env`, `tasks` and `tools` export more names, so nothing has to be imported from internal modules such as `opendatasci.sandbox.base`. `_tui` is private: the `OpenDataSciTuiService` page is gone from the docs.
+- The public API is declared: the names in each public module's `__all__` ([details](libs/open-data-sci/docs/index.md#what-is-public)). `opendatasci.agents`, `notebooks`, `python_env`, `tasks` and `tools` export more names, so nothing has to be imported from internal modules such as `opendatasci.sandbox.base`. `_tui` is private: the `OpenDataSciTuiService` page is gone from the docs.
 - Sandboxed code keeps caches (models, pip, Matplotlib) in `~/.opendatasci/cache` across sessions, and git commits as you with only your name and email.
 
 ### Changed
