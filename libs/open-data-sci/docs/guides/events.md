@@ -49,7 +49,7 @@ A question that needs one command gives this stream:
 | `tool_communication` | `ToolCommunicationEvent` | Just before a tool call |
 | `tool_call` | `ToolCallEvent` | A tool is called |
 | `tool_result` | `ToolResultEvent` | A tool has finished |
-| `subagent_event` | `SubagentEvent` | A [worker](../api/tasks.md) starts, or uses a tool |
+| `subagent_event` | `SubagentEvent` | A [worker](workers.md) starts, or uses a tool |
 | `task_done` | `TaskDoneEvent` | A worker has finished |
 | `usage` | `UsageEvent` | The model reports the tokens it used |
 | `input_required` | `InputRequiredEvent` | The agent [asks a question](questions-and-approvals.md) |

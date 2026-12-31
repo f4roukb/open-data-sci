@@ -122,12 +122,12 @@ Everything that holds state is required, so nothing is kept somewhere you didn't
 | `checkpointer`, `durability` | Where and when the conversation is saved | [Saved conversations](saved-conversations.md#save-them-somewhere-else) |
 | `context_store` | Where dataset profiles and notes are kept | [Memory](memory.md) |
 | `skill_store` | Which skills the agent has | [Skills](skills.md) |
-| `background_task_manager` | How background work is tracked | [Background tasks](../api/tasks.md) |
+| `background_task_manager` | How background work is tracked | [Background tasks](background-tasks.md) |
 | `sandbox_factory`, `python_env` | Where code runs, and with which packages | [Run code in a sandbox](sandbox.md), [Python environment](python-environment.md) |
 | `notebook_manager` | Notebook mode | [Notebooks](notebooks.md) |
 | `computer_use_manager` | Computer-use mode | [Computer use](computer-use.md) |
 | `mcp_server_store` | MCP servers | [MCP servers](mcp-servers.md) |
-| `cross_session_manager`, `agent_id` | Messages between agents | [Agent messaging](../api/communication.md) |
+| `cross_session_manager`, `agent_id` | Messages between agents | [Agent messaging](agent-messaging.md) |
 | `tools`, `tool_outputs` | The agent's tools | [Ask from your own tools](questions-and-approvals.md#ask-from-your-own-tools), [Show the model an image](tool-outputs.md) |
 | `pull_user_messages` | Messages sent while it works | [Run turns](run-turns.md#send-messages-while-it-works) |
 

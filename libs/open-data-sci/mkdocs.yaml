@@ -90,8 +90,9 @@ nav:
           - Show the model an image: guides/tool-outputs.md
           - What the model is sent: guides/messages.md
       - Workers and coordination:
-          - Background tasks: api/tasks.md
-          - Agent messaging: api/communication.md
+          - Workers: guides/workers.md
+          - Background tasks: guides/background-tasks.md
+          - Agent messaging: guides/agent-messaging.md
   - Deploy:
       - Serving over A2A: api/a2a.md
       - Deploying on AWS: api/cloud.md

@@ -50,8 +50,8 @@ The messages in the state are LangChain messages, with where they came from (`or
 |---|---|
 | `UserMessage` | What the user wrote |
 | `AgentMessage` | What the model wrote, and the tools it called |
-| `TaskMessage` | The result of a [background task](../api/tasks.md) |
-| `AgentToAgentMessage` | A message from [another agent](../api/communication.md) |
+| `TaskMessage` | The result of a [background task](background-tasks.md) |
+| `AgentToAgentMessage` | A message from [another agent](agent-messaging.md) |
 | `ToolOutputMessage` | What a tool [gives the model to look at](tool-outputs.md), such as an image |
 | `SkillMessage` | A skill the agent loaded |
 | `PlanMessage` | The agent's plan |

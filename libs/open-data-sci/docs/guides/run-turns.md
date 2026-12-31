@@ -107,7 +107,7 @@ To forget the conversation entirely, use `await agent.clear_chat_history()`. The
 
 ## Deliver other messages
 
-An invocation's `origin` tells the model who it is from. It is the user by default. Use `MessageOrigin.TASK` for the result of a [background task](../api/tasks.md) that finished while the agent was idle, and `MessageOrigin.AGENT` for a message from [another agent](../api/communication.md):
+An invocation's `origin` tells the model who it is from. It is the user by default. Use `MessageOrigin.TASK` for the result of a [background task](background-tasks.md) that finished while the agent was idle, and `MessageOrigin.AGENT` for a message from [another agent](agent-messaging.md):
 
 ```python
 from opendatasci.agents import Invocation, MessageOrigin

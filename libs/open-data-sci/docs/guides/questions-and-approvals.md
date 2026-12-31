@@ -96,7 +96,38 @@ def publish_report(title: str) -> str:
 
 Pass your tools to [`Agent(tools=[...])`](create-an-agent.md#choose-every-part-yourself).
 
-To change how approvals themselves are asked for, see `BaseHumanApprovalManager`.
+## Explain a command before you ask
+
+When your tool runs a command the model wrote, your user may not understand it. `HumanApprovalManager` has a model explain it, and asks for the approval:
+
+```python
+import asyncio
+import shlex
+
+from langchain_core.language_models import BaseChatModel
+from langchain_core.tools import BaseTool, tool
+
+from opendatasci.human_inputs import HumanApprovalManager
+
+
+def create_dvc(llm: BaseChatModel) -> BaseTool:
+    approvals = HumanApprovalManager(llm)
+
+    @tool
+    async def dvc(arguments: str) -> str:
+        """Run a DVC command in the project, such as "push"."""
+        if not await approvals.ask_for_command_approval(f"dvc {arguments}"):
+            return "The user declined."
+        process = await asyncio.create_subprocess_exec(
+            "dvc", *shlex.split(arguments), stdout=asyncio.subprocess.PIPE
+        )
+        output, _ = await process.communicate()
+        return output.decode()
+
+    return dvc
+```
+
+A small, cheap model is enough. To ask for approval in another way in your tools, such as from an administrator, subclass `BaseHumanApprovalManager`.
 
 ## Reference
 
@@ -107,3 +138,13 @@ To change how approvals themselves are asked for, see `BaseHumanApprovalManager`
 ::: opendatasci.agents.InputRequest
 
 ::: opendatasci.agents.pending_request
+
+::: opendatasci.human_inputs.HumanApprovalManager
+    options:
+      members: false
+
+::: opendatasci.human_inputs.BaseHumanApprovalManager
+
+::: opendatasci.human_inputs.CommandImpactAssessment
+    options:
+      members: false

@@ -33,7 +33,7 @@ The built-in tools do the same for `view_image`, for screenshots, and for the sk
 
 ## Where outputs wait
 
-They wait only until the step ends. By default, that is in memory. To keep them if the process stops in between, give the queue an [inbox](../api/communication.md) that lasts. This one is in the session's temporary folder:
+They wait only until the step ends. By default, that is in memory. To keep them if the process stops in between, give the queue an [inbox](background-tasks.md#keep-them-somewhere-else) that lasts. This one is in the session's temporary folder:
 
 ```python
 from pathlib import Path

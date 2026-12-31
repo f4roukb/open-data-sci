@@ -44,18 +44,17 @@ _ARGS_PREVIEW_LEN = 80
 
 
 class WorkerAgent:
-    """One-shot worker agent that executes a single delegated subtask to completion.
+    """An agent that does one task and returns the result, without a conversation.
 
-    With a *cross_session_manager* (the spawning agent's), the worker is an
-    agent of its own while it runs: bound to its *agent_id* (a new short ID
-    when omitted), listed to the other agents in the workspace as a worker,
-    able to list and message them, and receiving their messages between steps.
-
-    *provider* is the one *llm* is from: it decides how the system prompt is cached.
-    *disabled_tools* are left out, as for the main agent.
-
-    Its tools leave what the model gets after their step (a loaded skill) in
-    *tool_outputs*: pass the queue they were made with.
+    Args:
+        tools: What it can do.
+        llm: The model it runs on.
+        provider: The provider *llm* is from.
+        disabled_tools: Names of tools to leave out.
+        cross_session_manager: The messaging of the agent that starts it. The worker
+            can then write to the other agents, and they to it.
+        agent_id: Its ID for messaging. A new one when omitted.
+        tool_outputs: The queue *tools* leave images or skills in, if they do.
     """
 
     def __init__(
@@ -112,7 +111,19 @@ class WorkerAgent:
         messages_out: "list[Any] | None" = None,
         initial_active_skills: "list[Skill] | None" = None,
     ) -> str:
-        """Execute *task* to completion and return the final text response."""
+        """Do a task, and return the final answer.
+
+        Args:
+            task: What to do, with all it needs to know.
+            system_prompt: Its instructions.
+            on_event: Called as it works, with the kind of event, its text and its
+                details: ``task_tool_call`` and ``task_tool_result``.
+            messages_out: A list to add all of its messages to.
+            initial_active_skills: Skills it starts with.
+
+        Raises:
+            RuntimeError: If it ended without an answer.
+        """
         async with self._messaging or nullcontext():
             return await self._ainvoke(
                 task, system_prompt, on_event, messages_out, initial_active_skills

@@ -21,20 +21,20 @@ _MAX_RECORDS = 128
 
 
 def worker_outputs_dir(session_id: str) -> Path:
-    """Where the desktop agent of a session publishes finished tasks' results.
-    They are only a record of this run, so they live in the session's temp
-    folder, not the workspace."""
+    """Where a desktop agent saves the results of its finished tasks: a folder of
+    the session's temp folder.
+
+    Args:
+        session_id: The session.
+    """
     return session_temp_dir(session_id) / WORKER_OUTPUTS_DIR
 
 
 class DesktopBackgroundTaskDetailsStore(BaseBackgroundTaskDetailsStore):
-    """Keeps the details of tasks in this process's memory, for as long as the
-    store lives (i.e. the agent's session), so finished tasks can still be
-    looked up: up to a fixed number of the most recent (oldest dropped first).
-    Updates are kept nowhere but the manager's inbox.
+    """Keeps the details of tasks in this process's memory: the latest 128 tasks.
 
     Args:
-        output_root: Where each completed task's result is published, as
+        output_root: Where to save each completed task's result too, as
             ``<output_root>/<task_id>.md``; nowhere if omitted.
     """
 

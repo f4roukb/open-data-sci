@@ -94,9 +94,9 @@ To keep the agent in execution mode, disable `switch_mode`.
 
 | Tool | What it does | Available |
 |---|---|---|
-| `task` | Gives subtasks to [workers](../api/tasks.md) | In execution and computer-use modes |
+| `task` | Gives subtasks to [workers](workers.md) | In execution and computer-use modes |
 | `check_task`, `list_tasks`, `monitor_task`, `stop_task` | Follow and stop background work | Always |
-| `list_agents`, `message_agent` | Find and write to the [other agents](../api/communication.md) in the workspace | With messaging, as on the desktop |
+| `list_agents`, `message_agent` | Find and write to the [other agents](agent-messaging.md) in the workspace | With messaging, as on the desktop |
 
 ### Notebooks
 

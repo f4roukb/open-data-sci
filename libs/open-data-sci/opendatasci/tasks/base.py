@@ -30,7 +30,14 @@ def truncate_activity(entry: str) -> str:
 
 
 class BackgroundTaskStatus(StrEnum):
-    """Lifecycle state of a background task: running, then one terminal state."""
+    """Where a background task is at: running, then one of the others.
+
+    Attributes:
+        RUNNING: It is not finished.
+        COMPLETED: It returned a result.
+        FAILED: It raised an error.
+        CANCELLED: It was stopped.
+    """
 
     RUNNING = auto()
     COMPLETED = auto()
@@ -39,25 +46,42 @@ class BackgroundTaskStatus(StrEnum):
 
 
 class RunMode(StrEnum):
-    """Whether a tool that supports background execution waits for its result
-    (foreground) or schedules it against a :class:`BaseBackgroundTaskManager`
-    and returns immediately (background). Shared by every tool with this
-    choice (``task``, ``execute``) so they present one consistent
-    vocabulary to the model rather than each defining their own enum."""
+    """How a tool runs long work, for tools that let the model choose.
+
+    Attributes:
+        FOREGROUND: The tool waits for the result.
+        BACKGROUND: The tool returns at once, and the work goes on as a background task.
+    """
 
     FOREGROUND = auto()
     BACKGROUND = auto()
 
 
 class BackgroundTaskUpdateKind(StrEnum):
-    """What a :class:`BackgroundTaskUpdate` reports: a monitor match or a finished task."""
+    """What a :class:`BackgroundTaskUpdate` reports.
+
+    Attributes:
+        PROGRESS: A monitor found its pattern in the task's activity.
+        COMPLETED: The task ended, whatever the outcome.
+    """
 
     PROGRESS = auto()
     COMPLETED = auto()
 
 
 class BackgroundTaskRecord(MutableStrictBaseModel):
-    """Point-in-time snapshot of a background task's lifecycle."""
+    """A background task, as it is now.
+
+    Attributes:
+        task_id: Its ID.
+        summary: What it is, in a few words.
+        status: Where it is at.
+        result: What it returned, once completed.
+        error: Why it failed, if it did.
+        activity: What it did so far, oldest first: the latest 200 entries.
+        created_at: When it started, as a Unix timestamp.
+        finished_at: When it ended, if it has.
+    """
 
     task_id: UUID
     summary: str
@@ -69,14 +93,14 @@ class BackgroundTaskRecord(MutableStrictBaseModel):
     finished_at: float | None = None
 
     def to_markdown(self) -> str:
-        """Render this finished task as the Markdown document its result is published as."""
+        """The finished task as a Markdown document, with its result."""
         return (
             f"# {self.summary}\n\ntask_id: {self.task_id}\nstatus: {self.status.value}\n\n"
             f"## Result\n\n{self.result}\n"
         )
 
     def to_update_message(self) -> TaskMessage:
-        """Render this finished background task as the content fed to the model."""
+        """The finished task as a message for the model."""
         if self.status == BackgroundTaskStatus.COMPLETED:
             text = f"Background task '{self.summary}' finished:\n\n{self.result}"
         elif self.status == BackgroundTaskStatus.FAILED:
@@ -89,13 +113,20 @@ class BackgroundTaskRecord(MutableStrictBaseModel):
 
 
 class BackgroundTaskUpdate(MutableStrictBaseModel):
-    """One event pushed against a background task — a completion today, other kinds later.
+    """News of a background task: it ended, or a monitor found its pattern.
 
-    Fields below the ``kind`` line are kind-specific: ``status``, ``result``,
-    and ``error`` are populated for :attr:`BackgroundTaskUpdateKind.COMPLETED`;
-    ``monitor_id``, ``pattern``, and ``matched_texts`` are populated for
-    :attr:`BackgroundTaskUpdateKind.PROGRESS` (a monitor's regex matching a
-    running task's activity — the only non-terminal update kind today).
+    Attributes:
+        update_id: The update's ID.
+        task_id: The task's ID.
+        kind: Which of the two it is.
+        summary: What the task is, in a few words.
+        status: How the task ended.
+        result: What it returned, if it completed.
+        error: Why it failed, if it did.
+        monitor_id: The monitor that found its pattern.
+        pattern: That pattern.
+        matched_texts: What matched it.
+        created_at: When this happened, as a Unix timestamp.
     """
 
     update_id: UUID
@@ -111,7 +142,7 @@ class BackgroundTaskUpdate(MutableStrictBaseModel):
     created_at: float = Field(default_factory=time.time)
 
     def to_message(self) -> TaskMessage:
-        """Render this update as the content fed to the model, dispatching on kind."""
+        """The update as a message for the model."""
         if self.kind == BackgroundTaskUpdateKind.PROGRESS:
             matches = "\n".join(
                 f"Match {i}: {matched_text}"
@@ -140,59 +171,68 @@ class BackgroundTaskUpdate(MutableStrictBaseModel):
 
 
 class BackgroundTaskUpdateEvent(MutableStrictBaseModel):
-    """Doorbell notification: an update was recorded against a task."""
+    """Says that there is news of a task, to read with
+    :meth:`BaseBackgroundTaskManager.pull_task_updates`.
+
+    Attributes:
+        task_id: The task's ID.
+        update_id: The update's ID.
+    """
 
     task_id: UUID
     update_id: UUID
 
 
 class BaseBackgroundTaskManager(ABC):
-    """Registers and tracks background tasks: submit, check on, cancel.
-
-    The interface the agent, its tools and frontends use.
-    :class:`~opendatasci.tasks.manager.BackgroundTaskManager` implements it
-    over a :class:`BaseBackgroundTaskDetailsStore` and an inbox of updates.
-    """
+    """Starts, follows and stops background tasks, for the agent and for your code."""
 
     @abstractmethod
     async def submit_task(self, work: Callable[[UUID], Awaitable[Any]], summary: str) -> UUID:
-        """Create a :class:`BackgroundTaskRecord`, schedule *work* to run against it, and return its ID.
+        """Start *work* in the background, and return its task's ID.
 
-        The record is created and stored before *work* starts; *work* only
-        receives the ``task_id``, not the record itself. There is no method
-        here for mutating a task's state from outside: a task manager
-        exposes reading tasks, not writing to them.
+        Args:
+            work: The work, given the task's ID. What it returns is the task's result.
+            summary: What it is, in a few words.
         """
 
     @abstractmethod
     async def cancel_task(self, task_id: UUID) -> bool:
-        """Request cancellation of *task_id*. Returns ``False`` if unknown.
+        """Ask a task to stop. Only tasks running in this process can be stopped.
 
-        Best-effort: only tasks running in this process can be cancelled.
+        Args:
+            task_id: The task.
+
+        Returns:
+            Whether there is such a task.
         """
 
     @abstractmethod
     async def get_task(self, task_id: UUID) -> BackgroundTaskRecord | None:
-        """Return the current record for *task_id*, or ``None`` if unknown."""
+        """A task as it is now, or ``None`` if there is no such task.
+
+        Args:
+            task_id: The task.
+        """
 
     @abstractmethod
     async def list_tasks(self) -> list[BackgroundTaskRecord]:
-        """Return records for all tasks currently tracked, oldest first."""
+        """All the tasks known, finished or not, oldest first."""
 
     @abstractmethod
     async def upsert_record(self, record: BackgroundTaskRecord) -> None:
-        """Insert or overwrite *record* wholesale, keyed by ``record.task_id``.
+        """Save a task's record, e.g. from another process that runs the task.
 
-        Exposed publicly so a worker running independently of the manager
-        (e.g. in a different process) can report its own state back by
-        constructing a record and calling this directly.
+        Args:
+            record: The record. It replaces the one with the same ``task_id``, if any.
         """
 
     @abstractmethod
     async def push_activity(self, task_id: UUID, entry: str) -> None:
-        """Append one plain-text activity entry to *task_id*'s record.
+        """Add an entry to a task's activity. Does nothing if there is no such task.
 
-        No-op (aside from logging) if *task_id* is unknown.
+        Args:
+            task_id: The task.
+            entry: What it did, e.g. a line of output.
         """
 
     @abstractmethod
@@ -208,72 +248,60 @@ class BaseBackgroundTaskManager(ABC):
         pattern: str | None = None,
         matched_texts: list[str] | None = None,
     ) -> UUID:
-        """Store a :class:`BackgroundTaskUpdate` against *task_id* and notify both delivery paths.
+        """Record news of a task, for :meth:`listen_task_updates` and
+        :meth:`pull_task_updates`. The manager calls it itself when a task ends or
+        a monitor finds its pattern.
 
-        Returns the new update's ``update_id``. This is the single write
-        path both :meth:`listen_task_updates` (the doorbell) and
-        :meth:`pull_task_updates` (the content buffer) are fed from — a
-        completion is one *kind* of update, not a separate mechanism.
+        The arguments are the fields of :class:`BackgroundTaskUpdate`.
+
+        Returns:
+            The update's ID.
         """
 
     @abstractmethod
     async def monitor_task(self, task_id: UUID, regex_patterns: list[str]) -> list[UUID]:
-        """Register one fire-once monitor per pattern in *regex_patterns* against *task_id*.
+        """Watch a task's activity for patterns, one monitor each.
 
-        Each activity entry (see :meth:`push_activity`) is checked against
-        every monitor currently registered for its task; the first entry that
-        matches records one :attr:`BackgroundTaskUpdateKind.PROGRESS` update
-        via :meth:`record_task_update`, carrying every match found in that
-        entry (not just the first), identifying which monitor fired — and
-        that monitor is then removed, so it will not fire again. Register a
-        new monitor (call this again) to keep watching after a match.
+        The first new entry that matches gives one update, of kind
+        :attr:`BackgroundTaskUpdateKind.PROGRESS`, and ends the monitor.
 
-        If a monitor for a given pattern is already registered on *task_id*,
-        registering the same pattern again does nothing — the existing
-        monitor's ID is reused rather than creating a duplicate.
+        Args:
+            task_id: The task.
+            regex_patterns: Regular expressions. One already watched keeps its monitor.
 
-        Returns one monitor ID per pattern, in the same order as
-        *regex_patterns* (a deduplicated pattern's existing ID is returned in
-        its place). Two distinct monitors never share an ID — not on the same
-        task, and not across different tasks with the same pattern. No-op
-        (aside from logging), returning ``[]``, if *task_id* is unknown.
-        Raises ``re.error`` before registering anything if any pattern in
-        *regex_patterns* fails to compile.
+        Returns:
+            The monitors' IDs, in the order of the patterns; none if there is no such task.
+
+        Raises:
+            re.error: If a pattern is not valid. No monitor is then added.
         """
 
     @abstractmethod
     async def list_task_monitors(self, task_id: UUID) -> dict[UUID, str]:
-        """Return ``{monitor_id: pattern}`` for every monitor currently active on *task_id*.
+        """The patterns watched in a task's activity, by monitor ID.
 
-        Empty if *task_id* is unknown or has no active monitors.
+        Args:
+            task_id: The task.
         """
 
     @abstractmethod
     def listen_task_updates(self) -> AsyncIterator[BackgroundTaskUpdateEvent]:
-        """Yield a :class:`BackgroundTaskUpdateEvent` exactly once per recorded update.
+        """Wait for news of any task, and yield an event for each update.
 
-        Blocks between updates — this is a push source, not a poll.
-        Single-consumer by contract (one listener per manager instance/
-        session): each update is delivered exactly once, so two concurrent
-        consumers would race for updates rather than both seeing them.
+        Each event is given once, so have a single listener. Listening doesn't
+        read the updates: :meth:`pull_task_updates` does.
         """
 
     @abstractmethod
     async def pull_task_updates(self) -> list[BackgroundTaskUpdate]:
-        """Return and clear every update collected since the last call.
+        """Take the updates nobody has read yet, without waiting for more.
 
-        Non-blocking: returns immediately, empty if nothing is pending.
-        Independent of :meth:`listen_task_updates` — both observe the same
-        underlying updates, but pulling one does not consume the other, so
-        each can have its own consumer without racing.
-
-        Assumes at most one caller pulls at a time; concurrent pullers
-        would race for the same updates.
+        The agent takes them too, after each step of a turn.
         """
 
     @abstractmethod
     async def has_task_updates(self) -> bool:
-        """Non-blocking peek: ``True`` iff :meth:`pull_task_updates` would return non-empty."""
+        """Whether :meth:`pull_task_updates` would return any. It leaves them unread."""
 
 
 class BaseBackgroundTaskDetailsStore(ABC):

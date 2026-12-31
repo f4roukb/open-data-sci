@@ -32,7 +32,8 @@ _INBOX_DIRNAME = "inbox"
 
 
 def agent_messaging_dir() -> Path:
-    """Where running agents announce themselves and receive messages. Created if missing."""
+    """The folder where agents on this machine are listed and get their messages.
+    Created if missing."""
     path = opendatasci_temp_dir() / AGENT_MESSAGING_DIR
     path.mkdir(parents=True, exist_ok=True)
     return path
@@ -51,17 +52,20 @@ class _Presence(BaseModel):
 
 
 class DesktopCrossSessionCommunicationManager(BaseCrossSessionCommunicationManager):
-    """Agents on this machine sharing a workspace, through files.
+    """Messaging between the agents of this machine that share a workspace.
 
-    The files are temporary, so they live in the system temp directory
-    (:func:`agent_messaging_dir`), not in the workspace: each running agent has
-    ``<tmp>/opendatasci-<uid>/cross_session/messaging/<agent_id>/`` with a ``presence.json``
-    (process ID, workspace, type and start time) and an ``inbox/``. Senders
-    write each message atomically into the recipient's inbox as
-    ``<timestamp_ns>-<message_id>.json``; only the recipient reads and removes
-    them. Only agents working in the same workspace see each other. An agent
-    whose process is gone is not listed, and its folder is removed when found.
+    Args:
+        workspace_path: The workspace. Only agents working in it see each other.
     """
+
+    # The files are temporary, so they live in the system temp directory
+    # (agent_messaging_dir), not in the workspace: each running agent has
+    # <tmp>/opendatasci-<uid>/cross_session/messaging/<agent_id>/ with a presence.json
+    # (process ID, workspace, type and start time) and an inbox/. Senders
+    # write each message atomically into the recipient's inbox as
+    # <timestamp_ns>-<message_id>.json; only the recipient reads and removes
+    # them. Only agents working in the same workspace see each other. An agent
+    # whose process is gone is not listed, and its folder is removed when found.
 
     def __init__(self, workspace_path: Path) -> None:
         self._workspace_path = Path(workspace_path).resolve()

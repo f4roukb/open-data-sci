@@ -18,13 +18,9 @@ logger = logging.getLogger(__name__)
 
 
 class DesktopInbox[Message](BaseInbox[Message]):
-    """An inbox kept in *folder*, one JSON file per message, so that it
-    outlives the process: another one reading the folder reads them.
+    """An inbox in a folder on this machine, which outlives the process.
 
-    Each message is written whole (see
-    :func:`~opendatasci._utils.fs_utils.atomic_write`) as
-    ``<time_ns>-<id>.json``; reading drains it by deleting its file. A message
-    that can't be read is skipped, and drained like the others.
+    Each message is a JSON file, deleted when it is read.
 
     Args:
         folder: Where the messages are kept, created when the first is written.

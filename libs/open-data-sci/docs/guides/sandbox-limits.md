@@ -17,7 +17,7 @@ On Linux and macOS, the agent's commands and notebook cells run in a sandbox. It
 ## What the sandbox does not protect
 
 - **Your workspace.** The agent can change or delete your files. Keep a copy, or use version control, for anything you can't afford to lose.
-- **Against a command you would have refused.** The agent is told to ask before it runs something that could disrupt your machine or your work. But the model decides when to ask, and nothing checks its decision. [Workers](../api/tasks.md) can't ask at all.
+- **Against a command you would have refused.** The agent is told to ask before it runs something that could disrupt your machine or your work. But the model decides when to ask, and nothing checks its decision. [Workers](workers.md) can't ask at all.
 - **Against instructions hidden in what the agent reads.** A web page or a data file can contain text that steers the model. Take care with content you don't trust.
 - **Your other files from being read.** This includes secrets kept in ordinary places, such as a `.env` file in your workspace.
 

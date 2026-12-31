@@ -4,25 +4,30 @@ import asyncio
 import inspect
 import json
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import pytest
 from langgraph.checkpoint.memory import MemorySaver
 
 from opendatasci import Agent, DesktopWorkspace, Invocation, create_desktop_agent
 from opendatasci.agents import agents_factory
-from opendatasci.computer_use import App
+from opendatasci.communication import BaseCrossSessionCommunicationManager
+from opendatasci.computer_use import App, BaseComputerUseManager
 from opendatasci.configs import OpenDataSciMode
+from opendatasci.context import BaseContextStore
 from opendatasci.context.desktop import DesktopContextStore
+from opendatasci.inboxes import BaseInbox
+from opendatasci.models.factory import create_model
 from opendatasci.sandbox.desktop import DesktopSandboxFactory
 from opendatasci.skills.desktop import DesktopSkillStore
 from opendatasci.streaming import ApprovalRequiredEvent, InputRequiredEvent, ResponseEvent
-from opendatasci.tasks import BackgroundTaskManager
+from opendatasci.tasks import BackgroundTaskManager, BaseBackgroundTaskDetailsStore
 from opendatasci.tasks.desktop import DesktopBackgroundTaskDetailsStore
 from opendatasci.tools import ToolOutputQueue
-from tests.component.model_server import ModelServer, calls, tool_results
+from tests.component.model_server import ModelServer, calls, tool_results, tools_offered
 from tests.component.test_sandbox_desktop_real import _srt_available
 
 pytestmark = [
@@ -323,6 +328,155 @@ async def test_a_file_opens_in_its_default_app(tmp_path: Path) -> None:
 
     guide["create_computer_use_manager"] = lambda *_: Computer()
     assert await guide["open_in_default_app"](tmp_path, tmp_path) == "Editor"
+
+
+def _call(tool: str, **arguments: Any) -> dict[str, Any]:
+    call = calls((tool, {}))
+    call["tool_calls"][0]["function"]["arguments"] = json.dumps({"summary": "s", **arguments})
+    return call
+
+
+async def _until(condition: Callable[[], bool]) -> None:
+    async with asyncio.timeout(20):
+        while not condition():
+            await asyncio.sleep(0.05)
+
+
+async def test_a_command_ends_before_the_agent_is_closed(
+    workspace: Path, model: ModelServer, capsys: pytest.CaptureFixture[str]
+) -> None:
+    guide = "guides/background-tasks.md"
+    wait_for_tasks = _code(guide, "wait_for_tasks")["wait_for_tasks"]
+    print_tasks = _code(guide, "print_tasks")["print_tasks"]
+    command = {"command": "sleep 1; echo trained", "request_approval": False}
+    model.will_reply(_call("execute", run_mode="background", **command), "Started.")
+    async with create_desktop_agent(workspace, config=model.config()) as agent:
+        await _all(agent.astream(Invocation.from_text("train")))
+        async with asyncio.timeout(20):
+            await wait_for_tasks(agent)
+            await wait_for_tasks(agent)  # nothing runs: it returns at once
+        await print_tasks(agent)
+    printed = capsys.readouterr().out
+    assert "s: completed" in printed and "last output: trained" in printed
+
+
+async def test_an_idle_agent_is_told_of_a_result(workspace: Path, model: ModelServer) -> None:
+    guide = "guides/background-tasks.md"
+    deliver_results = _code(guide, "deliver_results")["deliver_results"]
+    refresh = _code(guide, "refresh_in_background")["refresh_in_background"]
+    shown: list[Any] = []
+
+    async def show(events: AsyncIterator[Any]) -> None:
+        shown.extend(await _all(events))
+
+    model.will_reply(_QUESTION, "Noted.", "The export is ready.")
+    async with create_desktop_agent(workspace, config=model.config()) as agent:
+        delivery = asyncio.create_task(deliver_results(agent, asyncio.Lock(), show))
+        # While a question waits, the result does too: the agent reads it once answered.
+        await _all(agent.astream(Invocation.from_text("go")))
+        await refresh(agent)
+        await asyncio.sleep(0.5)
+        assert shown == []
+        await _all(agent.resume_with_input("a"))
+        assert "exports/orders.parquet" in json.dumps(model.last_request["messages"])
+        # Idle, it gets a turn.
+        await refresh(agent)
+        await _until(lambda: bool(shown) and isinstance(shown[-1], ResponseEvent))
+        assert shown[-1] == ResponseEvent(content="The export is ready.")
+        delivery.cancel()
+
+
+async def test_updates_outlive_the_manager(tmp_path: Path) -> None:
+    create_manager = _code("guides/background-tasks.md", "create_manager")["create_manager"]
+
+    async def work(_task_id: UUID) -> str:
+        return "Done."
+
+    manager = create_manager("docs-test", tmp_path)
+    await manager.submit_task(work, "Work")
+    async for _ in manager.listen_task_updates():
+        break
+    [update] = await create_manager("docs-test", tmp_path).pull_task_updates()
+    assert update.result == "Done."
+
+
+async def test_agents_write_to_each_other(workspace: Path, model: ModelServer) -> None:
+    guide = "guides/agent-messaging.md"
+    deliver_messages = _code(guide, "deliver_messages")["deliver_messages"]
+    tell_the_others = _code(guide, "tell_the_others")["tell_the_others"]
+    shown: list[Any] = []
+
+    async def show(events: AsyncIterator[Any]) -> None:
+        shown.extend(await _all(events))
+
+    model.will_reply("Understood.")
+    async with (
+        create_desktop_agent(workspace, config=model.config()) as one,
+        create_desktop_agent(workspace, config=model.config()) as other,
+    ):
+        delivery = asyncio.create_task(deliver_messages(other, asyncio.Lock(), show))
+        assert await tell_the_others(one, "sales.csv is yours.") == [other.agent_id]
+        await _until(lambda: bool(shown) and isinstance(shown[-1], ResponseEvent))
+        delivery.cancel()
+    assert f"Agent {one.agent_id} messaged you:" in json.dumps(model.last_request["messages"])
+
+
+async def test_the_work_of_workers_is_shown(
+    workspace: Path, model: ModelServer, capsys: pytest.CaptureFixture[str]
+) -> None:
+    show_workers = _code("guides/workers.md", "show_workers")["show_workers"]
+    subtasks = [{"subtask": "Count the rows.", "summary": "Count rows"}]
+    model.will_reply(_call("task", subtasks=subtasks), "3 rows.", "There are 3 rows.")
+    async with create_desktop_agent(workspace, config=model.config()) as agent:
+        for event in await _all(agent.astream(Invocation.from_text("count"))):
+            show_workers(event)
+    assert capsys.readouterr().out == "Worker 1: Count rows\nWorker 1: done\n"
+    # The tools the guide says a worker has.
+    page = (_DOCS / "guides" / "workers.md").read_text()
+    documented = re.findall(r"^\| (`.*?) \|", page, re.M)
+    assert tools_offered(model.accepted[1]) == set(re.findall(r"`(\w+)`", " ".join(documented)))
+
+
+async def test_a_worker_runs_without_an_agent(model: ModelServer) -> None:
+    convert = _code("guides/workers.md", "convert")["convert"]
+    call = calls(("exchange_rate", {}))
+    call["tool_calls"][0]["function"]["arguments"] = json.dumps({"currency": "USD"})
+    model.will_reply(call, "9 euros.")
+    config = model.config()
+    assert await convert(create_model(config), config.provider, "10 USD") == "9 euros."
+    assert tool_results(model.last_request) == ["0.9"]
+
+
+async def test_a_command_of_your_tool_needs_approval(
+    workspace: Path, model: ModelServer, tmp_path: Path
+) -> None:
+    create_dvc = _code("guides/questions-and-approvals.md", "create_dvc")["create_dvc"]
+    call = calls(("dvc", {}))
+    call["tool_calls"][0]["function"]["arguments"] = json.dumps({"arguments": "push"})
+    model.will_reply(call, "Not pushed.")
+    dvc = create_dvc(create_model(model.config()))
+    async with _agent_with(model, workspace, tmp_path, [dvc]) as agent:
+        events = await _all(agent.astream(Invocation.from_text("push the data")))
+        assert isinstance(events[-1], ApprovalRequiredEvent)
+        assert events[-1].command == "dvc push"
+        await _all(agent.resume_with_approval(False))
+    assert tool_results(model.last_request) == ["The user declined."]
+
+
+@pytest.mark.parametrize(
+    ("page", "base"),
+    [
+        ("memory.md", BaseContextStore),
+        ("computer-use.md", BaseComputerUseManager),
+        ("background-tasks.md", BaseInbox),
+        ("background-tasks.md", BaseBackgroundTaskDetailsStore),
+        ("agent-messaging.md", BaseCrossSessionCommunicationManager),
+    ],
+)
+async def test_the_methods_to_write_are_all_listed(page: str, base: type) -> None:
+    rows = [r for r in (_DOCS / "guides" / page).read_text().splitlines() if r.startswith("| `")]
+    listed = set(re.findall(r"`(\w+)`", " ".join(rows)))
+    assert base.__abstractmethods__ <= listed  # type: ignore[attr-defined]
 
 
 async def test_tokens_are_counted_once() -> None:
