@@ -1,4 +1,4 @@
-# 01 — Exploring data from the TUI
+# 010 — Exploring data from the TUI
 
 The OpenDataSci TUI is a full-screen terminal UI. It is the fastest way to go from a raw
 data file to an analysis — no code required, no notebook to spin up.
@@ -109,7 +109,7 @@ when you want a completely clean start on a different question.
 
 ## Attaching files inline
 
-Prefix any path with `@` to paste its content into your message. Tab-completion works
+Prefix any path with `@` to point the agent to it: the agent reads the file itself. Tab-completion works
 after `@`, so you can browse your filesystem without typing full paths.
 
 ```

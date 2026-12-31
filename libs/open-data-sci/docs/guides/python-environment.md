@@ -74,7 +74,7 @@ On Windows, use WSL2 for an NVIDIA GPU. See also [what GPU access exposes](sandb
 
 ### NPUs
 
-NPUs run trained models, but don't train them. The agent can export a model to ONNX, then run it on Apple's Neural Engine, or on an Intel NPU on Linux and Windows with [Intel's driver](https://docs.openvino.ai/2026/get-started/install-openvino/configurations/configurations-intel-npu.html). This has not been tested on a real NPU yet.
+NPUs run trained models, but don't train them. The agent can export a model to ONNX, then run it on Apple's Neural Engine, or on an Intel NPU on Linux and Windows with [Intel's driver](https://docs.openvino.ai/2026/get-started/install-openvino/configurations/configurations-intel-npu.html).
 
 ## Use another environment
 

@@ -36,7 +36,7 @@ A question that needs one command gives this stream:
 
 `usage` events come in between, when the provider reports token counts.
 
-- **Every stream ends** with `response`, `input_required`, `approval_required` or `error`. The one exception is a conversation cleared while the turn ran: its stream just stops.
+- **Every stream ends** with `response`, `input_required`, `approval_required` or `error`.
 - **`response` repeats the answer** you already got as `token` events. Show one or the other.
 - **Several tools can run at once.** Match a result with its call by `tool_call_id`.
 
@@ -92,7 +92,7 @@ def tokens_used(events: list[AgentStreamEvent]) -> tuple[int, int]:
     return sent, written
 ```
 
-This covers the agent's own calls to the primary model. Its workers and the secondary model aren't counted.
+This covers the agent's own calls to the primary model.
 
 ## Reference
 

@@ -14,7 +14,7 @@ Each call to the model has, in this order:
 4. The agent's plan, if it made one.
 5. The turn in progress.
 
-What changes least comes first. This way, most of each call is the same as the one before, and providers charge less for that part. For the same reason, older summaries are dropped five at a time: the agent remembers the last 6 to 10 turns. Once it has 10, the summary you asked for goes too.
+What changes least comes first. This way, most of each call is the same as the one before, and providers charge less for that part. For the same reason, older summaries are dropped five at a time: the agent remembers the last 6 to 10 turns.
 
 A turn can itself grow long. Past [`autocompaction_threshold`](settings.md#agent), its earlier steps are summarised.
 

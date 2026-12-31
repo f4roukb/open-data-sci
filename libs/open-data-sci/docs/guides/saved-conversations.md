@@ -35,7 +35,7 @@ async def open_latest(path: str) -> Agent:
 
 The list is newest first. Show `first_message` and `updated_at` to let the user choose.
 
-Pass the workspace's `local_directory`, as here. A relative path finds nothing.
+Pass the workspace's `local_directory`, as here.
 
 ## Show it again
 

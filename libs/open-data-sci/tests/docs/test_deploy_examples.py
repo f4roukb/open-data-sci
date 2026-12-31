@@ -119,7 +119,7 @@ async def test_each_tenant_has_its_own_agents(
     guide = _code("deploy/tenants.md", "build_agent")
     assert isinstance(guide["checkpointer"], MemorySaver)
     guide["config"] = _cloud(model)
-    guide["DesktopSandboxFactory"] = _NoSandboxFactory
+    guide["sandbox_factory"] = _NoSandboxFactory()
     model.will_reply("Hello.", "Hello.")
     await _ask(guide["build_agent"]("acme", "c1"), "I am Ana")
     await _ask(guide["build_agent"]("globex", "c1"), "Who am I?")

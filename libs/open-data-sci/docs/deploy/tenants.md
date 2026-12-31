@@ -21,6 +21,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from opendatasci import Agent, DesktopWorkspace, OpenDataSciConfig
 from opendatasci.configs import OpenDataSciMode
 from opendatasci.context.desktop import DesktopContextStore
+from opendatasci.python_env.desktop import create_desktop_python_env
 from opendatasci.sandbox.desktop import DesktopSandboxFactory
 from opendatasci.skills.desktop import DesktopSkillStore
 from opendatasci.tasks import BackgroundTaskManager
@@ -28,6 +29,17 @@ from opendatasci.tasks.desktop import DesktopBackgroundTaskDetailsStore
 
 config = OpenDataSciConfig(mode=OpenDataSciMode.CLOUD)
 checkpointer = MemorySaver()  # shared: it keeps tenants apart itself
+
+# This machine's: a configuration in cloud mode has none.
+operating_system = OpenDataSciConfig(
+    mode=OpenDataSciMode.DESKTOP
+).operating_system
+sandbox_factory = DesktopSandboxFactory(
+    python_env=create_desktop_python_env(
+        deep_learning=False, operating_system=operating_system
+    ),
+    operating_system=operating_system,
+)
 
 
 def build_agent(tenant: str, session_id: str) -> Agent:
@@ -44,11 +56,7 @@ def build_agent(tenant: str, session_id: str) -> Agent:
         background_task_manager=BackgroundTaskManager(
             DesktopBackgroundTaskDetailsStore()
         ),
-        sandbox_factory=DesktopSandboxFactory(
-            operating_system=OpenDataSciConfig(
-                mode=OpenDataSciMode.DESKTOP
-            ).operating_system
-        ),
+        sandbox_factory=sandbox_factory,
         checkpointer=checkpointer,
         config=config,
     )
@@ -57,6 +65,7 @@ def build_agent(tenant: str, session_id: str) -> Agent:
 - **`tenant_id`** separates conversations. Two tenants with the same `session_id` have two conversations.
 - **Check a name before you use it in a path,** as here.
 - **`OpenDataSciMode.CLOUD`** leaves out the [skills made for the desktop](../guides/skills.md#built-in-skills).
+- **The Python environment** is shared, and must be [built once](../guides/python-environment.md#build-it). Only the sandbox gets it, not the `Agent`, so no tenant can install packages in it.
 
 !!! warning "All these agents share one machine"
     The desktop sandbox lets code read most files of the machine, including other tenants' folders: see [Sandbox limits](../guides/sandbox-limits.md). Use it for people who may see each other's data. Otherwise, run the code [somewhere else](../guides/sandbox.md#run-code-somewhere-else), such as [on AWS](aws.md).

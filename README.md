@@ -143,7 +143,7 @@ On the desktop, the agent's code runs in a Python environment of its own, create
 
 ## Documentation
 
-The full documentation is available at [opendatasci.readthedocs.io](https://opendatasci.readthedocs.io/en/stable/), covering getting started, the Python SDK API reference, and configuration.
+The full documentation is available at [opendatasci.readthedocs.io](https://opendatasci.readthedocs.io/en/stable/), with guides to the whole Python SDK, from a first analysis to a multi-tenant service on AWS.
 
 ---
 

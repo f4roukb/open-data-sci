@@ -19,7 +19,7 @@ Give it your data and a goal: it explores, trains and evaluates models, and hand
 - **Serve it to other agents** — expose an agent over the [A2A protocol](#serving-over-a2a) from your own web app
 - **Desktop and AWS cloud** — every stateful dependency (workspace, sandbox, memory, sessions, background tasks) sits behind an abstract interface with desktop and AWS implementations, and other cloud providers and stacks can be added the same way, so a multi-tenant deployment is a matter of swapping implementations rather than rewriting the agent ([details](#desktop-and-aws-cloud))
 
-Full documentation, including the complete Python API reference: https://opendatasci.readthedocs.io/en/stable/
+Full documentation, with guides to the whole Python SDK: https://opendatasci.readthedocs.io/en/stable/
 
 ## Contents
 
@@ -61,7 +61,7 @@ This installs the terminal app and the Python SDK, with Claude as the model. For
 
 ### System dependencies
 
-The sandbox that runs model-generated code shells out to native binaries that `pip` cannot install: `ripgrep` everywhere, plus `bubblewrap` and `socat` on Linux. Windows has no sandbox and needs only [Git for Windows](https://git-scm.com/downloads/win), whose Git Bash runs the commands. **The TUI detects a missing dependency on first launch and offers to install it for you** — you only need to install them by hand if you're setting things up ahead of time (scripted installs, containers, CI). See the documentation for the exact command per platform.
+The sandbox that runs model-generated code shells out to native binaries that `pip` cannot install: `ripgrep` everywhere, plus `bubblewrap` and `socat` on Linux. Windows has no sandbox and needs only [Git for Windows](https://git-scm.com/downloads/win), whose Git Bash runs the commands. **The TUI detects a missing dependency on first launch and offers to install it for you** — you only need to install them by hand if you're setting things up ahead of time (scripted installs, containers, CI). The exact command for each platform is in [Installation](https://opendatasci.readthedocs.io/en/stable/get-started/installation/#system-packages).
 
 ### Extras
 
@@ -149,7 +149,7 @@ async with create_desktop_agent("data.csv") as agent:
         print(event)
 ```
 
-There's no wizard here — the SDK is not the TUI, so provide `config=OpenDataSciConfig(...)` (or set env vars) up front. See [Python SDK](#python-sdk) below for more, including custom providers.
+There's no wizard here — the SDK is not the TUI, so provide `config=OpenDataSciConfig(...)` (or set env vars) up front, and [build the agent's Python environment](https://opendatasci.readthedocs.io/en/stable/get-started/installation/#set-up-the-agents-python-environment) once per machine (launching the TUI once does it too). See [Python SDK](#python-sdk) below for more, including custom providers.
 
 ---
 
@@ -345,13 +345,13 @@ async with create_desktop_agent("data.parquet", config=config) as agent:
         print(event)
 ```
 
-There's no wizard here — `OpenDataSciConfig` is a plain `pydantic-settings` model that never prompts for anything, so code built on the SDK directly is responsible for supplying whatever the chosen provider needs, same as any other library. See the documentation for the complete field-by-field reference (every field, its environment variable alias, and its default), plus patterns for headless batch processing, long-lived sessions, and multi-tenant deployment.
+There's no wizard here — `OpenDataSciConfig` is a plain `pydantic-settings` model that never prompts for anything, so code built on the SDK directly is responsible for supplying whatever the chosen provider needs, same as any other library. [Settings](https://opendatasci.readthedocs.io/en/stable/guides/settings/) lists every field with its environment variable and default, and [Create an agent](https://opendatasci.readthedocs.io/en/stable/guides/create-an-agent/) covers batch processing and long-lived sessions.
 
 ---
 
 ## Desktop and AWS Cloud
 
-OpenDataSci runs both on the desktop and in the AWS cloud. Every stateful dependency it relies on — where it stores data, where it runs code, where it keeps memory — sits behind an abstract interface (workspace, sandbox, Python environment, notebooks, project memory, conversation checkpoints, background tasks, skill registry, MCP servers, computer use, agent messaging, human approval). The desktop implementations are the defaults; the AWS ones (S3 for the workspace, skills and MCP servers, DynamoDB for project memory and background tasks, Bedrock AgentCore for code execution) make a stateless, multi-tenant service — see [Deploy on AWS](https://opendatasci.readthedocs.io/en/stable/deploy/aws/). Support for other cloud providers, technologies and stacks can be added by implementing the same interfaces, and the agent keeps working unchanged.
+OpenDataSci runs both on the desktop and in the AWS cloud. Every stateful dependency it relies on — where it stores data, where it runs code, where it keeps memory — sits behind an abstract interface (workspace, sandbox, Python environment, notebooks, project memory, conversation checkpoints, background tasks, skill registry, MCP servers, computer use, agent messaging). The desktop implementations are the defaults; the AWS ones (S3 for the workspace, skills and MCP servers, DynamoDB for project memory and background tasks, Bedrock AgentCore for code execution) make a stateless, multi-tenant service — see [Deploy on AWS](https://opendatasci.readthedocs.io/en/stable/deploy/aws/). Support for other cloud providers, technologies and stacks can be added by implementing the same interfaces, and the agent keeps working unchanged.
 
 ---
 

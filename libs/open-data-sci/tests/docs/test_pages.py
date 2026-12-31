@@ -108,3 +108,34 @@ def test_the_docs_site_shows_sphinx_references_as_code() -> None:
     spec.loader.exec_module(module)
     docstring = "See :class:`~a.b.Name` and :meth:`run`::\n\n    run()"
     assert module.to_markdown(docstring) == "See `Name` and `run`:\n\n    run()"
+
+
+def _anchors(page: Path) -> set[str]:
+    """The anchor of each heading of *page*, as GitHub and MkDocs make them."""
+    headings = re.findall(r"^#+ (.+)$", page.read_text(), re.M)
+    words = (re.sub(r"[^\w\s-]", "", heading).strip().lower() for heading in headings)
+    return {re.sub(r"\s", "-", each) for each in words}
+
+
+@pytest.mark.parametrize(
+    "file",
+    [
+        _ROOT / "README.md",
+        _ROOT.parents[1] / "README.md",
+        *(_ROOT / "examples").rglob("*.md"),
+    ],
+    ids=lambda path: str(path.relative_to(_ROOT.parents[1])),
+)
+def test_the_links_outside_the_site_lead_somewhere(file: Path) -> None:
+    """MkDocs checks only the site's own links."""
+    site = "https://opendatasci.readthedocs.io/en/stable/"
+    for link in re.findall(r"\]\(([^)\s]+)\)", file.read_text()):
+        target, _, anchor = link.partition("#")
+        if target.startswith(site):
+            page = _ROOT / "docs" / f"{target.removeprefix(site).strip('/') or 'index'}.md"
+        elif target.startswith(("http:", "https:", "mailto:")):
+            continue
+        else:
+            page = file.parent / target if target else file
+        assert page.exists(), link
+        assert not anchor or anchor in _anchors(page), link

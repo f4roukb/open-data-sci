@@ -23,7 +23,7 @@ card = agent_card(url="http://localhost:8080/a2a")
 app = Starlette(routes=create_a2a_routes(build_agent, card, rpc_url="/a2a"))
 ```
 
-Save it as `service.py`, start it with `uvicorn service:app --port 8080`, and see its card at `http://localhost:8080/.well-known/agent-card.json`. The card tells clients what the agent does and where to reach it.
+[Build the agent's Python environment](../guides/python-environment.md#build-it) if this machine doesn't have it yet. Then save this as `service.py`, start it with `uvicorn service:app --port 8080`, and see its card at `http://localhost:8080/.well-known/agent-card.json`. The card tells clients what the agent does and where to reach it.
 
 This agent serves one user, on your machine. For more, [authenticate your callers](#authenticate-your-callers) and give each tenant [an agent of its own](tenants.md).
 
