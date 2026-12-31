@@ -84,8 +84,8 @@ class _TurnPresenter:
     were *running*, i.e. waiting for the user.
 
     With *show_tool_calls* off, every tool is shown like a ``show_tool_call=False``
-    one (see ``ToolDisplay``): only its ``communication`` stays on screen. A tool
-    without one is named in the activity line, only while it runs, and its failure
+    one (see ``ToolDisplay``): only its ``communication`` stays on screen, as plain
+    text. The tool is named in the activity line, only while it runs, and its failure
     isn't shown: the agent deals with it. Otherwise workers in the foreground have
     their progress shown (the ``task`` block).
 
@@ -106,10 +106,11 @@ class _TurnPresenter:
         self._activity: ActivityHandle | None = None
         self._activity_label = ""
         self._reasoning_since: float | None = None
-        # Both by tool call id, until the tool's result: what each running tool is
-        # doing, and the block of those that have one.
+        # All by tool call id, until the tool's result: what each running tool is
+        # doing, the live block of those that have one, and the update of the others.
         self._running: dict[str, str] = dict(running or {})
         self._blocks: dict[str, EphemeralHandle] = {}
+        self._updates: dict[str, EphemeralHandle] = {}
         self._task_block: EphemeralHandle | None = None
         self._show_activity(activity)
 
@@ -180,13 +181,19 @@ class _TurnPresenter:
     def handle_tool_communication(self, event: ToolCommunicationEvent) -> None:
         if self._agent_msg is not None:
             return  # the agent's own text already says what it's doing
-        block = self._blocks.get(event.tool_call_id)
+        call_id = event.tool_call_id
+        block = self._blocks.get(call_id, self._updates.get(call_id))
         if block is not None:
             block.set_communication(event.content)
             return
         self._show_activity("")
-        label = "" if self._hides_status(event.tool_name) else "…"
-        self._blocks[event.tool_call_id] = self._ui.add_ephemeral_block(event.content, label, "")
+        if self._hides_status(event.tool_name):
+            update = self._ui.add_ephemeral_block(event.content, "", "")
+            update.set_done()  # only text: the activity line below is what's live
+            self._updates[call_id] = update
+            self._show_current_activity()
+        else:
+            self._blocks[call_id] = self._ui.add_ephemeral_block(event.content, "…", "")
 
     async def handle_tool_call(self, event: ToolCallEvent) -> None:
         call_id = event.tool_call_id or ""
@@ -205,8 +212,7 @@ class _TurnPresenter:
             self._task_block = self._ui.add_task_block(communication, list(event.task_summaries))
             self._blocks[call_id] = self._task_block
         elif self._hides_status(event.tool):
-            if block is None:
-                self._show_current_activity()
+            self._show_current_activity()
         elif block is not None:
             block.upgrade(label, event.summary)
         else:
@@ -239,7 +245,8 @@ class _TurnPresenter:
         call_id = event.tool_call_id or ""
         # Unknown when the app was restarted while the tool waited for the user.
         label = self._running.pop(call_id, "Last step")
-        block = self._blocks.pop(call_id, None)
+        update = self._updates.pop(call_id, None)
+        block = self._blocks.pop(call_id, update)
         if event.is_error and self._show_tool_calls:
             if block is None:
                 self._show_activity("")
