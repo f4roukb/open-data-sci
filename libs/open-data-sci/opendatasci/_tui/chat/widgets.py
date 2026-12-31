@@ -1201,8 +1201,8 @@ class ToolCallBlock(Static):
 
     When both ``label`` and ``summary`` are empty the block is
     *communication-only* (used for hidden ``show_tool_call=False`` tools): the
-    narration is the whole block — spinner-prefixed while running, plain text
-    once finished — and no tool-status line ever appears.
+    narration is the whole block, as plain text, and no tool-status line ever
+    appears.
     """
 
     DEFAULT_CSS = """
@@ -1310,11 +1310,8 @@ class ToolCallBlock(Static):
                 lines.append(self._status_markup(display))
             elif self._communication:
                 # Communication-only block (hidden tool): the narration is the
-                # whole block — spinner while running, plain text once done.
-                if self._done and not self._error:
-                    lines.append(escape(self._communication))
-                else:
-                    lines.append(self._status_markup(self._communication))
+                # whole block.
+                lines.append(escape(self._communication))
             else:
                 lines.append(self._status_markup(display))
         return Text.from_markup("\n".join(lines))

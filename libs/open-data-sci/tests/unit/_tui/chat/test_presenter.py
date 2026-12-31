@@ -438,14 +438,14 @@ class TestToolCallsHidden:
         presenter.handle_tool_result(_result("1"))
         assert screen.lines == ["Now training.", "Thinking…"]
 
-    async def test_an_update_is_live_then_stays(self) -> None:
+    async def test_an_update_is_text_and_the_running_tool_is_named_below(self) -> None:
         screen = _Screen()
         presenter = _TurnPresenter(screen)
         presenter.handle_tool_communication(_comm("1", "Checking"))
         presenter.handle_tool_communication(_comm("1", "Checking for gaps"))
-        assert screen.lines == ["Checking for gaps…"]
+        assert screen.lines == ["Checking for gaps", "Thinking…"]
         await presenter.handle_tool_call(_call("1"))
-        assert screen.lines == ["Checking for gaps…"]
+        assert screen.lines == ["Checking for gaps", "Training model…"]
 
         presenter.handle_tool_result(_result("1"))
         assert screen.lines == ["Checking for gaps", "Thinking…"]
@@ -472,12 +472,12 @@ class TestToolCallsHidden:
         await presenter.handle_tool_call(_call("1", "Reading A"))
         await presenter.handle_tool_call(_call("2", "Reading B"))
         await presenter.handle_tool_call(_call("3", "Reading C"))
-        assert screen.lines == ["Reading all…", "Reading B…"]
+        assert screen.lines == ["Reading all", "Reading A…"]
 
         presenter.handle_tool_result(_result("2"))
-        assert screen.lines == ["Reading all…", "Reading C…"]
+        assert screen.lines == ["Reading all", "Reading A…"]
         presenter.handle_tool_result(_result("3"))
-        assert screen.lines == ["Reading all…"]
+        assert screen.lines == ["Reading all", "Reading A…"]
         presenter.handle_tool_result(_result("1"))
         assert screen.lines == ["Reading all", "Thinking…"]
 
@@ -541,11 +541,15 @@ class TestToolCallsHidden:
         presenter.handle_tool_communication(
             ToolCommunicationEvent(content="Splitting", tool_call_id="1", tool_name="task")
         )
-        await presenter.handle_tool_call(_task_call("1", ["A", "B"]))
+        await presenter.handle_tool_call(
+            ToolCallEvent(
+                tool="task", tool_call_id="1", summary="Comparing", task_summaries=["A", "B"]
+            )
+        )
         presenter.handle_subagent_event(_subagent_event(0))
         presenter.handle_task_done(_task_done(0))
         presenter.handle_task_done(_task_done(1, success=False))
-        assert screen.lines == ["Splitting…"]
+        assert screen.lines == ["Splitting", "Comparing…"]
         presenter.handle_tool_result(_result("1", is_error=True))
         assert screen.lines == ["Splitting", "Thinking…"]
 
@@ -636,6 +640,22 @@ class TestToolCallsShown:
             )
         )
         assert screen.lines == ["Splitting + A + B…"]
+
+    async def test_the_update_of_a_tool_that_is_never_shown_is_text(self) -> None:
+        screen = _Screen()
+        presenter = _TurnPresenter(screen, show_tool_calls=True)
+        presenter.handle_tool_communication(
+            ToolCommunicationEvent(
+                content="One question.", tool_call_id="1", tool_name="ask_user_mcq"
+            )
+        )
+        await presenter.handle_tool_call(
+            ToolCallEvent(tool="ask_user_mcq", tool_call_id="1", summary="Asking the target")
+        )
+        assert screen.lines == ["One question.", "Asking the target…"]
+
+        presenter.handle_tool_result(_result("1", is_error=True))
+        assert screen.lines == ["One question. / ✗ Asking the target", "Thinking…"]
 
     async def test_a_tool_that_is_never_shown_is_only_named_while_it_runs(self) -> None:
         screen = _Screen()

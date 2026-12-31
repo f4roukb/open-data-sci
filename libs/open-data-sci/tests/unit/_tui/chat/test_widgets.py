@@ -478,8 +478,8 @@ class TestToolCallBlockRefreshSpacing:
 class TestToolCallBlockCommunicationOnly:
     """Communication-only mode (label == summary == ""): used for hidden
     (show_tool_call=False) tools whose narration must stay visible while the tool
-    identity does not.  The narration is the whole block — spinner-prefixed
-    while running, plain text once finished, error glyph on failure."""
+    identity does not.  The narration is the whole block, always plain
+    text: it is what the agent says, not a running step."""
 
     def _rendered_lines(self, block: ToolCallBlock) -> list[str]:
         captured: list[Text] = []
@@ -488,11 +488,11 @@ class TestToolCallBlockCommunicationOnly:
         assert captured, "update() was never called"
         return captured[-1].plain.splitlines()
 
-    def test_running_shows_spinner_prefixed_narration_only(self) -> None:
+    def test_running_shows_plain_narration_only(self) -> None:
         block = _make_block(communication="Checking dataset notes.", label="", summary="")
         lines = self._rendered_lines(block)
         # Single line: no separate status line, no blank separator.
-        assert lines == ["⣾ Checking dataset notes."]
+        assert lines == ["Checking dataset notes."]
 
     def test_done_shows_plain_narration_without_status_styling(self) -> None:
         block = _make_block(communication="Checking dataset notes.", label="", summary="")

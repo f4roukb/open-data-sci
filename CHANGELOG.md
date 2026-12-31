@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- TUI: with tool calls hidden (the default), the agent's updates look like its other messages from the start, instead of like a running tool call. The live line below them names the running step.
+
 ## [0.4.0] - 2026-12-30
 
 ### Added

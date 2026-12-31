@@ -373,12 +373,11 @@ class TestToolCallBlock:
         await pilot.pause()
         assert "tool_label" in _plain(block)
 
-    async def test_communication_only_block_becomes_plain_text_when_done(self, harness) -> None:
+    async def test_communication_only_block_is_plain_text(self, harness) -> None:
         app, pilot, pane = harness
         block = pane.add_ephemeral_block("Thinking about the schema", "", "")
         await pilot.pause()
-        running_text = _plain(block)
-        assert "Thinking about the schema" in running_text
+        assert _plain(block) == "Thinking about the schema"
         block.set_done()
         assert _plain(block) == "Thinking about the schema"
 
