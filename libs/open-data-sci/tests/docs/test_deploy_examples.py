@@ -26,6 +26,7 @@ from tests.docs.test_examples import _all, _code
 
 @pytest.fixture
 def aws(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    pytest.importorskip("langgraph_checkpoint_aws")
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "test")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test")
     with mock_aws():
