@@ -124,7 +124,7 @@ The same agent runs on your desktop and as a stateless, multi-tenant service on 
 - **On AWS**, files and skills live in S3, conversations, dataset knowledge and background tasks in DynamoDB, and code runs in Bedrock AgentCore. Any replica can serve any request. Records are partitioned by tenant, and each tenant's files and code can use an IAM role of its own.
 - **On another stack**, implement the same interfaces. Each dependency is passed to the agent and can be replaced on its own, without changing the agent.
 
-See [Deploying on AWS](https://opendatasci.readthedocs.io/en/stable/api/cloud/), and the [FastAPI example](libs/open-data-sci/examples/api/041_fastapi_a2a_aws.py).
+See [Deploy on AWS](https://opendatasci.readthedocs.io/en/stable/deploy/aws/), and the [FastAPI example](libs/open-data-sci/examples/api/041_fastapi_a2a_aws.py).
 
 ---
 

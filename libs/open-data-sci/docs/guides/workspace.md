@@ -1,6 +1,6 @@
 # Workspace
 
-The **workspace** is the folder the agent works in: your data, and what the agent makes from it. On the desktop, it is a directory on your machine. On AWS, it is a [folder in S3](../api/cloud.md).
+The **workspace** is the folder the agent works in: your data, and what the agent makes from it. On the desktop, it is a directory on your machine. On AWS, it is a [folder in S3](../deploy/aws.md).
 
 `create_desktop_agent` takes its path:
 

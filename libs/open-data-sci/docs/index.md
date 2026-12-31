@@ -27,7 +27,7 @@ Prefer to chat with it? The package also has a terminal app: run `opendatasci sa
 | Choose a model or provider | [Models and providers](guides/models.md) |
 | Know what the agent's code can reach | [Sandbox limits](guides/sandbox-limits.md) |
 | Teach it your team's methods | [Skills](guides/skills.md) |
-| Serve it to other agents or users | [Serving over A2A](api/a2a.md), [Deploying on AWS](api/cloud.md) |
+| Serve it to other agents or users | [Serve over A2A](deploy/a2a.md), [Keep tenants apart](deploy/tenants.md), [Deploy on AWS](deploy/aws.md) |
 
 ## What you get
 
@@ -36,7 +36,7 @@ Prefer to chat with it? The package also has a terminal app: run `opendatasci sa
 - **You stay in charge.** The agent can pause to ask a question or to have an action approved, and carries on with your answer.
 - **Sandboxed code, on Linux and macOS.** Commands and notebook cells run in a sandbox that [limits the files and sites they reach](guides/sandbox-limits.md). They can still change or delete files in your workspace.
 - **Knowledge of your data.** The agent keeps a profile and notes for each dataset, and reads them in later sessions.
-- **Replaceable parts.** Storage, code execution, memory and approvals sit behind interfaces, with desktop and [AWS](api/cloud.md) implementations. Write your own for another stack.
+- **Replaceable parts.** Storage, code execution and memory sit behind interfaces, with desktop and [AWS](deploy/aws.md) implementations. [Write your own](deploy/own-backend.md) for another stack.
 
 ## What is public
 

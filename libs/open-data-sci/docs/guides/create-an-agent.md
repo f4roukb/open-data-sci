@@ -73,7 +73,7 @@ Use one agent per conversation, and run one turn at a time on it.
 
 ## Choose every part yourself
 
-`create_desktop_agent` builds an `Agent` from the desktop implementations. Build the `Agent` yourself to replace some of them, for example to [serve agents from AWS](../api/cloud.md):
+`create_desktop_agent` builds an `Agent` from the desktop implementations. Build the `Agent` yourself to replace some of them, for example to [serve agents from AWS](../deploy/aws.md) or [use your own backend](../deploy/own-backend.md):
 
 ```python
 from pathlib import Path

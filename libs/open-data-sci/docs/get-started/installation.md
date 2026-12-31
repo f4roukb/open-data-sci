@@ -24,9 +24,9 @@ OpenAI and OpenAI-compatible servers (e.g. vLLM) need no extra. Everything else 
 | `gemini` | Google Gemini |
 | `azure` | Azure OpenAI |
 | `ollama` | Models served by Ollama |
-| `aws` | AWS Bedrock, and the [AWS backends](../api/cloud.md) (S3, DynamoDB, AgentCore) |
+| `aws` | AWS Bedrock, and the [AWS backends](../deploy/aws.md) (S3, DynamoDB, AgentCore) |
 | `gcp` | Google Vertex AI |
-| `a2a` | [Serving over A2A](../api/a2a.md) |
+| `a2a` | [Serve over A2A](../deploy/a2a.md) |
 
 ```bash
 pip install open-data-sci             # OpenAI or an OpenAI-compatible server

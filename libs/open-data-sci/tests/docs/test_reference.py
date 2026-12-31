@@ -84,21 +84,6 @@ def _objects_in_the_reference() -> list[object]:
     return found
 
 
-# Public names the reference doesn't describe yet. Only ever remove from it.
-NOT_YET_IN_THE_REFERENCE = {
-    "opendatasci.aws_credentials.assume_role_session",
-    "opendatasci.context.aws.DynamoDBContextStore",
-    "opendatasci.context.aws.create_table",
-    "opendatasci.integrations.aws.S3MCPServerStore",
-    "opendatasci.sandbox.aws.AgentCoreSandbox",
-    "opendatasci.sandbox.aws.AgentCoreSandboxFactory",
-    "opendatasci.skills.aws.S3SkillStore",
-    "opendatasci.tasks.aws.DynamoDBBackgroundTaskDetailsStore",
-    "opendatasci.tasks.aws.create_table",
-    "opendatasci.workspace.aws.S3Workspace",
-}
-
-
 def test_the_reference_describes_every_public_name() -> None:
     documented = _objects_in_the_reference()
     missing = {
@@ -107,4 +92,4 @@ def test_the_reference_describes_every_public_name() -> None:
         for name in importlib.import_module(module).__all__
         if not any(getattr(importlib.import_module(module), name) is each for each in documented)
     }
-    assert missing == NOT_YET_IN_THE_REFERENCE
+    assert missing == set()

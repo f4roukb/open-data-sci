@@ -55,7 +55,7 @@ This is a way to give the agent what your data catalogue already knows.
 
 ## Keep it somewhere else
 
-An [`Agent` you build yourself](create-an-agent.md#choose-every-part-yourself) keeps this memory in its `context_store`: `DesktopContextStore`, [`DynamoDBContextStore`](../api/cloud.md) on AWS, or your own subclass of `BaseContextStore`. A subclass has five methods to write:
+An [`Agent` you build yourself](create-an-agent.md#choose-every-part-yourself) keeps this memory in its `context_store`: `DesktopContextStore`, [`DynamoDBContextStore`](../deploy/aws.md) on AWS, or your own subclass of `BaseContextStore`. A subclass has five methods to write:
 
 | Method | What it does |
 |---|---|

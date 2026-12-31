@@ -57,7 +57,7 @@ If something is pending, [answer it](questions-and-approvals.md) before you star
 
 ## Save them somewhere else
 
-An [`Agent` you build yourself](create-an-agent.md#choose-every-part-yourself) saves its conversation in the `checkpointer` you give it. Any LangGraph checkpointer that can delete a thread works, for example [DynamoDB](../api/cloud.md#checkpoints-dynamodbsaver).
+An [`Agent` you build yourself](create-an-agent.md#choose-every-part-yourself) saves its conversation in the `checkpointer` you give it. Any LangGraph checkpointer that can delete a thread works, for example [DynamoDB](../deploy/aws.md#conversations).
 
 - **Who can read it.** A conversation is found by its `tenant_id` and `session_id` together, so an agent of one tenant never gets another's, even with the same session ID.
 - **Several processes.** With a checkpointer they share, one process can ask a question and another take the answer.

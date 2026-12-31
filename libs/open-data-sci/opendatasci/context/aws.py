@@ -17,28 +17,18 @@ __all__ = ["DynamoDBContextStore", "create_table"]
 
 
 class DynamoDBContextStore(BaseContextStore):
-    """Context store that keeps dataset knowledge in a DynamoDB table.
-
-    Datasets are resolved through *workspace*: a dataset is keyed by
-    ``await workspace.get_version(path)``, and its workspace-relative POSIX
-    path is the OKF ``resource`` and the resolved path handed to profiling
-    code (which runs with the workspace as its working directory).
-
-    Items (see :func:`create_table` for the table schema)::
-
-        pk = "<tenant_id>#dataset#<hash>"   sk = "notes" | "profile"
-            document = OKF Markdown (frontmatter + body), as DesktopContextStore writes
-
-    Partitioning by tenant keeps tenants apart even for identical datasets.
-    A DynamoDB item is limited to 400 KB, which bounds the size of one
-    dataset's notes or profile card.
+    """What agents know about a tenant's datasets, in a DynamoDB table.
 
     Args:
-        table_name: Name of the DynamoDB table.
-        tenant_id: Tenant that owns the stored knowledge.
-        workspace: Workspace the dataset paths are relative to.
-        client: A boto3 DynamoDB client; one is created when omitted.
+        table_name: The table: see :func:`create_table`.
+        tenant_id: The tenant.
+        workspace: The workspace the datasets are in.
+        client: A boto3 DynamoDB client. One with the default credentials when omitted.
     """
+
+    # Items: pk = "<tenant_id>#dataset#<hash>", sk = "notes" | "profile", and
+    # document = OKF Markdown, as DesktopContextStore writes. The hash is the
+    # workspace's version of the dataset; its path in the workspace is the OKF resource.
 
     def __init__(
         self,

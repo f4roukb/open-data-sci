@@ -78,7 +78,7 @@ uvicorn 040_fastapi_a2a_local:app --port 8080     # from examples/api/
 python 042_a2a_client.py "What can you do with a CSV file?"
 ```
 
-See [Serving over A2A](../docs/api/a2a.md) and [Deploying on AWS](../docs/api/cloud.md).
+See [Serve over A2A](../docs/deploy/a2a.md) and [Deploy on AWS](../docs/deploy/aws.md).
 
 ---
 

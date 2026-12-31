@@ -119,7 +119,7 @@ async def refresh_in_background(agent: Agent) -> UUID:
 
 An [`Agent` you build yourself](create-an-agent.md#choose-every-part-yourself) takes a `background_task_manager`. `BackgroundTaskManager` runs the tasks in your process, and you choose where it keeps two things:
 
-- **Records,** in a `details_store`: `DesktopBackgroundTaskDetailsStore` in memory, or [`DynamoDBBackgroundTaskDetailsStore`](../api/cloud.md) on AWS.
+- **Records,** in a `details_store`: `DesktopBackgroundTaskDetailsStore` in memory, or [`DynamoDBBackgroundTaskDetailsStore`](../deploy/aws.md) on AWS.
 - **Updates** nobody has read yet, in an `updates_inbox`: `MemoryInbox`, or `DesktopInbox` for a folder, which outlives the process.
 
 ```python

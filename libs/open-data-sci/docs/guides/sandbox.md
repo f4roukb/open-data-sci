@@ -147,7 +147,7 @@ class RemoteSandboxFactory(BaseStatelessSandboxFactory):
 - **Call `on_stdout_line` as lines are printed,** so the agent can follow background work.
 - **Network approval and servers are optional.** Override `controls_network`, `disallowed_domains` and `allow_domains`, or `can_expose_ports`, if your sandbox can do them. Otherwise, the agent isn't offered them.
 
-Pass the factory to an [`Agent` you build yourself](create-an-agent.md#choose-every-part-yourself), as `sandbox_factory`. For AWS, there is [one ready to use](../api/cloud.md).
+Pass the factory to an [`Agent` you build yourself](create-an-agent.md#choose-every-part-yourself), as `sandbox_factory`. For AWS, there is [one ready to use](../deploy/aws.md).
 
 ## Reference
 

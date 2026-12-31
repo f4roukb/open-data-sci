@@ -132,7 +132,7 @@ Set those of the providers you use.
 | Setting | Variable | Default | |
 |---|---|---|---|
 | `name` | `OPENDATASCI_NAME` | `Sai` | What the agent calls itself |
-| `mode` | `OPENDATASCI_MODE` | `desktop` | `desktop` on the user's own machine, `cloud` for an agent [served to others](../api/cloud.md) |
+| `mode` | `OPENDATASCI_MODE` | `desktop` | `desktop` on the user's own machine, `cloud` for an agent [served to others](../deploy/aws.md) |
 | `autocompaction_threshold` | `OPENDATASCI_AUTOCOMPACTION_THRESHOLD` | `250000` | Tokens of context after which the agent summarises the earlier steps of its turn |
 | `worker_timeout_seconds` | `OPENDATASCI_WORKER_TIMEOUT_SECONDS` | `300` | How long the agent waits for each [worker](workers.md). `None` for no limit |
 

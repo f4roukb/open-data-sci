@@ -46,6 +46,9 @@ def assume_role_session(
         region_name: The region of the clients the session makes.
         sts_client: The STS client assuming the role; defaults to one from the
             service's own credentials.
+
+    Returns:
+        The session. Make the tenant's clients from it.
     """
     sts = sts_client if sts_client is not None else aws_client("sts", region_name=region_name)
     request: dict[str, Any] = {"RoleArn": role_arn, "RoleSessionName": session_name}

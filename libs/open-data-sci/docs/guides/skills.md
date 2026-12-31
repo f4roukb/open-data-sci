@@ -84,7 +84,7 @@ metadata:
 
 ## Keep skills somewhere else
 
-An [`Agent` you build yourself](create-an-agent.md#choose-every-part-yourself) gets its skills from a `skill_store`. Use `DesktopSkillStore` for folders on this machine, [`S3SkillStore`](../api/cloud.md) on AWS, or write your own:
+An [`Agent` you build yourself](create-an-agent.md#choose-every-part-yourself) gets its skills from a `skill_store`. Use `DesktopSkillStore` for folders on this machine, [`S3SkillStore`](../deploy/aws.md) on AWS, or write your own:
 
 ```python
 from opendatasci.skills import BaseSkillStore, Skill, SkillFile

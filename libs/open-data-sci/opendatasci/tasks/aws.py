@@ -51,11 +51,18 @@ def _monitor_sk(task_id: UUID, monitor_id: UUID) -> str:
 
 
 class DynamoDBBackgroundTaskDetailsStore(BaseBackgroundTaskDetailsStore):
-    """Keeps the details of one session's tasks in DynamoDB.
+    """Keeps the details of one conversation's tasks in a DynamoDB table.
 
-    Completed results are also written to S3 as markdown under
-    ``tenant={tenant_id}/year=YYYY/month=MM/day=DD/{task_id}.md`` when
-    *outputs_bucket* is given.
+    Args:
+        table_name: The table: see :func:`create_table`.
+        tenant_id: The tenant.
+        session_id: The conversation.
+        client: A boto3 DynamoDB client. One with the default credentials when omitted.
+        outputs_bucket: An S3 bucket to save each completed task's result to, as
+            ``tenant=<tenant_id>/year=YYYY/month=MM/day=DD/<task_id>.md``. Nowhere
+            when omitted.
+        s3_client: A boto3 S3 client for that bucket. One with the default
+            credentials when omitted.
     """
 
     # DynamoDB items are capped at 400 KB; keep activity well under that so the

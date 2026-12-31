@@ -92,7 +92,7 @@ def warn(agent: Agent) -> None:
 
 ## Provide servers from your own store
 
-An [`Agent` you build yourself](create-an-agent.md#choose-every-part-yourself) takes a `mcp_server_store`, which it asks for the servers at every turn. Use `StaticMCPServerStore` for a fixed list, [`S3MCPServerStore`](../api/cloud.md#mcp-servers-s3mcpserverstore) for a list per tenant on AWS, or write your own:
+An [`Agent` you build yourself](create-an-agent.md#choose-every-part-yourself) takes a `mcp_server_store`, which it asks for the servers at every turn. Use `StaticMCPServerStore` for a fixed list, [`S3MCPServerStore`](../deploy/aws.md#mcp-servers) for a list per tenant on AWS, or write your own:
 
 ```python
 from collections.abc import Awaitable, Callable

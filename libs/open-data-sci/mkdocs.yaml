@@ -94,8 +94,10 @@ nav:
           - Background tasks: guides/background-tasks.md
           - Agent messaging: guides/agent-messaging.md
   - Deploy:
-      - Serving over A2A: api/a2a.md
-      - Deploying on AWS: api/cloud.md
+      - Serve over A2A: deploy/a2a.md
+      - Keep tenants apart: deploy/tenants.md
+      - Deploy on AWS: deploy/aws.md
+      - Use your own backend: deploy/own-backend.md
 
 # With --strict (make docs), a broken link or anchor fails the build.
 validation:
