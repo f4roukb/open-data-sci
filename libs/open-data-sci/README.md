@@ -583,7 +583,7 @@ Each variable below is also settable as a field on `OpenDataSciConfig` directly 
 | `OPENDATASCI_MCP_SERVERS` | MCP server definitions — see [MCP Servers](#mcp-servers) |
 | `OPENDATASCI_DATABASE_CONNECTIONS` | Databases the agent may query, as JSON `{"name": "url"}` — see [Databases](#databases) |
 | `OPENDATASCI_FETCH_URL_CREDENTIALS` | `Authorization` header `fetch_url` sends to each host, as JSON `{"api.github.com": "Bearer <token>"}` |
-| `OPENDATASCI_DISABLED_TOOLS` | Built-in tools the agent is not given, as a JSON list of names (also `/config` > Tools) — see [Built-in tools](https://github.com/f4roukb/open-data-sci/blob/main/libs/open-data-sci/docs/guides/tools.md) |
+| `OPENDATASCI_DISABLED_TOOLS` | Built-in tools the agent is not given, as a JSON list of names (also `/config` > Tools) — see [Built-in tools](https://github.com/f4roukb/open-data-sci/blob/main/libs/open-data-sci/docs/guides/tools.md#built-in-tools) |
 | `OPENDATASCI_ENABLED_TOOLS` | Built-in tools kept on even if a release ships them off, as a JSON list of names |
 | `OPENDATASCI_SKILLS_DIRECTORY` | Path to a directory of user-defined skill folders |
 | `OPENDATASCI_BUILTIN_SKILLS_DIRECTORY` | Path to the built-in skills directory (defaults to the bundled skills) |

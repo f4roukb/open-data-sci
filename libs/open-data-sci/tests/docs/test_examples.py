@@ -178,7 +178,28 @@ async def test_the_last_conversation_is_found_and_shown_again(
     assert "> How are sales?\nUp 10%." in capsys.readouterr().out
 
 
-def test_tokens_are_counted_once() -> None:
+async def test_the_agent_asks_your_own_store_for_its_mcp_servers() -> None:
+    store = _code("guides/mcp-servers.md", "list_servers")["CRMServerStore"]
+
+    async def get_token() -> str:
+        return "t1"
+
+    [server] = await store(get_token).list_servers()
+    assert server.headers == {"Authorization": "Bearer t1"}
+
+
+async def test_your_user_is_told_which_mcp_server_is_down(
+    workspace: Path, model: ModelServer, capsys: pytest.CaptureFixture[str]
+) -> None:
+    warn = _code("guides/mcp-servers.md", "warn")["warn"]
+    crm = {"name": "crm", "command": "no-such-command"}
+    config = model.config().updated({"desktop": {"mcp_servers": [crm]}})
+    async with create_desktop_agent(workspace, config=config) as agent:
+        warn(agent)
+    assert "crm is unavailable: " in capsys.readouterr().out
+
+
+async def test_tokens_are_counted_once() -> None:
     from opendatasci.streaming import UsageEvent
 
     tokens_used = _code("guides/events.md", "tokens_used")["tokens_used"]

@@ -102,12 +102,12 @@ async with create_desktop_agent("sales.csv", config=config) as agent:
     ...
 ```
 
-Every setting also has an environment variable: see [Settings](../api/config.md).
+Every setting also has an environment variable: see [Settings](../guides/settings.md).
 
 ## Next
 
 - [Create an agent](../guides/create-an-agent.md): batch jobs, long-lived sessions
 - [Run turns](../guides/run-turns.md): stopping, undoing, sending messages while it works
 - [Events](../guides/events.md): everything the agent streams
-- [Settings](../api/config.md) and [Models and providers](../guides/models.md)
+- [Settings](../guides/settings.md) and [Models and providers](../guides/models.md)
 - [Examples](https://github.com/f4roukb/open-data-sci/tree/main/libs/open-data-sci/examples): scripts, notebooks and a FastAPI service to run

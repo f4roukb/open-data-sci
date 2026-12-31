@@ -11,7 +11,13 @@ from opendatasci.entities.modes import AgentMode
 
 
 class MCPTransport(StrEnum):
-    """How to reach an MCP server: at a URL, or by running a command (``stdio``)."""
+    """How to reach an MCP server.
+
+    Attributes:
+        HTTP: At a URL, over Streamable HTTP.
+        SSE: At a URL, over the older Server-Sent Events.
+        STDIO: By running a command.
+    """
 
     HTTP = "http"
     SSE = "sse"
@@ -25,7 +31,13 @@ _TRANSPORT_ALIASES = dict.fromkeys(
 
 
 class MCPAudience(StrEnum):
-    """Who an MCP server's tools are available to."""
+    """Who gets an MCP server's tools.
+
+    Attributes:
+        AGENT: The main agent.
+        WORKERS: The workers it starts.
+        ALL: Both.
+    """
 
     AGENT = "agent"
     WORKERS = "workers"
@@ -33,14 +45,22 @@ class MCPAudience(StrEnum):
 
 
 class MCPServerSpec(BaseModel):
-    """One configured MCP server: how to connect to it, what to call it, who
-    its tools are available to (the main agent only by default), and the main
-    agent's modes they are offered in (every mode by default).
+    """An MCP server, remote (it has a ``url``) or local (it has a ``command``).
 
-    A remote server has a ``url``, and ``headers`` if it needs them. A local one
-    has a ``command``, run with ``args`` and with ``env`` added to its environment.
-    It runs on this machine as the user, outside the sandbox. ``type``, the name
-    ``mcp.json`` files use, is accepted for ``transport``.
+    A local server runs on this machine as the user, outside the sandbox.
+
+    Attributes:
+        name: What to call it.
+        url: Where a remote server is.
+        transport: How to reach it: ``http`` for a ``url`` and ``stdio`` for a
+            ``command``, unless given. May be given as ``type``, its name in
+            ``mcp.json`` files.
+        headers: Sent to a remote server, e.g. its credentials.
+        command: The program that is a local server.
+        args: The arguments of ``command``.
+        env: Environment variables for ``command``. It gets few others.
+        available_to: Who gets its tools: the main agent, unless given.
+        modes: The main agent's modes they are offered in: all, unless given.
     """
 
     # Errors leave out what they are about: the headers may hold credentials.

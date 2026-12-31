@@ -1,39 +1,58 @@
 # Models and providers
 
-The agent uses two models: a **primary** one that does the work, and a **secondary** one for lightweight tasks such as summaries. Choose them in the [settings](../api/config.md#model-selection):
+The agent uses two models: a **primary** one that does the work, and a **secondary** one for lightweight tasks such as summaries. Choose a provider, and each model has a default:
+
+```python
+from opendatasci import OpenDataSciConfig
+
+config = OpenDataSciConfig(provider="openai")
+```
+
+Or choose the models too, from two providers if you like:
 
 ```python
 from opendatasci import OpenDataSciConfig
 
 config = OpenDataSciConfig(
     provider="anthropic",
-    secondary_provider="openai",  # defaults to the primary's provider
+    model="claude-opus-5-6",
+    secondary_provider="openai",
     secondary_model="gpt-6-luna",
 )
 ```
 
-A provider needs its [extra](../get-started/installation.md#extras) installed, and its credentials.
+Workers use the primary model.
 
-| Provider | `provider` value | Default model | Auth |
-|----------|-------------------|---------------|------|
-| Anthropic *(default)* | `anthropic` | `claude-opus-5-6` | `ANTHROPIC_API_KEY` |
-| OpenAI | `openai` | `gpt-6.2-sol` | `OPENAI_API_KEY` |
-| AWS Bedrock | `bedrock` | `us.anthropic.claude-opus-5-6` | boto3 credential chain |
-| Google Gemini | `gemini` | `gemini-4-hydrogen` | `GOOGLE_API_KEY` |
-| Google Vertex AI | `vertexai` | `gemini-4-hydrogen` | Application Default Credentials |
-| Azure OpenAI | `azure` | `gpt-6.2-sol` | `AZURE_OPENAI_API_KEY` or service principal |
-| Ollama | `ollama` | `qwen3.5:9b` | none (local server) |
-| OpenAI-compatible server (e.g. vLLM) | `openai_compatible_server` | `Qwen/Qwen3.5-4B` | none (self-hosted) |
+## Providers
 
-Claude Opus 5.6 requires 30-day data retention, which on Bedrock you may have to turn on for your AWS account. Under zero data retention, set `model` to Claude Opus 5.5 instead (`claude-opus-5-5`, `us.anthropic.claude-opus-5-5`).
+Each provider needs its [extra](../get-started/installation.md#extras) installed, and its [credentials](#credentials).
 
-Bedrock requires an AWS region (`aws_region`, `OPENDATASCI_AWS_REGION`), which decides where your data is processed. In an EU region (`eu-*`) the defaults are `eu.anthropic.claude-opus-5-5` and `eu.anthropic.claude-haiku-5-5`, as Bedrock has no EU profile for Opus 5.6.
+| `provider` | | Primary model | Secondary model |
+|---|---|---|---|
+| `anthropic` *(default)* | Anthropic | `claude-opus-5-6` | `claude-haiku-5-5` |
+| `openai` | OpenAI | `gpt-6.2-sol` | `gpt-6-luna` |
+| `bedrock` | AWS Bedrock | `us.anthropic.claude-opus-5-6` | `us.anthropic.claude-haiku-5-5` |
+| `gemini` | Google Gemini | `gemini-4-hydrogen` | `gemini-3.5-flash-lite` |
+| `vertexai` | Google Vertex AI | `gemini-4-hydrogen` | `gemini-3.5-flash-lite` |
+| `azure` | Azure OpenAI | `gpt-6.2-sol` | `gpt-6-luna` |
+| `ollama` | Ollama | `qwen3.5:9b` | `qwen3.5:9b` |
+| `openai_compatible_server` | Your own server, e.g. vLLM | `Qwen/Qwen3.5-4B` | `Qwen/Qwen3.5-4B` |
 
-Local providers (`ollama`, `openai_compatible_server`) support **Qwen 3.5 up to Qwen 4** (e.g. `qwen3.5:9b`, `qwen3.5:27b`, `qwen3.8:27b` on Ollama; `Qwen/Qwen3.5-4B` on vLLM). Serve them with tool calling enabled.
+### Where Bedrock processes your data
+
+The AWS region decides, so Bedrock has no default one. In an EU region (`eu-*`), the default models are `eu.anthropic.claude-opus-5-5` and `eu.anthropic.claude-haiku-5-5`, which stay in the EU. Bedrock has no EU profile for Opus 5.6.
+
+### Data retention with Claude Opus 5.6
+
+Claude Opus 5.6 requires 30-day data retention, which on Bedrock you may have to turn on for your AWS account. Under zero data retention, set `model` to Claude Opus 5.5 (`claude-opus-5-5`, or `us.anthropic.claude-opus-5-5` on Bedrock).
+
+### Models you host
+
+With `ollama` and `openai_compatible_server`, use **Qwen 3.5 up to Qwen 4**, such as `qwen3.5:27b` on Ollama or `Qwen/Qwen3.5-4B` on vLLM. Serve them with tool calling enabled.
 
 ## Credentials
 
-Set these in the environment or in a `.env` file, or pass the matching [setting](../api/config.md#api-keys).
+Set these in the environment or in a `.env` file, or pass the matching [setting](settings.md#credentials-and-endpoints).
 
 === "Anthropic"
 
@@ -78,6 +97,16 @@ Set these in the environment or in a `.env` file, or pass the matching [setting]
     export AZURE_OPENAI_API_KEY=...
     ```
 
+=== "Azure service principal"
+
+    ```bash
+    # Instead of a key
+    export AZURE_OPENAI_ENDPOINT=https://my-resource.openai.azure.com
+    export AZURE_TENANT_ID=...
+    export AZURE_CLIENT_ID=...
+    export AZURE_CLIENT_SECRET=...
+    ```
+
 === "Ollama"
 
     ```bash
@@ -92,3 +121,7 @@ Set these in the environment or in a `.env` file, or pass the matching [setting]
     export OPENDATASCI_LLM_SERVER_BASE_URL=http://gpu-box:8000/v1
     export OPENDATASCI_LLM_SERVER_API_KEY=...   # if the server needs one
     ```
+
+## Reference
+
+::: opendatasci.models.Provider

@@ -1,26 +1,124 @@
-# Built-in tools
+# Tools and modes
 
-The tools the agent is given, by name: the names `disabled_tools` and `enabled_tools` take ([Configuration](../api/config.md#tools)), and `agent.builtin_tools` lists, each with a short description. Some are given only when the agent has what they need.
+The agent works through tools: it runs commands, reads files, searches the web, asks you questions. This page lists the built-in ones and how to choose among them. To give the agent tools from elsewhere, connect [MCP servers](mcp-servers.md).
 
-| Tool | What it does | Given |
-|------|--------------|-------|
-| `execute` | Runs a shell command in the sandbox, in the foreground or the background; asks for approval only when the model sets `request_approval` (default `False`), which it is told to do for commands that could disrupt the user's device or work. On the desktop it also asks the user before code may reach a domain not yet allowed (`network_domains`), and can start a server the user opens on `http://127.0.0.1:<port>` (`serve_port`) | Always |
-| `install_from_pypi` | Installs Python packages into the environment `execute` runs in | With a managed Python environment (desktop) |
-| `list_python_packages` | Lists the sandbox's Python libraries and versions | Without a managed Python environment; always for workers |
-| `read_file`, `edit_file`, `write_file` | Read, edit and write the workspace's text files; edits and overwrites need a read since the file last changed. `read_file` also reads `fetch_url`'s downloads by their full path, which can't be edited | Always |
-| `view_image` | Shows the agent an image file of the workspace, such as a chart it saved, or one `fetch_url` downloaded. Needs a model that accepts images; turn it off with `disabled_tools` for one that doesn't | Local workspaces |
-| `grep`, `list_workspace_files` | Search the workspace's text files; list its files and folders | Local workspaces |
-| `profile_dataset` | Profiles a dataset (shape, types, nulls, distributions) | Local workspaces |
-| `read_dataset_info`, `update_dataset_info` | Read and record what is known about a dataset, across sessions | Always |
-| `query_database` | Runs SQL on a database of `desktop.database_connections`, outside the sandbox | Desktop, with `desktop.database_connections` |
-| `list_skills`, `load_skill` | List the skills and load one, or a file bundled with it ([Skills](../api/skills.md)) | Always |
-| `switch_mode` | Enters plan, self-review, notebook or computer-use mode; `exit_plan_mode`, `exit_self_review_mode`, `exit_notebook_mode` and `exit_computer_use_mode` leave them and go with it | Always (notebook mode with a notebook manager, computer-use mode with a computer-use manager) |
-| `list_notebooks`, `grep_notebook`, `read_notebook`, `read_notebook_cell`, `edit_notebook_cell`, `modify_notebook_cell_type`, `delete_notebook_cell`, `move_notebook_cell`, `clear_notebook_outputs`, `execute_notebook_cell`, `restart_notebook_kernel`, `interrupt_notebook_kernel` | Work in notebooks ([Notebooks](../api/session.md#notebooks)) | In notebook mode, with a notebook manager |
-| `open_file_on_screen`, `list_desktop_windows`, `take_screenshot` | Open workspace files in the user's apps and see their screen ([Computer Use](../api/computer_use.md)) | In computer-use mode, with a computer-use manager and a local workspace |
-| `task` | Spawns workers for independent subtasks ([Background Tasks](../api/tasks.md)) | Always |
-| `check_task`, `list_tasks`, `monitor_task`, `stop_task` | Follow and stop background tasks | Always |
-| `list_agents`, `message_agent` | List and message the other agents in the workspace ([Agent Messaging](../api/communication.md)) | With a `cross_session_manager` |
-| `web_search`, `fetch_url` | Search the web, and fetch a URL into a session temp file whose path it returns; `fetch_url` sends the configured `fetch_url_credentials` to matching hosts | Local workspaces |
-| `ask_user_mcq` | Asks the user a multiple-choice question, pausing the turn | Always |
+## Turn tools off
 
-MCP servers' tools come on top of these, for the servers available to the agent and in the modes each is enabled in ([Configuration](../api/config.md#tools)).
+Name the tools to take away:
+
+```python
+from opendatasci import OpenDataSciConfig
+
+config = OpenDataSciConfig(disabled_tools=["web_search", "fetch_url"])
+```
+
+The agent's workers lose them too.
+
+`enabled_tools` is the opposite: it keeps a tool that a later version might turn off by default. It can't give the agent a tool whose requirement is missing.
+
+To list the tools that can be turned off, for a settings screen for example, use `agent.builtin_tools`. It maps each name to a short description, whether the tool is on or off.
+
+## Give access to a private API
+
+`fetch_url` can send credentials to the hosts you choose, as the `Authorization` header:
+
+```python
+import os
+
+from opendatasci import OpenDataSciConfig
+
+token = os.environ["GITHUB_TOKEN"]
+config = OpenDataSciConfig(
+    fetch_url_credentials={"api.github.com": f"Bearer {token}"}
+)
+```
+
+A host is a name, or `*.example.com` for its subdomains. The agent knows which hosts have credentials, but never sees them, and neither does the code it runs.
+
+## Modes
+
+The agent is in one mode at a time, which decides the tools it has. It switches by itself, with `switch_mode`, when the work calls for it:
+
+| Mode | What it is for | What changes |
+|---|---|---|
+| `execution` | Doing the work. The default | |
+| `plan` | Thinking a complex task through | No workers |
+| `self_review` | Checking its own work | No workers |
+| `notebook` | Working in [notebooks](../api/session.md#notebooks) | Has the notebook tools. Runs code in cells, not commands, and has no workers |
+| `computer_use` | Working with [apps on your screen](../api/computer_use.md) | Has the computer-use tools |
+
+Desktop agents have the first four, and computer use on macOS, and on Linux with a desktop. An `Agent` you build yourself has notebook and computer-use modes if you give it their managers.
+
+To keep the agent in execution mode, disable `switch_mode`.
+
+## Built-in tools
+
+"Desktop" means an agent whose workspace is on this machine.
+
+### Code and files
+
+| Tool | What it does | Available |
+|---|---|---|
+| `execute` | Runs a shell command in the sandbox, and waits for it or not | Always |
+| `install_from_pypi` | Installs Python packages | With a managed [Python environment](../api/python_env.md) |
+| `list_python_packages` | Lists the Python packages it can use | Without a managed Python environment, and for workers |
+| `read_file`, `edit_file`, `write_file` | Read and change text files | Always |
+| `grep`, `list_workspace_files` | Search and list files | Desktop |
+| `view_image` | Looks at an image, such as a chart it made. Turn it off for a model that can't see images | Desktop |
+
+### Data
+
+| Tool | What it does | Available |
+|---|---|---|
+| `profile_dataset` | Computes a dataset's shape, types, missing values and distributions | Desktop |
+| `read_dataset_info`, `update_dataset_info` | Keep notes on a dataset [from one conversation to the next](../api/memory.md) | Always |
+| `query_database` | Runs a reading query on one of your databases | Desktop, with `database_connections` |
+
+### Web
+
+| Tool | What it does | Available |
+|---|---|---|
+| `web_search` | Searches the web | Desktop |
+| `fetch_url` | Downloads a page or a file | Desktop |
+
+### Working with you
+
+| Tool | What it does | Available |
+|---|---|---|
+| `ask_user_mcq` | [Asks you a question](questions-and-approvals.md), with choices | Always |
+| `list_skills`, `load_skill` | Find and load [skills](../api/skills.md) | Always |
+| `switch_mode` | Enters another [mode](#modes) | Always |
+| `exit_plan_mode`, `exit_self_review_mode`, `exit_notebook_mode`, `exit_computer_use_mode` | Leave it. They go with `switch_mode` | In their mode |
+
+### Workers and other agents
+
+| Tool | What it does | Available |
+|---|---|---|
+| `task` | Gives subtasks to [workers](../api/tasks.md) | In execution and computer-use modes |
+| `check_task`, `list_tasks`, `monitor_task`, `stop_task` | Follow and stop background work | Always |
+| `list_agents`, `message_agent` | Find and write to the [other agents](../api/communication.md) in the workspace | With messaging, as on the desktop |
+
+### Notebooks
+
+In notebook mode:
+
+| Tool | What it does |
+|---|---|
+| `list_notebooks`, `grep_notebook`, `read_notebook`, `read_notebook_cell` | Find and read notebooks |
+| `edit_notebook_cell`, `modify_notebook_cell_type`, `move_notebook_cell`, `delete_notebook_cell`, `clear_notebook_outputs` | Change them |
+| `execute_notebook_cell` | Runs a cell |
+| `interrupt_notebook_kernel`, `restart_notebook_kernel` | Control the kernel |
+
+### Computer use
+
+In computer-use mode:
+
+| Tool | What it does |
+|---|---|
+| `open_file_on_screen` | Opens a workspace file in one of your apps |
+| `list_desktop_windows` | Lists the open windows |
+| `take_screenshot` | Looks at your screen |
+
+## Reference
+
+::: opendatasci.tools.AgentMode

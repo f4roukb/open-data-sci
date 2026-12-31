@@ -20,6 +20,19 @@ class ModelListUnavailableError(Exception):
 
 
 class Provider(StrEnum):
+    """Who serves a model.
+
+    Attributes:
+        ANTHROPIC: Anthropic's API.
+        OPENAI: OpenAI's API.
+        BEDROCK: Claude on AWS Bedrock.
+        GEMINI: Google's Gemini API.
+        VERTEXAI: Google Vertex AI.
+        AZURE: Azure OpenAI.
+        OLLAMA: Your Ollama server.
+        OPENAI_COMPATIBLE_SERVER: Your server with OpenAI's API, e.g. vLLM.
+    """
+
     ANTHROPIC = auto()
     OPENAI = auto()
     BEDROCK = auto()

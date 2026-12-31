@@ -126,7 +126,7 @@ Everything that holds state is required, so nothing is kept somewhere you didn't
 | `sandbox_factory`, `python_env` | Where code runs, and with which packages | [Sandbox](../api/session.md), [Python environment](../api/python_env.md) |
 | `notebook_manager` | Notebook mode | [Sandbox and notebooks](../api/session.md) |
 | `computer_use_manager` | Computer-use mode | [Computer use](../api/computer_use.md) |
-| `mcp_server_store` | MCP servers | [Settings](../api/config.md#mcp-servers) |
+| `mcp_server_store` | MCP servers | [MCP servers](mcp-servers.md) |
 | `cross_session_manager`, `agent_id` | Messages between agents | [Agent messaging](../api/communication.md) |
 | `tools`, `tool_outputs` | The agent's tools | [Questions and approvals](questions-and-approvals.md#ask-from-your-own-tools) |
 | `pull_user_messages` | Messages sent while it works | [Run turns](run-turns.md#send-messages-while-it-works) |

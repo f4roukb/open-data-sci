@@ -72,9 +72,10 @@ nav:
           - Questions and approvals: guides/questions-and-approvals.md
           - Saved conversations: guides/saved-conversations.md
       - Configuration:
-          - Settings: api/config.md
+          - Settings: guides/settings.md
           - Models and providers: guides/models.md
-          - Built-in tools: guides/tools.md
+          - Tools and modes: guides/tools.md
+          - MCP servers: guides/mcp-servers.md
       - Data and code execution:
           - Workspace: api/workbench.md
           - Sandbox limits: guides/sandbox-limits.md

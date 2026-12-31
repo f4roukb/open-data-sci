@@ -11,9 +11,11 @@ import pytest
 
 from opendatasci.configs import DesktopConfig, OpenDataSciConfig
 from opendatasci.entities.providers import PROVIDER_SPECS
+from opendatasci.tools import factory
+from opendatasci.tools.base import OpenDataSciBaseTool
 
 _ROOT = Path(__file__).parents[2]
-_CONFIG_PAGE = (_ROOT / "docs" / "api" / "config.md").read_text()
+_CONFIG_PAGE = (_ROOT / "docs" / "guides" / "settings.md").read_text()
 _INSTALL_PAGES = ["README.md", "docs/get-started/installation.md"]
 _EXTRAS = tomllib.loads((_ROOT / "pyproject.toml").read_text())["project"]["optional-dependencies"]
 
@@ -47,6 +49,35 @@ def test_the_readme_has_the_extra_of_each_provider() -> None:
     for provider, spec in PROVIDER_SPECS.items():
         extra = f"`{spec.extra}`" if spec.extra is not None else "none"
         assert f"| `{provider.value}` | {extra} | `{spec.default_model}` |" in text
+
+
+def test_the_models_page_has_the_default_models_of_each_provider() -> None:
+    text = (_ROOT / "docs" / "guides" / "models.md").read_text()
+    for provider, spec in PROVIDER_SPECS.items():
+        row = rf"\| `{provider.value}` .*\| `{spec.default_model}` \| `{spec.default_secondary_model}` \|"
+        assert re.search(row, text), provider
+
+
+def test_the_tools_page_has_exactly_the_built_in_tools() -> None:
+    assert factory  # importing it defines them all
+    tools, pending = set(), list(OpenDataSciBaseTool.__subclasses__())
+    while pending:
+        tool = pending.pop()
+        pending += tool.__subclasses__()
+        if tool.__module__.startswith("opendatasci.") and hasattr(tool, "TOOL_NAME"):
+            tools.add(tool.TOOL_NAME)
+    text = (_ROOT / "docs" / "guides" / "tools.md").read_text()
+    tables = text[text.index("## Built-in tools") : text.index("## Reference")]
+    first_cells = re.findall(r"^\| (`[^|]*) \|", tables, re.M)
+    assert set(re.findall(r"`(\w+)`", " ".join(first_cells))) == tools
+
+
+def test_the_settings_page_has_a_yaml_file_that_loads(tmp_path: Path) -> None:
+    [text] = re.findall(r"^```yaml\n(.*?)^```", _CONFIG_PAGE, re.M | re.S)
+    (tmp_path / "opendatasci.yaml").write_text(text)
+    config = OpenDataSciConfig.from_yaml(tmp_path / "opendatasci.yaml")
+    assert config.desktop.code_exec_timeout == 3600
+    assert [server.name for server in config.desktop.mcp_servers] == ["docs"]
 
 
 def test_every_documented_install_command_names_extras_that_exist() -> None:

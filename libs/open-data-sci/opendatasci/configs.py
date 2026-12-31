@@ -70,7 +70,11 @@ class _Settings(BaseSettings):
     def env_name(cls, field: str) -> str:
         """The environment variable that sets *field*: the vendor's own name for
         credentials and endpoints (``OPENAI_API_KEY``), ``OPENDATASCI_<FIELD>``
-        for the rest."""
+        for the rest.
+
+        Args:
+            field: A setting's name.
+        """
         alias = cls.model_fields[field].validation_alias
         return alias if isinstance(alias, str) else f"{ENV_PREFIX}{field.upper()}"
 
@@ -289,29 +293,6 @@ class OpenDataSciConfig(_Settings):
         desktop:         Settings of :func:`create_desktop_agent` only, see
                          :class:`DesktopConfig`.  An :class:`Agent` you wire
                          yourself gets its sandbox, MCP servers, ... directly.
-
-    Cloud authentication (environment variables read by the underlying SDKs):
-
-    **AWS Bedrock** — boto3 credential chain (pick one):
-
-    - Long-lived IAM key: ``AWS_ACCESS_KEY_ID`` + ``AWS_SECRET_ACCESS_KEY``
-    - Temporary STS credentials: add ``AWS_SESSION_TOKEN`` to the above.
-    - EC2 / ECS / Lambda: credentials are fetched automatically from the
-      instance metadata service; no env vars required.
-
-    **Google Vertex AI** — Application Default Credentials chain (pick one):
-
-    - Service account JSON key: set ``GOOGLE_APPLICATION_CREDENTIALS`` to
-      the path of the key file; also set ``GOOGLE_CLOUD_PROJECT``.
-    - User credentials: run ``gcloud auth application-default login``.
-    - Cloud Run / GCE / GKE: credentials are fetched automatically;
-      ``GOOGLE_CLOUD_PROJECT`` is still required.
-
-    **Azure OpenAI** — API key *or* service principal (not both):
-
-    - API key: ``AZURE_OPENAI_API_KEY``
-    - Service principal: set ``AZURE_TENANT_ID``, ``AZURE_CLIENT_ID``, and
-      ``AZURE_CLIENT_SECRET``.
     """
 
     model_config = SettingsConfigDict(dotenv_filtering="match_prefix")
@@ -437,6 +418,9 @@ class OpenDataSciConfig(_Settings):
         The other fields that were given keep their value; those left to their
         default are worked out again, such as the model of a new provider.  A
         mapping for ``desktop`` changes only the settings it names.
+
+        Args:
+            changes: The new values. Those of secrets are plain strings.
         """
         changes = dict(changes)
         if isinstance(desktop := changes.get("desktop"), Mapping):
@@ -449,8 +433,11 @@ class OpenDataSciConfig(_Settings):
 
         The file must be a YAML mapping whose keys match ``OpenDataSciConfig``
         field names.  Unknown keys are ignored with a warning, so config files
-        written for other versions keep loading.  Environment variables are
-        still applied for any field not present in the file.
+        written for other versions keep loading.  The file wins over the
+        environment, which still sets the fields it leaves out.
+
+        Args:
+            path: The file.
 
         Raises:
             ValueError: If the file does not contain a mapping, or a value is invalid.

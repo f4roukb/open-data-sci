@@ -16,7 +16,7 @@ Most providers accept images only in user messages, and a user message can't com
 
 ## Wiring
 
-`create_computer_use_manager(screenshots_dir, operating_system)` returns the manager for that OS (see [`config.operating_system`](config.md#where-the-agent-runs)), or `None` when there's no desktop. Pass it as `Agent(computer_use_manager=...)`. The tools also need a workspace with a `local_directory`: only its files can be opened.
+`create_computer_use_manager(screenshots_dir, operating_system)` returns the manager for that OS (see [`config.operating_system`](../guides/settings.md#reference)), or `None` when there's no desktop. Pass it as `Agent(computer_use_manager=...)`. The tools also need a workspace with a `local_directory`: only its files can be opened.
 
 ```python
 from opendatasci.computer_use import create_computer_use_manager
