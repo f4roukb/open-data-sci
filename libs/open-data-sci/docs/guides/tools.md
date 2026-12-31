@@ -44,7 +44,7 @@ The agent is in one mode at a time, which decides the tools it has. It switches 
 | `execution` | Doing the work. The default | |
 | `plan` | Thinking a complex task through | No workers |
 | `self_review` | Checking its own work | No workers |
-| `notebook` | Working in [notebooks](../api/session.md#notebooks) | Has the notebook tools. Runs code in cells, not commands, and has no workers |
+| `notebook` | Working in [notebooks](notebooks.md) | Has the notebook tools. Runs code in cells, not commands, and has no workers |
 | `computer_use` | Working with [apps on your screen](../api/computer_use.md) | Has the computer-use tools |
 
 Desktop agents have the first four, and computer use on macOS, and on Linux with a desktop. An `Agent` you build yourself has notebook and computer-use modes if you give it their managers.
@@ -60,7 +60,7 @@ To keep the agent in execution mode, disable `switch_mode`.
 | Tool | What it does | Available |
 |---|---|---|
 | `execute` | Runs a shell command in the sandbox, and waits for it or not | Always |
-| `install_from_pypi` | Installs Python packages | With a managed [Python environment](../api/python_env.md) |
+| `install_from_pypi` | Installs Python packages | With a managed [Python environment](python-environment.md) |
 | `list_python_packages` | Lists the Python packages it can use | Without a managed Python environment, and for workers |
 | `read_file`, `edit_file`, `write_file` | Read and change text files | Always |
 | `grep`, `list_workspace_files` | Search and list files | Desktop |
@@ -72,7 +72,7 @@ To keep the agent in execution mode, disable `switch_mode`.
 |---|---|---|
 | `profile_dataset` | Computes a dataset's shape, types, missing values and distributions | Desktop |
 | `read_dataset_info`, `update_dataset_info` | Keep notes on a dataset [from one conversation to the next](../api/memory.md) | Always |
-| `query_database` | Runs a reading query on one of your databases | Desktop, with `database_connections` |
+| `query_database` | Runs a reading query on one of your [databases](databases.md) | Desktop, with `database_connections` |
 
 ### Web
 

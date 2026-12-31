@@ -77,10 +77,12 @@ nav:
           - Tools and modes: guides/tools.md
           - MCP servers: guides/mcp-servers.md
       - Data and code execution:
-          - Workspace: api/workbench.md
+          - Workspace: guides/workspace.md
+          - Python environment: guides/python-environment.md
           - Sandbox limits: guides/sandbox-limits.md
-          - Sandbox and notebooks: api/session.md
-          - Python environment: api/python_env.md
+          - Notebooks: guides/notebooks.md
+          - Databases: guides/databases.md
+          - Run code in a sandbox: guides/sandbox.md
       - Knowledge and tools:
           - Skills: api/skills.md
           - Memory: api/memory.md

@@ -74,7 +74,7 @@ The sandbox needs programs that `pip` can't install.
 
 ## Set up the agent's Python environment
 
-On the desktop, the agent's code runs in a [Python environment of its own](../api/python_env.md), with pandas, scikit-learn and the rest of the data science stack. **Build it once per machine.** Until you do, the agent can't run code.
+On the desktop, the agent's code runs in a [Python environment of its own](../guides/python-environment.md), with pandas, scikit-learn and the rest of the data science stack. **Build it once per machine.** Until you do, the agent can't run code.
 
 ```python
 import asyncio

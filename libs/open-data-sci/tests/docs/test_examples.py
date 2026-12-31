@@ -1,6 +1,7 @@
 """The code in the guides, run as it is written against a real agent and a scripted model."""
 
 import asyncio
+import inspect
 import json
 import re
 from collections.abc import AsyncIterator
@@ -197,6 +198,58 @@ async def test_your_user_is_told_which_mcp_server_is_down(
     async with create_desktop_agent(workspace, config=config) as agent:
         warn(agent)
     assert "crm is unavailable: " in capsys.readouterr().out
+
+
+async def test_a_line_is_added_unless_the_file_changes(tmp_path: Path) -> None:
+    add_line = _code("guides/workspace.md", "add_line")["add_line"]
+    (tmp_path / "notes.md").write_text("one\n")
+    assert await add_line(tmp_path, "notes.md", "two")
+    assert (tmp_path / "notes.md").read_text() == "one\ntwo\n"
+
+
+async def test_a_command_runs_in_a_sandbox_of_your_own(workspace: Path) -> None:
+    run = _code("guides/sandbox.md", "run")["run"]
+    result = await run(workspace, "cat sales.csv")
+    assert result.success and "jan;1,5" in result.stdout
+
+
+async def test_a_site_is_blocked_until_you_allow_it(workspace: Path) -> None:
+    guide = _code("guides/sandbox.md", "blocked_then_allowed")
+    assert await guide["blocked_then_allowed"](workspace) == (["example.org"], [])
+
+
+async def test_variables_are_kept_between_runs(workspace: Path) -> None:
+    result = await _code("guides/sandbox.md", "add")["add"](workspace)
+    assert result.outputs[0]["data"] == {"text/plain": "2"}
+
+
+async def test_a_notebook_is_written_and_run_from_code(workspace: Path) -> None:
+    count_rows = _code("guides/notebooks.md", "count_rows")["count_rows"]
+    [output] = await count_rows(workspace)
+    assert output["data"] == {"text/plain": "3"}
+    assert (workspace / "opendatasci" / "notebooks" / "counts.ipynb").exists()
+
+
+@pytest.mark.parametrize(
+    ("page", "method", "name", "args"),
+    [
+        ("guides/workspace.md", "get_reference", "GCSWorkspace", ("bucket", "prefix")),
+        ("guides/notebooks.md", "_new_kernel", "MyNotebookManager", ()),
+        ("guides/sandbox.md", "create", "RemoteSandboxFactory", ()),
+        ("guides/sandbox.md", "create", "RemoteSandbox", (None,)),
+    ],
+)
+async def test_an_implementation_of_your_own_has_every_method(
+    page: str, method: str, name: str, args: tuple[Any, ...]
+) -> None:
+    implementation = _code(page, method)[name]
+    implementation(*args)  # not possible with an abstract method missing
+    [base] = implementation.__bases__
+    for each in vars(implementation):
+        if inspect.isfunction(vars(implementation)[each]) and hasattr(base, each):
+            if each != "__init__":
+                expected = inspect.signature(getattr(base, each)).parameters
+                assert list(inspect.signature(vars(implementation)[each]).parameters) == [*expected]
 
 
 async def test_tokens_are_counted_once() -> None:

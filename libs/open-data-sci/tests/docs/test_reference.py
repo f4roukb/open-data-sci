@@ -100,7 +100,6 @@ NOT_YET_IN_THE_REFERENCE = {
     "opendatasci.integrations.aws.S3MCPServerStore",
     "opendatasci.sandbox.aws.AgentCoreSandbox",
     "opendatasci.sandbox.aws.AgentCoreSandboxFactory",
-    "opendatasci.sandbox.desktop.WindowsUnsandboxedPolicy",
     "opendatasci.skills.aws.S3SkillStore",
     "opendatasci.tasks.RunMode",
     "opendatasci.tasks.aws.DynamoDBBackgroundTaskDetailsStore",

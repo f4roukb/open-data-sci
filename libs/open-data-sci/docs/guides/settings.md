@@ -154,10 +154,10 @@ These go in the `desktop` section.
 |---|---|---|---|
 | `code_exec_timeout` | `OPENDATASCI_DESKTOP_CODE_EXEC_TIMEOUT` | `1800` | Seconds a command may run |
 | `notebook_cell_timeout` | `OPENDATASCI_DESKTOP_NOTEBOOK_CELL_TIMEOUT` | `1800` | Seconds a notebook cell may run |
-| `sandbox_allowed_domains` | `OPENDATASCI_SANDBOX_ALLOWED_DOMAINS` | GitHub, Hugging Face, arXiv, Yahoo Finance | Sites that code may reach [without asking](sandbox-limits.md): `example.com`, or `*.example.com` for its subdomains |
+| `sandbox_allowed_domains` | `OPENDATASCI_SANDBOX_ALLOWED_DOMAINS` | GitHub, Hugging Face, arXiv, Yahoo Finance | Sites that code may reach [without asking](sandbox-limits.md#network): `example.com`, or `*.example.com` for its subdomains |
 | `gpu_access` | `OPENDATASCI_GPU_ACCESS` | `True` | Whether sandboxed code may use the [GPU](sandbox-limits.md#gpu-access) |
-| `deep_learning` | `OPENDATASCI_DEEP_LEARNING` | `False` | Whether the [Python environment](../api/python_env.md) has PyTorch, JAX and the like. A large download |
-| `database_connections` | `OPENDATASCI_DATABASE_CONNECTIONS` | `{}` | PostgreSQL and MySQL databases the agent may query: name to URL |
+| `deep_learning` | `OPENDATASCI_DEEP_LEARNING` | `False` | Whether the [Python environment](python-environment.md) has PyTorch, JAX and the like. A large download |
+| `database_connections` | `OPENDATASCI_DATABASE_CONNECTIONS` | `{}` | PostgreSQL and MySQL [databases](databases.md) the agent may query: name to URL |
 | `mcp_servers` | `OPENDATASCI_MCP_SERVERS` | `[]` | [MCP servers](mcp-servers.md) the agent may use |
 
 ## Reference

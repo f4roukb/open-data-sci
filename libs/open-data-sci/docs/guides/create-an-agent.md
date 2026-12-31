@@ -117,14 +117,14 @@ Everything that holds state is required, so nothing is kept somewhere you didn't
 
 | Argument | What it decides | Guide |
 |---|---|---|
-| `workspace` | Where the data is | [Workspace](../api/workbench.md) |
+| `workspace` | Where the data is | [Workspace](workspace.md) |
 | `session_id`, `tenant_id` | Whose conversation it is | [Saved conversations](saved-conversations.md) |
 | `checkpointer`, `durability` | Where and when the conversation is saved | [Saved conversations](saved-conversations.md#save-them-somewhere-else) |
 | `context_store` | Where dataset profiles and notes are kept | [Deploying on AWS](../api/cloud.md) |
 | `skill_store` | Which skills the agent has | [Skills](../api/skills.md) |
 | `background_task_manager` | How background work is tracked | [Background tasks](../api/tasks.md) |
-| `sandbox_factory`, `python_env` | Where code runs, and with which packages | [Sandbox](../api/session.md), [Python environment](../api/python_env.md) |
-| `notebook_manager` | Notebook mode | [Sandbox and notebooks](../api/session.md) |
+| `sandbox_factory`, `python_env` | Where code runs, and with which packages | [Run code in a sandbox](sandbox.md), [Python environment](python-environment.md) |
+| `notebook_manager` | Notebook mode | [Notebooks](notebooks.md) |
 | `computer_use_manager` | Computer-use mode | [Computer use](../api/computer_use.md) |
 | `mcp_server_store` | MCP servers | [MCP servers](mcp-servers.md) |
 | `cross_session_manager`, `agent_id` | Messages between agents | [Agent messaging](../api/communication.md) |

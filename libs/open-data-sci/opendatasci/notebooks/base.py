@@ -60,14 +60,13 @@ def _cell(notebook: NotebookNode, cell_id: str, expected_source: str | None) -> 
 
 
 class BaseNotebookManager(ABC):
-    """The agent's notebooks: `nbformat v4 <https://nbformat.readthedocs.io>`_
-    files whose code cells run in one :class:`BaseStatefulSandbox` per notebook,
+    """The agent's notebooks: nbformat v4 files whose code cells run in one :class:`BaseStatefulSandbox` per notebook,
     so a cell sees the variables of the cells run before it.
 
     Subclasses say where notebooks are kept (:meth:`list_notebooks`,
     :meth:`_load`, :meth:`_save`) and where their code runs
-    (:meth:`_new_kernel`). Notebook names are plain file names
-    (:func:`notebook_name`). Use as an async context manager, which closes
+    (:meth:`_new_kernel`). Notebook names are plain file names, with or without
+    ``.ipynb``. Use as an async context manager, which closes
     the kernels on exit.
 
     Others (the user, other agents) may change a notebook at the same time.

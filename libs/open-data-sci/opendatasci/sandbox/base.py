@@ -61,10 +61,17 @@ def parse_runner_payload(raw_stdout: str, raw_stderr: str = "") -> dict[str, Any
 
 
 class SandboxExecResult(MutableStrictBaseModel):
-    """Result of a single Python or shell execution in the sandbox.
+    """The result of running Python or a shell command in a sandbox.
 
-    ``blocked_domains`` lists the hosts the code tried to reach but may not
-    (see :meth:`BaseStatelessSandbox.allow_domains`), in the order first tried.
+    Attributes:
+        success: Whether it ran without an error.
+        output: For Python, the ``repr`` of the variable named ``result``, if
+            the code sets one.
+        stdout: What it printed. For a command, its error stream too.
+        error: What went wrong, or ``None``.
+        code: The code or command.
+        blocked_domains: The hosts it tried to reach but may not (see
+            :meth:`BaseStatelessSandbox.allow_domains`), in the order first tried.
     """
 
     success: bool
@@ -110,12 +117,10 @@ print("\\n".join(sorted(names, key=str.lower)))
 
 
 class BaseStatelessSandbox(ABC):
-    """Code execution sandbox scoped to a single agent session.
+    """Runs Python code and shell commands for one agent session.
 
-    Responsible for running Python code and shell commands and capturing
-    output. Each :meth:`execute_python` call is independent — no Python-level state
-    (variables, results) carries over from one call to the next; only the
-    workspace filesystem persists across turns within the same conversation.
+    Each run is independent: variables don't carry over from one to the next,
+    but files in the workspace do.
     """
 
     @abstractmethod
@@ -126,12 +131,13 @@ class BaseStatelessSandbox(ABC):
     ) -> SandboxExecResult:
         """Execute Python *code* and return the result.
 
-        If *on_stdout_line* is given, it is awaited once per line of stdout
-        the code produces, in the order produced, while execution is still
-        in progress rather than only once the whole run has finished. Used
-        to stream progress into a background task's activity log (e.g.
-        :meth:`opendatasci.tasks.base.BaseBackgroundTaskManager.push_activity`)
-        so a long-running background execution can be monitored mid-run.
+        Args:
+            code: The code.
+            on_stdout_line: Awaited with each line the code prints, as it prints
+                it, e.g. to follow a long run.
+
+        Returns:
+            The result. Code that fails gives a failed result, not an exception.
         """
 
     @abstractmethod
@@ -145,12 +151,18 @@ class BaseStatelessSandbox(ABC):
 
         Any command may run: the sandbox itself limits what it can reach.
         ``python3`` must run this sandbox's Python (the one :meth:`execute_python`
-        uses). *on_stdout_line* works as for :meth:`execute_python`.
+        uses).
 
-        With *expose_port*, a server the command starts on that port inside the
-        sandbox is reachable at ``http://127.0.0.1:<expose_port>`` on the host
-        while the command runs. Only for a sandbox that :attr:`can_expose_ports`;
-        others return a failed result.
+        Args:
+            command: The command.
+            on_stdout_line: As for :meth:`execute_python`.
+            expose_port: Makes a server the command starts on this port reachable
+                at ``http://127.0.0.1:<expose_port>`` on the host while it runs.
+                Only for a sandbox that :attr:`can_expose_ports`; others return a
+                failed result.
+
+        Returns:
+            The result. A command that fails gives a failed result, not an exception.
         """
 
     @property
@@ -168,11 +180,18 @@ class BaseStatelessSandbox(ABC):
     def disallowed_domains(self, domains: Sequence[str]) -> list[str]:
         """Those of *domains* (host names, or ``*.example.com`` patterns) code
         may not reach yet. Always empty when the sandbox doesn't
-        :attr:`controls_network`."""
+        :attr:`controls_network`.
+
+        Args:
+            domains: The domains to check.
+        """
         return []
 
     async def allow_domains(self, domains: Sequence[str]) -> None:
         """Let code reach *domains* from now on.
+
+        Args:
+            domains: Host names, or ``*.example.com`` for subdomains.
 
         Raises:
             NotImplementedError: The sandbox doesn't :attr:`controls_network`.
@@ -187,9 +206,6 @@ class BaseStatelessSandbox(ABC):
     async def list_packages(self) -> list[str]:
         """The ``name==version`` of every package code run by this sandbox can import.
 
-        Implemented on top of :meth:`execute_python`, so it works for any sandbox and
-        always reflects the interpreter that actually runs the code.
-
         Raises:
             RuntimeError: The sandbox could not report its packages.
         """
@@ -199,23 +215,11 @@ class BaseStatelessSandbox(ABC):
         return result.stdout.splitlines()
 
     async def close(self) -> None:
-        """Release external resources held by this sandbox.
-
-        The default implementation is a no-op. Override in sandboxes that
-        manage external processes or connections (e.g. Docker containers).
-        """
+        """Release what the sandbox holds, e.g. a connection. Nothing by default."""
 
 
 class BaseStatelessSandboxFactory(ABC):
-    """Abstract factory that creates :class:`BaseStatelessSandbox` instances via async context managers.
-
-    Callers must always acquire a sandbox through :meth:`create` so that
-    teardown is guaranteed regardless of how the calling code exits::
-
-        async with factory.create(workspace=workspace.get_reference()) as sandbox:
-            result = await sandbox.execute_python(code)
-        # sandbox.close() has been called here
-    """
+    """Creates the sandboxes an agent and its workers run code in."""
 
     @abstractmethod
     def create(
@@ -240,7 +244,12 @@ class BaseStatelessSandboxFactory(ABC):
 
 class StatefulExecResult(MutableStrictBaseModel):
     """What running code in a :class:`BaseStatefulSandbox` produced, as in a
-    notebook's code cell: its execution count and its nbformat v4 outputs."""
+    notebook's code cell.
+
+    Attributes:
+        execution_count: The number of the run, or ``None`` if it was never recorded.
+        outputs: Its outputs, in the notebook format (nbformat v4).
+    """
 
     execution_count: int | None = None
     outputs: list[dict[str, Any]]
@@ -257,14 +266,16 @@ class BaseStatefulSandbox(ABC):
 
     @abstractmethod
     async def execute_python(self, code: str) -> StatefulExecResult:
-        """Run *code* and return its execution count and outputs, as `nbformat v4 outputs
-        <https://nbformat.readthedocs.io/en/latest/format_description.html#code-cell-outputs>`_
-        (``stream``, ``display_data``, ``execute_result`` and ``error``).
+        """Run *code* and return its execution count and outputs, in the
+        notebook format, nbformat v4 (``stream``, ``display_data``, ``execute_result`` and ``error``).
 
         A cell running past the timeout is interrupted, keeping the state; one
         that can't be is stopped and the interpreter starts over. Either way,
         the outputs end with an ``error`` output saying so. The execution count
         is ``None`` when the code never ran to an end the interpreter recorded.
+
+        Args:
+            code: The code of the cell.
         """
 
     @abstractmethod

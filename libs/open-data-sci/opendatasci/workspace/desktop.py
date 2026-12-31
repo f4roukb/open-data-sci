@@ -34,15 +34,16 @@ def _version(content: bytes) -> str:
 
 
 class DesktopWorkspace(BaseWorkspace):
-    """Workspace backed by a directory on the desktop's filesystem.
+    """A directory on this machine.
 
-    Pass a directory to treat the whole directory as the workspace, or pass a
-    single file to treat its parent directory as the workspace.
+    A file's version is a hash of its content. Writes hold a lock on
+    ``.opendatasci/workspace.lock``, so two writers can't both pass the check.
 
-    A file's version is a hash of its content. Conditional writes hold an
-    exclusive lock on ``.opendatasci/workspace.lock`` while they check and
-    replace the file, so concurrent writers — other agents in this or another
-    process — cannot both pass the check.
+    Args:
+        path: The directory, or a file in it.
+
+    Raises:
+        FileNotFoundError: If *path* does not exist.
     """
 
     def __init__(

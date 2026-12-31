@@ -581,12 +581,10 @@ class DesktopSandboxPolicy:
 
     - Writes: the workspace (``.opendatasci/`` excepted), the system's temp
       folders (OpenDataSci's own excepted: it holds conversations, inboxes, ...
-      which steer the agent), and the persistent cache folder
-      (:func:`~opendatasci._utils.fs_utils.sandbox_cache_dir`).
+      which steer the agent), and the cache folder, ``~/.opendatasci/cache``.
     - Reads: everything but likely secrets (top-level dotfiles in the home
-      folder, see :func:`~opendatasci._utils.fs_utils.find_maybe_sensitive_paths`)
-      and, of OpenDataSci's temporary data, agent messaging and the other
-      sessions', those there when a command starts. Tools whose configuration lives in those dotfiles
+      folder) and, of OpenDataSci's temporary data, agent messaging and the
+      other sessions', those there when a command starts. Tools whose configuration lives in those dotfiles
       are pointed elsewhere instead: caches to the cache folder, git to a
       config holding only the user's identity.
     - Network: only the allowed domains, which the user grows by approving
@@ -832,28 +830,17 @@ def _new_policy(
 
 
 class DesktopSandbox(BaseStatelessSandbox):
-    """Session-scoped sandbox powered by Anthropic's Sandbox Runtime (SRT).
+    """Runs Python and shell commands on this machine, in an OS-level sandbox made
+    with Anthropic's Sandbox Runtime (SRT). It needs no Docker.
 
-    Executes Python snippets and shell commands in an OS-level
-    sandbox — no Docker or remote container is required. Every :meth:`execute_python`
-    spins up a fresh interpreter with an empty namespace: no Python-level
-    state (variables, results) carries over from one call to the next, even
-    within the same instance. Only the workspace filesystem persists across
-    calls. This keeps executions fully independent, so concurrent calls on
-    the same instance (e.g. a foreground call racing a background one) run
-    genuinely in parallel rather than serializing behind each other.
+    Each run is independent, with a new interpreter, so several can run at once.
     What the code may reach is the :class:`DesktopSandboxPolicy`.
-
-    The one-time bookkeeping (copying the runner and port-forwarder scripts,
-    initializing the process-global ``SandboxManager``) is the only state that
-    could otherwise race; :meth:`_ensure_initialized` guards it under its own
-    small lock.
 
     Args:
         workspace_path: The workspace code runs in; ``None`` runs it in the
             sandbox's session folder.
         command_timeout: Maximum seconds one execution may run before it is
-            killed. Defaults to 30 minutes.
+            killed. Defaults to 12 hours.
         python_executable: The interpreter code runs with, first on the
             ``PATH`` as ``python3``. Defaults to the host's own.
         gpu_access: Give code the GPU/NPU (Linux and macOS).
@@ -1184,8 +1171,7 @@ class DesktopSandboxFactory(BaseStatelessSandboxFactory):
 
     Args:
         command_timeout: Maximum seconds a single sandbox command may run
-            before being killed.  Forwarded verbatim to every
-            :class:`DesktopSandbox` created by :meth:`create`.
+            before being killed. Defaults to 12 hours.
         python_env: Desktop Python environment to run code in. It must already
             be set up (:meth:`BasePythonEnv.ensure`): :meth:`create` never
             builds it. ``None`` runs code with the host's own interpreter.
@@ -1267,7 +1253,8 @@ class DesktopIPythonSandbox(BaseStatefulSandbox):
     Args:
         workspace_path: Where cells run and what they may write; ``None``
             uses a private session folder.
-        timeout: Seconds a cell may run before it is interrupted.
+        timeout: Seconds a cell may run before it is interrupted. Defaults to
+            12 hours.
         python_executable: The agent environment's interpreter, which needs
             ``ipython``. Defaults to the host's own.
         gpu_access: Give cells the GPU/NPU (Linux and macOS).
